@@ -9,6 +9,7 @@ pub enum Bank {
     CleanSpace,
     Drive,
     Modulation,
+    Rhythm,
     Pitch,
     Strings,
     Winds,
@@ -19,10 +20,11 @@ pub enum Bank {
 }
 
 impl Bank {
-    pub const ALL: [Bank; 10] = [
+    pub const ALL: [Bank; 11] = [
         Bank::CleanSpace,
         Bank::Drive,
         Bank::Modulation,
+        Bank::Rhythm,
         Bank::Pitch,
         Bank::Strings,
         Bank::Winds,
@@ -37,6 +39,7 @@ impl Bank {
             Bank::CleanSpace => "Clean & Space",
             Bank::Drive => "Drive & Sustain",
             Bank::Modulation => "Modulation",
+            Bank::Rhythm => "Rhythm & Glitch",
             Bank::Pitch => "Pitch & Harmony",
             Bank::Strings => "Strings",
             Bank::Winds => "Brass & Winds",
@@ -272,9 +275,75 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        // Distortion through a closed-back four-by-twelve, for high-gain rhythm straight to the desk.
+        name: "British Stack",
+        bank: Bank::Drive,
+        values: &[
+            ("tm_ou", -10.0),
+            ("gt_on", 1.0),
+            ("gt_th", -50.0),
+            ("dr_on", 1.0),
+            ("dr_ty", 1.0),
+            ("dr_dr", 26.0),
+            ("dr_tn", 5_000.0),
+            ("cb_on", 1.0),
+            ("cb_pr", 2.0),
+            ("dl_on", 0.0),
+            ("rv_sz", 0.25),
+            ("rv_dc", 0.8),
+            ("rv_mx", 0.1),
+        ],
+    },
+    Preset {
+        // A lightly pushed open-back combo: a DI'd guitar that sounds like a miked amp.
+        name: "Clean Combo",
+        bank: Bank::CleanSpace,
+        values: &[
+            ("cp_on", 1.0),
+            ("cp_th", -22.0),
+            ("cp_ra", 3.0),
+            ("cp_mk", 1.0),
+            ("st_on", 1.0),
+            ("st_dr", 8.0),
+            ("cb_on", 1.0),
+            ("cb_ty", 0.0),
+            ("dl_on", 0.0),
+            ("rv_sz", 0.35),
+            ("rv_dc", 1.2),
+            ("rv_mx", 0.18),
+        ],
+    },
+    Preset {
+        // Few bits at a low sample rate, like an old game console.
+        name: "8-Bit",
+        bank: Bank::Drive,
+        values: &[
+            ("cr_on", 1.0),
+            ("cr_bt", 5.0),
+            ("cr_ds", 8.0),
+            ("cr_mx", 0.7),
+            ("dl_fb", 0.3),
+            ("dl_mx", 0.2),
+            ("rv_on", 0.0),
+        ],
+    },
+    Preset {
         name: "Octave Up",
         bank: Bank::Pitch,
         values: &[("ps_on", 1.0), ("ps_st", 12.0), ("ps_mx", 0.4), ("dl_on", 0.0), ("rv_mx", 0.2)],
+    },
+    Preset {
+        // One and two octaves below under the full guitar, for riffs that shake the floor.
+        name: "Deep Sub",
+        bank: Bank::Pitch,
+        values: &[
+            ("oc_on", 1.0),
+            ("oc_o1", 0.6),
+            ("oc_o2", 0.4),
+            ("oc_tn", 400.0),
+            ("dl_on", 0.0),
+            ("rv_mx", 0.1),
+        ],
     },
     Preset {
         name: "Lo-Fi Tape",
@@ -350,6 +419,158 @@ pub const PRESETS: &[Preset] = &[
             ("wd_on", 1.0),
             ("dl_mx", 0.15),
         ],
+    },
+    Preset {
+        // The wah swept back and forth on its own, a slow throb under chords.
+        name: "Auto-Wah",
+        bank: Bank::Modulation,
+        values: &[
+            ("tm_ou", 6.0),
+            ("wh_on", 1.0),
+            ("wh_rt", 1.2),
+            ("wh_lo", 400.0),
+            ("wh_hi", 2_000.0),
+            ("wh_rs", 4.0),
+            ("dl_on", 0.0),
+            ("rv_mx", 0.12),
+        ],
+    },
+    Preset {
+        // A resonant low-pass that opens with each pick attack and closes as the note fades.
+        name: "Envelope Filter",
+        bank: Bank::Modulation,
+        values: &[
+            ("cp_on", 1.0),
+            ("cp_th", -24.0),
+            ("cp_ra", 4.0),
+            ("cp_mk", 2.0),
+            ("sf_on", 1.0),
+            ("sf_st", 0.0),
+            ("sf_ct", 250.0),
+            ("sf_rs", 5.0),
+            ("sf_ev", 0.85),
+            ("dl_on", 0.0),
+            ("rv_mx", 0.12),
+        ],
+    },
+    Preset {
+        // The envelope turned around: attacks start bright and sink into a dark tail.
+        name: "Downward Envelope",
+        bank: Bank::Modulation,
+        values: &[
+            ("tm_ou", -3.0),
+            ("sf_on", 1.0),
+            ("sf_st", 0.0),
+            ("sf_ct", 3_000.0),
+            ("sf_rs", 4.0),
+            ("sf_ev", -0.8),
+            ("dl_on", 0.0),
+            ("rv_mx", 0.15),
+        ],
+    },
+    Preset {
+        name: "Surf Tremolo",
+        bank: Bank::Modulation,
+        values: &[
+            ("tm_ou", 2.0),
+            ("tr_on", 1.0),
+            ("tr_rt", 6.0),
+            ("tr_dp", 0.65),
+            ("cb_on", 1.0),
+            ("cb_ty", 0.0),
+            ("dl_on", 0.0),
+            ("rv_pd", 10.0),
+            ("rv_sz", 0.4),
+            ("rv_dc", 2.5),
+            ("rv_dm", 0.2),
+            ("rv_mx", 0.35),
+        ],
+    },
+    Preset {
+        // A spinning speaker on its slow speed; switch Rotary Fast to speed it up.
+        name: "Rotary Speaker",
+        bank: Bank::Modulation,
+        values: &[
+            ("st_on", 1.0),
+            ("st_dr", 6.0),
+            ("ro_on", 1.0),
+            ("ro_dp", 0.8),
+            ("dl_on", 0.0),
+            ("rv_mx", 0.15),
+        ],
+    },
+    Preset {
+        name: "Vintage Phaser",
+        bank: Bank::Modulation,
+        values: &[
+            ("ph_on", 1.0),
+            ("ph_rt", 0.6),
+            ("ph_dp", 0.7),
+            ("ph_cf", 600.0),
+            ("ph_fb", 0.3),
+            ("dl_on", 0.0),
+            ("rv_mx", 0.12),
+        ],
+    },
+    Preset {
+        // Chords chopped into sixteenths in the trance pattern, trailing into delay and reverb.
+        name: "Trance Gate",
+        bank: Bank::Rhythm,
+        values: &[
+            ("tm_ou", 3.0),
+            ("tg_on", 1.0),
+            ("tg_ln", 0.6),
+            ("dl_pp", 1.0),
+            ("dl_fb", 0.35),
+            ("dl_mx", 0.25),
+            ("rv_sz", 0.7),
+            ("rv_dc", 3.0),
+            ("rv_mx", 0.3),
+        ],
+    },
+    Preset {
+        name: "Gallop Chop",
+        bank: Bank::Rhythm,
+        values: &[
+            ("tg_on", 1.0),
+            ("tg_pt", 4.0),
+            ("tg_dv", 5.0),
+            ("tg_ln", 0.8),
+            ("dl_on", 0.0),
+            ("rv_mx", 0.15),
+        ],
+    },
+    Preset {
+        // Ducks on every beat and swells back, as if a kick drum were squeezing it.
+        name: "Sidechain Pump",
+        bank: Bank::Rhythm,
+        values: &[
+            ("tm_ou", 2.0),
+            ("pu_on", 1.0),
+            ("pu_dp", 0.8),
+            ("dl_mx", 0.2),
+            ("rv_sz", 0.9),
+            ("rv_dc", 5.0),
+            ("rv_mx", 0.4),
+        ],
+    },
+    Preset {
+        // Hold Glitch Hold (or automate it) to repeat the last sixteenth.
+        name: "Stutter",
+        bank: Bank::Rhythm,
+        values: &[("gl_on", 1.0), ("dl_on", 0.0), ("rv_mx", 0.12)],
+    },
+    Preset {
+        // Hold Glitch Hold to play the last eighth backwards, over and over.
+        name: "Reverse Slice",
+        bank: Bank::Rhythm,
+        values: &[("gl_on", 1.0), ("gl_md", 1.0), ("gl_dv", 5.0), ("rv_mx", 0.2)],
+    },
+    Preset {
+        // Hold Glitch Hold and the tape winds down; let go and it spins back up.
+        name: "Tape Stop",
+        bank: Bank::Rhythm,
+        values: &[("gl_on", 1.0), ("gl_md", 2.0), ("gl_st", 900.0), ("dl_on", 0.0)],
     },
     Preset {
         // An octave down in place of the guitar, for single-note bass lines.
