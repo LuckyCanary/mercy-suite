@@ -225,6 +225,24 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        // Ring modulated half and half with the guitar: clanging, bell-like overtones.
+        name: "Ring Bells",
+        values: &[
+            ("rm_on", 1.0),
+            ("rm_fq", 660.0),
+            ("rm_mx", 0.55),
+            ("dl_fb", 0.35),
+            ("dl_mx", 0.25),
+            ("rv_sz", 0.7),
+            ("rv_mx", 0.3),
+        ],
+    },
+    Preset {
+        // The guitar beside itself shifted up 1.5 Hz: a phaser that seems to rise forever.
+        name: "Barber Pole",
+        values: &[("rm_on", 1.0), ("rm_md", 1.0), ("rm_fq", 1.5), ("rm_mx", 0.5), ("dl_on", 0.0)],
+    },
+    Preset {
         name: "Jet Flanger",
         values: &[
             ("lm_on", 1.0),

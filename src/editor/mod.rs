@@ -73,7 +73,7 @@ impl Page {
         match self {
             Page::Dynamics => &[&[2, 5, 3, 7], &[6, 5, 4]],
             Page::Drive => &[&[4, 5, 3, 3]],
-            Page::Modulation => &[&[5, 3, 4], &[5, 4]],
+            Page::Modulation => &[&[5, 3, 3, 4], &[5, 4]],
             Page::Rhythm => &[&[4, 5, 4]],
             Page::Space => &[&[5, 5, 3]],
             Page::Synth => &[&[7, 10], &[2, 4, 8]],
@@ -92,9 +92,14 @@ impl Page {
                 &p.limiter.on,
             ],
             Page::Drive => &[&p.octaver.on, &p.drive.on, &p.saturation.on, &p.crusher.on],
-            Page::Modulation => {
-                &[&p.wah.on, &p.chorus.on, &p.flanger.on, &p.phaser.on, &p.tremolo.on]
-            }
+            Page::Modulation => &[
+                &p.wah.on,
+                &p.ring_mod.on,
+                &p.chorus.on,
+                &p.flanger.on,
+                &p.phaser.on,
+                &p.tremolo.on,
+            ],
             Page::Rhythm => &[&p.sequencer.on, &p.trance_gate.on, &p.pump.on],
             Page::Space => &[&p.delay.on, &p.reverb.on, &p.width.on],
             Page::Synth => {
@@ -314,6 +319,13 @@ impl EightfoldEditor {
             .knob("High", &wah.high)
             .knob("Resonance", &wah.resonance)
             .knob("Mix", &wah.mix);
+
+        let ring = &params.ring_mod;
+        board
+            .card("Ring Mod", &ring.on)
+            .knob("Mode", &ring.mode)
+            .knob("Frequency", &ring.frequency)
+            .knob("Mix", &ring.mix);
 
         let chorus = &params.chorus;
         board

@@ -14,6 +14,7 @@ use super::phaser::{Phaser, PhaserSettings};
 use super::pitch::{PitchSettings, PitchShifter};
 use super::pump::{Pump, PumpSettings};
 use super::reverb::{Reverb, ReverbSettings};
+use super::ring_mod::{RingMod, RingModSettings};
 use super::saturation::{Saturation, SaturationSettings};
 use super::sequencer::{Sequencer, SequencerSettings};
 use super::slot::{Fader, Slot};
@@ -53,6 +54,7 @@ pub struct Settings {
     pub swell: (bool, SwellSettings),
     pub vocoder: (bool, VocoderSettings),
     pub synth_filter: (bool, SynthFilterSettings),
+    pub ring_mod: (bool, RingModSettings),
     pub chorus: (bool, ChorusSettings),
     pub flanger: (bool, FlangerSettings),
     pub phaser: (bool, PhaserSettings),
@@ -84,6 +86,7 @@ pub struct Chain {
     swell: Slot<Swell>,
     vocoder: Slot<Vocoder>,
     synth_filter: Slot<SynthFilter>,
+    ring_mod: Slot<RingMod>,
     chorus: Slot<Chorus>,
     flanger: Slot<Flanger>,
     phaser: Slot<Phaser>,
@@ -160,6 +163,7 @@ impl Chain {
             swell: Slot::new(sample_rate, Swell::new(sample_rate)),
             vocoder: Slot::new(sample_rate, Vocoder::new(sample_rate)),
             synth_filter: Slot::new(sample_rate, SynthFilter::new(sample_rate)),
+            ring_mod: Slot::new(sample_rate, RingMod::new(sample_rate)),
             chorus: Slot::new(sample_rate, Chorus::new(sample_rate)),
             flanger: Slot::new(sample_rate, Flanger::new(sample_rate)),
             phaser: Slot::new(sample_rate, Phaser::new(sample_rate)),
@@ -285,6 +289,7 @@ impl Chain {
             self.swell.switch_off();
             self.vocoder.switch_off();
             self.synth_filter.switch_off();
+            self.ring_mod.switch_off();
             self.chorus.switch_off();
             self.flanger.switch_off();
             self.phaser.switch_off();
@@ -339,6 +344,7 @@ impl Chain {
         self.vocoder.effect.listen(&delayed_voice[..frames.len()]);
         self.vocoder.process(settings.vocoder.0, &settings.vocoder.1, frames);
         self.synth_filter.process(settings.synth_filter.0, &settings.synth_filter.1, frames);
+        self.ring_mod.process(settings.ring_mod.0, &settings.ring_mod.1, frames);
         self.chorus.process(settings.chorus.0, &settings.chorus.1, frames);
         self.flanger.process(settings.flanger.0, &settings.flanger.1, frames);
         self.phaser.process(settings.phaser.0, &settings.phaser.1, frames);
@@ -378,6 +384,7 @@ impl Chain {
         self.swell.reset();
         self.vocoder.reset();
         self.synth_filter.reset();
+        self.ring_mod.reset();
         self.chorus.reset();
         self.flanger.reset();
         self.phaser.reset();

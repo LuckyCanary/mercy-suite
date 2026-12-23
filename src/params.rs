@@ -5,9 +5,9 @@ use crate::dsp::{
     ChorusSettings, CompressorSettings, CrusherSettings, DelaySettings, DriveKind, DriveSettings,
     EqSettings, FilterKind, FilterSettings, FlangerSettings, GateSettings, Harmonic,
     LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, PhaserSettings, PitchSettings,
-    PumpSettings, ReverbSettings, STEPS, SaturationSettings, SequencerSettings, SustainerSettings,
-    SwellSettings, SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings,
-    VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
+    PumpSettings, ReverbSettings, RingModSettings, RingMode, STEPS, SaturationSettings,
+    SequencerSettings, SustainerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings,
+    TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -50,6 +50,8 @@ pub struct EightfoldParams {
     pub vocoder: VocoderParams,
     #[nested(group = "Synth Filter")]
     pub synth_filter: SynthFilterParams,
+    #[nested(group = "Ring Mod")]
+    pub ring_mod: RingModParams,
     #[nested(group = "Chorus")]
     pub chorus: ChorusParams,
     #[nested(group = "Flanger")]
@@ -351,6 +353,18 @@ pub struct SynthFilterParams {
 }
 
 #[derive(Params)]
+pub struct RingModParams {
+    #[id = "rm_on"]
+    pub on: BoolParam,
+    #[id = "rm_md"]
+    pub mode: EnumParam<RingModeParam>,
+    #[id = "rm_fq"]
+    pub frequency: FloatParam,
+    #[id = "rm_mx"]
+    pub mix: FloatParam,
+}
+
+#[derive(Params)]
 pub struct ChorusParams {
     #[id = "ch_on"]
     pub on: BoolParam,
@@ -582,6 +596,28 @@ impl FeedbackHarmonic {
 }
 
 #[derive(Enum, Clone, Copy, PartialEq)]
+pub enum RingModeParam {
+    #[id = "ring"]
+    Ring,
+    #[id = "up"]
+    #[name = "Shift up"]
+    ShiftUp,
+    #[id = "down"]
+    #[name = "Shift down"]
+    ShiftDown,
+}
+
+impl RingModeParam {
+    fn mode(self) -> RingMode {
+        match self {
+            Self::Ring => RingMode::Ring,
+            Self::ShiftUp => RingMode::ShiftUp,
+            Self::ShiftDown => RingMode::ShiftDown,
+        }
+    }
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
 pub enum WaveShape {
     #[id = "saw"]
     Saw,
@@ -790,6 +826,7 @@ impl EightfoldParams {
             swell,
             vocoder,
             synth_filter,
+            ring_mod,
             chorus,
             flanger,
             phaser,
@@ -979,6 +1016,14 @@ impl EightfoldParams {
                     lfo_rate_hz: 1.0 / synth_filter.division.value().seconds(tempo),
                     drive_db: synth_filter.drive.value(),
                     mix: synth_filter.mix.value(),
+                },
+            ),
+            ring_mod: (
+                ring_mod.on.value(),
+                RingModSettings {
+                    mode: ring_mod.mode.value().mode(),
+                    hz: ring_mod.frequency.value(),
+                    mix: ring_mod.mix.value(),
                 },
             ),
             chorus: (
@@ -1268,6 +1313,12 @@ impl Default for EightfoldParams {
                 division: EnumParam::new("Synth Filter LFO Rate", Division::Whole),
                 drive: decibels("Synth Filter Drive", 0.0, 0.0, 24.0),
                 mix: percent("Synth Filter Mix", 1.0),
+            },
+            ring_mod: RingModParams {
+                on: switch("Ring Mod", false),
+                mode: EnumParam::new("Ring Mod Mode", RingModeParam::Ring),
+                frequency: hertz("Ring Mod Frequency", 220.0, 1.0, 3_000.0),
+                mix: percent("Ring Mod Mix", 1.0),
             },
             chorus: ChorusParams {
                 on: switch("Chorus", false),

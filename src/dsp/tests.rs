@@ -478,6 +478,25 @@ fn octaver_divides_the_note_by_two_and_four() {
 }
 
 #[test]
+fn ring_mod_makes_sum_and_difference_and_the_shifter_moves_by_hertz() {
+    let mut settings = all_off();
+    settings.ring_mod = (true, RingModSettings { mode: RingMode::Ring, hz: 100.0, mix: 1.0 });
+    let input: Vec<f32> = sine(440.0, 1.5).iter().map(|x| 0.5 * x).collect();
+    let output = run(&settings, input.clone());
+    assert!(tone_db(&output, 340.0) > tone_db(&output, 440.0) + 30.0, "difference");
+    assert!(tone_db(&output, 540.0) > tone_db(&output, 440.0) + 30.0, "sum");
+
+    // Shifted, only one side is left: up 100 Hz is 540 Hz, with 340 Hz far below it.
+    settings.ring_mod.1.mode = RingMode::ShiftUp;
+    let output = run(&settings, input.clone());
+    let (up, down) = (tone_db(&output, 540.0), tone_db(&output, 340.0));
+    assert!(up > down + 30.0, "shifted up: 540 Hz at {up}, 340 Hz at {down}");
+    settings.ring_mod.1.mode = RingMode::ShiftDown;
+    let output = run(&settings, input);
+    assert!(tone_db(&output, 340.0) > tone_db(&output, 540.0) + 30.0, "shifted down");
+}
+
+#[test]
 fn sequencer_steps_the_pitch_in_time() {
     let mut settings = all_off();
     settings.sequencer.0 = true;
@@ -1049,6 +1068,7 @@ fn everything_on() -> Settings {
     s.synth_voice.0 = true;
     s.sustainer.0 = true;
     s.octaver.0 = true;
+    s.ring_mod.0 = true;
     s.swell.0 = true;
     s.vocoder.0 = true;
     s.chorus.0 = true;

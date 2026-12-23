@@ -53,6 +53,10 @@ USE
   feedback at Harmonic (octave, octave + fifth, two octaves) over Bloom
   time. Freeze captures what you are playing and holds it as a pad while
   you play over it; map it to a footswitch in your DAW for live use.
+- Ring Mod (Modulation page): Ring multiplies the guitar by a tone at
+  Frequency for bell and robot sounds; Shift up/down moves every frequency
+  by that many hertz. A shift of a few hertz half mixed in gives an
+  endlessly rising (or falling) phaser.
 - Synth Voice: an oscillator that plays the note you play, as loud as you
   play it. Single notes only; chords leave it silent. Wave picks the tone
   (saw for strings and brass, square for clarinet, pulse for reeds, sine
