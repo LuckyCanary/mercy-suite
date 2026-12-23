@@ -382,6 +382,29 @@ fn synth_filter_cuts_above_its_cutoff_and_opens_when_played_hard() {
 }
 
 #[test]
+fn synth_voice_plays_the_note_played_as_loud_as_played() {
+    let mut settings = all_off();
+    settings.synth_voice.0 = true;
+    let input: Vec<f32> = sine(220.0, 1.5).iter().map(|x| 0.3 * x).collect();
+    let output = run(&settings, input.clone());
+    // A saw on the same note: its second harmonic is 6 dB under the first, where the input has none.
+    let first = tone_db(&output, 220.0);
+    assert_near(tone_db(&output, 440.0) - first, -6.0, 1.5, "saw's second harmonic");
+    // About as loud as the note played.
+    let tail = output.len() / 2;
+    assert_near(power_db(&output[tail..]), power_db(&input[tail..]), 2.0, "level");
+
+    // An octave down it plays 110 Hz.
+    settings.synth_voice.1.octave = -1.0;
+    let output = run(&settings, input.clone());
+    assert!(tone_db(&output, 110.0) > tone_db(&output, 220.0) + 3.0, "an octave down");
+
+    // Silence stays silent.
+    let silent = run(&settings, vec![0.0; RATE as usize]);
+    assert!(power_db(&silent) < -120.0, "plays with nothing played");
+}
+
+#[test]
 fn sequencer_steps_the_pitch_in_time() {
     let mut settings = all_off();
     settings.sequencer.0 = true;
@@ -950,6 +973,7 @@ fn everything_on() -> Settings {
     s.pitch.0 = true;
     s.sequencer.0 = true;
     s.synth_filter.0 = true;
+    s.synth_voice.0 = true;
     s.swell.0 = true;
     s.vocoder.0 = true;
     s.chorus.0 = true;

@@ -45,6 +45,13 @@ USE
   takes. Raise Threshold if string or pick noise still gets through or
   starts swells. It delays the sound by 5 ms to fade the last note out
   before the next pick.
+- Synth Voice: an oscillator that plays the note you play, as loud as you
+  play it. Single notes only; chords leave it silent. Wave picks the tone
+  (saw for strings and brass, square for clarinet, pulse for reeds, sine
+  for flute), Octave shifts it, Sub adds a square an octave below, Detune
+  thickens it, Glide slides between notes, Vibrato comes in after each
+  note settles, Breath adds bow or breath noise, and Attack/Release shape
+  each note. A compressor in front makes it sustain.
 - Synth Filter: a resonant low-, band- or high-pass filter like a
   synthesizer's. Envelope opens it the harder you pick (or closes it when
   turned below the middle), LFO sweeps it in time with the song at Rate,
@@ -58,10 +65,12 @@ USE
 - Output Trim above 0 dB can push the sound past the limiter's ceiling.
 - If the knobs seem stuck, the plugin is bypassed in the DAW: Reaper stops
   running a bypassed plugin.
-- "Presets" at the top has starting points. Synth Swell, Organ, Violin,
-  Harpsichord, Muted Trumpet, Bass Guitar and Talking Guitar turn the
-  guitar into other instruments; Arpeggiator plays a held note as an
-  arpeggio. To save your own in Reaper, use the +
+- "Presets" at the top has starting points. Synth Swell, Organ, Bowed
+  Guitar, Bass Guitar and Talking Guitar turn the guitar into other
+  instruments; Violin, Cello, Trumpet, Muted Trumpet,
+  Harpsichord, Flute, Clarinet, Oboe, Synth Lead, Synth Bass, Square Sweep
+  and Theremin play single notes through the synth voice; Arpeggiator
+  plays a held note as an arpeggio. To save your own in Reaper, use the +
   button at the top of the FX window.
 
 UNINSTALL

@@ -19,6 +19,7 @@ use super::slot::{Fader, Slot};
 use super::smooth::Smooth;
 use super::swell::{self, Swell, SwellSettings};
 use super::synth_filter::{SynthFilter, SynthFilterSettings};
+use super::synth_voice::{SynthVoice, SynthVoiceSettings};
 use super::trance_gate::{TranceGate, TranceGateSettings};
 use super::tremolo::{Tremolo, TremoloSettings};
 use super::vocoder::{Vocoder, VocoderSettings};
@@ -44,6 +45,7 @@ pub struct Settings {
     pub crusher: (bool, CrusherSettings),
     pub pitch: (bool, PitchSettings),
     pub sequencer: (bool, SequencerSettings),
+    pub synth_voice: (bool, SynthVoiceSettings),
     pub swell: (bool, SwellSettings),
     pub vocoder: (bool, VocoderSettings),
     pub synth_filter: (bool, SynthFilterSettings),
@@ -72,6 +74,7 @@ pub struct Chain {
     crusher: Slot<Crusher>,
     pitch: Slot<PitchShifter>,
     sequencer: Slot<Sequencer>,
+    synth_voice: Slot<SynthVoice>,
     swell: Slot<Swell>,
     vocoder: Slot<Vocoder>,
     synth_filter: Slot<SynthFilter>,
@@ -97,8 +100,9 @@ pub struct Chain {
     swell_latency: usize,
     /// The sound on its way into the swell, delayed by its lookahead.
     swell_delay: [DelayLine; 2],
-    /// How loud the input was, delayed as much as the pitch shifter delays it, for the swell to
-    /// find notes by. After compression and drive they hardly stand out.
+    /// The input in mono, delayed as much as the pitch shifter delays it, for the swell to find
+    /// notes by and the synth voice to find their pitch. After compression and drive notes hardly
+    /// stand out, and their pitch is harder to tell.
     played: DelayLine,
     /// The sidechain, delayed the same way, for the vocoder.
     voice: DelayLine,
@@ -144,6 +148,7 @@ impl Chain {
             crusher: Slot::new(sample_rate, Crusher::new(sample_rate)),
             pitch: Slot::new(sample_rate, pitch),
             sequencer: Slot::new(sample_rate, Sequencer::new(sample_rate)),
+            synth_voice: Slot::new(sample_rate, SynthVoice::new(sample_rate)),
             swell: Slot::new(sample_rate, Swell::new(sample_rate)),
             vocoder: Slot::new(sample_rate, Vocoder::new(sample_rate)),
             synth_filter: Slot::new(sample_rate, SynthFilter::new(sample_rate)),
@@ -266,6 +271,7 @@ impl Chain {
             self.crusher.switch_off();
             self.pitch.switch_off();
             self.sequencer.switch_off();
+            self.synth_voice.switch_off();
             self.swell.switch_off();
             self.vocoder.switch_off();
             self.synth_filter.switch_off();
@@ -283,15 +289,17 @@ impl Chain {
         }
 
         self.input.set(db_to_gain(settings.input_db));
+        let mut clean = [0.0; BLOCK];
         let mut played = [0.0; BLOCK];
         let mut delayed_voice = [0.0; BLOCK];
-        for (((frame, played), voice), delayed_voice) in
-            frames.iter_mut().zip(&mut played).zip(voice).zip(&mut delayed_voice)
+        for ((((frame, clean), played), voice), delayed_voice) in
+            frames.iter_mut().zip(&mut clean).zip(&mut played).zip(voice).zip(&mut delayed_voice)
         {
             let gain = self.input.next();
             *frame = frame.map(|sample| sample * gain);
-            self.played.push(frame[0].abs().max(frame[1].abs()));
-            *played = self.played.read(self.pitch_latency);
+            self.played.push(0.5 * (frame[0] + frame[1]));
+            *clean = self.played.read(self.pitch_latency);
+            *played = clean.abs();
             self.voice.push(*voice);
             *delayed_voice = self.voice.read(self.pitch_latency + self.swell_latency);
         }
@@ -305,6 +313,8 @@ impl Chain {
         self.crusher.process(settings.crusher.0, &settings.crusher.1, frames);
         self.pitch.process(settings.pitch.0, &settings.pitch.1, frames);
         self.sequencer.process(settings.sequencer.0, &settings.sequencer.1, frames);
+        self.synth_voice.effect.listen(&clean[..frames.len()]);
+        self.synth_voice.process(settings.synth_voice.0, &settings.synth_voice.1, frames);
         // Kept running while the swell is off, so switching it on doesn't start from silence.
         for frame in frames.iter_mut() {
             for (sample, line) in frame.iter_mut().zip(&mut self.swell_delay) {
@@ -350,6 +360,7 @@ impl Chain {
         self.crusher.reset();
         self.pitch.reset();
         self.sequencer.reset();
+        self.synth_voice.reset();
         self.swell.reset();
         self.vocoder.reset();
         self.synth_filter.reset();

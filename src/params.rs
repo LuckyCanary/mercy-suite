@@ -5,8 +5,8 @@ use crate::dsp::{
     ChorusSettings, CompressorSettings, CrusherSettings, DelaySettings, DriveKind, DriveSettings,
     EqSettings, FilterKind, FilterSettings, FlangerSettings, GateSettings, LimiterSettings,
     MAX_DELAY_SECONDS, PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, STEPS,
-    SaturationSettings, SequencerSettings, SwellSettings, SynthFilterSettings, TranceGateSettings,
-    TremoloSettings, VocoderSettings, Voice, WahSettings, WidthSettings,
+    SaturationSettings, SequencerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings,
+    TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -37,6 +37,8 @@ pub struct EightfoldParams {
     pub pitch: PitchParams,
     #[nested(group = "Sequencer")]
     pub sequencer: SequencerParams,
+    #[nested(group = "Synth Voice")]
+    pub synth_voice: SynthVoiceParams,
     #[nested(group = "Swell")]
     pub swell: SwellParams,
     #[nested(group = "Vocoder")]
@@ -234,6 +236,32 @@ pub struct SequencerParams {
     #[id = "sq_gl"]
     pub glide: FloatParam,
     #[id = "sq_mx"]
+    pub mix: FloatParam,
+}
+
+#[derive(Params)]
+pub struct SynthVoiceParams {
+    #[id = "sv_on"]
+    pub on: BoolParam,
+    #[id = "sv_wv"]
+    pub wave: EnumParam<WaveShape>,
+    #[id = "sv_oc"]
+    pub octave: FloatParam,
+    #[id = "sv_sb"]
+    pub sub: FloatParam,
+    #[id = "sv_dt"]
+    pub detune: FloatParam,
+    #[id = "sv_gl"]
+    pub glide: FloatParam,
+    #[id = "sv_vb"]
+    pub vibrato: FloatParam,
+    #[id = "sv_br"]
+    pub breath: FloatParam,
+    #[id = "sv_at"]
+    pub attack: FloatParam,
+    #[id = "sv_re"]
+    pub release: FloatParam,
+    #[id = "sv_mx"]
     pub mix: FloatParam,
 }
 
@@ -494,6 +522,29 @@ impl GatePattern {
 }
 
 #[derive(Enum, Clone, Copy, PartialEq)]
+pub enum WaveShape {
+    #[id = "saw"]
+    Saw,
+    #[id = "sqr"]
+    Square,
+    #[id = "pls"]
+    Pulse,
+    #[id = "sin"]
+    Sine,
+}
+
+impl WaveShape {
+    fn wave(self) -> Wave {
+        match self {
+            Self::Saw => Wave::Saw,
+            Self::Square => Wave::Square,
+            Self::Pulse => Wave::Pulse,
+            Self::Sine => Wave::Sine,
+        }
+    }
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
 pub enum FilterType {
     #[id = "lp"]
     #[name = "Low-pass"]
@@ -673,6 +724,7 @@ impl EightfoldParams {
             crusher,
             pitch,
             sequencer,
+            synth_voice,
             swell,
             vocoder,
             synth_filter,
@@ -800,6 +852,21 @@ impl EightfoldParams {
                     steps: sequencer.pattern.value().steps(),
                     glide: sequencer.glide.value(),
                     mix: sequencer.mix.value(),
+                },
+            ),
+            synth_voice: (
+                synth_voice.on.value(),
+                SynthVoiceSettings {
+                    wave: synth_voice.wave.value().wave(),
+                    octave: synth_voice.octave.value(),
+                    sub: synth_voice.sub.value(),
+                    detune_cents: synth_voice.detune.value(),
+                    glide_ms: synth_voice.glide.value(),
+                    vibrato_cents: synth_voice.vibrato.value(),
+                    breath: synth_voice.breath.value(),
+                    attack_ms: synth_voice.attack.value(),
+                    release_ms: synth_voice.release.value(),
+                    mix: synth_voice.mix.value(),
                 },
             ),
             swell: (
@@ -1045,6 +1112,37 @@ impl Default for EightfoldParams {
                 division: EnumParam::new("Sequencer Division", Division::Sixteenth),
                 glide: percent("Sequencer Glide", 0.0),
                 mix: percent("Sequencer Mix", 1.0),
+            },
+            synth_voice: SynthVoiceParams {
+                on: switch("Synth Voice", false),
+                wave: EnumParam::new("Synth Voice Wave", WaveShape::Saw),
+                octave: FloatParam::new(
+                    "Synth Voice Octave",
+                    0.0,
+                    FloatRange::Linear { min: -2.0, max: 2.0 },
+                )
+                .with_step_size(1.0)
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+                sub: percent("Synth Voice Sub", 0.0),
+                detune: FloatParam::new(
+                    "Synth Voice Detune",
+                    0.0,
+                    FloatRange::Linear { min: 0.0, max: 50.0 },
+                )
+                .with_unit(" ct")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+                glide: milliseconds("Synth Voice Glide", 15.0, 1.0, 500.0),
+                vibrato: FloatParam::new(
+                    "Synth Voice Vibrato",
+                    0.0,
+                    FloatRange::Linear { min: 0.0, max: 60.0 },
+                )
+                .with_unit(" ct")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+                breath: percent("Synth Voice Breath", 0.0),
+                attack: milliseconds("Synth Voice Attack", 5.0, 1.0, 1_000.0),
+                release: milliseconds("Synth Voice Release", 120.0, 10.0, 2_000.0),
+                mix: percent("Synth Voice Mix", 1.0),
             },
             swell: SwellParams {
                 on: switch("Swell", false),

@@ -1,11 +1,11 @@
 # Eightfold
 
 A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, wah, drive,
-saturation, bitcrusher, pitch shifter with harmony voices, pitch sequencer, swell, vocoder,
-synth filter, chorus, flanger, phaser, tremolo, trance gate, delay, reverb, pump, width, limiter
-and output trim, always in that order. The trance gate comes before the delay so its echoes fill the gaps,
-and the pump after the reverb so the tail ducks with the beat. The vocoder talks with the voice on
-the sidechain input.
+saturation, bitcrusher, pitch shifter with harmony voices, pitch sequencer, synth voice, swell,
+vocoder, synth filter, chorus, flanger, phaser, tremolo, trance gate, delay, reverb, pump, width,
+limiter and output trim, always in that order. The trance gate comes before the delay so its
+echoes fill the gaps, and the pump after the reverb so the tail ducks with the beat. The vocoder
+talks with the voice on the sidechain input.
 The pitch shifter's Poly mode delays the whole plugin by its 85 ms frame, and the swell by its
 5 ms lookahead, and tells the host; the bypass path and what the swell and vocoder listen to are
 delayed to match (`pitch_latency`, `swell_latency` in `chain.rs`). The name predates all but eight of them.

@@ -1,6 +1,6 @@
 mod mono;
 mod poly;
-mod tracker;
+pub(super) mod tracker;
 
 use super::delay_line::DelayLine;
 use super::slot::{Effect, Fader};

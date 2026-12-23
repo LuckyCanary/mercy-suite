@@ -26,6 +26,7 @@ mod smooth;
 mod svf;
 mod swell;
 mod synth_filter;
+mod synth_voice;
 #[cfg(test)]
 mod tests;
 mod trance_gate;
@@ -52,6 +53,7 @@ pub use saturation::SaturationSettings;
 pub use sequencer::SequencerSettings;
 pub use swell::SwellSettings;
 pub use synth_filter::{FilterKind, SynthFilterSettings};
+pub use synth_voice::{SynthVoiceSettings, Wave};
 pub use trance_gate::{STEPS, TranceGateSettings};
 pub use tremolo::TremoloSettings;
 pub use vocoder::VocoderSettings;

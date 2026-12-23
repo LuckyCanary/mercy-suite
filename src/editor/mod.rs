@@ -76,7 +76,7 @@ impl Page {
             Page::Modulation => &[&[5, 3, 4], &[5, 4]],
             Page::Rhythm => &[&[4, 5, 4]],
             Page::Space => &[&[5, 5, 3]],
-            Page::Synth => &[&[7, 2, 4], &[8]],
+            Page::Synth => &[&[7, 10], &[2, 4, 8]],
         }
     }
 
@@ -92,7 +92,9 @@ impl Page {
             }
             Page::Rhythm => &[&p.sequencer.on, &p.trance_gate.on, &p.pump.on],
             Page::Space => &[&p.delay.on, &p.reverb.on, &p.width.on],
-            Page::Synth => &[&p.pitch.on, &p.swell.on, &p.vocoder.on, &p.synth_filter.on],
+            Page::Synth => {
+                &[&p.pitch.on, &p.synth_voice.on, &p.swell.on, &p.vocoder.on, &p.synth_filter.on]
+            }
         };
         switches.iter().any(|switch| switch.value())
     }
@@ -402,6 +404,21 @@ impl EightfoldEditor {
             .centred_knob("Voice 3", &pitch.semitones_3)
             .knob("Level 3", &pitch.level_3)
             .knob("Mix", &pitch.mix);
+
+        // It plays the note tracked in what you play, so it follows single notes, not chords.
+        let voice = &params.synth_voice;
+        board
+            .card("Synth Voice", &voice.on)
+            .knob("Wave", &voice.wave)
+            .centred_knob("Octave", &voice.octave)
+            .knob("Sub", &voice.sub)
+            .knob("Detune", &voice.detune)
+            .knob("Glide", &voice.glide)
+            .knob("Vibrato", &voice.vibrato)
+            .knob("Breath", &voice.breath)
+            .knob("Attack", &voice.attack)
+            .knob("Release", &voice.release)
+            .knob("Mix", &voice.mix);
 
         let swell = &params.swell;
         board
