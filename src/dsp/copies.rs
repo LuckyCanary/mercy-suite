@@ -18,6 +18,9 @@ pub trait Knobs: Send + Sync {
 
     /// How many beats the copy's wave lasts, if it follows the tempo.
     fn cycle(&self, tempo: f32) -> Option<f64>;
+
+    /// Takes how far the copy just turned the sound down, for its meter.
+    fn show_reduction(&self, _db: f32) {}
 }
 
 /// A copy and its place: behind the first of an effect, or at the start of the layer. Those with

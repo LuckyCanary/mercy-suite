@@ -7,11 +7,11 @@ use egui::{
     StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
-use super::controls::arrow;
-use super::{CARD_HEIGHT, GAP, ROW_WIDTH, ROWS, theme};
+use super::controls::{Hand, draw_arrow};
+use super::{GAP, PAGE_HEIGHT, ROW_WIDTH, theme};
 use crate::dsp::Stage;
 use crate::library::{Library, Targets, are_set, clean_name, default_effect};
-use crate::params::{EightfoldParams, LayerParams, stage_name};
+use crate::params::{EightfoldParams, LayerParams, Link, stage_name};
 use crate::presets::Bank;
 
 const BANKS_WIDTH: f32 = 150.0;
@@ -26,9 +26,9 @@ pub enum Request {
     /// The sounds by their index in the library.
     Load(usize),
     Add(usize),
-    SetEffect(Targets),
+    SetEffect(Link, Targets),
     /// A whole sound, or one effect's.
-    Save(Option<Stage>, String),
+    Save(Option<Link>, String),
     Delete(Option<Stage>, String),
     /// Reads the saved sounds again.
     Refresh,
@@ -99,8 +99,7 @@ impl Browser {
         notice: &str,
         top_left: Pos2,
     ) -> Option<Request> {
-        let height = ROWS as f32 * (CARD_HEIGHT + GAP);
-        let area = Rect::from_min_size(top_left, vec2(ROW_WIDTH, height));
+        let area = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
         let mut request = self.draw_bar(ui, library, layer, area);
         let current = params.sound_name(layer);
         self.draw_shelves(ui, area.min + vec2(0.0, BAR_HEIGHT + GAP));
@@ -204,7 +203,7 @@ impl Browser {
 }
 
 fn line(ui: &Ui, rect: Rect, text: &str, selected: bool, hovered: bool) {
-    let body = if hovered { theme::KNOB } else { theme::CARD };
+    let body = if hovered { theme::RAISED } else { theme::CARD };
     ui.painter().rect_filled(rect, 4.0, body);
     if selected {
         let outline = Stroke::new(1.0, theme::ACCENT);
@@ -265,7 +264,7 @@ fn delete_button(ui: &Ui, rect: Rect, id: Id) -> bool {
     asked && response.clicked()
 }
 
-/// The presets behind the arrow on each effect's card.
+/// The presets behind the button on each effect's card.
 pub struct EffectMenus<'a> {
     pub library: &'a Library,
     pub layer: &'a LayerParams,
@@ -274,18 +273,25 @@ pub struct EffectMenus<'a> {
 }
 
 impl EffectMenus<'_> {
-    pub fn draw(&self, ui: &Ui, rect: Rect, stage: Stage) {
-        let button = arrow(ui, rect, Id::unique(("effect presets", stage_name(stage))), Vec2::DOWN);
+    pub fn draw(&self, ui: &Ui, hand: Hand, rect: Rect, link: &Link) {
+        let id = Id::unique(("effect presets", stage_name(link.stage())));
+        let button = ui.interact(rect, id, Sense::click());
+        let color = if button.hovered() { theme::TEXT } else { theme::TEXT_WEAK };
+        let text = rect.left_center();
+        ui.painter().text(text, Align2::LEFT_CENTER, "Presets", theme::small(), color);
+        draw_arrow(ui, rect.right_center() - vec2(10.0, 0.0), Vec2::DOWN, color);
+        hand.explain(&button, "Presets for this effect alone, and saving your own.");
         if button.clicked() {
             self.request.replace(Some(Request::Refresh));
         }
         // It stays open after a choice, to try one after the other.
         Popup::menu(&button)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| self.draw_list(ui, stage));
+            .show(|ui| self.draw_list(ui, link));
     }
 
-    fn draw_list(&self, ui: &mut Ui, stage: Stage) {
+    fn draw_list(&self, ui: &mut Ui, link: &Link) {
+        let stage = link.stage();
         const WIDTH: f32 = 220.0;
         ui.set_width(WIDTH);
         ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
@@ -303,12 +309,12 @@ impl EffectMenus<'_> {
             let response = ui.interact(rect, id, Sense::click());
             line(ui, rect, name, are_set(&targets), response.hovered());
             if response.clicked() {
-                self.request.replace(Some(Request::SetEffect(targets)));
+                self.request.replace(Some(Request::SetEffect(link.clone(), targets)));
             }
         };
         ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-            entry(ui, "Default knobs", default_effect(self.layer, stage), false);
-            for (sound, targets) in self.library.for_effect(self.layer, stage) {
+            entry(ui, "Default knobs", default_effect(self.layer, link), false);
+            for (sound, targets) in self.library.for_effect(self.layer, link) {
                 entry(ui, &sound.name, targets, self.library.is_saved(stage, sound));
             }
         });
@@ -324,7 +330,7 @@ impl EffectMenus<'_> {
             let replaces = self.library.replaces(Some(stage), &clean);
             let label = if replaces { "Replace" } else { "Save" };
             if ui.add_enabled(!clean.is_empty(), Button::new(label)).clicked() {
-                self.request.replace(Some(Request::Save(Some(stage), clean)));
+                self.request.replace(Some(Request::Save(Some(link.clone()), clean)));
                 name.clear();
             }
         });

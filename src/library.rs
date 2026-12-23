@@ -10,7 +10,8 @@ use nice_plug::prelude::*;
 
 use crate::dsp::Stage;
 use crate::params::{
-    CopyParams, EightfoldParams, LayerParams, read_copies, stage_name, stage_prefix, write_copies,
+    CopyParams, EightfoldParams, LayerParams, Link, read_copies, stage_name, stage_prefix,
+    write_copies,
 };
 use crate::presets::{Bank, EFFECT_PRESETS, PRESETS, Preset};
 
@@ -80,19 +81,14 @@ impl Sound {
     }
 
     /// Only the settings of one effect, which is switched on.
-    pub fn effect_targets(&self, layer: &LayerParams, stage: Stage) -> Targets {
-        self.effect_values(&effect_params(layer, stage), layer, stage)
+    pub fn effect_targets(&self, layer: &LayerParams, link: &Link) -> Targets {
+        self.effect_values(&link.knobs(layer), link.switch(layer))
     }
 
-    fn effect_values(
-        &self,
-        settings: &[(String, ParamPtr)],
-        layer: &LayerParams,
-        stage: Stage,
-    ) -> Targets {
+    fn effect_values(&self, settings: &[(String, ParamPtr)], switch: &BoolParam) -> Targets {
         let mut targets: Targets =
             settings.iter().map(|(id, param)| (*param, self.target(id, *param))).collect();
-        targets.push((layer.switch(stage).as_ptr(), 1.0));
+        targets.push((switch.as_ptr(), 1.0));
         targets
     }
 
@@ -101,7 +97,7 @@ impl Sound {
         let mut targets: Targets = self
             .effects(layer)
             .into_iter()
-            .flat_map(|stage| self.effect_targets(layer, stage))
+            .flat_map(|stage| self.effect_targets(layer, &Link::First(stage)))
             .collect();
         targets.push((layer.mix.on.as_ptr(), 1.0));
         targets
@@ -141,17 +137,6 @@ fn sound_params(params: &EightfoldParams, layer: usize, shared: bool) -> Vec<(St
     }
     map.into_iter()
         .filter(|(id, ..)| !MIX_IDS.contains(&id.as_str()))
-        .map(|(id, param, _)| (id, param))
-        .collect()
-}
-
-/// An effect's knobs, without its switch and its place in the order.
-fn effect_params(layer: &LayerParams, stage: Stage) -> Vec<(String, ParamPtr)> {
-    let prefix = stage_prefix(stage);
-    layer
-        .param_map()
-        .into_iter()
-        .filter(|(id, ..)| id.strip_prefix(prefix).is_some_and(|rest| rest != "on" && rest != "pl"))
         .map(|(id, param, _)| (id, param))
         .collect()
 }
@@ -280,21 +265,22 @@ impl Library {
 
     /// The presets for one effect: those saved for it, the built-in ones, then what each whole sound does with it,
     /// leaving out repeats and the defaults.
-    pub fn for_effect(&self, layer: &LayerParams, stage: Stage) -> Vec<(&Sound, Targets)> {
-        let settings = effect_params(layer, stage);
+    pub fn for_effect(&self, layer: &LayerParams, link: &Link) -> Vec<(&Sound, Targets)> {
+        let stage = link.stage();
+        let (settings, switch) = (link.knobs(layer), link.switch(layer));
         let mut found: Vec<(&Sound, Targets)> = self
             .effects
             .iter()
             .filter(|(of, _)| *of == stage)
-            .map(|(_, sound)| (sound, sound.effect_values(&settings, layer, stage)))
+            .map(|(_, sound)| (sound, sound.effect_values(&settings, switch)))
             .collect();
         let own = found.len();
-        let plain = default_effect(layer, stage);
+        let plain = default_effect(layer, link);
         let equal = |a: &Targets, b: &Targets| a.iter().zip(b).all(|(a, b)| same(a.1, b.1));
         let built_in = self.built_in.iter().filter(|(of, _)| *of == stage).map(|(_, sound)| sound);
         let whole = self.sounds.iter().filter(|sound| sound.uses(layer, stage));
         for sound in built_in.chain(whole) {
-            let targets = sound.effect_values(&settings, layer, stage);
+            let targets = sound.effect_values(&settings, switch);
             let known = found[own..].iter().any(|(_, other)| equal(other, &targets));
             if !known && !equal(&plain, &targets) {
                 found.push((sound, targets));
@@ -312,11 +298,11 @@ impl Library {
         &mut self,
         params: &EightfoldParams,
         layer: usize,
-        stage: Option<Stage>,
+        link: Option<&Link>,
         name: &str,
     ) -> io::Result<()> {
-        let settings = match stage {
-            Some(stage) => effect_params(&params.layers[layer], stage),
+        let settings = match link {
+            Some(link) => link.knobs(&params.layers[layer]),
             None => sound_params(params, layer, true),
         };
         let mut text = String::new();
@@ -333,10 +319,10 @@ impl Library {
                 text += &format!("{id} {value}\n");
             }
         }
-        if stage.is_none() {
+        if link.is_none() {
             text += &write_copies(&params.copies(layer));
         }
-        let path = self.path(stage, name)?;
+        let path = self.path(link.map(Link::stage), name)?;
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
@@ -361,10 +347,10 @@ impl Library {
 }
 
 /// The effect switched on with all its knobs at their defaults.
-pub fn default_effect(layer: &LayerParams, stage: Stage) -> Targets {
+pub fn default_effect(layer: &LayerParams, link: &Link) -> Targets {
     let sound =
         Sound { name: String::new(), bank: None, values: BTreeMap::new(), copies: String::new() };
-    sound.effect_targets(layer, stage)
+    sound.effect_targets(layer, link)
 }
 
 /// Where this system keeps the files of programs for each user.
@@ -438,14 +424,14 @@ mod tests {
         let params = EightfoldParams::default();
         let layer = &params.layers[0];
         set(&vec![(layer.drive.drive.as_ptr(), 0.9), (layer.delay.mix.as_ptr(), 0.8)]);
-        library.save(&params, 0, Some(Stage::Drive), "Hot").unwrap();
+        library.save(&params, 0, Some(&Link::First(Stage::Drive)), "Hot").unwrap();
 
         assert!(library.replaces(Some(Stage::Drive), "hot"));
         assert!(!library.replaces(Some(Stage::Delay), "hot") && !library.replaces(None, "hot"));
 
         let library = Library::open(Some(folder.0.clone()));
         let other = EightfoldParams::default();
-        let (hot, targets) = &library.for_effect(&other.layers[0], Stage::Drive)[0];
+        let (hot, targets) = &library.for_effect(&other.layers[0], &Link::First(Stage::Drive))[0];
         assert!(hot.name == "Hot" && library.is_saved(Stage::Drive, hot));
         set(targets);
         assert!(other.layers[0].drive.on.value());
@@ -474,7 +460,7 @@ mod tests {
         let library = Library::open(None);
         let params = EightfoldParams::default();
         for stage in Stage::ALL {
-            let count = library.for_effect(&params.layers[0], stage).len();
+            let count = library.for_effect(&params.layers[0], &Link::First(stage)).len();
             assert!(count >= 3, "{}: {count}", stage_name(stage));
         }
     }

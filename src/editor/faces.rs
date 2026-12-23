@@ -1,0 +1,357 @@
+//! Which knobs and chips each effect shows, the same for the first of its kind and its copies.
+
+use nice_plug::prelude::{BoolParam, Param};
+
+use super::controls::{Control, Origin};
+use crate::dsp::Stage;
+use crate::params::*;
+
+/// The controls on one effect's card.
+#[derive(Default)]
+pub struct Face<'a> {
+    pub knobs: Vec<Control<'a>>,
+    /// Small switches, from the right of the title.
+    pub chips: Vec<Control<'a>>,
+}
+
+impl<'a> Face<'a> {
+    fn knob<P: Param>(mut self, label: &'static str, param: &'a P) -> Self {
+        self.knobs.push(Control { label, setting: param.into(), origin: Origin::Minimum });
+        self
+    }
+
+    fn centred_knob<P: Param>(mut self, label: &'static str, param: &'a P) -> Self {
+        self.knobs.push(Control { label, setting: param.into(), origin: Origin::Centre });
+        self
+    }
+
+    fn chip(mut self, label: &'static str, param: &'a BoolParam) -> Self {
+        self.chips.push(Control { label, setting: param.into(), origin: Origin::Minimum });
+        self
+    }
+}
+
+macro_rules! faces {
+    ($($stage:ident $effect:ident,)*) => {
+        impl Link {
+            pub fn face<'a>(&'a self, layer: &'a LayerParams) -> Face<'a> {
+                match self {
+                    $(Link::First(Stage::$stage) => $effect(&layer.$effect),)*
+                    Link::Copy(knobs) => match &**knobs {
+                        $(EffectParams::$stage(params) => $effect(params),)*
+                    },
+                }
+            }
+        }
+    };
+}
+
+faces! {
+    Gate gate,
+    Filter filter,
+    Eq eq,
+    Compressor compressor,
+    Sustainer sustainer,
+    Octaver octaver,
+    Wah wah,
+    Drive drive,
+    Saturation saturation,
+    Crusher crusher,
+    Amp amp,
+    Cabinet cabinet,
+    Pitch pitch,
+    Sequencer sequencer,
+    SynthVoice synth_voice,
+    Swell swell,
+    Vocoder vocoder,
+    SynthFilter synth_filter,
+    RingMod ring_mod,
+    Chorus chorus,
+    Flanger flanger,
+    Phaser phaser,
+    Tremolo tremolo,
+    Rotary rotary,
+    TranceGate trance_gate,
+    Glitch glitch,
+    Delay delay,
+    Reverb reverb,
+    Pump pump,
+    Width width,
+}
+
+pub fn trim(p: &TrimParams) -> Face<'_> {
+    Face::default().centred_knob("Input", &p.input).knob("Output", &p.output)
+}
+
+pub fn limiter(p: &LimiterParams) -> Face<'_> {
+    Face::default().knob("Gain", &p.gain).knob("Ceiling", &p.ceiling).knob("Release", &p.release)
+}
+
+fn gate(p: &GateParams) -> Face<'_> {
+    Face::default()
+        .knob("Threshold", &p.threshold)
+        .knob("Ratio", &p.ratio)
+        .knob("Range", &p.range)
+        .knob("Attack", &p.attack)
+        .knob("Release", &p.release)
+}
+
+fn filter(p: &FilterParams) -> Face<'_> {
+    Face::default()
+        .knob("Low cut", &p.low_cut)
+        .knob("High cut", &p.high_cut)
+        .knob("Resonance", &p.resonance)
+}
+
+fn eq(p: &EqParams) -> Face<'_> {
+    Face::default()
+        .centred_knob("Low", &p.low)
+        .knob("Low freq", &p.low_frequency)
+        .centred_knob("Mid", &p.mid)
+        .knob("Mid freq", &p.mid_frequency)
+        .knob("Mid Q", &p.mid_q)
+        .centred_knob("High", &p.high)
+        .knob("High freq", &p.high_frequency)
+}
+
+fn compressor(p: &CompressorParams) -> Face<'_> {
+    Face::default()
+        .chip("HPF", &p.sidechain_filter)
+        .knob("Threshold", &p.threshold)
+        .knob("Ratio", &p.ratio)
+        .knob("Attack", &p.attack)
+        .knob("Release", &p.release)
+        .knob("Makeup", &p.makeup)
+        .knob("Mix", &p.mix)
+}
+
+fn sustainer(p: &SustainerParams) -> Face<'_> {
+    Face::default()
+        .chip("Freeze", &p.freeze)
+        .knob("Sustain", &p.sustain)
+        .knob("Bloom", &p.bloom)
+        .knob("Harmonic", &p.harmonic)
+        .knob("Bloom time", &p.bloom_time)
+        .knob("Freeze level", &p.freeze_level)
+}
+
+fn octaver(p: &OctaverParams) -> Face<'_> {
+    Face::default()
+        .knob("1 down", &p.first)
+        .knob("2 down", &p.second)
+        .knob("Dry", &p.dry)
+        .knob("Tone", &p.tone)
+}
+
+fn wah(p: &WahParams) -> Face<'_> {
+    let face = Face::default().chip("Envelope", &p.envelope);
+    let face = if p.envelope.value() {
+        face.knob("Sensitivity", &p.sensitivity)
+    } else {
+        face.knob("Rate", &p.rate)
+    };
+    face.knob("Low", &p.low)
+        .knob("High", &p.high)
+        .knob("Resonance", &p.resonance)
+        .knob("Mix", &p.mix)
+}
+
+fn drive(p: &DriveParams) -> Face<'_> {
+    Face::default()
+        .knob("Type", &p.kind)
+        .knob("Drive", &p.drive)
+        .centred_knob("Low cut", &p.low_cut)
+        .centred_knob("Bias", &p.bias)
+        .centred_knob("Mid", &p.mid)
+        .knob("Tone", &p.tone)
+        .centred_knob("Level", &p.level)
+        .knob("Mix", &p.mix)
+}
+
+fn saturation(p: &SaturationParams) -> Face<'_> {
+    Face::default()
+        .knob("Drive", &p.drive)
+        .centred_knob("Lows", &p.lows)
+        .knob("Even", &p.even)
+        .knob("Tone", &p.tone)
+        .knob("Mix", &p.mix)
+}
+
+fn crusher(p: &CrusherParams) -> Face<'_> {
+    Face::default()
+        .knob("Bits", &p.bits)
+        .knob("Downsample", &p.downsample)
+        .knob("Follow", &p.follow)
+        .knob("Tone", &p.tone)
+        .knob("Mix", &p.mix)
+}
+
+fn amp(p: &AmpParams) -> Face<'_> {
+    Face::default()
+        .knob("Type", &p.kind)
+        .knob("Gain", &p.gain)
+        .centred_knob("Low cut", &p.low_cut)
+        .centred_knob("Bias", &p.bias)
+        .centred_knob("Bass", &p.bass)
+        .centred_knob("Mid", &p.mid)
+        .centred_knob("Treble", &p.treble)
+        .knob("Master", &p.master)
+        .knob("Sag", &p.sag)
+        .centred_knob("Level", &p.level)
+        .knob("Mix", &p.mix)
+}
+
+fn cabinet(p: &CabinetParams) -> Face<'_> {
+    Face::default().knob("Type", &p.kind).centred_knob("Presence", &p.presence).knob("Mix", &p.mix)
+}
+
+fn pitch(p: &PitchParams) -> Face<'_> {
+    Face::default()
+        .chip("Poly", &p.poly)
+        .centred_knob("Semitones", &p.semitones)
+        .centred_knob("Fine", &p.fine)
+        .centred_knob("Voice 2", &p.semitones_2)
+        .knob("Level 2", &p.level_2)
+        .centred_knob("Voice 3", &p.semitones_3)
+        .knob("Level 3", &p.level_3)
+        .knob("Key", &p.key)
+        .knob("Scale", &p.scale)
+        .knob("Mix", &p.mix)
+}
+
+fn sequencer(p: &SequencerParams) -> Face<'_> {
+    Face::default()
+        .knob("Pattern", &p.pattern)
+        .knob("Rate", &p.division)
+        .knob("Glide", &p.glide)
+        .knob("Mix", &p.mix)
+}
+
+fn synth_voice(p: &SynthVoiceParams) -> Face<'_> {
+    Face::default()
+        .knob("Wave", &p.wave)
+        .centred_knob("Octave", &p.octave)
+        .knob("Sub", &p.sub)
+        .knob("Detune", &p.detune)
+        .knob("Glide", &p.glide)
+        .knob("Vibrato", &p.vibrato)
+        .knob("Vib Rate", &p.vibrato_rate)
+        .knob("Scoop", &p.scoop)
+        .knob("Breath", &p.breath)
+        .knob("Chiff", &p.chiff)
+        .knob("Attack", &p.attack)
+        .knob("Decay", &p.decay)
+        .knob("Release", &p.release)
+        .knob("Mix", &p.mix)
+}
+
+fn swell(p: &SwellParams) -> Face<'_> {
+    Face::default().knob("Threshold", &p.threshold).knob("Attack", &p.attack)
+}
+
+fn vocoder(p: &VocoderParams) -> Face<'_> {
+    Face::default()
+        .knob("Response", &p.response)
+        .knob("Hiss", &p.hiss)
+        .knob("Gate", &p.gate)
+        .knob("Mix", &p.mix)
+}
+
+fn synth_filter(p: &SynthFilterParams) -> Face<'_> {
+    Face::default()
+        .chip("24 dB", &p.steep)
+        .knob("Type", &p.kind)
+        .knob("Cutoff", &p.cutoff)
+        .knob("Resonance", &p.resonance)
+        .centred_knob("Envelope", &p.envelope)
+        .knob("LFO", &p.lfo_depth)
+        .knob("Rate", &p.division)
+        .knob("Drive", &p.drive)
+        .knob("Mix", &p.mix)
+}
+
+fn ring_mod(p: &RingModParams) -> Face<'_> {
+    Face::default().knob("Mode", &p.mode).knob("Frequency", &p.frequency).knob("Mix", &p.mix)
+}
+
+fn chorus(p: &ChorusParams) -> Face<'_> {
+    Face::default().knob("Rate", &p.rate).knob("Depth", &p.depth).knob("Mix", &p.mix)
+}
+
+fn flanger(p: &FlangerParams) -> Face<'_> {
+    Face::default()
+        .knob("Rate", &p.rate)
+        .knob("Depth", &p.depth)
+        .centred_knob("Feedback", &p.feedback)
+        .knob("Mix", &p.mix)
+}
+
+fn phaser(p: &PhaserParams) -> Face<'_> {
+    Face::default()
+        .knob("Rate", &p.rate)
+        .knob("Depth", &p.depth)
+        .knob("Centre", &p.centre)
+        .knob("Feedback", &p.feedback)
+        .knob("Mix", &p.mix)
+}
+
+fn tremolo(p: &TremoloParams) -> Face<'_> {
+    let face = Face::default().chip("Pan", &p.pan).chip("Sync", &p.sync);
+    let face =
+        if p.sync.value() { face.knob("Rate", &p.division) } else { face.knob("Rate", &p.rate) };
+    face.knob("Depth", &p.depth).knob("Shape", &p.shape)
+}
+
+fn rotary(p: &RotaryParams) -> Face<'_> {
+    Face::default().chip("Fast", &p.fast).knob("Depth", &p.depth).knob("Mix", &p.mix)
+}
+
+fn trance_gate(p: &TranceGateParams) -> Face<'_> {
+    Face::default()
+        .knob("Pattern", &p.pattern)
+        .knob("Rate", &p.division)
+        .knob("Depth", &p.depth)
+        .knob("Length", &p.length)
+        .knob("Smooth", &p.smooth)
+}
+
+fn glitch(p: &GlitchParams) -> Face<'_> {
+    Face::default()
+        .chip("Hold", &p.hold)
+        .knob("Mode", &p.mode)
+        .knob("Slice", &p.division)
+        .knob("Stop time", &p.stop)
+}
+
+fn delay(p: &DelayParams) -> Face<'_> {
+    let face = Face::default().chip("Ping-pong", &p.ping_pong).chip("Sync", &p.sync);
+    let face =
+        if p.sync.value() { face.knob("Time", &p.division) } else { face.knob("Time", &p.time) };
+    face.knob("Feedback", &p.feedback)
+        .knob("Tone", &p.tone)
+        .knob("Modulation", &p.modulation)
+        .knob("Mix", &p.mix)
+}
+
+fn reverb(p: &ReverbParams) -> Face<'_> {
+    Face::default()
+        .chip("Freeze", &p.freeze)
+        .knob("Pre-delay", &p.pre_delay)
+        .knob("Size", &p.size)
+        .knob("Decay", &p.decay)
+        .knob("Damping", &p.damping)
+        .knob("Shimmer", &p.shimmer)
+        .knob("Mix", &p.mix)
+}
+
+fn pump(p: &PumpParams) -> Face<'_> {
+    Face::default()
+        .knob("Rate", &p.division)
+        .knob("Depth", &p.depth)
+        .knob("Release", &p.release)
+        .knob("Curve", &p.curve)
+}
+
+fn width(p: &WidthParams) -> Face<'_> {
+    Face::default().knob("Width", &p.width).knob("Mono below", &p.mono_below)
+}

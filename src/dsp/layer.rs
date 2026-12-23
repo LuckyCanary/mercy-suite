@@ -26,7 +26,7 @@ use super::saturation::SaturationSettings;
 use super::sequencer::SequencerSettings;
 use super::slot::{AnySlot, Fader};
 use super::smooth::Smooth;
-use super::stages::Slots;
+use super::stages::{CopySlot, Slots};
 use super::sustainer::SustainerSettings;
 use super::swell::SwellSettings;
 use super::synth_filter::SynthFilterSettings;
@@ -337,7 +337,7 @@ impl Layer {
         }
     }
 
-    /// Raises `most` to what the last run of frames was turned down by.
+    /// Raises `most` to what the last run of frames was turned down by. Copies keep it themselves.
     pub fn measure(&self, most: &mut Reduction) {
         if !self.slots.gate.is_off() {
             most.gate_db = most.gate_db.max(self.slots.gate.effect.peak_reduction_db);
@@ -345,6 +345,14 @@ impl Layer {
         if !self.slots.compressor.is_off() {
             let reduction = self.slots.compressor.effect.peak_reduction_db;
             most.compressor_db = most.compressor_db.max(reduction);
+        }
+        for copy in &self.copies {
+            let reduction = match &copy.slot {
+                CopySlot::Gate(slot) if !slot.is_off() => slot.effect.peak_reduction_db,
+                CopySlot::Compressor(slot) if !slot.is_off() => slot.effect.peak_reduction_db,
+                _ => continue,
+            };
+            copy.knobs.show_reduction(reduction);
         }
     }
 

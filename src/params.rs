@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use nice_plug::plugin::ParamValue;
@@ -27,6 +28,90 @@ pub struct EightfoldParams {
     /// The sound each layer was last given, by name, or empty. Only the window uses it.
     sounds: Mutex<[String; LAYERS]>,
     copies: Mutex<Copies>,
+    /// Which first effects each layer's chain shows, one bit each. Those that are only switched off
+    /// for now stay in it. Only the window uses it.
+    shown: [AtomicU64; LAYERS],
+    /// Moves whenever the window changes what the host doesn't know, so that it saves the state for
+    /// its undo. Changes nothing by itself. Hidden, it would be read-only like the places.
+    pub edits: IntParam,
+}
+
+/// How far [`EightfoldParams::edits`] counts before it starts over.
+pub const EDITS: i32 = 1_000;
+
+/// Any one effect of a layer: the first of its kind, or a copy.
+#[derive(Clone)]
+pub enum Link {
+    First(Stage),
+    Copy(Arc<EffectParams>),
+}
+
+impl PartialEq for Link {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::First(a), Self::First(b)) => a == b,
+            (Self::Copy(a), Self::Copy(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl Link {
+    /// Switched on, with its knobs at their defaults.
+    pub fn new_copy(stage: Stage) -> Self {
+        let knobs = EffectParams::new(stage);
+        // SAFETY: the knobs were just made, and nothing else uses them yet.
+        unsafe { knobs.switch().as_ptr()._internal_set_normalized_value(1.0) };
+        Self::Copy(Arc::new(knobs))
+    }
+
+    /// A copy with the same settings.
+    pub fn duplicate(&self, layer: &LayerParams) -> Self {
+        let copy = Self::new_copy(self.stage());
+        let all = |link: &Self| {
+            let switch = link.switch(layer).as_ptr();
+            link.knobs(layer).into_iter().map(|(_, param)| param).chain([switch]).collect()
+        };
+        let (to, from): (Vec<ParamPtr>, Vec<ParamPtr>) = (all(&copy), all(self));
+        for (to, from) in to.into_iter().zip(from) {
+            // SAFETY: both effects are alive, and nothing else uses the new one yet.
+            unsafe { to._internal_set_normalized_value(from.unmodulated_normalized_value()) };
+        }
+        copy
+    }
+
+    pub fn stage(&self) -> Stage {
+        match self {
+            Self::First(stage) => *stage,
+            Self::Copy(knobs) => knobs.stage(),
+        }
+    }
+
+    pub fn is_copy(&self) -> bool {
+        matches!(self, Self::Copy(_))
+    }
+
+    pub fn switch<'a>(&'a self, layer: &'a LayerParams) -> &'a BoolParam {
+        match self {
+            Self::First(stage) => layer.switch(*stage),
+            Self::Copy(knobs) => knobs.switch(),
+        }
+    }
+
+    /// Its settings but for the switch, by the ids of the first layer.
+    pub fn knobs(&self, layer: &LayerParams) -> Vec<(String, ParamPtr)> {
+        let prefix = stage_prefix(self.stage());
+        let map = match self {
+            Self::First(_) => layer.param_map(),
+            Self::Copy(knobs) => knobs.params().param_map(),
+        };
+        map.into_iter()
+            .filter(|(id, ..)| {
+                id.strip_prefix(prefix).is_some_and(|rest| rest != "on" && rest != "pl")
+            })
+            .map(|(id, param, _)| (id, param))
+            .collect()
+    }
 }
 
 /// An effect beyond the first of its kind, and what it comes after: the first of an effect, or
@@ -80,12 +165,72 @@ impl EightfoldParams {
         all.publish();
     }
 
+    /// The whole chain of a layer in playing order, with the effects that aren't in use.
+    pub fn links(&self, layer: usize) -> Vec<Link> {
+        let copies = self.copies(layer);
+        let mut links = Vec::new();
+        for stage in std::iter::once(None).chain(self.layers[layer].order().map(Some)) {
+            links.extend(stage.map(Link::First));
+            let behind = copies.iter().filter(|copy| copy.after == stage);
+            links.extend(behind.map(|copy| Link::Copy(copy.knobs.clone())));
+        }
+        links
+    }
+
+    pub fn is_shown(&self, layer: usize, stage: Stage) -> bool {
+        self.shown[layer].load(Ordering::Relaxed) & bit(stage) != 0
+    }
+
+    pub fn show(&self, layer: usize, stage: Stage, shown: bool) {
+        if shown {
+            self.shown[layer].fetch_or(bit(stage), Ordering::Relaxed);
+        } else {
+            self.shown[layer].fetch_and(!bit(stage), Ordering::Relaxed);
+        }
+    }
+
     /// Gives a new chain its copies, now and whenever they change.
     pub fn attach(&self, publisher: Publisher) {
         let mut all = self.all_copies();
         all.publisher = Some(publisher);
         all.publish();
     }
+}
+
+fn bit(stage: Stage) -> u64 {
+    1 << stage as u64
+}
+
+/// Where the first effects a layer's chain shows are kept in a saved state.
+fn shown_key(layer: usize) -> String {
+    format!("l{}_shown", layer + 1)
+}
+
+/// Puts what was just read into the copies that already play, as far as there are any of the same
+/// effect. An undo then only changes what differs, rather than fading everything out and in.
+fn keep_playing(mut playing: Vec<CopyParams>, read: Vec<CopyParams>) -> Vec<CopyParams> {
+    let text =
+        |copy: &CopyParams| write_copies(&[CopyParams { knobs: copy.knobs.clone(), after: None }]);
+    let mut kept: Vec<Option<CopyParams>> = vec![None; read.len()];
+    for same in [true, false] {
+        for (kept, read) in kept.iter_mut().zip(&read).filter(|(kept, _)| kept.is_none()) {
+            let fits = |copy: &CopyParams| {
+                copy.knobs.stage() == read.knobs.stage() && (!same || text(copy) == text(read))
+            };
+            *kept = playing.iter().position(fits).map(|index| {
+                let CopyParams { knobs, .. } = playing.remove(index);
+                let maps = [&knobs, &read.knobs].map(|knobs| knobs.params().param_map());
+                for ((_, param, _), (_, from, _)) in maps[0].iter().zip(&maps[1]) {
+                    // SAFETY: both are alive, and each value is stored by one atomic write.
+                    unsafe {
+                        param._internal_set_normalized_value(from.unmodulated_normalized_value())
+                    };
+                }
+                CopyParams { knobs, after: read.after }
+            });
+        }
+    }
+    kept.into_iter().zip(read).map(|(kept, read)| kept.unwrap_or(read)).collect()
 }
 
 /// Where a layer's copies are kept in a saved state.
@@ -177,6 +322,7 @@ unsafe impl Params for EightfoldParams {
             }
             map.extend(params);
         }
+        map.push(("edits".to_owned(), self.edits.as_ptr(), String::new()));
         map
     }
 
@@ -185,8 +331,13 @@ unsafe impl Params for EightfoldParams {
         let names = sounds.iter().enumerate().map(|(layer, name)| (sound_key(layer), name.clone()));
         let all = self.all_copies();
         let copies = all.layers.iter().enumerate();
+        let shown = (0..LAYERS).map(|layer| {
+            let stages = Stage::ALL.into_iter().filter(|stage| self.is_shown(layer, *stage));
+            (shown_key(layer), stages.map(stage_prefix).collect::<Vec<_>>().join(" "))
+        });
         names
             .chain(copies.map(|(layer, copies)| (copies_key(layer), write_copies(copies))))
+            .chain(shown)
             .collect()
     }
 
@@ -195,11 +346,15 @@ unsafe impl Params for EightfoldParams {
         let mut sounds = self.sounds.lock().unwrap_or_else(|error| error.into_inner());
         for (layer, name) in sounds.iter_mut().enumerate() {
             *name = saved.get(&sound_key(layer)).cloned().unwrap_or_default();
+            let shown = saved.get(&shown_key(layer)).map_or("", String::as_str);
+            for stage in Stage::ALL {
+                self.show(layer, stage, shown.split(' ').any(|id| id == stage_prefix(stage)));
+            }
         }
         let mut all = self.all_copies();
         for (layer, copies) in all.layers.iter_mut().enumerate() {
-            *copies =
-                saved.get(&copies_key(layer)).map(|text| read_copies(text)).unwrap_or_default();
+            let read = saved.get(&copies_key(layer)).map(|text| read_copies(text));
+            *copies = keep_playing(std::mem::take(copies), read.unwrap_or_default());
         }
         all.publish();
     }
@@ -405,6 +560,8 @@ pub struct GateParams {
     pub attack: FloatParam,
     #[id = "gt_re"]
     pub release: FloatParam,
+    /// The most a copy turned the sound down since the window last looked.
+    pub reduction_db: AtomicF32,
 }
 
 #[derive(Params)]
@@ -489,6 +646,8 @@ pub struct CompressorParams {
     pub mix: FloatParam,
     #[id = "cp_sc"]
     pub sidechain_filter: BoolParam,
+    /// The most a copy turned the sound down since the window last looked.
+    pub reduction_db: AtomicF32,
 }
 
 #[derive(Params)]
@@ -1420,6 +1579,11 @@ trait EffectKnobs: Params {
     fn cycle(&self, _tempo: f32) -> Option<f64> {
         None
     }
+
+    /// Where effects that turn the sound down leave by how much.
+    fn reduction_db(&self) -> Option<&AtomicF32> {
+        None
+    }
 }
 
 /// Which knobs each effect has, and what is done to all of them alike.
@@ -1471,6 +1635,18 @@ macro_rules! effects {
                     $(Self::$stage(params) => params,)*
                 }
             }
+
+            pub fn switch(&self) -> &BoolParam {
+                match self {
+                    $(Self::$stage(params) => &params.on,)*
+                }
+            }
+
+            pub fn reduction_db(&self) -> Option<&AtomicF32> {
+                match self {
+                    $(Self::$stage(params) => params.reduction_db(),)*
+                }
+            }
         }
 
         impl Knobs for EffectParams {
@@ -1492,6 +1668,12 @@ macro_rules! effects {
             fn cycle(&self, tempo: f32) -> Option<f64> {
                 match self {
                     $(Self::$stage(params) => params.cycle(tempo),)*
+                }
+            }
+
+            fn show_reduction(&self, db: f32) {
+                if let Some(most) = self.reduction_db() {
+                    most.fetch_max(db, Ordering::Relaxed);
                 }
             }
         }
@@ -1557,6 +1739,9 @@ impl Default for EightfoldParams {
             }),
             sounds: Mutex::default(),
             copies: Mutex::default(),
+            shown: Default::default(),
+            edits: IntParam::new("Chain Edits", 0, IntRange::Linear { min: 0, max: EDITS })
+                .non_automatable(),
         }
     }
 }
@@ -1625,6 +1810,7 @@ impl EffectKnobs for GateParams {
             range: decibels(&name("Gate Range"), 40.0, 0.0, 80.0),
             attack: milliseconds(&name("Gate Attack"), 1.0, 0.1, 50.0),
             release: milliseconds(&name("Gate Release"), 100.0, 10.0, 1_000.0),
+            reduction_db: AtomicF32::new(0.0),
         }
     }
 
@@ -1639,6 +1825,10 @@ impl EffectKnobs for GateParams {
                 release_ms: self.release.value(),
             },
         )
+    }
+
+    fn reduction_db(&self) -> Option<&AtomicF32> {
+        Some(&self.reduction_db)
     }
 }
 
@@ -1714,6 +1904,7 @@ impl EffectKnobs for CompressorParams {
             makeup: decibels(&name("Compressor Makeup"), 0.0, 0.0, 24.0),
             mix: percent(&name("Compressor Mix"), 1.0),
             sidechain_filter: BoolParam::new(name("Compressor Sidechain HPF"), false),
+            reduction_db: AtomicF32::new(0.0),
         }
     }
 
@@ -1730,6 +1921,10 @@ impl EffectKnobs for CompressorParams {
                 sidechain_filter: self.sidechain_filter.value(),
             },
         )
+    }
+
+    fn reduction_db(&self) -> Option<&AtomicF32> {
+        Some(&self.reduction_db)
     }
 }
 
@@ -2131,6 +2326,10 @@ impl EffectKnobs for SynthVoiceParams {
             .with_value_to_string(std::sync::Arc::new(|seconds| match seconds {
                 held if held >= DECAY_HELD => "Held".to_owned(),
                 seconds => format!("{seconds:.1} s"),
+            }))
+            .with_string_to_value(std::sync::Arc::new(|text| {
+                let held = text.eq_ignore_ascii_case("held").then_some(DECAY_HELD);
+                held.or_else(|| text.trim_end_matches([' ', 's']).parse().ok())
             })),
             release: milliseconds(&name("Synth Voice Release"), 120.0, 10.0, 2_000.0),
             mix: percent(&name("Synth Voice Mix"), 1.0),
