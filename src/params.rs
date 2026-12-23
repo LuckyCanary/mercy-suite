@@ -2131,6 +2131,14 @@ impl EffectKnobs for SynthVoiceParams {
             .with_value_to_string(std::sync::Arc::new(|seconds| match seconds {
                 held if held >= DECAY_HELD => "Held".to_owned(),
                 seconds => format!("{seconds:.1} s"),
+            }))
+            // A number stops short of Held, so that what shows as "12.0 s" reads back as it.
+            .with_string_to_value(std::sync::Arc::new(|text| match text.trim() {
+                held if held.eq_ignore_ascii_case("held") => Some(DECAY_HELD),
+                text => {
+                    let seconds: f32 = text.trim_end_matches('s').trim_end().parse().ok()?;
+                    Some(seconds.min(DECAY_HELD - 0.01))
+                }
             })),
             release: milliseconds(&name("Synth Voice Release"), 120.0, 10.0, 2_000.0),
             mix: percent(&name("Synth Voice Mix"), 1.0),
@@ -2854,5 +2862,20 @@ mod tests {
         assert_eq!(copies[0].knobs.stage(), Stage::Drive);
         assert_eq!(copies[0].after, Some(Stage::Drive));
         assert_eq!(write_copies(&copies), "c0 dr_ dr_\nc0_dr_on 1\n");
+    }
+
+    /// Hosts read back what a parameter shows when a value is typed or pasted in.
+    #[test]
+    fn synth_voice_decay_reads_what_it_shows() {
+        let params = EightfoldParams::default();
+        let decay = params.layers[0].synth_voice.decay.as_ptr();
+        for step in 0..=1000 {
+            // SAFETY: `params` is alive and nothing else uses it.
+            unsafe {
+                let shown = decay.normalized_value_to_string(step as f32 / 1000.0, true);
+                let read = decay.string_to_normalized_value(&shown).expect(&shown);
+                assert_eq!(decay.normalized_value_to_string(read, true), shown);
+            }
+        }
     }
 }

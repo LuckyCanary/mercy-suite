@@ -52,6 +52,9 @@ Copies that delay the sound add to that without a limit. The name predates all b
   hiss, peaks, clicks and load, for evening out the presets; `EIGHTFOLD_PRESETS` limits it to
   names containing one of its `;`-separated parts. `tracker_report` (same way) counts
   how often the pitch tracker briefly loses a ringing note or flips an octave over those takes.
+- Pull requests and pushes to `main` run `.github/workflows/ci.yml` on Windows: formatting,
+  clippy with warnings as errors, the tests, then pluginval (VST3) and clap-validator (CLAP) on a
+  `check-allocs` build.
 - Build for Windows from Linux: `cargo xwin build --release --target x86_64-pc-windows-msvc`
   (on Windows itself, `cargo build --release`). Then copy `eightfold.dll` from
   `target/x86_64-pc-windows-msvc/release` (`target/release` on Windows) to

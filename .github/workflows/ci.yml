@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Raise on purpose, so a new compiler's lints don't fail an unrelated change.
+  RUSTUP_TOOLCHAIN: "1.100.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # One job: a second one would compile the dependencies again, and private repositories pay
+  # double for every Windows minute.
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep the repository's line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+
+      - name: Format
+        run: cargo fmt --check
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      # A debug build: the allocation check is compiled out of release builds.
+      - name: Build with the allocation check
+        run: cargo build --locked --features check-allocs
+
+      - name: Bundle as VST3 and CLAP
+        id: bundle
+        run: |
+          mkdir -p target/bundle/Eightfold.vst3/Contents/x86_64-win
+          cp target/debug/eightfold.dll target/bundle/Eightfold.vst3/Contents/x86_64-win/Eightfold.vst3
+          cp target/debug/eightfold.dll target/bundle/Eightfold.clap
+
+      - name: Download the validators
+        run: |
+          fetch() {
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/$1.zip" "$2"
+            echo "$3  $RUNNER_TEMP/$1.zip" | sha256sum --check
+            unzip -q "$RUNNER_TEMP/$1.zip" -d "$RUNNER_TEMP/$1"
+          }
+          fetch pluginval \
+            https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip \
+            c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
+          fetch clap-validator \
+            https://github.com/free-audio/clap-validator/releases/download/0.4.1/clap-validator-0.4.1-127-g152b982-windows.zip \
+            d935c3af0a45c3911ea2e900f4aa5d6709dac82bb485f0c4ce28648ab2cd0c10
+
+      - name: pluginval (VST3)
+        timeout-minutes: 15
+        run: |
+          "$RUNNER_TEMP/pluginval/pluginval.exe" --strictness-level 5 --timeout-ms 300000 \
+            --validate target/bundle/Eightfold.vst3
+
+      - name: clap-validator (CLAP)
+        # Report on both formats even when the first one fails.
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          "$RUNNER_TEMP/clap-validator/clap-validator.exe" validate --only-failed \
+            target/bundle/Eightfold.clap
