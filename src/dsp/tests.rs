@@ -19,7 +19,7 @@ fn all_off() -> Settings {
 }
 
 fn run_stereo(settings: &Settings, mut left: Vec<f32>, mut right: Vec<f32>) -> [Vec<f32>; 2] {
-    Chain::new(RATE).process(settings, &mut left, &mut right);
+    Chain::new(RATE).process(settings, &mut left, &mut right, None);
     [left, right]
 }
 
@@ -375,7 +375,7 @@ fn poly_reports_the_delay_it_adds() {
     let input = noise(6, RATE as usize);
     let mut chain = Chain::new(RATE);
     let (mut left, mut right) = (input.clone(), input.clone());
-    chain.process(&settings, &mut left, &mut right);
+    chain.process(&settings, &mut left, &mut right, None);
     let latency = chain.latency();
     assert!(latency > latency_off() + 2_000, "latency {latency}");
     // The vocoder rebuilds unshifted sound almost exactly.
@@ -412,6 +412,40 @@ fn swell_fades_each_note_in() {
     for note in 1..4 {
         swell_check(&input, &output, note, false);
     }
+}
+
+/// A rich guitar note with a voice on the sidechain.
+fn run_keyed(settings: &Settings, input: Vec<f32>, voice: &[f32]) -> Vec<f32> {
+    let (mut left, mut right) = (input.clone(), input);
+    Chain::new(RATE).process(settings, &mut left, &mut right, Some([voice, voice]));
+    left
+}
+
+fn sawtooth(hz: f32, seconds: f32) -> Vec<f32> {
+    let phase = |i: usize| (i as f64 * f64::from(hz) / f64::from(RATE)).fract() as f32;
+    (0..(seconds * RATE) as usize).map(|i| 0.5 * (2.0 * phase(i) - 1.0)).collect()
+}
+
+#[test]
+fn vocoder_gives_the_guitar_the_voice_s_shape() {
+    let mut settings = all_off();
+    settings.vocoder = (true, VocoderSettings { response_ms: 10.0, hiss: 0.0, mix: 1.0 });
+    let guitar = sawtooth(110.0, 1.5);
+
+    // A voice humming around 1 kHz brings out the guitar's harmonics there, at the guitar's
+    // pitch, not the voice's.
+    let voice: Vec<f32> = sine(1_000.0, 1.5).iter().map(|x| 0.3 * x).collect();
+    let output = run_keyed(&settings, guitar.clone(), &voice);
+    let near = tone_db(&output, 990.0);
+    assert!(near > -35.0, "harmonic near the voice at {near} dB");
+    let far = tone_db(&output, 220.0);
+    // Sixteen bands overlap a little, so two octaves away is about 20 dB down, not silent.
+    assert!(far < near - 20.0, "harmonic far from the voice at {far} dB, near at {near} dB");
+    assert!(tone_db(&output, 1_000.0) < near - 20.0, "the voice itself isn't heard");
+
+    // Without a voice it is silent, however loud the guitar.
+    let silent = run_keyed(&settings, guitar.clone(), &vec![0.0; guitar.len()]);
+    assert!(power_db(&silent[RATE as usize / 2..]) < -80.0, "talks without a voice");
 }
 
 /// The pluck is gone and the note comes back as loud as played, or as the effects before make it.
@@ -516,7 +550,7 @@ fn synced_effects_follow_the_song() {
     chain.align(&Cycles { tremolo: None, trance_gate: 4.0, pump: 1.0 }, 10.5);
     let mut left = vec![0.5; RATE as usize];
     let mut right = left.clone();
-    chain.process(&settings, &mut left, &mut right);
+    chain.process(&settings, &mut left, &mut right, None);
     assert_near(left[latency() + 6_000], 0.5, 0.001, "between beats");
     assert!(left[latency() + 12_240] < 0.02, "on the next beat");
 }
@@ -714,7 +748,7 @@ fn switching_effects_does_not_click() {
         settings.limiter.1.ceiling_db = -12.0 * (step % 2) as f32;
         settings.bypass = step % 11 == 10;
         let (mut left, mut right) = (block.to_vec(), block.to_vec());
-        chain.process(&settings, &mut left, &mut right);
+        chain.process(&settings, &mut left, &mut right, None);
         output.extend(left);
     }
     let high_pass = svf::Coefficients::high_pass(RATE, 5_000.0, svf::BUTTERWORTH_Q);
@@ -762,7 +796,7 @@ fn nothing_blows_up() {
                 right[0] = f32::INFINITY;
             }
             settings.bypass &= round % 50 != 0;
-            let Levels { output_peak, .. } = chain.process(&settings, &mut left, &mut right);
+            let Levels { output_peak, .. } = chain.process(&settings, &mut left, &mut right, None);
             assert!(left.iter().chain(&right).all(|x| x.is_finite()), "{rate} Hz, round {round}");
             assert!(output_peak.iter().all(|peak| *peak < 2_000.0), "{output_peak:?}");
         }
@@ -772,7 +806,7 @@ fn nothing_blows_up() {
         settings.delay.0 = true;
         let mut left = vec![0.0; 12 * rate as usize];
         let mut right = left.clone();
-        chain.process(&settings, &mut left, &mut right);
+        chain.process(&settings, &mut left, &mut right, None);
         assert!(left[11 * rate as usize..].iter().all(|x| x.abs() < 1e-5), "still ringing");
     }
 }
@@ -837,6 +871,7 @@ fn everything_on() -> Settings {
     s.crusher.0 = true;
     s.pitch.0 = true;
     s.swell.0 = true;
+    s.vocoder.0 = true;
     s.chorus.0 = true;
     s.flanger.0 = true;
     s.phaser.0 = true;
@@ -861,7 +896,7 @@ fn cpu_cost() {
         let (mut left, mut right) = (input.clone(), input.clone());
         let start = std::time::Instant::now();
         for (left, right) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
-            chain.process(settings, left, right);
+            chain.process(settings, left, right, None);
         }
         start.elapsed().as_secs_f64() * 10.0
     };
@@ -943,12 +978,14 @@ fn processing_never_allocates() {
     let mut chain = Chain::new(RATE);
     let mut left = noise(4, 4_096);
     let mut right = noise(5, 4_096);
+    let left_voice = noise(7, 4_096);
     COUNTING.with(|on| on.set(true));
     for (round, size) in [1, 7, 32, 33, 512, 4_096].into_iter().cycle().take(60).enumerate() {
         // As the plugin does for every buffer.
         let from_knobs = params.settings(90.0);
         let settings = if round % 4 == 3 { &from_knobs } else { &choices[round % 3] };
-        chain.process(settings, &mut left[..size], &mut right[..size]);
+        let voice = &left_voice[..size];
+        chain.process(settings, &mut left[..size], &mut right[..size], Some([voice, voice]));
         chain.align(&params.cycles(90.0), 7.25);
     }
     COUNTING.with(|on| on.set(false));

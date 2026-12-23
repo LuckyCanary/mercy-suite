@@ -5,7 +5,8 @@ use crate::dsp::{
     ChorusSettings, CompressorSettings, CrusherSettings, DelaySettings, DriveKind, DriveSettings,
     EqSettings, FilterSettings, FlangerSettings, GateSettings, LimiterSettings, MAX_DELAY_SECONDS,
     PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, STEPS, SaturationSettings,
-    SwellSettings, TranceGateSettings, TremoloSettings, Voice, WahSettings, WidthSettings,
+    SwellSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings,
+    WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -36,6 +37,8 @@ pub struct EightfoldParams {
     pub pitch: PitchParams,
     #[nested(group = "Swell")]
     pub swell: SwellParams,
+    #[nested(group = "Vocoder")]
+    pub vocoder: VocoderParams,
     #[nested(group = "Chorus")]
     pub chorus: ChorusParams,
     #[nested(group = "Flanger")]
@@ -224,6 +227,18 @@ pub struct SwellParams {
     pub threshold: FloatParam,
     #[id = "sw_at"]
     pub attack: FloatParam,
+}
+
+#[derive(Params)]
+pub struct VocoderParams {
+    #[id = "vc_on"]
+    pub on: BoolParam,
+    #[id = "vc_rs"]
+    pub response: FloatParam,
+    #[id = "vc_hs"]
+    pub hiss: FloatParam,
+    #[id = "vc_mx"]
+    pub mix: FloatParam,
 }
 
 #[derive(Params)]
@@ -532,6 +547,7 @@ impl EightfoldParams {
             crusher,
             pitch,
             swell,
+            vocoder,
             chorus,
             flanger,
             phaser,
@@ -654,6 +670,14 @@ impl EightfoldParams {
                 SwellSettings {
                     threshold_db: swell.threshold.value(),
                     attack_ms: swell.attack.value(),
+                },
+            ),
+            vocoder: (
+                vocoder.on.value(),
+                VocoderSettings {
+                    response_ms: vocoder.response.value(),
+                    hiss: vocoder.hiss.value(),
+                    mix: vocoder.mix.value(),
                 },
             ),
             chorus: (
@@ -867,6 +891,12 @@ impl Default for EightfoldParams {
                 on: switch("Swell", false),
                 threshold: decibels("Swell Threshold", -50.0, -80.0, -10.0),
                 attack: milliseconds("Swell Attack", 300.0, 5.0, 3_000.0),
+            },
+            vocoder: VocoderParams {
+                on: switch("Vocoder", false),
+                response: milliseconds("Vocoder Response", 10.0, 2.0, 100.0),
+                hiss: percent("Vocoder Hiss", 0.3),
+                mix: percent("Vocoder Mix", 1.0),
             },
             chorus: ChorusParams {
                 on: switch("Chorus", false),

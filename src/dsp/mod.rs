@@ -28,6 +28,7 @@ mod swell;
 mod tests;
 mod trance_gate;
 mod tremolo;
+mod vocoder;
 mod wah;
 mod width;
 
@@ -49,6 +50,7 @@ pub use saturation::SaturationSettings;
 pub use swell::SwellSettings;
 pub use trance_gate::{STEPS, TranceGateSettings};
 pub use tremolo::TremoloSettings;
+pub use vocoder::VocoderSettings;
 pub use wah::WahSettings;
 pub use width::WidthSettings;
 

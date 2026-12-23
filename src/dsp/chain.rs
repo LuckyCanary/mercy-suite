@@ -19,6 +19,7 @@ use super::smooth::Smooth;
 use super::swell::{Swell, SwellSettings};
 use super::trance_gate::{TranceGate, TranceGateSettings};
 use super::tremolo::{Tremolo, TremoloSettings};
+use super::vocoder::{Vocoder, VocoderSettings};
 use super::wah::{Wah, WahSettings};
 use super::width::{Width, WidthSettings};
 use super::{BLOCK, Frame, db_to_gain, lerp};
@@ -41,6 +42,7 @@ pub struct Settings {
     pub crusher: (bool, CrusherSettings),
     pub pitch: (bool, PitchSettings),
     pub swell: (bool, SwellSettings),
+    pub vocoder: (bool, VocoderSettings),
     pub chorus: (bool, ChorusSettings),
     pub flanger: (bool, FlangerSettings),
     pub phaser: (bool, PhaserSettings),
@@ -66,6 +68,7 @@ pub struct Chain {
     crusher: Slot<Crusher>,
     pitch: Slot<PitchShifter>,
     swell: Slot<Swell>,
+    vocoder: Slot<Vocoder>,
     chorus: Slot<Chorus>,
     flanger: Slot<Flanger>,
     phaser: Slot<Phaser>,
@@ -85,6 +88,8 @@ pub struct Chain {
     /// How loud the input was, delayed as much as the pitch shifter delays it, for the swell to
     /// find notes by. After compression and drive they hardly stand out.
     played: DelayLine,
+    /// The sidechain, delayed the same way, for the vocoder.
+    voice: DelayLine,
 }
 
 /// How many beats each wave that follows the tempo lasts.
@@ -122,6 +127,7 @@ impl Chain {
             crusher: Slot::new(sample_rate, Crusher::new(sample_rate)),
             pitch: Slot::new(sample_rate, pitch),
             swell: Slot::new(sample_rate, Swell::new(sample_rate)),
+            vocoder: Slot::new(sample_rate, Vocoder::new(sample_rate)),
             chorus: Slot::new(sample_rate, Chorus::new(sample_rate)),
             flanger: Slot::new(sample_rate, Flanger::new(sample_rate)),
             phaser: Slot::new(sample_rate, Phaser::new(sample_rate)),
@@ -136,6 +142,7 @@ impl Chain {
             dry: std::array::from_fn(|_| DelayLine::new(longest)),
             pitch_latency: 0,
             played: DelayLine::new(longest),
+            voice: DelayLine::new(longest),
             limiter,
         }
     }
@@ -157,15 +164,32 @@ impl Chain {
     }
 
     /// Takes any number of samples, the same for both channels.
-    pub fn process(&mut self, settings: &Settings, left: &mut [f32], right: &mut [f32]) -> Levels {
+    /// The voice for the vocoder comes from the sidechain, when the host sends one.
+    pub fn process(
+        &mut self,
+        settings: &Settings,
+        left: &mut [f32],
+        right: &mut [f32],
+        sidechain: Option<[&[f32]; 2]>,
+    ) -> Levels {
         let mut levels = Levels::default();
-        for (left, right) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
+        for (index, (left, right)) in
+            left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)).enumerate()
+        {
             let mut frames = [[0.0; 2]; BLOCK];
             let frames = &mut frames[..left.len()];
             for ((frame, left), right) in frames.iter_mut().zip(left.iter()).zip(right.iter()) {
                 *frame = [*left, *right];
             }
-            self.process_block(settings, frames);
+            let mut voice = [0.0; BLOCK];
+            if let Some([key_left, key_right]) = sidechain {
+                let start = index * BLOCK;
+                let keys = key_left[start..].iter().zip(&key_right[start..]);
+                for (voice, (left, right)) in voice[..frames.len()].iter_mut().zip(keys) {
+                    *voice = 0.5 * (left + right);
+                }
+            }
+            self.process_block(settings, frames, &voice);
             for ((frame, left), right) in frames.iter().zip(left).zip(right) {
                 [*left, *right] = *frame;
                 for (peak, sample) in levels.output_peak.iter_mut().zip(frame) {
@@ -184,7 +208,7 @@ impl Chain {
         levels
     }
 
-    fn process_block(&mut self, settings: &Settings, frames: &mut [Frame]) {
+    fn process_block(&mut self, settings: &Settings, frames: &mut [Frame], voice: &[f32; BLOCK]) {
         self.pitch_latency =
             if settings.pitch.0 { self.pitch.effect.latency(&settings.pitch.1) } else { 0 };
         let mut dry = [[0.0; 2]; BLOCK];
@@ -215,6 +239,7 @@ impl Chain {
             self.crusher.switch_off();
             self.pitch.switch_off();
             self.swell.switch_off();
+            self.vocoder.switch_off();
             self.chorus.switch_off();
             self.flanger.switch_off();
             self.phaser.switch_off();
@@ -230,11 +255,16 @@ impl Chain {
 
         self.input.set(db_to_gain(settings.input_db));
         let mut played = [0.0; BLOCK];
-        for (frame, played) in frames.iter_mut().zip(&mut played) {
+        let mut delayed_voice = [0.0; BLOCK];
+        for (((frame, played), voice), delayed_voice) in
+            frames.iter_mut().zip(&mut played).zip(voice).zip(&mut delayed_voice)
+        {
             let gain = self.input.next();
             *frame = frame.map(|sample| sample * gain);
             self.played.push(frame[0].abs().max(frame[1].abs()));
             *played = self.played.read(self.pitch_latency);
+            self.voice.push(*voice);
+            *delayed_voice = self.voice.read(self.pitch_latency);
         }
         self.gate.process(settings.gate.0, &settings.gate.1, frames);
         self.filter.process(settings.filter.0, &settings.filter.1, frames);
@@ -247,6 +277,8 @@ impl Chain {
         self.pitch.process(settings.pitch.0, &settings.pitch.1, frames);
         self.swell.effect.listen(&played[..frames.len()]);
         self.swell.process(settings.swell.0, &settings.swell.1, frames);
+        self.vocoder.effect.listen(&delayed_voice[..frames.len()]);
+        self.vocoder.process(settings.vocoder.0, &settings.vocoder.1, frames);
         self.chorus.process(settings.chorus.0, &settings.chorus.1, frames);
         self.flanger.process(settings.flanger.0, &settings.flanger.1, frames);
         self.phaser.process(settings.phaser.0, &settings.phaser.1, frames);
@@ -280,6 +312,7 @@ impl Chain {
         self.crusher.reset();
         self.pitch.reset();
         self.swell.reset();
+        self.vocoder.reset();
         self.chorus.reset();
         self.flanger.reset();
         self.phaser.reset();
@@ -296,5 +329,6 @@ impl Chain {
             line.clear();
         }
         self.played.clear();
+        self.voice.clear();
     }
 }

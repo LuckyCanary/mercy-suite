@@ -387,6 +387,25 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        // Needs a voice on the sidechain. Drive gives the vocoder more harmonics to shape.
+        name: "Talking Guitar",
+        values: &[
+            ("cp_on", 1.0),
+            ("cp_th", -30.0),
+            ("cp_ra", 6.0),
+            ("cp_mk", 10.0),
+            ("dr_on", 1.0),
+            ("dr_ty", 1.0),
+            ("dr_dr", 24.0),
+            ("dr_tn", 6_000.0),
+            ("vc_on", 1.0),
+            ("vc_hs", 0.4),
+            ("dl_on", 0.0),
+            ("rv_sz", 0.35),
+            ("rv_mx", 0.15),
+        ],
+    },
+    Preset {
         name: "Fifths & Octaves",
         values: &[
             ("ps_on", 1.0),

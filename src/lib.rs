@@ -16,6 +16,8 @@ const DEFAULT_TEMPO: f64 = 120.0;
 /// Longer than the chorus, pitch shifter, flanger and phaser hold on to sound, with their
 /// feedback all the way up.
 const SHORT_TAIL_SECONDS: f32 = 1.0;
+const SIDECHAIN_NAMES: PortNames =
+    PortNames { aux_inputs: &["Vocoder Voice"], ..PortNames::const_default() };
 
 struct Eightfold {
     params: Arc<EightfoldParams>,
@@ -51,16 +53,20 @@ impl Plugin for Eightfold {
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
     // Mono in, stereo out suits guitar tracks in hosts that keep them mono, and the stereo effects
-    // still spread the sound.
+    // still spread the sound. The sidechain carries the voice the vocoder talks with.
     const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
         AudioIOLayout {
             main_input_channels: NonZeroU32::new(2),
             main_output_channels: NonZeroU32::new(2),
+            aux_input_ports: &[new_nonzero_u32(2)],
+            names: SIDECHAIN_NAMES,
             ..AudioIOLayout::const_default()
         },
         AudioIOLayout {
             main_input_channels: NonZeroU32::new(1),
             main_output_channels: NonZeroU32::new(2),
+            aux_input_ports: &[new_nonzero_u32(2)],
+            names: SIDECHAIN_NAMES,
             ..AudioIOLayout::const_default()
         },
     ];
@@ -104,7 +110,7 @@ impl Plugin for Eightfold {
     fn process(
         &mut self,
         buffer: &mut Buffer,
-        _aux: &mut AuxiliaryBuffers,
+        aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         let transport = context.transport();
@@ -123,7 +129,12 @@ impl Plugin for Eightfold {
         if self.mono_input {
             right.copy_from_slice(left);
         }
-        let levels = self.chain.process(&settings, left, right);
+        let sidechain = aux.inputs.first().and_then(|voice| match voice.as_slice_immutable() {
+            [left, right] => Some([&**left, &**right]),
+            [mono] => Some([&**mono, &**mono]),
+            _ => None,
+        });
+        let levels = self.chain.process(&settings, left, right, sidechain);
         // Switching the pitch shifter to Poly delays the sound by its frame.
         if self.chain.latency() != self.latency {
             self.latency = self.chain.latency();

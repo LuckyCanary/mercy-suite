@@ -76,7 +76,7 @@ impl Page {
             Page::Modulation => &[&[5, 3, 4], &[5, 4]],
             Page::Rhythm => &[&[5, 4]],
             Page::Space => &[&[5, 5, 3]],
-            Page::Synth => &[&[7, 2]],
+            Page::Synth => &[&[7, 2, 3]],
         }
     }
 
@@ -92,7 +92,7 @@ impl Page {
             }
             Page::Rhythm => &[&p.trance_gate.on, &p.pump.on],
             Page::Space => &[&p.delay.on, &p.reverb.on, &p.width.on],
-            Page::Synth => &[&p.pitch.on, &p.swell.on],
+            Page::Synth => &[&p.pitch.on, &p.swell.on, &p.vocoder.on],
         };
         switches.iter().any(|switch| switch.value())
     }
@@ -400,6 +400,14 @@ impl EightfoldEditor {
             .card("Swell", &swell.on)
             .knob("Threshold", &swell.threshold)
             .knob("Attack", &swell.attack);
+
+        // It talks with the voice sent to the plugin's sidechain, and is silent without one.
+        let vocoder = &params.vocoder;
+        board
+            .card("Vocoder", &vocoder.on)
+            .knob("Response", &vocoder.response)
+            .knob("Hiss", &vocoder.hiss)
+            .knob("Mix", &vocoder.mix);
     }
 
     fn draw_header(&mut self, ui: &mut Ui, host: &GuiContext, top_left: egui::Pos2) {

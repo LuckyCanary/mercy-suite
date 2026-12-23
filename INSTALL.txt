@@ -1,8 +1,8 @@
 EIGHTFOLD - a full effects chain in one plugin
 Gate, filter, EQ, compressor, wah, drive (overdrive, distortion, fuzz),
-saturation, bitcrusher, pitch shifter, chorus, flanger, phaser,
-tremolo/auto-pan, delay, reverb, stereo width and limiter, with input and
-output trim.
+saturation, bitcrusher, pitch shifter and harmonizer, swell, vocoder,
+chorus, flanger, phaser, tremolo/auto-pan, delay, reverb, stereo width and
+limiter, with input and output trim.
 Needs 64-bit Windows and a DAW that loads VST3 plugins, such as Reaper.
 
 INSTALL
@@ -33,10 +33,24 @@ USE
   compression.
 - Gate: low Ratios gently turn down noise, high Ratios cut it off.
 - Tremolo: "Pan" moves the sound between left and right instead.
+- Pitch: Semitones moves the first voice. Voice 2 and Voice 3 add more notes
+  at set intervals (Level 0 leaves them out) for harmonies. "Poly" shifts
+  chords too, but delays the sound by 85 ms, which the DAW makes up for;
+  leave it off for single notes and bass lines, which then play at once.
+- Swell: fades every note in, like rolling up a volume pedal after each
+  pick. Attack is how long the fade takes. Raise Threshold if quiet noise
+  starts swells.
+- Vocoder: makes the guitar talk with a voice sent to the plugin's
+  sidechain. In Reaper: set the guitar track to 4 channels (Route button),
+  then add a send from the voice track to the guitar track's channels 3/4.
+  Without a voice it stays silent. Play chords or drive the guitar for the
+  clearest words. Hiss adds the voice's s and t sounds.
 - Output Trim above 0 dB can push the sound past the limiter's ceiling.
 - If the knobs seem stuck, the plugin is bypassed in the DAW: Reaper stops
   running a bypassed plugin.
-- "Presets" at the top has starting points. To save your own in Reaper, use
+- "Presets" at the top has starting points. Synth Swell, Organ, Violin,
+  Harpsichord, Bass Guitar and Talking Guitar turn the guitar into other
+  instruments. To save your own in Reaper, use
   the + button at the top of the FX window.
 
 UNINSTALL
