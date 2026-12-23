@@ -688,6 +688,23 @@ fn cabinet_takes_the_fizz_off_drive() {
 }
 
 #[test]
+fn sustainer_holds_quietly_played_notes_too() {
+    let mut settings = all_off();
+    settings.sustainer.0 = true;
+    settings.sustainer.1.sustain = 1.0;
+    // Played at -34 dB, as a guitar into an interface with modest gain, fading 15 dB a second.
+    let input: Vec<f32> = sine(196.0, 2.5)
+        .iter()
+        .enumerate()
+        .map(|(i, x)| 0.02 * x * 10f32.powf(-0.75 * i as f32 / RATE))
+        .collect();
+    let output = run(&settings, input);
+    let level =
+        |from: f32, to: f32| power_db(&output[(from * RATE) as usize..(to * RATE) as usize]);
+    assert_near(level(2.2, 2.4), level(0.1, 0.3), 3.0, "still held after two seconds");
+}
+
+#[test]
 fn sequencer_steps_the_pitch_in_time() {
     let mut settings = all_off();
     settings.sequencer.0 = true;

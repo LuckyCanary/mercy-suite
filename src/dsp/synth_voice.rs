@@ -14,8 +14,11 @@ const VIBRATO_ONSET_SECONDS: f32 = 0.35;
 const NEW_NOTE_SEMITONES: f32 = 0.7;
 /// The breath or bow noise is centred here.
 const BREATH_HZ: f32 = 2_500.0;
-/// Without a period for this long, the note is over and the voice fades out.
+/// Without a period for this long while the guitar is still this loud (-50 dB), something other
+/// than a note is playing, a chord perhaps, and the voice fades out. Quieter, a missing period is
+/// only the note fading, and the voice follows its level down.
 const LOST_SECONDS: f32 = 0.08;
+const CHORD_FLOOR: f32 = 0.003;
 /// The playing level is followed this quickly when the note gets louder.
 const LEVEL_ATTACK_MS: f32 = 1.0;
 /// After a pick the voice waits this long for the tracker to hear the new note, so it doesn't
@@ -194,7 +197,8 @@ impl Effect for SynthVoice {
                     self.target = Some(pitch);
                     self.lost = 0;
                 }
-                None => self.lost = self.lost.saturating_add(1),
+                None if self.fast > CHORD_FLOOR => self.lost = self.lost.saturating_add(1),
+                None => {}
             }
             let sounding = self.target.is_some() && self.lost <= lost_after;
             if let Some(target) = self.target {

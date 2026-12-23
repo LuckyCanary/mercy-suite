@@ -7,9 +7,11 @@ use super::smooth::Smooth;
 use super::{Frame, db_to_gain, keep};
 
 /// At full Sustain a note is held until it has died away by this much.
-const MOST_SUSTAIN_DB: f32 = 36.0;
-/// Quieter than this (-60 dB) is noise, which is never raised.
-const FLOOR: f32 = 1e-3;
+const MOST_SUSTAIN_DB: f32 = 48.0;
+/// Quieter than this (-80 dB) is noise, which is never raised. A note that fades this far is let
+/// go gently over `FADE_MS`, since it hasn't been muted, only played quietly.
+const FLOOR: f32 = 1e-4;
+const FADE_MS: f32 = 400.0;
 /// A note that falls by this much (12 dB) within `MUTE_SECONDS` has been muted, not left to ring.
 /// A ringing string loses at most a few dB in that time.
 const MUTE_DROP: f32 = 0.25;
@@ -81,6 +83,9 @@ pub struct Sustainer {
     gain_rise: f32,
     pick_fall: f32,
     mute_fall: f32,
+    fade_fall: f32,
+    /// Let go because the note faded under the floor, not because it was muted.
+    faded: bool,
 
     tracker: Tracker,
     pitch: Option<f32>,
@@ -126,6 +131,8 @@ impl Sustainer {
             gain_rise: keep(sample_rate, 20.0),
             pick_fall: keep(sample_rate, 0.5),
             mute_fall: keep(sample_rate, 10.0),
+            fade_fall: keep(sample_rate, FADE_MS),
+            faded: false,
             tracker: Tracker::new(sample_rate),
             pitch: None,
             held: 0.0,
@@ -237,9 +244,14 @@ impl Effect for Sustainer {
                 if self.level > FLOOR && self.level > 2.0 * before {
                     self.peak = self.level;
                     self.muted = false;
+                    self.faded = false;
                 }
-                if self.level < FLOOR || self.level < MUTE_DROP * before {
+                if self.level < MUTE_DROP * before {
                     self.muted = true;
+                    self.faded = false;
+                } else if self.level < FLOOR && !self.muted {
+                    self.muted = true;
+                    self.faded = true;
                 }
             }
             self.chunk_left -= 1;
@@ -252,6 +264,7 @@ impl Effect for Sustainer {
             let keep = match (wanted < self.gain, self.muted) {
                 (false, _) => self.gain_rise,
                 (true, false) => self.pick_fall,
+                (true, true) if self.faded => self.fade_fall,
                 (true, true) => self.mute_fall,
             };
             self.gain = wanted + keep * (self.gain - wanted);

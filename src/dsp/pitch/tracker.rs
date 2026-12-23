@@ -8,8 +8,9 @@ const WINDOW_SECONDS: f32 = 0.02;
 const INTERVAL_SECONDS: f32 = 0.008;
 /// How unlike itself a wave may be a period later and still count as a note (YIN's threshold).
 const APERIODICITY: f32 = 0.2;
-/// Quieter sound (-60 dB) is left without a period.
-const QUIETEST_POWER: f32 = 1e-6;
+/// Quieter sound (-80 dB) is left without a period. Notes fading out are still followed far
+/// below where they started.
+const QUIETEST_POWER: f32 = 1e-8;
 
 /// Finds the period of the note playing with the YIN method, so the shifter can splice whole
 /// waves. Chords and noise have none.
