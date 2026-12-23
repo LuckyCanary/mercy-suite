@@ -15,7 +15,7 @@ use super::filter::FilterSettings;
 use super::flanger::FlangerSettings;
 use super::gate::GateSettings;
 use super::glitch::GlitchSettings;
-use super::modulation::{MACROS, MovedKnobs, SourceSettings, Sources};
+use super::modulation::{MACROS, MovedKnobs, SourceSettings, Sources, layer_presence};
 use super::octaver::OctaverSettings;
 use super::phaser::PhaserSettings;
 use super::pitch::PitchSettings;
@@ -35,6 +35,7 @@ use super::synth_filter::SynthFilterSettings;
 use super::synth_voice::SynthVoiceSettings;
 use super::trance_gate::TranceGateSettings;
 use super::tremolo::TremoloSettings;
+use super::triggers::{Sight, TRIGGERS};
 use super::vocoder::VocoderSettings;
 use super::wah::WahSettings;
 use super::width::WidthSettings;
@@ -52,6 +53,8 @@ pub struct LayerSettings {
     pub solo: bool,
     pub order: Order,
     pub sources: SourceSettings,
+    /// How much of it its triggers let through, from 0 to 1.
+    pub presence: f32,
     pub gate: (bool, GateSettings),
     pub filter: (bool, FilterSettings),
     pub eq: (bool, EqSettings),
@@ -201,8 +204,13 @@ impl Layer {
         }
     }
 
-    pub fn is_moved(&self) -> bool {
-        !self.moved.is_empty()
+    /// Whether its sources move knobs, or its triggers the layer itself.
+    pub fn is_moved(&self, settings: &LayerSettings) -> bool {
+        !self.moved.is_empty() || settings.sources.switch_the_layer()
+    }
+
+    pub fn sights(&self, settings: &LayerSettings) -> [Sight; TRIGGERS] {
+        self.sources.sights(&settings.sources)
     }
 
     /// Moves the sources on by the block of input about to be processed, in mono, and puts the
@@ -213,11 +221,13 @@ impl Layer {
         macros: &[f32; MACROS],
         input: &[f32],
         tempo: f32,
+        watched: bool,
     ) {
-        if self.moved.is_empty() || (!settings.on && self.fader.is_off()) {
+        if !(watched || self.is_moved(settings)) || (!settings.on && self.fader.is_off()) {
             return;
         }
-        let values = self.sources.advance(&settings.sources, macros, input, tempo);
+        let values = self.sources.advance(&settings.sources, macros, input, tempo, watched);
+        settings.presence = layer_presence(&settings.sources, &values);
         for (node, knobs) in &self.moved {
             let (on, moved) = knobs.read(&values, tempo);
             match node {
@@ -248,7 +258,7 @@ impl Layer {
         settings.on
             && (settings.delay.0
                 || settings.reverb.0
-                || self.is_moved()
+                || self.is_moved(settings)
                 || self.copies.iter().any(endless))
     }
 
@@ -303,6 +313,7 @@ impl Layer {
         self.run_effects(settings, heard, frames);
 
         let level = if audible { db_to_gain(settings.level_db) } else { 0.0 };
+        let level = level * settings.presence;
         // The middle leaves both sides as they are.
         let sides = [(1.0 - settings.pan).min(1.0), (1.0 + settings.pan).min(1.0)];
         for (gain, side) in self.gains.iter_mut().zip(sides) {

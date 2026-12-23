@@ -11,6 +11,7 @@ mod modulation;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod triggers;
 mod tuner;
 mod zoom;
 
@@ -27,8 +28,11 @@ use nice_plug_egui::{
 };
 
 use crate::cost;
+use crate::dsp::modulation::Source;
+use crate::dsp::triggers::OnLayer;
 use crate::dsp::{LAYERS, Stage};
 use crate::library::{self, Library};
+use crate::modulation::source_name;
 use crate::params::{EightfoldParams, LayerParams, Link, stage_name};
 use browser::{Browser, EffectMenus, Request};
 use cards::{CARD_HEIGHT, Card};
@@ -50,7 +54,7 @@ const ROW_WIDTH: f32 = 1120.0;
 /// Room for three rows of cards.
 const PAGE_HEIGHT: f32 = 3.0 * CARD_HEIGHT + 2.0 * GAP;
 /// Around the name on a tab.
-const TAB_SPACE: f32 = 26.0;
+const TAB_SPACE: f32 = 16.0;
 
 pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(
     2.0 * MARGIN + ROW_WIDTH,
@@ -69,6 +73,7 @@ enum Page {
     Space,
     Synth,
     Motion,
+    Triggers,
 }
 
 /// What a card can be about.
@@ -82,10 +87,11 @@ enum Item {
     Envelope,
     Note,
     Macros,
+    Trigger(usize),
 }
 
 impl Page {
-    const ALL: [Page; 8] = [
+    const ALL: [Page; 9] = [
         Page::Chain,
         Page::Dynamics,
         Page::Drive,
@@ -94,6 +100,7 @@ impl Page {
         Page::Space,
         Page::Synth,
         Page::Motion,
+        Page::Triggers,
     ];
 
     fn name(self) -> &'static str {
@@ -106,6 +113,7 @@ impl Page {
             Page::Space => "Space",
             Page::Synth => "Synth",
             Page::Motion => "Motion",
+            Page::Triggers => "Triggers",
         }
     }
 
@@ -118,14 +126,14 @@ impl Page {
             Page::Rhythm => Color32::from_rgb(0xec, 0xcb, 0x55),
             Page::Space => Color32::from_rgb(0x69, 0xa8, 0xf8),
             Page::Synth => Color32::from_rgb(0x73, 0xd1, 0x7e),
-            Page::Motion => theme::MOTION,
+            Page::Motion | Page::Triggers => theme::MOTION,
         }
     }
 
     /// The page's cards, row by row. Reading order is about the default order of the sound, as far
     /// as the knobs fit the rows.
     fn rows(self) -> &'static [&'static [Item]] {
-        use Item::{Effect, Envelope, Lfo, Limiter, Macros, Note, Trim};
+        use Item::{Effect, Envelope, Lfo, Limiter, Macros, Note, Trigger, Trim};
         use Stage::*;
         match self {
             // It has tiles of its own.
@@ -156,6 +164,7 @@ impl Page {
             ],
             // What they move goes below them.
             Page::Motion => &[&[Lfo(0), Lfo(1), Envelope, Note], &[Macros]],
+            Page::Triggers => &[&[Trigger(0)], &[Trigger(1)], &[Trigger(2)]],
         }
     }
 
@@ -252,6 +261,7 @@ impl NiceEguiApp for EightfoldEditor {
 
     fn editor_closed(&mut self) {
         self.meters.listen(false);
+        self.meters.watch(None);
         self.host = None;
     }
 }
@@ -285,6 +295,8 @@ impl EightfoldEditor {
         if self.bars.are_moving() || self.needle.is_showing() {
             ui.request_repaint();
         }
+        let shows_triggers = self.page == Page::Triggers && !self.browser.is_open;
+        self.meters.watch(shows_triggers.then_some(self.layer));
         self.chain.track(&self.params, ui.input(|input| input.time));
         self.notes.hint.set(GENERAL_HINT);
 
@@ -368,6 +380,11 @@ impl EightfoldEditor {
                 if matches!(item, Item::Trim) {
                     level::draw(ui, hand, card.aside(rect), &self.meters, &params.trim.gain);
                 }
+                if let Item::Trigger(index) = item {
+                    let trigger = self.shown().triggers.all()[*index];
+                    let sight = self.meters.trigger(*index);
+                    triggers::draw(ui, hand, card.aside(rect), *index, trigger, sight);
+                }
                 corner.x += width + GAP;
             }
         }
@@ -409,6 +426,11 @@ impl EightfoldEditor {
                     }
                     Item::Note => ("Note", &help::NOTE, faces::note(&sources.note)),
                     Item::Macros => ("Macros", &help::MACROS, faces::macros(&params.macros)),
+                    Item::Trigger(index) => {
+                        let source = Source::ALL[Source::Trigger1 as usize + index];
+                        let trigger = self.shown().triggers.all()[index];
+                        (source_name(source), &help::TRIGGER, faces::trigger(trigger))
+                    }
                     _ => ("Trim", &help::TRIM, faces::trim(&params.trim)),
                 };
                 Card {
@@ -647,6 +669,9 @@ impl EightfoldEditor {
             if page == Page::Motion && response.hovered() {
                 self.notes.hint.set("What moves knobs for you: waves, your playing and macros.");
             }
+            if page == Page::Triggers && response.hovered() {
+                self.notes.hint.set("Switch effects by how and what you play.");
+            }
             if response.clicked() {
                 self.page = page;
                 self.browser.is_open = false;
@@ -670,7 +695,16 @@ impl EightfoldEditor {
                 theme::heading(),
                 if selected || response.hovered() { theme::TEXT } else { theme::TEXT_WEAK },
             );
-            let moves = page == Page::Motion && !self.params.assignments(self.layer).is_empty();
+            let moves = match page {
+                Page::Motion => !self.params.assignments(self.layer).is_empty(),
+                Page::Triggers => {
+                    let mut own = self.params.assignments(self.layer).into_iter();
+                    let layer = self.shown().triggers.settings();
+                    own.any(|own| own.source.is_trigger())
+                        || layer.iter().any(|trigger| trigger.layer != OnLayer::Nothing)
+                }
+                _ => false,
+            };
             if moves || page.any_on(&self.params, self.shown()) {
                 ui.painter().circle_filled(name.right_top() + vec2(3.0, 3.0), 2.5, page.color());
             }

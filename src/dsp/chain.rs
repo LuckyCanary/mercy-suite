@@ -6,6 +6,7 @@ use super::limiter::{Limiter, LimiterSettings};
 use super::modulation::MACROS;
 use super::slot::Fader;
 use super::smooth::Smooth;
+use super::triggers::{Sight, TRIGGERS};
 use super::{BLOCK, Frame, LAYERS, db_to_gain, lerp};
 
 /// Louder input than this (+60 dB) is a fault upstream, and would overflow in the feedback loops.
@@ -28,6 +29,8 @@ pub struct Settings {
     pub limiter: (bool, LimiterSettings),
     /// From 0 to 1.
     pub macros: [f32; MACROS],
+    /// The layer whose triggers the window shows.
+    pub watched: Option<usize>,
     pub layers: [LayerSettings; LAYERS],
 }
 
@@ -54,6 +57,8 @@ pub struct Levels {
     pub output_peak: Frame,
     pub limiter_db: f32,
     pub layers: [Reduction; LAYERS],
+    /// Those of the layer that is watched.
+    pub triggers: Option<[Sight; TRIGGERS]>,
 }
 
 impl Chain {
@@ -136,7 +141,9 @@ impl Chain {
             layer.read_copies(settings.tempo);
         }
         // What the sources move changes with every block.
-        let mut moved = self.layers.iter().any(Layer::is_moved).then(|| settings.clone());
+        let mut layers = self.layers.iter().zip(&settings.layers);
+        let is_moved = layers.any(|(layer, settings)| layer.is_moved(settings));
+        let mut moved = (is_moved || settings.watched.is_some()).then(|| settings.clone());
         let input_gain = db_to_gain(settings.input_db);
         let mut levels = Levels::default();
         for (index, (left, right)) in
@@ -155,13 +162,15 @@ impl Chain {
                     *voice = tame(0.5 * (left + right));
                 }
             }
-            if let Some(Settings { layers, macros, tempo, .. }) = &mut moved {
+            if let Some(Settings { layers, macros, tempo, watched, .. }) = &mut moved {
                 let mut played = [0.0; BLOCK];
                 for (played, [left, right]) in played.iter_mut().zip(frames.iter()) {
                     *played = tame(0.5 * (left + right)) * input_gain;
                 }
-                for (layer, settings) in self.layers.iter_mut().zip(layers) {
-                    layer.move_knobs(settings, macros, &played[..frames.len()], *tempo);
+                for (index, (layer, settings)) in self.layers.iter_mut().zip(layers).enumerate() {
+                    let is_watched = *watched == Some(index);
+                    let played = &played[..frames.len()];
+                    layer.move_knobs(settings, macros, played, *tempo, is_watched);
                 }
             }
             self.process_block(moved.as_ref().unwrap_or(settings), frames, &voice);
@@ -176,6 +185,8 @@ impl Chain {
             }
             levels.limiter_db = levels.limiter_db.max(self.limiter.peak_reduction_db);
         }
+        levels.triggers =
+            settings.watched.map(|layer| self.layers[layer].sights(&settings.layers[layer]));
         levels
     }
 

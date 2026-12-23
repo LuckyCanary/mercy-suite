@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use egui::{Align2, Rect, Ui, pos2, vec2};
 use nice_plug::prelude::AtomicF32;
@@ -7,6 +7,7 @@ use nice_plug::prelude::AtomicF32;
 use super::theme;
 use crate::cost;
 use crate::dsp::chain::Levels;
+use crate::dsp::triggers::{Sight, TRIGGERS};
 use crate::dsp::{LAYERS, Reduction, Stage, gain_to_db};
 use crate::guard::MOST_LOAD;
 use crate::params::{EightfoldParams, Link};
@@ -40,9 +41,46 @@ pub struct Meters {
     listening: AtomicBool,
     /// The loudest sample that came in since the window began to listen for one.
     loudest: AtomicF32,
+    /// The number of the layer whose triggers are in sight, from 1, or 0.
+    watched: AtomicUsize,
+    triggers: [SightMeter; TRIGGERS],
+}
+
+/// A [`Sight`], with NaN for none.
+#[derive(Default)]
+struct SightMeter {
+    now: AtomicF32,
+    last: AtomicF32,
+    on: AtomicBool,
 }
 
 impl Meters {
+    /// The layer whose triggers the window shows. Those that move nothing listen only then.
+    pub fn watched(&self) -> Option<usize> {
+        self.watched.load(Ordering::Relaxed).checked_sub(1)
+    }
+
+    pub(super) fn watch(&self, layer: Option<usize>) {
+        let number = layer.map_or(0, |layer| layer + 1);
+        if self.watched.swap(number, Ordering::Relaxed) != number {
+            self.show_triggers(&Default::default());
+        }
+    }
+
+    fn show_triggers(&self, sights: &[Sight; TRIGGERS]) {
+        for (meter, sight) in self.triggers.iter().zip(sights) {
+            meter.now.store(sight.now.unwrap_or(f32::NAN), Ordering::Relaxed);
+            meter.last.store(sight.last.unwrap_or(f32::NAN), Ordering::Relaxed);
+            meter.on.store(sight.on, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn trigger(&self, index: usize) -> Sight {
+        let SightMeter { now, last, on } = &self.triggers[index];
+        let read = |meter: &AtomicF32| Some(meter.load(Ordering::Relaxed)).filter(|x| !x.is_nan());
+        Sight { now: read(now), last: read(last), on: on.load(Ordering::Relaxed) }
+    }
+
     /// Whether the tuner is switched on. It starts off, and costs nothing while it is.
     pub fn is_tuning(&self) -> bool {
         self.tuning.load(Ordering::Relaxed)
@@ -100,6 +138,9 @@ impl Meters {
         for ([gate, compressor], most) in self.layers.iter().zip(&levels.layers) {
             gate.fetch_max(most.gate_db, Ordering::Relaxed);
             compressor.fetch_max(most.compressor_db, Ordering::Relaxed);
+        }
+        if let Some(sights) = &levels.triggers {
+            self.show_triggers(sights);
         }
     }
 }

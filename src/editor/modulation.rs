@@ -2,6 +2,8 @@
 
 use egui::{Align2, Id, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
 
+use nice_plug::prelude::ParamPtr;
+
 use super::browser::line;
 use super::chain::all_names;
 use super::controls::{Hand, cut_text, draw_cross};
@@ -14,11 +16,24 @@ const LINE_HEIGHT: f32 = 22.0;
 const HEAD_HEIGHT: f32 = 32.0;
 const PADDING: f32 = 12.0;
 const COLUMNS: usize = 2;
+/// As many as keep the menu from growing under the pointer with the first choice.
+const MENU_COLUMNS: usize = 3;
 const REMOVE_WIDTH: f32 = 24.0;
 const AMOUNT_WIDTH: f32 = 150.0;
 const MENU_WIDTH: f32 = 240.0;
 /// What a new assignment starts with: enough to hear.
 const FIRST_AMOUNT: f32 = 0.5;
+
+/// A trigger turns a switch over whichever way it is set.
+fn first_amount(source: Source, moves: &KnobMoves) -> f32 {
+    match moves.param {
+        // SAFETY: the window shows only parameters that are alive.
+        ParamPtr::BoolParam(switch) if source.is_trigger() => unsafe {
+            if (*switch).value() { -1.0 } else { 1.0 }
+        },
+        _ => FIRST_AMOUNT,
+    }
+}
 
 /// Part of a knob's menu: what moves it, and what else could.
 pub fn draw_menu(ui: &mut Ui, hand: Hand, moves: &KnobMoves) {
@@ -31,7 +46,7 @@ pub fn draw_menu(ui: &mut Ui, hand: Hand, moves: &KnobMoves) {
         .into_iter()
         .filter(|source| moves.pulls.iter().all(|(used, _)| used != source))
         .collect();
-    let others: Vec<_> = others.chunks(COLUMNS).map(|pair| (pair, row())).collect();
+    let others: Vec<_> = others.chunks(MENU_COLUMNS).map(|pair| (pair, row())).collect();
 
     let text = head.left_center() + vec2(4.0, 0.0);
     ui.painter().text(text, Align2::LEFT_CENTER, "Move with", theme::small(), theme::MOTION);
@@ -43,7 +58,7 @@ pub fn draw_menu(ui: &mut Ui, hand: Hand, moves: &KnobMoves) {
     }
     for (pair, rect) in others {
         for (column, source) in pair.iter().enumerate() {
-            let width = MENU_WIDTH / COLUMNS as f32;
+            let width = MENU_WIDTH / MENU_COLUMNS as f32;
             let left = rect.left() + column as f32 * width;
             let entry =
                 Rect::from_min_size(pos2(left, rect.top()), vec2(width - 3.0, LINE_HEIGHT - 3.0));
@@ -51,7 +66,8 @@ pub fn draw_menu(ui: &mut Ui, hand: Hand, moves: &KnobMoves) {
                 ui.interact(entry, Id::unique(("move with", *source as usize)), Sense::click());
             line(ui, entry, source_name(*source), false, response.hovered());
             if response.clicked() {
-                let assignment = Assignment::new(*source, moves.target.clone(), FIRST_AMOUNT);
+                let assignment =
+                    Assignment::new(*source, moves.target.clone(), first_amount(*source, moves));
                 hand.params.assign(moves.layer, assignment);
                 hand.mark_edit();
             }

@@ -60,6 +60,19 @@ Copies that delay the sound add to that without a limit. The name predates all b
     pitch shifter's Poly and On, the swell's On) makes the host adjust every time, so it isn't for
     LFOs.
 
+- Triggers: each layer has three (`dsp/triggers.rs`, `triggers.rs`, the Triggers page). Each waits
+  for one condition: the level, a pick harder than those before, the pitch, the speed, a held note,
+  silence or a part of the song. It is a source like the others, at 0 or 1 with a fade when it lets
+  go, so it moves switches and knobs through the same assignments (`t1>dr_on 1`, or -1 to switch
+  off what is on).
+  - `ta_ly` lets a trigger decide when its layer is heard. That turns down what comes out, while
+    the effects play on. No assignment is needed.
+  - Notes count from the Note source's Threshold. Bars have four beats, as for the LFOs, and
+    changes wait for the beat only while the host's song plays.
+  - The window tells the audio thread which layer's triggers it shows (`Meters::watch`), so that
+    those not in use yet can be set by playing. They cost nothing otherwise.
+  - Their parameters follow the macros, because hosts may know the older ones by their number.
+
 - The window: each effect's knobs are listed once, in `editor/faces.rs`, for the first of its kind
   and its copies alike, and `Hand` in `editor/controls.rs` changes either. The host doesn't know what
   copies are set to, so every change to them or to the chain also moves the parameter `Chain Edits`,
