@@ -7,7 +7,7 @@ use nice_plug::prelude::{Param, Params};
 use super::chain::{Chain, Levels, Settings};
 use super::*;
 use crate::modulation::{Assignment, Target};
-use crate::params::{CopyParams, EffectParams, EightfoldParams};
+use crate::params::{CopyParams, EffectParams, EightfoldParams, Link};
 
 const RATE: f32 = 48_000.0;
 
@@ -2074,6 +2074,128 @@ fn cpu_cost() {
     }
 }
 
+/// Processors take many times longer to work with numbers this small, which some hosts send.
+#[test]
+fn inputs_too_small_to_be_sound_are_silence() {
+    let tiny = vec![1e-40f32; 4_800];
+    let mut settings = all_off();
+    settings.bypass = true;
+    assert!(run(&settings, tiny.clone()).iter().all(|x| *x == 0.0));
+    let least = vec![f32::MIN_POSITIVE; 4_800];
+    let output = run(&settings, least);
+    assert!(output[latency()..].iter().all(|x| *x == f32::MIN_POSITIVE), "all else gets through");
+
+    let with_voice = |level: f32| {
+        let mut settings = all_off();
+        settings.layers[0].vocoder.0 = true;
+        let (mut left, mut right) = (noise(3, 4_800), noise(4, 4_800));
+        let voice = vec![level; 4_800];
+        Chain::new(RATE).process(&settings, &mut left, &mut right, Some([&voice, &voice]));
+        left
+    };
+    assert!(with_voice(1e-40) == with_voice(0.0));
+}
+
+/// Whether long tails get slower to work out as they fade: the load while a note plays, in the
+/// thirtieth second of silence after it, and then with input too small to be sound. Run it like
+/// `cpu_cost`, with `EIGHTFOLD_CAPTURES` as for `capture_cost`. The plugin's wrapper has the
+/// processor round results that are too small to zero, so this does the same.
+#[test]
+#[ignore]
+#[cfg(target_arch = "x86_64")]
+fn tail_cost() {
+    let mut control = 0u32;
+    // SAFETY: only sets the bit for flushing to zero, which this thread keeps to its end.
+    unsafe {
+        std::arch::asm!("stmxcsr [{}]", in(reg) &mut control);
+        control |= 1 << 15;
+        std::arch::asm!("ldmxcsr [{}]", in(reg) &control);
+    }
+    let response: Vec<Frame> = noise(3, 24_000).iter().map(|x| [*x, -x]).collect();
+    let mut cases = vec![
+        ("nothing".to_owned(), all_off()),
+        ("speakers".to_owned(), all_off()),
+        ("delay".to_owned(), EightfoldParams::default().settings(120.0)),
+    ];
+    cases[1].1.layers[0].cabinet = (true, recorded([Some(&response), Some(&response)]));
+    cases[2].1.layers[0].delay.0 = true;
+    cases[2].1.layers[0].reverb.0 = false;
+    for kind in REVERBS {
+        cases.push((format!("{kind:?}"), with_reverb(ReverbSettings { kind, ..REVERB })));
+    }
+    for path in std::env::var("EIGHTFOLD_CAPTURES").unwrap_or_default().split_terminator(';') {
+        let mut settings = all_off();
+        settings.layers[0].amp = (true, captured(&std::fs::read(path).unwrap(), RATE));
+        cases.push((path.to_owned(), settings));
+    }
+    for (name, settings) in cases {
+        let mut chain = Chain::new(RATE);
+        let mut second = |level: f32| {
+            let mut left: Vec<f32> = plucks(1.0).iter().map(|x| level * x).collect();
+            let mut right: Vec<f32> = left.iter().map(|x| 0.5 * x).collect();
+            let start = std::time::Instant::now();
+            for (left, right) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
+                chain.process(&settings, left, right, None);
+            }
+            100.0 * start.elapsed().as_secs_f64()
+        };
+        let playing = (0..4).map(|_| second(1.0)).fold(f64::MAX, f64::min);
+        let silent: Vec<f64> = (0..30).map(|_| second(0.0)).collect();
+        let most = silent.iter().copied().fold(0.0, f64::max);
+        let (after, tiny) = (silent[29], second(1e-39));
+        println!(
+            "{name}: playing {playing:.2}%, after {after:.2}%, most {most:.2}%, tiny {tiny:.2}%"
+        );
+    }
+}
+
+/// What a copy of each effect costs, in percent of one processor core and in megabytes, for the
+/// numbers in `cost.rs` and the limits on copies. Run it like `cpu_cost`.
+#[test]
+#[ignore]
+fn copy_cost() {
+    let mut input = plucks(4.0);
+    input.iter_mut().for_each(|x| *x += 1e-4);
+    let percent = |params: &EightfoldParams, chain: &mut Chain| {
+        let (mut left, mut right) =
+            (input.clone(), input.iter().map(|x| 0.9 * x).collect::<Vec<_>>());
+        let start = std::time::Instant::now();
+        for (left, right) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
+            chain.process(&params.settings(120.0), left, right, None);
+        }
+        100.0 * start.elapsed().as_secs_f64() * f64::from(RATE) / input.len() as f64
+    };
+    let empty = || {
+        let params = EightfoldParams::default();
+        for stage in [Stage::Delay, Stage::Reverb] {
+            // SAFETY: the parameters are alive and used on one thread.
+            unsafe { params.layers[0].switch(stage).as_ptr()._internal_set_normalized_value(0.0) };
+        }
+        let chain = Chain::new(RATE);
+        params.attach(chain.publisher(RATE));
+        (params, chain)
+    };
+    let (params, mut chain) = empty();
+    let nothing = percent(&params, &mut chain);
+    println!("no effects: {nothing:.2}%");
+    const COUNT: usize = 4;
+    for stage in Stage::ALL {
+        let (params, mut chain) = empty();
+        let copies = (0..COUNT).map(|_| {
+            let Link::Copy(knobs) = Link::new_copy(stage) else { unreachable!() };
+            CopyParams::new(knobs, None)
+        });
+        let copies = copies.collect();
+        BYTES.with(|bytes| bytes.set(0));
+        COUNTING.with(|on| on.set(true));
+        params.set_copies(0, copies);
+        COUNTING.with(|on| on.set(false));
+        let megabytes = BYTES.with(std::cell::Cell::get) as f64 / COUNT as f64 / 1e6;
+        let load = (percent(&params, &mut chain) - nothing) / COUNT as f64;
+        println!("{stage:?}: {load:.2}%, {megabytes:.2} MB");
+    }
+}
+
 /// A bass note is slower than a quick release. The gain must not follow its single waves.
 #[test]
 fn compressor_leaves_bass_undistorted() {
@@ -2116,6 +2238,8 @@ struct CountingAllocator;
 thread_local! {
     static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How much of what was allocated is still there.
+    static BYTES: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
 // SAFETY: hands everything on to the system allocator unchanged.
@@ -2123,6 +2247,7 @@ unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
         if COUNTING.try_with(std::cell::Cell::get).unwrap_or(false) {
             ALLOCATIONS.with(|count| count.set(count.get() + 1));
+            BYTES.with(|bytes| bytes.set(bytes.get() + layout.size() as isize));
         }
         // SAFETY: the caller's promises about `layout` pass through.
         unsafe { std::alloc::System.alloc(layout) }
@@ -2131,6 +2256,7 @@ unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
     unsafe fn dealloc(&self, pointer: *mut u8, layout: std::alloc::Layout) {
         if COUNTING.try_with(std::cell::Cell::get).unwrap_or(false) {
             ALLOCATIONS.with(|count| count.set(count.get() + 1));
+            BYTES.with(|bytes| bytes.set(bytes.get() - layout.size() as isize));
         }
         // SAFETY: as in `alloc`.
         unsafe { std::alloc::System.dealloc(pointer, layout) }

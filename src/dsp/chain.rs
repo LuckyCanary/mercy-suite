@@ -11,8 +11,10 @@ use super::{BLOCK, Frame, LAYERS, db_to_gain, lerp};
 /// Louder input than this (+60 dB) is a fault upstream, and would overflow in the feedback loops.
 const LOUDEST_INPUT: f32 = 1000.0;
 
+/// Keeps out what isn't sound: faults, and numbers so small that processors take many times longer
+/// to work with them.
 fn tame(sample: f32) -> f32 {
-    if sample.is_finite() { sample.clamp(-LOUDEST_INPUT, LOUDEST_INPUT) } else { 0.0 }
+    if sample.is_normal() { sample.clamp(-LOUDEST_INPUT, LOUDEST_INPUT) } else { 0.0 }
 }
 
 /// What all layers share, and each layer's own settings.
@@ -150,7 +152,7 @@ impl Chain {
                 let start = index * BLOCK;
                 let keys = key_left[start..].iter().zip(&key_right[start..]);
                 for (voice, (left, right)) in voice[..frames.len()].iter_mut().zip(keys) {
-                    *voice = 0.5 * (left + right);
+                    *voice = tame(0.5 * (left + right));
                 }
             }
             if let Some(Settings { layers, macros, tempo, .. }) = &mut moved {

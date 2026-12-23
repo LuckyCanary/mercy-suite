@@ -5,8 +5,10 @@ use egui::{Align2, Rect, Ui, pos2, vec2};
 use nice_plug::prelude::AtomicF32;
 
 use super::theme;
+use crate::cost;
 use crate::dsp::chain::Levels;
 use crate::dsp::{LAYERS, Reduction, Stage, gain_to_db};
+use crate::guard::MOST_LOAD;
 use crate::params::{EightfoldParams, Link};
 
 const FLOOR_DB: f32 = -60.0;
@@ -30,6 +32,8 @@ pub struct Meters {
     /// The latest note in hertz, or zero for none.
     pub(super) pitch: AtomicF32,
     tuning: AtomicBool,
+    /// Whether the effects are stopped for taking too long. See [`Guard`](crate::guard::Guard).
+    pub stopped: AtomicBool,
     /// The share of the time there is that the audio thread needs, on average and at most.
     load: AtomicF32,
     worst_load: AtomicF32,
@@ -110,6 +114,7 @@ pub struct Bars {
     load: f32,
     /// Zero while no sound is being made.
     worst_load: f32,
+    pub is_stopped: bool,
 }
 
 impl Default for Bars {
@@ -121,6 +126,7 @@ impl Default for Bars {
             copies: Vec::new(),
             load: 0.0,
             worst_load: 0.0,
+            is_stopped: false,
         }
     }
 }
@@ -145,6 +151,7 @@ impl Bars {
                 self.copies.push((key, take(most).max(shown - fall).max(0.0)));
             }
         }
+        self.is_stopped = meters.stopped.load(Ordering::Relaxed);
         self.load = meters.load.load(Ordering::Relaxed);
         self.worst_load =
             take(&meters.worst_load).max(self.worst_load - seconds / WORST_SECONDS).max(0.0);
@@ -161,6 +168,24 @@ impl Bars {
                 self.copies.iter().find(|(of, _)| *of == key).map(|(_, db)| *db)
             }
         }
+    }
+
+    /// Whether something that costs this much most likely fits on top of all that plays, going by the
+    /// load it causes now.
+    pub fn has_room_for(&self, params: &EightfoldParams, more: f32) -> bool {
+        if self.is_stopped {
+            return false;
+        }
+        let playing = cost::of_all(params);
+        let load = if self.worst_load > 0.0 && !params.bypass.value() {
+            // Small loads vary too much to tell more than this about how fast the computer is.
+            let speed = (100.0 * self.load / playing).clamp(0.3, 10.0);
+            100.0 * self.load + more * speed
+        } else {
+            // Without sound there is no telling, so it counts as the one the costs are from.
+            playing + more
+        };
+        load < 100.0 * MOST_LOAD
     }
 
     /// The processor load, red when a stretch of sound took dangerously long.

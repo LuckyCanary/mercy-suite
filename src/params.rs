@@ -169,6 +169,14 @@ impl CopyParams {
 /// The moved knobs of an effect, by the copy it is, if it is one.
 type MovedParams = (Option<u32>, Arc<EffectParams>);
 
+/// The most copies that play in one layer, and in all of them. That is far more than a processor
+/// core has time for if they are heavy, and light ones stay useful up to here. All of them take
+/// under 200 MB at 48 kHz, even if every one is the effect that needs the most.
+const MOST_IN_LAYER: usize = 32;
+const MOST_COPIES: usize = 64;
+/// The most captures loaded at once. Half of these keep a core busy.
+const MOST_CAPTURES: usize = 8;
+
 /// What is saved besides the host parameters, and how the audio thread gets it.
 #[derive(Default)]
 struct Copies {
@@ -187,14 +195,25 @@ impl Copies {
             return;
         }
         let moved = std::array::from_fn(|layer| self.move_knobs(layers, layer));
-        let copies = self.layers.each_ref().map(|layer| {
+        let copies = std::array::from_fn(|layer| {
             let placed =
                 |copy: &CopyParams| Placed { knobs: copy.knobs.clone(), after: copy.after };
-            layer.iter().map(placed).collect()
+            self.playing(layer).iter().map(placed).collect()
         });
         if let Some(publisher) = &mut self.publisher {
             publisher.publish(&copies, moved);
         }
+    }
+
+    /// The copies of a layer without those beyond the limits. Saved projects and sounds may have
+    /// more, which stay in the chain, silent, so that nothing gets lost.
+    fn playing(&self, layer: usize) -> &[CopyParams] {
+        let count =
+            |copies: &Vec<CopyParams>, room: usize| copies.len().min(MOST_IN_LAYER).min(room);
+        let room = self.layers[..layer]
+            .iter()
+            .fold(MOST_COPIES, |room, copies| room - count(copies, room));
+        &self.layers[layer][..count(&self.layers[layer], room)]
     }
 
     /// Prepares the effects of a layer that have assignments, and leaves out those that aren't
@@ -203,8 +222,9 @@ impl Copies {
         let before = std::mem::take(&mut self.moved[layer]);
         let assignments = &self.assignments[layer];
         let mut all = Vec::new();
+        let mut kept = Vec::new();
         let firsts = Stage::ALL.map(|stage| (None, stage));
-        let copies = &self.layers[layer];
+        let copies = self.playing(layer);
         let copied = copies.iter().map(|copy| (Some(copy.number), copy.stage()));
         for (index, (copy, stage)) in firsts.into_iter().chain(copied).enumerate() {
             let own = assignments.iter().filter(|assignment| assignment.target.copy == copy);
@@ -244,10 +264,11 @@ impl Copies {
                     // Where the knobs are set, until the audio thread moves them.
                     moved.read(&[0.0; Source::ALL.len()], 120.0);
                 }
-                self.moved[layer].push((copy, knobs));
+                kept.push((copy, knobs));
                 all.push(Moved { owner, knobs: Arc::new(moved) });
             }
         }
+        self.moved[layer] = kept;
         all
     }
 
@@ -358,6 +379,19 @@ impl EightfoldParams {
         self.load_files();
     }
 
+    /// Whether one more copy in a layer would play.
+    pub fn has_room(&self, layer: usize) -> bool {
+        let all = self.all_copies();
+        all.layers[layer].len() < MOST_IN_LAYER
+            && all.layers.iter().map(Vec::len).sum::<usize>() < MOST_COPIES
+    }
+
+    /// Whether an effect is one of the copies beyond the limits, which don't play.
+    pub fn is_left_out(&self, layer: usize, link: &Link) -> bool {
+        let Link::Copy(knobs) = link else { return false };
+        !self.all_copies().playing(layer).iter().any(|copy| Arc::ptr_eq(&copy.knobs, knobs))
+    }
+
     /// Takes away a copy and whatever moves its knobs. The first of an effect stays, as it can only
     /// be switched off, but nothing moves it any more.
     pub fn remove(&self, layer: usize, link: &Link) {
@@ -366,6 +400,9 @@ impl EightfoldParams {
         all.assignments[layer].retain(|other| !other.is_on(link.stage(), copy));
         all.layers[layer].retain(|other| Some(other.number) != copy);
         all.publish(&self.layers);
+        drop(all);
+        // Its capture may have kept another from being loaded.
+        self.load_files();
     }
 
     /// Replaces a layer's copies along with everything that moves its knobs, by the numbers the
@@ -472,6 +509,7 @@ impl EightfoldParams {
         drop(all);
         let files = self.files();
         files.iter().for_each(|file| file.renew(sample_rate));
+        limit_captures(&files);
         files.iter().for_each(|file| file.load());
     }
 
@@ -485,6 +523,7 @@ impl EightfoldParams {
     /// Loads the files chosen since the last time on a thread of its own, for the window.
     pub fn load_files(&self) {
         let mut files = self.files();
+        limit_captures(&files);
         files.retain(|file| file.is_waiting());
         if files.is_empty() {
             return;
@@ -506,6 +545,17 @@ impl EightfoldParams {
 impl Drop for EightfoldParams {
     fn drop(&mut self) {
         self.finish_loading();
+    }
+}
+
+/// Refuses the captures beyond the limit. Those that play already come first.
+fn limit_captures(files: &[Arc<FileSlot>]) {
+    let is_capture = |file: &&Arc<FileSlot>| file.extension == CAPTURES && !file.path().is_empty();
+    let mut captures: Vec<_> = files.iter().filter(is_capture).collect();
+    captures.sort_by_key(|file| !file.is_ready());
+    let why = format!("only {MOST_CAPTURES} captures can play");
+    for (index, file) in captures.into_iter().enumerate() {
+        file.refuse(if index < MOST_CAPTURES { "" } else { &why });
     }
 }
 
@@ -720,7 +770,9 @@ unsafe impl Params for EightfoldParams {
         }
         all.publish(&self.layers);
         drop(all);
-        self.files().iter().for_each(|file| file.load());
+        let files = self.files();
+        limit_captures(&files);
+        files.iter().for_each(|file| file.load());
     }
 }
 
@@ -1146,6 +1198,9 @@ pub struct CabinetParams {
     pub align: FloatParam,
     pub responses: [Loaded<Convolver>; 2],
 }
+
+/// What the names of captures end in.
+const CAPTURES: &str = "nam";
 
 /// A file an effect plays: where it is chosen, and where the effect gets what is in it.
 pub struct Loaded<T> {
@@ -2645,7 +2700,7 @@ impl EffectKnobs for AmpParams {
             bias: percent_between(&name("Amp Bias"), 0.0, -1.0, 1.0),
             sag: percent_between(&name("Amp Sag"), 1.0, 0.0, 2.0),
             mix: percent(&name("Amp Mix"), 1.0),
-            capture: Loaded::new("am_fi", "nam", Capture::new),
+            capture: Loaded::new("am_fi", CAPTURES, Capture::new),
         }
     }
 
@@ -3888,6 +3943,84 @@ mod tests {
         };
         let usual = bend(&before[9_600..]).max(bend(&after[9_600..]));
         assert!(bend(&changed[9_600..]) < 2.0 * usual, "clicks");
+    }
+
+    /// Projects may come with more copies than play. Those wait in silence, and none gets lost.
+    #[test]
+    fn copies_beyond_the_limits_are_kept_but_silent() {
+        let params = EightfoldParams::default();
+        let many =
+            |count: usize| (0..count).map(|_| copy(Stage::Width, None, 0.5)).collect::<Vec<_>>();
+        let left_out = |params: &EightfoldParams, layer: usize| {
+            let copies = params.copies(layer).into_iter().map(|copy| Link::Copy(copy.knobs));
+            copies.map(|link| params.is_left_out(layer, &link)).filter(|out| *out).count()
+        };
+        params.set_copies(0, many(MOST_IN_LAYER - 1));
+        assert!(params.has_room(0));
+        params.set_copies(0, many(MOST_IN_LAYER));
+        assert!(!params.has_room(0) && params.has_room(1));
+        assert_eq!(left_out(&params, 0), 0);
+        params.set_copies(0, many(MOST_IN_LAYER + 3));
+        params.set_copies(1, many(20));
+        params.set_copies(2, many(20));
+        assert_eq!([0, 1, 2].map(|layer| left_out(&params, layer)), [3, 0, 8]);
+        assert!(!params.has_room(1), "all layers together");
+
+        let other = EightfoldParams::default();
+        other.deserialize_fields(&params.serialize_fields());
+        assert_eq!(other.serialize_fields(), params.serialize_fields());
+        assert_eq!([0, 1, 2].map(|layer| left_out(&other, layer)), [3, 0, 8]);
+
+        // One that is left out can't be heard until there is room, whatever moves it.
+        let params = EightfoldParams::default();
+        let mut copies = many(MOST_IN_LAYER);
+        copies.iter().for_each(|copy| {
+            // SAFETY: as in `set`.
+            unsafe { copy.knobs.switch().as_ptr()._internal_set_normalized_value(0.0) };
+        });
+        copies.push(copy(Stage::Drive, None, 0.9));
+        params.set_copies(0, copies);
+        let link = Link::Copy(params.copies(0)[MOST_IN_LAYER].knobs.clone());
+        let target = params.moves(0, &link).remove(1).target;
+        params.assign(0, Assignment::new(Source::Lfo1, target, 0.5));
+        let dry = play_files(&EightfoldParams::default(), |_| {});
+        assert!(play_files(&params, |_| {}) == dry);
+        params.remove(0, &Link::Copy(params.copies(0)[0].knobs.clone()));
+        assert!(!params.is_left_out(0, &link));
+        assert!(play_files(&params, |_| {}) != dry);
+    }
+
+    #[test]
+    fn captures_beyond_the_limit_keep_their_files_and_wait() {
+        let folder = folder("many");
+        let path = folder.0.join("amp.nam");
+        std::fs::write(&path, crate::dsp::capture_files::wire(48_000, "")).unwrap();
+        let path = path.to_str().unwrap();
+        let params = EightfoldParams::default();
+        let copies = (0..MOST_CAPTURES).map(|_| copy(Stage::Amp, None, 0.5)).collect::<Vec<_>>();
+        copies.iter().for_each(|copy| copy.knobs.files()[0].choose(path));
+        params.set_copies(0, copies);
+        let chain = Chain::new(48_000.0);
+        params.attach(chain.publisher(48_000.0));
+        let ready = || params.files().iter().filter(|file| file.is_ready()).count();
+        assert_eq!(ready(), MOST_CAPTURES);
+
+        // What plays goes on, wherever the new one is in the chain.
+        let first = params.layers[0].amp.capture.file.clone();
+        first.choose(path);
+        params.load_files();
+        params.finish_loading();
+        assert_eq!(ready(), MOST_CAPTURES);
+        let Status::Failed(why) = first.status() else { panic!("{:?}", first.status()) };
+        assert!(why.contains("only 8"), "{why}");
+        assert_eq!(first.path(), path);
+        let other = EightfoldParams::default();
+        other.deserialize_fields(&params.serialize_fields());
+        assert_eq!(other.serialize_fields(), params.serialize_fields());
+
+        params.remove(0, &Link::Copy(params.copies(0)[0].knobs.clone()));
+        params.finish_loading();
+        assert!(first.is_ready(), "there is room again");
     }
 
     #[test]

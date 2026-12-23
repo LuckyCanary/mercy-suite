@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use egui::{
-    Align2, Color32, Id, Key, LayerId, Order, Painter, Pos2, Rect, ScrollArea, Sense, Shape,
-    Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
+    Align2, Color32, Id, Key, LayerId, Order, Painter, Pos2, Rect, Response, ScrollArea, Sense,
+    Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 use nice_plug::prelude::Param;
@@ -16,6 +16,7 @@ use super::controls::{
 };
 use super::meters::Bars;
 use super::{GAP, PAGE_HEIGHT, Page, ROW_WIDTH, help, theme};
+use crate::cost;
 use crate::dsp::{LAYERS, Stage};
 use crate::params::{CopyParams, EightfoldParams, Link, stage_name};
 
@@ -33,6 +34,13 @@ const TILE_HEIGHT: f32 = 58.0;
 const PADDING: f32 = 10.0;
 /// How long the host may take to switch an effect off.
 const LEAVING_SECONDS: f64 = 1.0;
+
+/// How long the page says why it didn't add an effect.
+const REFUSED_SECONDS: f64 = 6.0;
+const FULL: &str = "There is no room for another copy. Remove one first.";
+/// Shown while the pointer is on what would add it.
+pub const TOO_HEAVY: &str =
+    "Adding it is probably too much for this computer, going by the load now.";
 
 const DETAIL_HEIGHT: f32 = cards::height(KNOB_ROWS);
 const CHAIN_WIDTH: f32 = ROW_WIDTH - LIST_WIDTH - GAP;
@@ -62,6 +70,8 @@ pub struct Chain {
     /// Effects that were just switched off to leave the chain, and when. The host takes a
     /// moment to do so, and until then they must not come back for being on.
     leaving: [Vec<(Stage, f64)>; LAYERS],
+    /// Since when the page says that there was no room for a copy.
+    refused: Option<f64>,
     /// In seconds, as of this frame.
     now: f64,
 }
@@ -145,7 +155,17 @@ impl Chain {
             }
             _ => links.len(),
         };
-        self.draw_list(ui, hand, list, next, &mut held, &mut action);
+        // Why adding one more would fail or be too much, or what the effect does.
+        let hint = |stage: Stage| {
+            if links.contains(&Link::First(stage)) && !params.has_room(layer) {
+                FULL
+            } else if !bars.has_room_for(params, cost::of_stage(stage)) {
+                TOO_HEAVY
+            } else {
+                help::of(stage).about
+            }
+        };
+        self.draw_list(ui, hand, list, next, &hint, &mut held, &mut action);
         self.draw_tiles(ui, hand, area, layer, &links, selected.as_ref(), bars, held, &mut action);
 
         let detail = Rect::from_min_max(
@@ -160,12 +180,14 @@ impl Chain {
     }
 
     /// Every effect there is, by the page that has it.
+    #[expect(clippy::too_many_arguments, reason = "the state of one frame")]
     fn draw_list(
         &mut self,
         ui: &mut Ui,
         hand: Hand,
         rect: Rect,
         next: usize,
+        hint: &dyn Fn(Stage) -> &'static str,
         held: &mut Option<(Held, Pos2, bool)>,
         action: &mut Option<Action>,
     ) {
@@ -210,7 +232,11 @@ impl Chain {
                                 line.min + vec2(column as f32 * width, 0.0),
                                 vec2(width - 3.0, LINE_HEIGHT - 3.0),
                             );
-                            draw_entry(ui, hand, entry, *stage, page.color(), next, held, action);
+                            let response =
+                                draw_entry(ui, entry, *stage, page.color(), next, held, action);
+                            if response.hovered() || response.dragged() {
+                                hand.explain(&response, hint(*stage));
+                            }
                         }
                     }
                 }
@@ -236,7 +262,16 @@ impl Chain {
         let title = format!("Layer {}", layer + 1);
         let title =
             ui.painter().text(head, Align2::LEFT_CENTER, title, theme::heading(), theme::TEXT);
-        let (hint, color) = if hand.params.layers[layer].mix.on.value() {
+        let left_out = |link: &Link| hand.params.is_left_out(layer, link);
+        let refused = self.refused.is_some_and(|since| self.now - since < REFUSED_SECONDS);
+        let (hint, color) = if refused {
+            (FULL, theme::WARNING)
+        } else if links.iter().any(left_out) {
+            (
+                "There are more copies than can play. The red ones are silent until others are removed.",
+                theme::WARNING,
+            )
+        } else if hand.params.layers[layer].mix.on.value() {
             (
                 "Click an effect to turn its knobs, drag it to move it, right-click for more.",
                 theme::TEXT_WEAK,
@@ -326,7 +361,7 @@ impl Chain {
                     let settings = &hand.params.layers[layer];
                     let look = Look {
                         name: &names[*of],
-                        color: color_of(link.stage()),
+                        color: if left_out(link) { theme::WARNING } else { color_of(link.stage()) },
                         on: link.switch(settings).value(),
                         selected: matches!(selected, Some(Selected::Link(other)) if other == link),
                         hovered: held.is_none() && ui.rect_contains_pointer(place),
@@ -418,6 +453,16 @@ impl Chain {
 
     fn act(&mut self, hand: Hand, layer: usize, shown: &[Link], action: Action) {
         let params = hand.params;
+        let adds_copy = match &action {
+            Action::Duplicate(_) => true,
+            Action::Add(stage, _) => shown.contains(&Link::First(*stage)),
+            _ => false,
+        };
+        self.refused = None;
+        if adds_copy && !params.has_room(layer) {
+            self.refused = Some(self.now);
+            return;
+        }
         match action {
             Action::Select(selected) => self.selected[layer] = Some(selected),
             Action::Switch(link) => {
@@ -600,20 +645,17 @@ impl Look<'_> {
 }
 
 /// An effect in the list. A click adds it, and dragging it into the chain puts it there.
-#[expect(clippy::too_many_arguments, reason = "the state of one frame")]
 fn draw_entry(
     ui: &Ui,
-    hand: Hand,
     rect: Rect,
     stage: Stage,
     color: Color32,
     next: usize,
     held: &mut Option<(Held, Pos2, bool)>,
     action: &mut Option<Action>,
-) {
+) -> Response {
     let id = Id::unique(("add effect", stage_name(stage)));
     let response = ui.interact(rect, id, Sense::click_and_drag());
-    hand.explain(&response, help::of(stage).about);
     if response.clicked() {
         *action = Some(Action::Add(stage, next));
     }
@@ -628,6 +670,7 @@ fn draw_entry(
     ui.painter().rect_filled(edge, 1.5, color);
     let text = if response.hovered() { theme::TEXT } else { theme::TEXT_WEAK };
     cut_text(ui, rect.min + vec2(10.0, 2.0), rect.width() - 12.0, stage_name(stage), text);
+    response
 }
 
 /// The card of the selected effect, with room for all its knobs.
@@ -679,12 +722,15 @@ fn draw_detail(
     let rest = card.draw(ui, Hand { for_copy: link.is_copy(), ..hand }, rect, rows);
 
     let mut left = rest.left() + 8.0;
+    let duplicate = if !params.has_room(layer) {
+        FULL
+    } else if !bars.has_room_for(params, cost::of(link, settings)) {
+        TOO_HEAVY
+    } else {
+        "Adds a copy with the same settings behind it."
+    };
     for (text, hint, wanted) in [
-        (
-            "Duplicate",
-            "Adds a copy with the same settings behind it.",
-            Action::Duplicate(link.clone()),
-        ),
+        ("Duplicate", duplicate, Action::Duplicate(link.clone())),
         ("Remove", "Takes the effect out of the chain.", Action::Remove(link.clone())),
     ] {
         let size = vec2(chip_width(ui, text), 20.0);

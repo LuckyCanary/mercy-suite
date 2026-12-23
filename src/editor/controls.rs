@@ -121,6 +121,8 @@ pub struct Notes {
     /// Explains whatever the pointer rests on.
     pub hint: Cell<&'static str>,
     last_edit: Cell<i32>,
+    /// Whether anything was changed by hand since this was last reset.
+    pub edited: Cell<bool>,
 }
 
 /// Changes settings. The host is asked for those it knows. It doesn't know those of copies, which
@@ -142,6 +144,7 @@ impl Hand<'_> {
     }
 
     fn set(&self, setting: Setting, value: f32) {
+        self.notes.edited.set(true);
         // SAFETY: the setting is borrowed, and storing its value is a single atomic write that the
         // audio thread may read at any time.
         unsafe {

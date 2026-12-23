@@ -83,6 +83,16 @@ Copies that delay the sound add to that without a limit. The name predates all b
   with the second set of knobs it plays from while a source moves it (`EffectKnobs::follower`), so
   assignments never load anything again. Choosing a file marks an edit like a change to a copy.
   Never commit recordings made by others; the tests make their own.
+- Overload: `guard.rs` times every buffer. Once the effects have needed over 90% of the time there is
+  for half a second, or buffers in a row were late, they stop and the input passes as with bypass,
+  at the same latency. Only Resume in the window or a chain made lighter by hand starts them again;
+  automation doesn't, or they could stop and start forever. Renders to a file never stop. The stop
+  is neither saved nor a parameter.
+- `cost.rs` has rough costs of the effects, from `copy_cost` and `capture_cost`. With the load
+  measured they tell what most likely still fits, and which effects are the heaviest. Update them
+  when an effect gets much slower or faster.
+- 32 copies play in a layer and 64 in all, and 8 captures are loaded at once (`params.rs`). What a
+  project or sound has beyond that stays in it and in sight, but silent.
 - Speaker responses play without latency. The long part of a response is worked on in blocks whose
   work is spread over the time they last (`dsp/convolver.rs`); `speaker_spikes` (run like
   `cpu_cost`) prints the worst 32 samples beside the average.
@@ -108,7 +118,8 @@ Copies that delay the sound add to that without a limit. The name predates all b
 
 - Test: `cargo test`. The tests measure the sound, run the window without a display, and fail if
   processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints
-  the processor load. `preset_report` (same flags, with `EIGHTFOLD_AUDIO` listing WAV takes,
+  the processor load. `tail_cost` (same way) compares it while playing, in the silence after and
+  with input too small to be sound. `preset_report` (same flags, with `EIGHTFOLD_AUDIO` listing WAV takes,
   `;`-separated) runs every preset over real playing and prints level, noise between phrases,
   hiss, peaks, clicks and load, for evening out the presets; `EIGHTFOLD_PRESETS` limits it to
   names containing one of its `;`-separated parts. `tracker_report` (same way) counts

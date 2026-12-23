@@ -16,6 +16,7 @@ mod zoom;
 
 use std::cell::RefCell;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use egui::{self, Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use nice_plug::context::gui::GuiContext;
@@ -25,13 +26,14 @@ use nice_plug_egui::{
     create_egui_editor,
 };
 
+use crate::cost;
 use crate::dsp::{LAYERS, Stage};
 use crate::library::{self, Library};
 use crate::params::{EightfoldParams, LayerParams, Link, stage_name};
 use browser::{Browser, EffectMenus, Request};
 use cards::{CARD_HEIGHT, Card};
 use chain::Chain;
-use controls::{Control, GENERAL_HINT, Hand, Notes, Origin, Panel, arrow, cut_text};
+use controls::{Control, GENERAL_HINT, Hand, Notes, Origin, Panel, arrow, cut_text, text_button};
 use files::Picker;
 use meters::Bars;
 pub use meters::Meters;
@@ -187,6 +189,8 @@ pub struct EightfoldEditor {
     library: Library,
     browser: Browser,
     picker: Picker,
+    /// What the effects cost when they were stopped, and the parameter that counts edits then.
+    stopped_at: Option<(f32, i32)>,
     /// Why the last sound could not be saved or deleted, or empty.
     notice: String,
     /// Only there while the window is open.
@@ -211,6 +215,7 @@ pub fn create(
         library: Library::open(library::default_folder()),
         browser: Browser::default(),
         picker: Picker::default(),
+        stopped_at: None,
         notice: String::new(),
         host: None,
     };
@@ -276,6 +281,7 @@ impl EightfoldEditor {
         let seconds = ui.input(|input| input.stable_dt);
         self.bars.update(&self.meters, &self.params, seconds);
         self.needle.update(&self.meters, seconds);
+        self.resume_if_lighter();
         if self.bars.are_moving() || self.needle.is_showing() {
             ui.request_repaint();
         }
@@ -292,12 +298,32 @@ impl EightfoldEditor {
         let top_left = strip + vec2(0.0, LAYERS_HEIGHT + GAP);
         let request = if self.browser.is_open {
             let (library, notice) = (&self.library, &self.notice);
-            self.browser.draw(ui, library, &self.params, self.layer, notice, top_left)
+            let bars = &self.bars;
+            self.browser.draw(ui, library, &self.params, self.layer, bars, notice, top_left)
         } else {
             self.draw_page(ui, host, top_left)
         };
         self.draw_footer(ui, top_left + vec2(0.0, PAGE_HEIGHT + GAP / 2.0));
         self.handle(request, host);
+    }
+
+    /// Lets stopped effects play again once someone has made the chain lighter than it was. What
+    /// automation does to it doesn't count, or it could stop and start them over and over.
+    fn resume_if_lighter(&mut self) {
+        if !self.bars.is_stopped {
+            self.stopped_at = None;
+            return;
+        }
+        let (cost, edits) = (cost::of_all(&self.params), self.params.edits.value());
+        let Some((before, edits_before)) = self.stopped_at else {
+            self.stopped_at = Some((cost, edits));
+            self.notes.edited.set(false);
+            return;
+        };
+        // The host's undo sets an older count of edits.
+        if cost < before - 0.01 && (self.notes.edited.get() || edits != edits_before) {
+            self.meters.stopped.store(false, Ordering::Relaxed);
+        }
     }
 
     fn draw_page(
@@ -416,12 +442,42 @@ impl EightfoldEditor {
         if zoom::draw(ui, size) {
             self.notes.hint.set("How large the window is.");
         }
+        if self.bars.is_stopped {
+            self.draw_stop(
+                ui,
+                Rect::from_min_max(footer.min, pos2(load.left() - 12.0, footer.max.y)),
+            );
+            return;
+        }
         let text = footer.min + vec2(2.0, 4.0);
         cut_text(ui, text, load.left() - text.x - 12.0, self.notes.hint.get(), theme::TEXT_WEAK);
     }
 
+    /// Says that the effects are stopped, instead of any hint, and what to do about it.
+    fn draw_stop(&self, ui: &Ui, rect: Rect) {
+        ui.painter().rect_filled(rect, 4.0, theme::WARNING.gamma_multiply(0.25));
+        ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, theme::WARNING), StrokeKind::Inside);
+        let heaviest = cost::playing(&self.params).into_iter().take(3).map(|(layer, link, _)| {
+            let names = chain::all_names(&self.params, layer);
+            let name = names.into_iter().find(|(other, _)| *other == link).map(|(_, name)| name);
+            format!("{} (layer {})", name.unwrap_or_default(), layer + 1)
+        });
+        let text = format!(
+            "Effects stopped: they need more than this computer has. Heaviest: {}.",
+            heaviest.collect::<Vec<_>>().join(", ")
+        );
+        let resume =
+            Rect::from_min_max(pos2(rect.right() - 74.0, rect.top()), rect.max).shrink(2.0);
+        let place = rect.min + vec2(8.0, 4.0);
+        cut_text(ui, place, resume.left() - place.x - 8.0, &text, theme::TEXT);
+        if text_button(ui, resume, egui::Id::unique("resume"), "Resume").clicked() {
+            self.meters.stopped.store(false, Ordering::Relaxed);
+        }
+    }
+
     fn handle(&mut self, request: Option<Request>, host: &GuiContext) {
         let Some(request) = request else { return };
+        self.notes.edited.set(true);
         self.notice.clear();
         let params = &*self.params;
         let hand = Hand { host, params, notes: &self.notes, for_copy: false };

@@ -8,7 +8,9 @@ use egui::{
     StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
+use super::chain::TOO_HEAVY;
 use super::controls::{Hand, draw_arrow};
+use super::meters::Bars;
 use super::{GAP, PAGE_HEIGHT, ROW_WIDTH, theme};
 use crate::dsp::Stage;
 use crate::files::FileSlot;
@@ -94,12 +96,14 @@ impl Browser {
             .collect()
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the state of one frame")]
     pub fn draw(
         &mut self,
         ui: &mut Ui,
         library: &Library,
         params: &EightfoldParams,
         layer: usize,
+        bars: &Bars,
         notice: &str,
         top_left: Pos2,
     ) -> Option<Request> {
@@ -144,7 +148,12 @@ impl Browser {
                 let sound = &library.sounds[index];
                 let effects: Vec<_> =
                     sound.effects(&params.layers[layer]).into_iter().map(stage_name).collect();
-                format!("{}: {}", sound.name, effects.join(", "))
+                let text = format!("{}: {}", sound.name, effects.join(", "));
+                if bars.has_room_for(params, sound.cost(&params.layers[layer])) {
+                    text
+                } else {
+                    format!("{text}. {TOO_HEAVY}")
+                }
             }
             None if listed.is_empty() => "Nothing here yet.".to_owned(),
             None => String::new(),

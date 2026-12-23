@@ -87,6 +87,7 @@ impl Window {
             library: Library::open(None),
             browser: Browser::default(),
             picker: Picker::default(),
+            stopped_at: None,
             notice: String::new(),
             host: None,
         };
@@ -956,6 +957,117 @@ fn switches_can_be_moved_and_what_all_layers_share_cannot() {
     assert!(!has(&mut window));
 }
 
+fn is_stopped(window: &Window) -> bool {
+    window.editor.meters.stopped.load(Ordering::Relaxed)
+}
+
+#[test]
+fn stopped_effects_wait_for_resume_or_a_lighter_chain() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let stop = |window: &mut Window| {
+        window.editor.meters.stopped.store(true, Ordering::Relaxed);
+        window.frame(vec![]);
+    };
+    let set = |stage: Stage, on: f32| {
+        // SAFETY: the parameters are alive and used on one thread.
+        unsafe { params.layers[0].switch(stage).as_ptr()._internal_set_normalized_value(on) };
+    };
+    set(Stage::Amp, 1.0);
+    window.frame(vec![]);
+    let told = |window: &mut Window| {
+        window.texts().iter().any(|(text, _)| text.starts_with("Effects stopped"))
+    };
+    assert!(!told(&mut window));
+    stop(&mut window);
+    for page in Page::ALL {
+        window.show(page);
+        assert!(told(&mut window), "{}", page.name());
+    }
+    let text = window.texts().into_iter().find(|(text, _)| text.starts_with("Effects")).unwrap().0;
+    assert!(text.contains("Amp (layer 1), Reverb (layer 1)"), "{text}");
+    let resume = window.centre_of("Resume");
+    window.click(resume);
+    assert!(!is_stopped(&window) && !told(&mut window));
+
+    // Automation makes it lighter and heavier, which must not start and stop it over and over.
+    stop(&mut window);
+    set(Stage::Amp, 0.0);
+    window.frame(vec![]);
+    window.frame(vec![]);
+    assert!(is_stopped(&window));
+    set(Stage::Amp, 1.0);
+
+    // Something else changed by hand isn't lighter, and taking the amp out is.
+    window.show(Page::Chain);
+    let knob = window.centre_of("Feedback") - vec2(0.0, 35.0);
+    window.drag(knob, knob + vec2(0.0, 40.0));
+    let chorus = window.entry("Chorus");
+    window.click(chorus);
+    window.frame(vec![]);
+    assert!(is_stopped(&window));
+    let amp = window.tile("Amp");
+    window.frame(vec![Event::PointerMoved(amp)]);
+    window.click(amp + vec2(43.0, -25.0));
+    window.frame(vec![]);
+    assert!(!is_stopped(&window));
+
+    // A copy taken back by an undo of the host.
+    let before = params.serialize_fields();
+    let delay = window.entry("Delay");
+    window.click(delay);
+    stop(&mut window);
+    params.deserialize_fields(&before);
+    // SAFETY: as above.
+    unsafe { params.edits.as_ptr()._internal_set_normalized_value(0.5) };
+    window.frame(vec![]);
+    assert!(!is_stopped(&window));
+}
+
+#[test]
+fn the_window_says_when_no_more_fits() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let hint = |window: &mut Window, at: Pos2| {
+        window.frame(vec![Event::PointerMoved(at)]);
+        window.editor.notes.hint.get()
+    };
+    let reverb = window.entry("Reverb");
+    let usual = hint(&mut window, reverb);
+    assert_ne!(usual, chain::TOO_HEAVY);
+    // While what plays takes nearly all there is.
+    for _ in 0..100 {
+        window.editor.meters.measure_load(0.0080, 0.01);
+        window.frame(vec![]);
+    }
+    assert_eq!(hint(&mut window, reverb), chain::TOO_HEAVY);
+    window.editor.browser.is_open = true;
+    let sound = window.centre_of("+");
+    window.frame(vec![Event::PointerMoved(sound)]);
+    assert!(window.texts().iter().any(|(text, _)| text.contains(chain::TOO_HEAVY)));
+    window.editor.browser.is_open = false;
+
+    while params.has_room(0) {
+        let mut copies = params.copies(0);
+        copies.push(copy(Stage::Width, None));
+        params.set_copies(0, copies);
+    }
+    let count = params.copies(0).len();
+    window.click(reverb);
+    assert_eq!(params.copies(0).len(), count);
+    let full = "There is no room for another copy. Remove one first.";
+    assert!(window.texts().iter().any(|(text, _)| text == full));
+    // The first of an effect always has a place.
+    let chorus = window.entry("Chorus");
+    window.click(chorus);
+    assert!(params.is_shown(0, Stage::Chorus));
+    // A project may come with more.
+    let mut copies = params.copies(0);
+    copies.push(copy(Stage::Width, None));
+    params.set_copies(0, copies);
+    assert!(window.texts().iter().any(|(text, _)| text.contains("more copies than can play")));
+}
+
 /// Whatever makes an effect from another one or from a preset brings the files.
 #[test]
 fn files_go_along_with_effects_and_sounds() {
@@ -1180,6 +1292,9 @@ fn draw_pages() {
         save(&mut window, page.name());
     }
     window.show(Page::Drive);
+    window.editor.meters.stopped.store(true, Ordering::Relaxed);
+    save(&mut window, "stopped");
+    window.editor.meters.stopped.store(false, Ordering::Relaxed);
     window.editor.picker = Picker::starting_in(folder_of_files.0.clone());
     let speaker = window.centre_of("Speaker 1: Greenback SM57");
     window.click(speaker);

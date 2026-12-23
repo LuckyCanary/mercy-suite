@@ -1,6 +1,8 @@
+mod cost;
 mod dsp;
 mod editor;
 mod files;
+mod guard;
 mod library;
 mod modulation;
 mod params;
@@ -16,6 +18,7 @@ use nice_plug_egui::{EguiEditor, EguiEditorState, RepaintNotifier};
 use dsp::chain::Chain;
 use dsp::tuner::Tuner;
 use editor::{EightfoldEditor, Meters};
+use guard::Guard;
 use params::EightfoldParams;
 
 const DEFAULT_TEMPO: f64 = 120.0;
@@ -32,6 +35,7 @@ struct Eightfold {
     repaint: RepaintNotifier,
     chain: Chain,
     tuner: Tuner,
+    guard: Guard,
     mono_input: bool,
     /// The latency the host was last told, in samples.
     latency: usize,
@@ -47,6 +51,7 @@ impl Default for Eightfold {
             // The host's sample rate replaces this one in `activate`.
             chain: Chain::new(48_000.0),
             tuner: Tuner::new(48_000.0),
+            guard: Guard::new(ProcessMode::Realtime),
             mono_input: false,
             latency: 0,
         }
@@ -112,6 +117,7 @@ impl Plugin for Eightfold {
         self.chain = Chain::new(buffer_config.sample_rate);
         self.params.attach(self.chain.publisher(buffer_config.sample_rate));
         self.tuner = Tuner::new(buffer_config.sample_rate);
+        self.guard = Guard::new(buffer_config.process_mode);
         self.latency = self.chain.latency();
         context.set_latency_samples(self.latency as u32);
         true
@@ -132,7 +138,8 @@ impl Plugin for Eightfold {
         let transport = context.transport();
         // Some hosts report a tempo of zero while stopped.
         let tempo = transport.tempo.filter(|tempo| *tempo > 0.0).unwrap_or(DEFAULT_TEMPO);
-        let settings = self.params.settings(tempo as f32);
+        let mut settings = self.params.settings(tempo as f32);
+        settings.bypass |= self.guard.holds(&self.meters.stopped);
         // While the song plays, synced effects follow its beats instead of only their speed.
         if let (true, Some(beats)) = (transport.playing, transport.pos_beats()) {
             self.chain.align(&self.params.cycles(tempo as f32), tempo as f32, beats);
@@ -165,10 +172,12 @@ impl Plugin for Eightfold {
             context.set_latency_samples(self.latency as u32);
         }
 
+        let taken = started.elapsed().as_secs_f32();
+        let sound = left.len() as f32 / context.transport().sample_rate;
+        self.guard.measure(taken, sound, &self.meters.stopped);
         if editor_open {
-            let sound = left.len() as f32 / context.transport().sample_rate;
             if sound > 0.0 {
-                self.meters.measure_load(started.elapsed().as_secs_f32(), sound);
+                self.meters.measure_load(taken, sound);
             }
             self.meters.raise(&levels);
             self.repaint.request_repaint();

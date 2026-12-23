@@ -9,6 +9,7 @@ use std::sync::Arc;
 use nice_plug::context::gui::GuiContext;
 use nice_plug::prelude::*;
 
+use crate::cost;
 use crate::dsp::Stage;
 use crate::files::{self, FileSlot};
 use crate::modulation::{Assignment, Target, source_prefix, write_assignments};
@@ -189,6 +190,22 @@ impl Sound {
             targets.files.extend(effect.files);
         }
         targets
+    }
+
+    /// Roughly what adding it costs, as in [`cost`].
+    pub fn cost(&self, layer: &LayerParams) -> f32 {
+        let copies = self.copies().into_iter().map(|copy| Link::Copy(copy.knobs));
+        let copies = copies.filter(|link| link.switch(layer).value());
+        let copied: f32 = copies.map(|link| cost::of(&link, layer)).sum();
+        let first = |stage| match stage {
+            Stage::Amp
+                if layer.files_of(stage).iter().any(|file| self.files.contains_key(file.id)) =>
+            {
+                cost::CAPTURE
+            }
+            stage => cost::of_stage(stage),
+        };
+        copied + self.effects(layer).into_iter().map(first).sum::<f32>()
     }
 
     pub fn effects(&self, layer: &LayerParams) -> Vec<Stage> {

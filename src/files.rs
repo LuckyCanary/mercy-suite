@@ -22,6 +22,8 @@ struct Choice {
     is_pending: bool,
     /// Why the file can't be used, or empty.
     error: String,
+    /// Why the file must not be loaded, or empty.
+    refusal: String,
     /// Counts the changes, so loading notices when it was overtaken.
     turn: u64,
 }
@@ -94,6 +96,17 @@ impl FileSlot {
         }
     }
 
+    /// Keeps the file from being loaded, with the reason, or allows it again without one. Either
+    /// takes effect with the next [`load`](Self::load), and the path stays.
+    pub fn refuse(&self, why: &str) {
+        let mut choice = self.choice();
+        if choice.refusal != why {
+            choice.refusal = why.to_owned();
+            choice.is_pending = true;
+            choice.turn += 1;
+        }
+    }
+
     /// Has the file sent again, to an effect that is new.
     pub fn renew(&self, sample_rate: f32) {
         let mut choice = self.choice();
@@ -118,8 +131,10 @@ impl FileSlot {
         let _alone = self.loading.lock().unwrap_or_else(|error| error.into_inner());
         let choice = self.choice().clone();
         let (true, Some(sample_rate)) = (choice.is_pending, choice.sample_rate) else { return };
-        let path = (!choice.path.is_empty()).then_some(Path::new(&choice.path));
-        let result = (self.deliver)(path, sample_rate);
+        let is_used = !choice.path.is_empty() && choice.refusal.is_empty();
+        let result = (self.deliver)(is_used.then_some(Path::new(&choice.path)), sample_rate);
+        let result =
+            result.and(if choice.refusal.is_empty() { Ok(()) } else { Err(choice.refusal) });
         let mut now = self.choice();
         if now.turn == choice.turn {
             now.is_pending = false;
