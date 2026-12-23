@@ -9,6 +9,7 @@ use super::filter::{Filter, FilterSettings};
 use super::flanger::{Flanger, FlangerSettings};
 use super::gate::{Gate, GateSettings};
 use super::limiter::{Limiter, LimiterSettings};
+use super::octaver::{Octaver, OctaverSettings};
 use super::phaser::{Phaser, PhaserSettings};
 use super::pitch::{PitchSettings, PitchShifter};
 use super::pump::{Pump, PumpSettings};
@@ -17,6 +18,7 @@ use super::saturation::{Saturation, SaturationSettings};
 use super::sequencer::{Sequencer, SequencerSettings};
 use super::slot::{Fader, Slot};
 use super::smooth::Smooth;
+use super::sustainer::{Sustainer, SustainerSettings};
 use super::swell::{self, Swell, SwellSettings};
 use super::synth_filter::{SynthFilter, SynthFilterSettings};
 use super::synth_voice::{SynthVoice, SynthVoiceSettings};
@@ -39,6 +41,8 @@ pub struct Settings {
     pub filter: (bool, FilterSettings),
     pub eq: (bool, EqSettings),
     pub compressor: (bool, CompressorSettings),
+    pub sustainer: (bool, SustainerSettings),
+    pub octaver: (bool, OctaverSettings),
     pub wah: (bool, WahSettings),
     pub drive: (bool, DriveSettings),
     pub saturation: (bool, SaturationSettings),
@@ -68,6 +72,8 @@ pub struct Chain {
     filter: Slot<Filter>,
     eq: Slot<Eq>,
     compressor: Slot<Compressor>,
+    sustainer: Slot<Sustainer>,
+    octaver: Slot<Octaver>,
     wah: Slot<Wah>,
     drive: Slot<Drive>,
     saturation: Slot<Saturation>,
@@ -142,6 +148,8 @@ impl Chain {
             filter: Slot::new(sample_rate, Filter::new(sample_rate)),
             eq: Slot::new(sample_rate, Eq::new(sample_rate)),
             compressor: Slot::new(sample_rate, Compressor::new(sample_rate)),
+            sustainer: Slot::new(sample_rate, Sustainer::new(sample_rate)),
+            octaver: Slot::new(sample_rate, Octaver::new(sample_rate)),
             wah: Slot::new(sample_rate, Wah::new(sample_rate)),
             drive: Slot::new(sample_rate, Drive::new(sample_rate)),
             saturation: Slot::new(sample_rate, Saturation::new(sample_rate)),
@@ -265,6 +273,8 @@ impl Chain {
             self.filter.switch_off();
             self.eq.switch_off();
             self.compressor.switch_off();
+            self.sustainer.switch_off();
+            self.octaver.switch_off();
             self.wah.switch_off();
             self.drive.switch_off();
             self.saturation.switch_off();
@@ -307,6 +317,8 @@ impl Chain {
         self.filter.process(settings.filter.0, &settings.filter.1, frames);
         self.eq.process(settings.eq.0, &settings.eq.1, frames);
         self.compressor.process(settings.compressor.0, &settings.compressor.1, frames);
+        self.sustainer.process(settings.sustainer.0, &settings.sustainer.1, frames);
+        self.octaver.process(settings.octaver.0, &settings.octaver.1, frames);
         self.wah.process(settings.wah.0, &settings.wah.1, frames);
         self.drive.process(settings.drive.0, &settings.drive.1, frames);
         self.saturation.process(settings.saturation.0, &settings.saturation.1, frames);
@@ -354,6 +366,8 @@ impl Chain {
         self.filter.reset();
         self.eq.reset();
         self.compressor.reset();
+        self.sustainer.reset();
+        self.octaver.reset();
         self.wah.reset();
         self.drive.reset();
         self.saturation.reset();

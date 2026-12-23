@@ -71,8 +71,8 @@ impl Page {
     /// takes. All rows of a page share one place width. Reading order is the order of the sound.
     fn layout(self) -> &'static [&'static [usize]] {
         match self {
-            Page::Dynamics => &[&[2, 5, 3, 7], &[6, 4]],
-            Page::Drive => &[&[5, 3, 3]],
+            Page::Dynamics => &[&[2, 5, 3, 7], &[6, 5, 4]],
+            Page::Drive => &[&[4, 5, 3, 3]],
             Page::Modulation => &[&[5, 3, 4], &[5, 4]],
             Page::Rhythm => &[&[4, 5, 4]],
             Page::Space => &[&[5, 5, 3]],
@@ -83,10 +83,15 @@ impl Page {
     /// Whether an effect on the page is switched on, so it can't be forgotten behind another tab.
     fn any_on(self, p: &EightfoldParams) -> bool {
         let switches: &[&BoolParam] = match self {
-            Page::Dynamics => {
-                &[&p.gate.on, &p.filter.on, &p.eq.on, &p.compressor.on, &p.limiter.on]
-            }
-            Page::Drive => &[&p.drive.on, &p.saturation.on, &p.crusher.on],
+            Page::Dynamics => &[
+                &p.gate.on,
+                &p.filter.on,
+                &p.eq.on,
+                &p.compressor.on,
+                &p.sustainer.on,
+                &p.limiter.on,
+            ],
+            Page::Drive => &[&p.octaver.on, &p.drive.on, &p.saturation.on, &p.crusher.on],
             Page::Modulation => {
                 &[&p.wah.on, &p.chorus.on, &p.flanger.on, &p.phaser.on, &p.tremolo.on]
             }
@@ -241,6 +246,16 @@ impl EightfoldEditor {
             .knob("Makeup", &compressor.makeup)
             .knob("Mix", &compressor.mix);
 
+        let sustainer = &params.sustainer;
+        board
+            .card("Sustainer", &sustainer.on)
+            .chip("Freeze", 50.0, &sustainer.freeze)
+            .knob("Sustain", &sustainer.sustain)
+            .knob("Bloom", &sustainer.bloom)
+            .knob("Harmonic", &sustainer.harmonic)
+            .knob("Bloom time", &sustainer.bloom_time)
+            .knob("Freeze level", &sustainer.freeze_level);
+
         let limiter = &params.limiter;
         board
             .card("Limiter", &limiter.on)
@@ -252,6 +267,15 @@ impl EightfoldEditor {
 
     fn draw_drive(&self, board: &mut Board<'_, impl Cells>) {
         let params = &*self.params;
+        // It divides single notes, as the pedals it copies do; chords make it sputter.
+        let octaver = &params.octaver;
+        board
+            .card("Octaver", &octaver.on)
+            .knob("1 down", &octaver.first)
+            .knob("2 down", &octaver.second)
+            .knob("Dry", &octaver.dry)
+            .knob("Tone", &octaver.tone);
+
         let drive = &params.drive;
         board
             .card("Drive", &drive.on)

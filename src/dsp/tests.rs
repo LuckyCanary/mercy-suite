@@ -405,6 +405,79 @@ fn synth_voice_plays_the_note_played_as_loud_as_played() {
 }
 
 #[test]
+fn sustainer_holds_a_note_until_it_is_muted() {
+    let mut settings = all_off();
+    settings.sustainer.0 = true;
+    settings.sustainer.1.sustain = 1.0;
+    // A plucked note dying away 26 dB a second, then damped at 1.2 s.
+    let damped = (1.2 * RATE) as usize;
+    let input: Vec<f32> = sine(196.0, 1.6)
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let t = i as f32 / RATE;
+            let left = if i < damped { 1.0 } else { (-((i - damped) as f32) / 200.0).exp() };
+            0.3 * x * (-3.0 * t).exp() * left
+        })
+        .collect();
+    let output = run(&settings, input);
+    let level =
+        |from: f32, to: f32| power_db(&output[(from * RATE) as usize..(to * RATE) as usize]);
+    let early = level(0.1, 0.2);
+    assert_near(level(1.0, 1.1), early, 2.0, "held at the level picked");
+    assert!(level(1.4, 1.6) < early - 50.0, "still ringing after the mute");
+}
+
+#[test]
+fn sustainer_blooms_into_the_harmonic_and_freezes_a_chord() {
+    let mut settings = all_off();
+    settings.sustainer = (
+        true,
+        SustainerSettings {
+            sustain: 0.0,
+            bloom: 1.0,
+            harmonic: Harmonic::Octave,
+            bloom_seconds: 0.5,
+            freeze: false,
+            freeze_level: 1.0,
+        },
+    );
+    let input: Vec<f32> = sine(110.0, 2.0).iter().map(|x| 0.3 * x).collect();
+    let output = run(&settings, input);
+    assert!(tone_db(&output, 220.0) > tone_db(&output, 110.0) + 6.0, "the octave takes over");
+
+    // Frozen while a note plays, it keeps sounding after the note stops.
+    settings.sustainer.1.bloom = 0.0;
+    let mut chain = Chain::new(RATE);
+    let mut left: Vec<f32> = sine(440.0, 0.5).iter().map(|x| 0.3 * x).collect();
+    let mut right = left.clone();
+    chain.process(&settings, &mut left, &mut right, None);
+    settings.sustainer.1.freeze = true;
+    let mut left = vec![0.0; 2 * RATE as usize];
+    let mut right = left.clone();
+    chain.process(&settings, &mut left, &mut right, None);
+    let held = tone_db(&left, 440.0);
+    assert_near(held, tone_db(&sine(440.0, 1.0), 440.0) + 20.0 * 0.3f32.log10(), 4.0, "frozen");
+}
+
+#[test]
+fn octaver_divides_the_note_by_two_and_four() {
+    let mut settings = all_off();
+    settings.octaver =
+        (true, OctaverSettings { first: 1.0, second: 0.0, dry: 0.0, tone_hz: 1_000.0 });
+    let input: Vec<f32> = sawtooth(220.0, 1.5);
+    let output = run(&settings, input.clone());
+    assert!(tone_db(&output, 110.0) > tone_db(&output, 220.0) + 10.0, "an octave down");
+    settings.octaver.1 = OctaverSettings { first: 0.0, second: 1.0, dry: 0.0, tone_hz: 1_000.0 };
+    let output = run(&settings, input);
+    assert!(tone_db(&output, 55.0) > tone_db(&output, 110.0) + 10.0, "two octaves down");
+
+    // Noise under the floor doesn't make it buzz.
+    let hiss: Vec<f32> = noise(3, RATE as usize).iter().map(|x| 0.0005 * x).collect();
+    assert!(power_db(&run(&settings, hiss)) < -90.0, "buzzes on noise");
+}
+
+#[test]
 fn sequencer_steps_the_pitch_in_time() {
     let mut settings = all_off();
     settings.sequencer.0 = true;
@@ -974,6 +1047,8 @@ fn everything_on() -> Settings {
     s.sequencer.0 = true;
     s.synth_filter.0 = true;
     s.synth_voice.0 = true;
+    s.sustainer.0 = true;
+    s.octaver.0 = true;
     s.swell.0 = true;
     s.vocoder.0 = true;
     s.chorus.0 = true;

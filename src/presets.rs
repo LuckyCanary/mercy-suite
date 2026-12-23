@@ -149,7 +149,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         name: "Fuzz Lead",
         values: &[
-            ("tm_ou", -13.0),
+            ("tm_ou", -16.0),
             ("gt_on", 1.0),
             ("gt_th", -50.0),
             ("dr_on", 1.0),
@@ -179,6 +179,23 @@ pub const PRESETS: &[Preset] = &[
             ("rv_sz", 0.25),
             ("rv_dc", 0.8),
             ("rv_mx", 0.12),
+        ],
+    },
+    Preset {
+        // A square an octave under every note, into fuzz: huge single-note riffs.
+        name: "Octave Fuzz",
+        values: &[
+            ("oc_on", 1.0),
+            ("oc_o1", 0.8),
+            ("oc_dr", 0.7),
+            ("oc_tn", 900.0),
+            ("dr_on", 1.0),
+            ("dr_ty", 2.0),
+            ("dr_dr", 24.0),
+            ("dr_tn", 2_500.0),
+            ("dl_on", 0.0),
+            ("rv_mx", 0.12),
+            ("tm_ou", -17.0),
         ],
     },
     Preset {
@@ -237,6 +254,98 @@ pub const PRESETS: &[Preset] = &[
             ("dl_mx", 0.15),
         ],
     },
+    // Tunings: the whole guitar shifted down, chords and all. Poly mode delays the sound by
+    // 85 ms, which the DAW makes up for in playback; monitoring live, the delay can be felt.
+    // A single string can't be retuned on its own, so the drop tunings start from a guitar
+    // already tuned to Drop D.
+    Preset {
+        name: "Half Step Down",
+        values: &[
+            ("ps_on", 1.0),
+            ("ps_py", 1.0),
+            ("ps_st", -1.0),
+            ("ps_mx", 1.0),
+            ("dl_on", 0.0),
+            ("rv_on", 0.0),
+        ],
+    },
+    Preset {
+        name: "Whole Step Down",
+        values: &[
+            ("ps_on", 1.0),
+            ("ps_py", 1.0),
+            ("ps_st", -2.0),
+            ("ps_mx", 1.0),
+            ("dl_on", 0.0),
+            ("rv_on", 0.0),
+        ],
+    },
+    Preset {
+        name: "C Standard",
+        values: &[
+            ("ps_on", 1.0),
+            ("ps_py", 1.0),
+            ("ps_st", -4.0),
+            ("ps_mx", 1.0),
+            ("dl_on", 0.0),
+            ("rv_on", 0.0),
+        ],
+    },
+    Preset {
+        name: "B Standard",
+        values: &[
+            ("ps_on", 1.0),
+            ("ps_py", 1.0),
+            ("ps_st", -5.0),
+            ("ps_mx", 1.0),
+            ("dl_on", 0.0),
+            ("rv_on", 0.0),
+        ],
+    },
+    Preset {
+        name: "A Standard",
+        values: &[
+            ("ps_on", 1.0),
+            ("ps_py", 1.0),
+            ("ps_st", -7.0),
+            ("ps_mx", 1.0),
+            ("dl_on", 0.0),
+            ("rv_on", 0.0),
+        ],
+    },
+    Preset {
+        name: "Drop C (from Drop D)",
+        values: &[
+            ("ps_on", 1.0),
+            ("ps_py", 1.0),
+            ("ps_st", -2.0),
+            ("ps_mx", 1.0),
+            ("dl_on", 0.0),
+            ("rv_on", 0.0),
+        ],
+    },
+    Preset {
+        name: "Drop B (from Drop D)",
+        values: &[
+            ("ps_on", 1.0),
+            ("ps_py", 1.0),
+            ("ps_st", -3.0),
+            ("ps_mx", 1.0),
+            ("dl_on", 0.0),
+            ("rv_on", 0.0),
+        ],
+    },
+    Preset {
+        name: "Drop A (from Drop D)",
+        values: &[
+            ("ps_on", 1.0),
+            ("ps_py", 1.0),
+            ("ps_st", -5.0),
+            ("ps_mx", 1.0),
+            ("dl_on", 0.0),
+            ("rv_on", 0.0),
+        ],
+    },
     // Guitar as other instruments.
     Preset {
         name: "Synth Swell",
@@ -276,7 +385,7 @@ pub const PRESETS: &[Preset] = &[
         // level like an organ's, through a spinning speaker.
         name: "Organ",
         values: &[
-            ("tm_ou", -6.0),
+            ("tm_ou", -9.0),
             ("fl_on", 1.0),
             ("fl_lc", 50.0),
             ("fl_hc", 6_000.0),
@@ -352,6 +461,9 @@ pub const PRESETS: &[Preset] = &[
         // vibrato after the note has settled, and the body's bridge hill around 2.5 kHz.
         name: "Violin",
         values: &[
+            ("tm_ou", -4.0),
+            ("su_on", 1.0),
+            ("su_su", 0.8),
             ("cp_on", 1.0),
             ("cp_th", -40.0),
             ("cp_ra", 8.0),
@@ -385,6 +497,9 @@ pub const PRESETS: &[Preset] = &[
         // The violin an octave down, darker and with a slower, wider vibrato.
         name: "Cello",
         values: &[
+            ("tm_ou", -4.0),
+            ("su_on", 1.0),
+            ("su_su", 0.8),
             ("cp_on", 1.0),
             ("cp_th", -40.0),
             ("cp_ra", 8.0),
@@ -417,6 +532,9 @@ pub const PRESETS: &[Preset] = &[
         // envelope opens, a tongued 30 ms start and a little breath.
         name: "Trumpet",
         values: &[
+            ("su_on", 1.0),
+            ("su_su", 0.8),
+            ("tm_ou", -6.0),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
@@ -445,10 +563,12 @@ pub const PRESETS: &[Preset] = &[
         // The band-pass opens on every note like a hand moving over the mute: the trumpet wah.
         name: "Muted Trumpet",
         values: &[
+            ("su_on", 1.0),
+            ("su_su", 0.8),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
-            ("cp_mk", 10.0),
+            ("cp_mk", 20.0),
             ("sv_on", 1.0),
             ("sv_at", 25.0),
             ("sv_re", 80.0),
@@ -468,7 +588,7 @@ pub const PRESETS: &[Preset] = &[
             ("rv_sz", 0.5),
             ("rv_dc", 1.6),
             ("rv_mx", 0.2),
-            ("tm_ou", 4.0),
+            ("tm_ou", 6.0),
         ],
     },
     Preset {
@@ -476,6 +596,7 @@ pub const PRESETS: &[Preset] = &[
         // away as the guitar note does, with the thin bass of a small soundboard.
         name: "Harpsichord",
         values: &[
+            ("tm_ou", 5.0),
             ("sv_on", 1.0),
             ("sv_at", 1.0),
             ("sv_re", 250.0),
@@ -503,6 +624,9 @@ pub const PRESETS: &[Preset] = &[
         // A sine with plenty of breath, a gentle start and a light vibrato.
         name: "Flute",
         values: &[
+            ("tm_ou", -4.0),
+            ("su_on", 1.0),
+            ("su_su", 0.8),
             ("cp_on", 1.0),
             ("cp_th", -38.0),
             ("cp_ra", 6.0),
@@ -526,6 +650,9 @@ pub const PRESETS: &[Preset] = &[
         // A clarinet's bore leaves mostly odd harmonics, as a square wave has, softened above.
         name: "Clarinet",
         values: &[
+            ("tm_ou", -4.0),
+            ("su_on", 1.0),
+            ("su_su", 0.8),
             ("cp_on", 1.0),
             ("cp_th", -38.0),
             ("cp_ra", 6.0),
@@ -551,10 +678,13 @@ pub const PRESETS: &[Preset] = &[
         // A narrow pulse through a band near 1.2 kHz: an oboe's nasal reed.
         name: "Oboe",
         values: &[
+            ("su_on", 1.0),
+            ("su_su", 0.8),
+            ("tm_ou", 0.0),
             ("cp_on", 1.0),
             ("cp_th", -38.0),
             ("cp_ra", 6.0),
-            ("cp_mk", 12.0),
+            ("cp_mk", 22.0),
             ("sv_on", 1.0),
             ("sv_wv", 2.0),
             ("sv_at", 30.0),
@@ -580,6 +710,7 @@ pub const PRESETS: &[Preset] = &[
         // between notes.
         name: "Synth Lead",
         values: &[
+            ("tm_ou", -6.0),
             ("cp_on", 1.0),
             ("cp_th", -34.0),
             ("cp_ra", 6.0),
@@ -605,6 +736,7 @@ pub const PRESETS: &[Preset] = &[
         // every pick and shuts as the note fades.
         name: "Synth Bass",
         values: &[
+            ("tm_ou", -7.0),
             ("sv_on", 1.0),
             ("sv_oc", -1.0),
             ("sv_sb", 0.6),
@@ -624,6 +756,7 @@ pub const PRESETS: &[Preset] = &[
         // A hollow square lead with a slow filter sweep in time with the song.
         name: "Square Sweep",
         values: &[
+            ("tm_ou", -4.0),
             ("cp_on", 1.0),
             ("cp_th", -34.0),
             ("cp_ra", 6.0),
@@ -647,6 +780,9 @@ pub const PRESETS: &[Preset] = &[
         // A sine an octave up that slides slowly between notes and wavers: a theremin.
         name: "Theremin",
         values: &[
+            ("tm_ou", -4.0),
+            ("su_on", 1.0),
+            ("su_su", 0.8),
             ("cp_on", 1.0),
             ("cp_th", -40.0),
             ("cp_ra", 8.0),
@@ -662,6 +798,62 @@ pub const PRESETS: &[Preset] = &[
             ("dl_mx", 0.2),
             ("rv_sz", 0.8),
             ("rv_dc", 3.0),
+            ("rv_mx", 0.35),
+        ],
+    },
+    // Sustain.
+    Preset {
+        // Every note held at the level it was picked until the string is muted, like an EBow.
+        name: "Endless Lead",
+        values: &[
+            ("tm_ou", -3.0),
+            ("su_on", 1.0),
+            ("su_su", 1.0),
+            ("dr_on", 1.0),
+            ("dr_dr", 14.0),
+            ("dr_tn", 4_000.0),
+            ("dl_fb", 0.35),
+            ("dl_mx", 0.22),
+            ("rv_sz", 0.6),
+            ("rv_mx", 0.25),
+        ],
+    },
+    Preset {
+        // A held note rings, then blooms into the octave and a fifth like an amp on the edge of
+        // feedback.
+        name: "Feedback Lead",
+        values: &[
+            ("su_on", 1.0),
+            ("su_su", 0.9),
+            ("su_bl", 0.8),
+            ("su_hm", 1.0),
+            ("su_bt", 1.5),
+            ("dr_on", 1.0),
+            ("dr_ty", 1.0),
+            ("dr_dr", 22.0),
+            ("dr_tn", 3_500.0),
+            ("dl_fb", 0.3),
+            ("dl_mx", 0.2),
+            ("rv_mx", 0.2),
+            ("tm_ou", -16.0),
+        ],
+    },
+    Preset {
+        // Switch Freeze on over a chord and it hangs there as a pad, softened by a large hall,
+        // while you play over it.
+        name: "Freeze Pad",
+        values: &[
+            ("su_on", 1.0),
+            ("su_su", 0.0),
+            ("su_fl", 0.7),
+            ("ch_on", 1.0),
+            ("ch_rt", 0.3),
+            ("ch_dp", 0.4),
+            ("ch_mx", 0.3),
+            ("dl_on", 0.0),
+            ("rv_pd", 30.0),
+            ("rv_sz", 0.9),
+            ("rv_dc", 5.0),
             ("rv_mx", 0.35),
         ],
     },
@@ -711,7 +903,7 @@ pub const PRESETS: &[Preset] = &[
         // A held note played back as a rising and falling arpeggio, in time with the song.
         name: "Arpeggiator",
         values: &[
-            ("tm_ou", -1.0),
+            ("tm_ou", -3.0),
             ("cp_on", 1.0),
             ("cp_th", -30.0),
             ("cp_ra", 4.0),

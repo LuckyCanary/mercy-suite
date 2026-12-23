@@ -3,10 +3,11 @@ use nice_plug::prelude::*;
 use crate::dsp::chain::{Cycles, Settings};
 use crate::dsp::{
     ChorusSettings, CompressorSettings, CrusherSettings, DelaySettings, DriveKind, DriveSettings,
-    EqSettings, FilterKind, FilterSettings, FlangerSettings, GateSettings, LimiterSettings,
-    MAX_DELAY_SECONDS, PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, STEPS,
-    SaturationSettings, SequencerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings,
-    TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
+    EqSettings, FilterKind, FilterSettings, FlangerSettings, GateSettings, Harmonic,
+    LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, PhaserSettings, PitchSettings,
+    PumpSettings, ReverbSettings, STEPS, SaturationSettings, SequencerSettings, SustainerSettings,
+    SwellSettings, SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings,
+    VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -25,6 +26,10 @@ pub struct EightfoldParams {
     pub eq: EqParams,
     #[nested(group = "Compressor")]
     pub compressor: CompressorParams,
+    #[nested(group = "Sustainer")]
+    pub sustainer: SustainerParams,
+    #[nested(group = "Octaver")]
+    pub octaver: OctaverParams,
     #[nested(group = "Wah")]
     pub wah: WahParams,
     #[nested(group = "Drive")]
@@ -121,6 +126,38 @@ pub struct EqParams {
     pub high: FloatParam,
     #[id = "eq_hf"]
     pub high_frequency: FloatParam,
+}
+
+#[derive(Params)]
+pub struct SustainerParams {
+    #[id = "su_on"]
+    pub on: BoolParam,
+    #[id = "su_su"]
+    pub sustain: FloatParam,
+    #[id = "su_bl"]
+    pub bloom: FloatParam,
+    #[id = "su_hm"]
+    pub harmonic: EnumParam<FeedbackHarmonic>,
+    #[id = "su_bt"]
+    pub bloom_time: FloatParam,
+    #[id = "su_fz"]
+    pub freeze: BoolParam,
+    #[id = "su_fl"]
+    pub freeze_level: FloatParam,
+}
+
+#[derive(Params)]
+pub struct OctaverParams {
+    #[id = "oc_on"]
+    pub on: BoolParam,
+    #[id = "oc_o1"]
+    pub first: FloatParam,
+    #[id = "oc_o2"]
+    pub second: FloatParam,
+    #[id = "oc_dr"]
+    pub dry: FloatParam,
+    #[id = "oc_tn"]
+    pub tone: FloatParam,
 }
 
 #[derive(Params)]
@@ -521,6 +558,29 @@ impl GatePattern {
     }
 }
 
+/// Where a held note settles when it feeds back.
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum FeedbackHarmonic {
+    #[id = "oct"]
+    Octave,
+    #[id = "12th"]
+    #[name = "Octave + fifth"]
+    Twelfth,
+    #[id = "2oct"]
+    #[name = "Two octaves"]
+    TwoOctaves,
+}
+
+impl FeedbackHarmonic {
+    fn harmonic(self) -> Harmonic {
+        match self {
+            Self::Octave => Harmonic::Octave,
+            Self::Twelfth => Harmonic::Twelfth,
+            Self::TwoOctaves => Harmonic::TwoOctaves,
+        }
+    }
+}
+
 #[derive(Enum, Clone, Copy, PartialEq)]
 pub enum WaveShape {
     #[id = "saw"]
@@ -718,6 +778,8 @@ impl EightfoldParams {
             filter,
             eq,
             compressor,
+            sustainer,
+            octaver,
             wah,
             drive,
             saturation,
@@ -784,6 +846,26 @@ impl EightfoldParams {
                     makeup_db: compressor.makeup.value(),
                     mix: compressor.mix.value(),
                     sidechain_filter: compressor.sidechain_filter.value(),
+                },
+            ),
+            sustainer: (
+                sustainer.on.value(),
+                SustainerSettings {
+                    sustain: sustainer.sustain.value(),
+                    bloom: sustainer.bloom.value(),
+                    harmonic: sustainer.harmonic.value().harmonic(),
+                    bloom_seconds: sustainer.bloom_time.value(),
+                    freeze: sustainer.freeze.value(),
+                    freeze_level: sustainer.freeze_level.value(),
+                },
+            ),
+            octaver: (
+                octaver.on.value(),
+                OctaverSettings {
+                    first: octaver.first.value(),
+                    second: octaver.second.value(),
+                    dry: octaver.dry.value(),
+                    tone_hz: octaver.tone.value(),
                 },
             ),
             wah: (
@@ -1044,6 +1126,24 @@ impl Default for EightfoldParams {
                 makeup: decibels("Compressor Makeup", 0.0, 0.0, 24.0),
                 mix: percent("Compressor Mix", 1.0),
                 sidechain_filter: BoolParam::new("Compressor Sidechain HPF", false),
+            },
+            sustainer: SustainerParams {
+                on: switch("Sustainer", false),
+                sustain: percent("Sustainer Sustain", 0.7),
+                bloom: percent("Sustainer Bloom", 0.0),
+                harmonic: EnumParam::new("Sustainer Harmonic", FeedbackHarmonic::Octave),
+                bloom_time: FloatParam::new("Sustainer Bloom Time", 2.0, logarithmic(0.3, 8.0))
+                    .with_unit(" s")
+                    .with_value_to_string(formatters::v2s_f32_rounded(1)),
+                freeze: BoolParam::new("Sustainer Freeze", false),
+                freeze_level: percent("Sustainer Freeze Level", 0.8),
+            },
+            octaver: OctaverParams {
+                on: switch("Octaver", false),
+                first: percent("Octaver Octave Down", 0.7),
+                second: percent("Octaver Two Down", 0.0),
+                dry: percent("Octaver Dry", 1.0),
+                tone: hertz("Octaver Tone", 600.0, 100.0, 4_000.0),
             },
             wah: WahParams {
                 on: switch("Wah", false),

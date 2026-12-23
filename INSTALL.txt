@@ -45,6 +45,14 @@ USE
   takes. Raise Threshold if string or pick noise still gets through or
   starts swells. It delays the sound by 5 ms to fade the last note out
   before the next pick.
+- Octaver (Drive page): adds the note an octave (1 down) and two octaves
+  (2 down) below, the way analog octave pedals do; Tone rounds it off.
+  Single notes only.
+- Sustainer (Dynamics page): Sustain holds each note at the level you
+  picked it until you mute the string. Bloom lets a held note turn into
+  feedback at Harmonic (octave, octave + fifth, two octaves) over Bloom
+  time. Freeze captures what you are playing and holds it as a pad while
+  you play over it; map it to a footswitch in your DAW for live use.
 - Synth Voice: an oscillator that plays the note you play, as loud as you
   play it. Single notes only; chords leave it silent. Wave picks the tone
   (saw for strings and brass, square for clarinet, pulse for reeds, sine
@@ -65,11 +73,18 @@ USE
 - Output Trim above 0 dB can push the sound past the limiter's ceiling.
 - If the knobs seem stuck, the plugin is bypassed in the DAW: Reaper stops
   running a bypassed plugin.
+- Tuning presets (Half Step Down, Whole Step Down, C/B/A Standard) shift
+  the whole guitar down, chords included. They delay the sound by 85 ms,
+  which Reaper makes up for on playback but which you feel when
+  monitoring live. A single string can't be retuned in software, so for
+  drop tunings tune your low E to D yourself and use Drop C, B or A (from
+  Drop D).
 - "Presets" at the top has starting points. Synth Swell, Organ, Bowed
   Guitar, Bass Guitar and Talking Guitar turn the guitar into other
   instruments; Violin, Cello, Trumpet, Muted Trumpet,
   Harpsichord, Flute, Clarinet, Oboe, Synth Lead, Synth Bass, Square Sweep
-  and Theremin play single notes through the synth voice; Arpeggiator
+  and Theremin play single notes through the synth voice; Endless Lead,
+  Feedback Lead and Freeze Pad show off the sustainer; Arpeggiator
   plays a held note as an arpeggio. To save your own in Reaper, use the +
   button at the top of the FX window.
 
