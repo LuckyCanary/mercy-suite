@@ -317,10 +317,18 @@ pub struct SynthVoiceParams {
     pub glide: FloatParam,
     #[id = "sv_vb"]
     pub vibrato: FloatParam,
+    #[id = "sv_vr"]
+    pub vibrato_rate: FloatParam,
+    #[id = "sv_sc"]
+    pub scoop: FloatParam,
     #[id = "sv_br"]
     pub breath: FloatParam,
+    #[id = "sv_ch"]
+    pub chiff: FloatParam,
     #[id = "sv_at"]
     pub attack: FloatParam,
+    #[id = "sv_dc"]
+    pub decay: FloatParam,
     #[id = "sv_re"]
     pub release: FloatParam,
     #[id = "sv_mx"]
@@ -807,6 +815,10 @@ pub enum WaveShape {
     Pulse,
     #[id = "sin"]
     Sine,
+    #[id = "tin"]
+    Tine,
+    #[id = "bel"]
+    Bell,
 }
 
 impl WaveShape {
@@ -816,6 +828,8 @@ impl WaveShape {
             Self::Square => Wave::Square,
             Self::Pulse => Wave::Pulse,
             Self::Sine => Wave::Sine,
+            Self::Tine => Wave::Tine,
+            Self::Bell => Wave::Bell,
         }
     }
 }
@@ -1178,8 +1192,15 @@ impl EightfoldParams {
                     detune_cents: synth_voice.detune.value(),
                     glide_ms: synth_voice.glide.value(),
                     vibrato_cents: synth_voice.vibrato.value(),
+                    vibrato_hz: synth_voice.vibrato_rate.value(),
+                    scoop_cents: synth_voice.scoop.value(),
                     breath: synth_voice.breath.value(),
+                    chiff: synth_voice.chiff.value(),
                     attack_ms: synth_voice.attack.value(),
+                    decay_seconds: match synth_voice.decay.value() {
+                        held if held >= DECAY_HELD => f32::INFINITY,
+                        seconds => seconds,
+                    },
                     release_ms: synth_voice.release.value(),
                     mix: synth_voice.mix.value(),
                 },
@@ -1507,8 +1528,29 @@ impl Default for EightfoldParams {
                 )
                 .with_unit(" ct")
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
+                // The 5 to 7 a second that string and brass players use.
+                vibrato_rate: rate("Synth Voice Vibrato Rate", 5.5, 3.0, 9.0),
+                scoop: FloatParam::new(
+                    "Synth Voice Scoop",
+                    0.0,
+                    FloatRange::Linear { min: 0.0, max: 200.0 },
+                )
+                .with_unit(" ct")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
                 breath: percent("Synth Voice Breath", 0.0),
+                chiff: percent("Synth Voice Chiff", 0.0),
                 attack: milliseconds("Synth Voice Attack", 5.0, 1.0, 1_000.0),
+                decay: FloatParam::new(
+                    "Synth Voice Decay",
+                    DECAY_HELD,
+                    logarithmic(0.1, DECAY_HELD),
+                )
+                .with_value_to_string(std::sync::Arc::new(
+                    |seconds| match seconds {
+                        held if held >= DECAY_HELD => "Held".to_owned(),
+                        seconds => format!("{seconds:.1} s"),
+                    },
+                )),
                 release: milliseconds("Synth Voice Release", 120.0, 10.0, 2_000.0),
                 mix: percent("Synth Voice Mix", 1.0),
             },
@@ -1640,6 +1682,9 @@ impl Default for EightfoldParams {
         }
     }
 }
+
+/// The synth voice's longest decay, which holds each note as long as the guitar's.
+const DECAY_HELD: f32 = 12.0;
 
 fn switch(effect: &str, on: bool) -> BoolParam {
     BoolParam::new(format!("{effect} On"), on)

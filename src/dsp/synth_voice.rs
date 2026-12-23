@@ -6,8 +6,6 @@ use super::smooth::Smooth;
 use super::svf::{Coefficients, Svf};
 use super::{BLOCK, Frame, keep, lerp};
 
-/// Vibrato speed, in the 5 to 7 a second that string and brass players use.
-const VIBRATO_HZ: f32 = 5.5;
 /// How long after a new note the vibrato takes to come in, as a player's does.
 const VIBRATO_ONSET_SECONDS: f32 = 0.35;
 /// A pitch change this large (in semitones) is a new note.
@@ -29,6 +27,9 @@ const ONSET_JUMP: f32 = 2.0;
 const ONSET_HOLD_SECONDS: f32 = 0.05;
 /// Quieter than this (-60 dB) is no pick.
 const ONSET_FLOOR: f32 = 1e-3;
+/// How quickly a scooped note rises to pitch, and the attack noise dies away.
+const SCOOP_MS: f32 = 50.0;
+const CHIFF_MS: f32 = 25.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Wave {
@@ -37,6 +38,24 @@ pub enum Wave {
     /// A quarter-wide pulse, nasal like a reed.
     Pulse,
     Sine,
+    /// A sine bent by another on the same note, brightest when struck and mellowing as it rings,
+    /// like an electric piano's tine.
+    Tine,
+    /// The same with the bending sine 3.5 times higher, for the clashing overtones of a bell.
+    Bell,
+}
+
+impl Wave {
+    /// The frequency-modulated waves' modulator, as a multiple of the note, its depth (the
+    /// modulation index) when struck and once rung out, and how long (in seconds) it takes to
+    /// mellow.
+    fn modulation(self) -> Option<(f32, f32, f32, f32)> {
+        match self {
+            Wave::Tine => Some((1.0, 2.5, 0.3, 0.5)),
+            Wave::Bell => Some((3.5, 3.0, 0.6, 1.2)),
+            _ => None,
+        }
+    }
 }
 
 pub struct SynthVoiceSettings {
@@ -49,9 +68,18 @@ pub struct SynthVoiceSettings {
     pub detune_cents: f32,
     pub glide_ms: f32,
     pub vibrato_cents: f32,
+    pub vibrato_hz: f32,
+    /// How far below the note (in cents) each new one starts and rises from, as brass players
+    /// and singers do.
+    pub scoop_cents: f32,
     /// Breath or bow noise along with the tone, from 0 to 1.
     pub breath: f32,
+    /// A burst of noise at the start of each note, from 0 to 1: bow scratch, a flute's chiff.
+    pub chiff: f32,
     pub attack_ms: f32,
+    /// How long each note takes to fade by 60 dB after it starts, like a struck string.
+    /// Infinite holds it as long as the guitar's note.
+    pub decay_seconds: f32,
     pub release_ms: f32,
     pub mix: f32,
 }
@@ -69,7 +97,8 @@ pub struct SynthVoice {
     target: Option<f32>,
     /// How long the tracker has had no period, in samples.
     lost: usize,
-    /// Seconds since the last new note, for the vibrato's onset.
+    /// Seconds since the last new note or pick, for the vibrato's onset, the scoop, the attack
+    /// noise, the decay and how bright a tine or bell still is.
     since_note: f32,
     /// Fast and slow followers of the level as played, which find picks.
     fast: f32,
@@ -78,10 +107,16 @@ pub struct SynthVoice {
     listening: usize,
     hold: usize,
     phases: [f32; 3],
+    /// The modulators of the frequency-modulated waves, for the main and the detuned oscillator.
+    modulator_phases: [f32; 2],
     vibrato_phase: f32,
     level: f32,
     /// The voice's loudness, following the level with the attack and release.
     amplitude: f32,
+    /// The tine or bell's modulation depth and the attack noise's level, both eased so a new
+    /// pick doesn't click.
+    depth: f32,
+    burst: f32,
     breath_filter: Svf,
     breath_band: Coefficients,
     noise: u32,
@@ -103,9 +138,12 @@ impl SynthVoice {
             listening: 0,
             hold: 0,
             phases: [0.0; 3],
+            modulator_phases: [0.0; 2],
             vibrato_phase: 0.0,
             level: 0.0,
             amplitude: 0.0,
+            depth: 0.0,
+            burst: 0.0,
             breath_filter: Svf::default(),
             breath_band: Coefficients::band_pass(sample_rate, BREATH_HZ, 0.8),
             noise: 0x9e37_79b9,
@@ -140,8 +178,8 @@ fn blep(phase: f32, step: f32) -> f32 {
 }
 
 /// Each wave scaled to the loudness (RMS) of a sine of the same peak, so changing waves keeps
-/// the level.
-fn oscillator(wave: Wave, phase: f32, step: f32) -> f32 {
+/// the level. Frequency modulation keeps a sine's loudness whatever its index.
+fn oscillator(wave: Wave, phase: f32, step: f32, modulator: f32, depth: f32) -> f32 {
     let pulse = |width: f32| {
         let high = if phase < width { 1.0 } else { -1.0 };
         high + blep(phase, step) - blep((phase + 1.0 - width).fract(), step)
@@ -152,6 +190,7 @@ fn oscillator(wave: Wave, phase: f32, step: f32) -> f32 {
         // Its average isn't zero; taking it off keeps the wave centred.
         Wave::Pulse => 0.816 * (pulse(0.25) + 0.5),
         Wave::Sine => (phase * TAU).sin(),
+        Wave::Tine | Wave::Bell => (phase * TAU + depth * (modulator * TAU).sin()).sin(),
     }
 }
 
@@ -162,6 +201,7 @@ impl Effect for SynthVoice {
         let glide = keep(self.sample_rate, settings.glide_ms.max(0.1));
         let attack = keep(self.sample_rate, settings.attack_ms);
         let release = keep(self.sample_rate, settings.release_ms);
+        let ease = keep(self.sample_rate, 2.0);
         let level_attack = keep(self.sample_rate, LEVEL_ATTACK_MS);
         let level_release = keep(self.sample_rate, 30.0);
         let fast_attack = keep(self.sample_rate, 0.5);
@@ -169,6 +209,9 @@ impl Effect for SynthVoice {
         let slow_keep = keep(self.sample_rate, 40.0);
         let lost_after = (LOST_SECONDS * self.sample_rate) as usize;
         let detune = (settings.detune_cents / 1200.0).exp2();
+        let modulation = settings.wave.modulation();
+        // ln(1000): a fall of 60 dB.
+        let decay_rate = 6.9 / settings.decay_seconds;
         self.mix.set(settings.mix);
 
         for (index, frame) in frames.iter_mut().enumerate() {
@@ -182,6 +225,7 @@ impl Effect for SynthVoice {
             if self.hold == 0 && self.fast > ONSET_FLOOR && self.fast > ONSET_JUMP * self.slow {
                 self.hold = (ONSET_HOLD_SECONDS * self.sample_rate) as usize;
                 self.listening = (LISTEN_SECONDS * self.sample_rate) as usize;
+                self.since_note = 0.0;
             }
             match self.tracker.period() {
                 Some(period) => {
@@ -208,34 +252,57 @@ impl Effect for SynthVoice {
             let input = frame[0].abs().max(frame[1].abs());
             let keep = if input > self.level { level_attack } else { level_release };
             self.level = input + keep * (self.level - input);
-            let wanted = if sounding && self.listening == 0 { self.level } else { 0.0 };
+            let fading = (-decay_rate * self.since_note).exp();
+            let wanted = if sounding && self.listening == 0 { self.level * fading } else { 0.0 };
             let keep = if wanted > self.amplitude { attack } else { release };
             self.amplitude = wanted + keep * (self.amplitude - wanted);
 
             self.since_note += 1.0 / self.sample_rate;
-            self.vibrato_phase = (self.vibrato_phase + VIBRATO_HZ / self.sample_rate).fract();
+            self.vibrato_phase =
+                (self.vibrato_phase + settings.vibrato_hz / self.sample_rate).fract();
             let onset = (self.since_note / VIBRATO_ONSET_SECONDS).min(1.0);
             let vibrato =
                 settings.vibrato_cents / 1200.0 * onset * (self.vibrato_phase * TAU).sin();
-            let hz = (self.pitch + vibrato).exp2().min(0.45 * self.sample_rate);
+            let scoop =
+                settings.scoop_cents / 1200.0 * (-1_000.0 * self.since_note / SCOOP_MS).exp();
+            let hz = (self.pitch + vibrato - scoop).exp2().min(0.45 * self.sample_rate);
 
             let mut tone = 0.0;
             let steps = [hz, hz * detune, 0.5 * hz].map(|hz| hz / self.sample_rate);
             for (phase, step) in self.phases.iter_mut().zip(steps) {
                 *phase = (*phase + step).fract();
             }
-            let main = oscillator(settings.wave, self.phases[0], steps[0]);
+            let (ratio, struck, rung, mellow) = modulation.unwrap_or((0.0, 0.0, 0.0, 1.0));
+            for (phase, step) in self.modulator_phases.iter_mut().zip(steps) {
+                *phase = (*phase + ratio * step).fract();
+            }
+            let depth = rung + (struck - rung) * (-self.since_note / mellow).exp();
+            self.depth = depth + ease * (self.depth - depth);
+            let [main_modulator, second_modulator] = self.modulator_phases;
+            let main =
+                oscillator(settings.wave, self.phases[0], steps[0], main_modulator, self.depth);
             if settings.detune_cents > 0.0 {
-                let second = oscillator(settings.wave, self.phases[1], steps[1]);
+                let second = oscillator(
+                    settings.wave,
+                    self.phases[1],
+                    steps[1],
+                    second_modulator,
+                    self.depth,
+                );
                 tone += std::f32::consts::FRAC_1_SQRT_2 * (main + second);
             } else {
                 tone += main;
             }
-            tone += settings.sub * oscillator(Wave::Square, self.phases[2], steps[2]);
+            tone += settings.sub * oscillator(Wave::Square, self.phases[2], steps[2], 0.0, 0.0);
             let noise = self.next_noise();
-            tone += settings.breath * 2.0 * self.breath_filter.process(&self.breath_band, noise);
+            let noise = 2.0 * self.breath_filter.process(&self.breath_band, noise);
+            tone += settings.breath * noise;
 
-            let synth = tone * self.amplitude;
+            // The attack noise comes in at the level played, ahead of the voice's own attack.
+            let burst = if sounding && self.listening == 0 { self.level } else { 0.0 };
+            self.burst = burst + ease * (self.burst - burst);
+            let chiff = settings.chiff * 3.0 * (-1_000.0 * self.since_note / CHIFF_MS).exp();
+            let synth = tone * self.amplitude + chiff * self.burst * noise;
             let mix = self.mix.next();
             for sample in frame.iter_mut() {
                 *sample = lerp(*sample, synth, mix);
@@ -248,6 +315,8 @@ impl Effect for SynthVoice {
         self.target = None;
         self.lost = usize::MAX;
         self.amplitude = 0.0;
+        self.depth = 0.0;
+        self.burst = 0.0;
         self.fast = 0.0;
         self.slow = 0.0;
         self.listening = 0;

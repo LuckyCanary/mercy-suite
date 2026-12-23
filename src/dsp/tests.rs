@@ -61,7 +61,11 @@ fn power_db(samples: &[f32]) -> f32 {
 
 /// Level of one frequency in the last half second, where a full-scale sine is 0 dB.
 fn tone_db(samples: &[f32], hz: f32) -> f32 {
-    let tail = &samples[samples.len() - RATE as usize / 2..];
+    tone_db_over(&samples[samples.len() - RATE as usize / 2..], hz)
+}
+
+/// The same over all of `tail`.
+fn tone_db_over(tail: &[f32], hz: f32) -> f32 {
     let (mut re, mut im, mut total) = (0.0f64, 0.0f64, 0.0f64);
     for (i, sample) in tail.iter().enumerate() {
         let share = i as f64 / tail.len() as f64;
@@ -72,6 +76,18 @@ fn tone_db(samples: &[f32], hz: f32) -> f32 {
         total += window;
     }
     (20.0 * (2.0 * re.hypot(im) / total).max(1e-9).log10()) as f32
+}
+
+/// The average frequency of a wave, from where it first and last rises through zero.
+fn mean_hz(samples: &[f32]) -> f32 {
+    let rising: Vec<f32> = samples
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[0] < 0.0 && pair[1] >= 0.0)
+        .map(|(i, pair)| i as f32 + pair[0] / (pair[0] - pair[1]))
+        .collect();
+    let span = rising[rising.len() - 1] - rising[0];
+    (rising.len() - 1) as f32 * RATE / span
 }
 
 fn assert_near(actual: f32, expected: f32, tolerance: f32, what: &str) {
@@ -402,6 +418,55 @@ fn synth_voice_plays_the_note_played_as_loud_as_played() {
     // Silence stays silent.
     let silent = run(&settings, vec![0.0; RATE as usize]);
     assert!(power_db(&silent) < -120.0, "plays with nothing played");
+}
+
+#[test]
+fn synth_voice_decays_scoops_and_mellows_each_note() {
+    let mut settings = all_off();
+    settings.synth_voice.0 = true;
+    settings.synth_voice.1.wave = synth_voice::Wave::Sine;
+    let input: Vec<f32> = sine(220.0, 2.0).iter().map(|x| 0.3 * x).collect();
+    let part = |output: &[f32], from: f32, seconds: f32| {
+        output[(from * RATE) as usize..((from + seconds) * RATE) as usize].to_vec()
+    };
+
+    // Held, the note stays as loud as played; with a 1 s decay it falls about 60 dB a second.
+    let held = run(&settings, input.clone());
+    settings.synth_voice.1.decay_seconds = 1.0;
+    let decayed = run(&settings, input.clone());
+    settings.synth_voice.1.decay_seconds = f32::INFINITY;
+    let fall =
+        |output: &[f32]| power_db(&part(output, 0.4, 0.1)) - power_db(&part(output, 1.4, 0.1));
+    assert_near(fall(&held), 0.0, 1.5, "held note");
+    assert_near(fall(&decayed), 60.0, 8.0, "decayed note");
+
+    // Scooped, the note starts flat and rises to pitch.
+    settings.synth_voice.1.scoop_cents = 200.0;
+    let scooped = run(&settings, input.clone());
+    settings.synth_voice.1.scoop_cents = 0.0;
+    let cents = |output: &[f32], from: f32| {
+        1200.0 * (mean_hz(&part(output, from, 0.09)) / mean_hz(&part(&held, from, 0.09))).log2()
+    };
+    assert!(cents(&scooped, 0.03) < -30.0, "starts flat: {}", cents(&scooped, 0.03));
+    assert_near(cents(&scooped, 0.5), 0.0, 3.0, "on pitch once settled");
+
+    // The attack noise is there at the start of the note and gone once it rings.
+    settings.synth_voice.1.chiff = 1.0;
+    let chiffed = run(&settings, input.clone());
+    settings.synth_voice.1.chiff = 0.0;
+    let added: Vec<f32> = chiffed.iter().zip(&held).map(|(a, b)| a - b).collect();
+    let start = power_db(&part(&added, 0.0, 0.1));
+    assert!(start > -30.0, "attack noise: {start}");
+    assert!(power_db(&part(&added, 1.0, 0.1)) < start - 60.0, "noise after the attack");
+
+    // A tine is bright when struck and mellows to nearly a sine.
+    settings.synth_voice.1.wave = synth_voice::Wave::Tine;
+    let tine = run(&settings, input);
+    let bright = |from: f32| {
+        let part = part(&tine, from, 0.1);
+        tone_db_over(&part, 440.0) - tone_db_over(&part, 220.0)
+    };
+    assert!(bright(0.03) > bright(1.5) + 10.0, "mellows: {} then {}", bright(0.03), bright(1.5));
 }
 
 #[test]

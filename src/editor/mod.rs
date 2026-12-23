@@ -78,7 +78,7 @@ impl Page {
             Page::Modulation => &[&[5, 3, 3, 4], &[5, 4, 2]],
             Page::Rhythm => &[&[4, 5, 3, 4]],
             Page::Space => &[&[5, 6, 3]],
-            Page::Synth => &[&[9], &[10, 2], &[4, 8]],
+            Page::Synth => &[&[9], &[14, 2], &[4, 8]],
         }
     }
 
@@ -488,8 +488,12 @@ impl EightfoldEditor {
             .knob("Detune", &voice.detune)
             .knob("Glide", &voice.glide)
             .knob("Vibrato", &voice.vibrato)
+            .knob("Vib Rate", &voice.vibrato_rate)
+            .knob("Scoop", &voice.scoop)
             .knob("Breath", &voice.breath)
+            .knob("Chiff", &voice.chiff)
             .knob("Attack", &voice.attack)
+            .knob("Decay", &voice.decay)
             .knob("Release", &voice.release)
             .knob("Mix", &voice.mix);
 
