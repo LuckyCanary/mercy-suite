@@ -5,7 +5,7 @@ use crate::dsp::{
     ChorusSettings, CompressorSettings, CrusherSettings, DelaySettings, DriveKind, DriveSettings,
     EqSettings, FilterSettings, FlangerSettings, GateSettings, LimiterSettings, MAX_DELAY_SECONDS,
     PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, STEPS, SaturationSettings,
-    TranceGateSettings, TremoloSettings, WahSettings, WidthSettings,
+    SwellSettings, TranceGateSettings, TremoloSettings, Voice, WahSettings, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -34,6 +34,8 @@ pub struct EightfoldParams {
     pub crusher: CrusherParams,
     #[nested(group = "Pitch")]
     pub pitch: PitchParams,
+    #[nested(group = "Swell")]
+    pub swell: SwellParams,
     #[nested(group = "Chorus")]
     pub chorus: ChorusParams,
     #[nested(group = "Flanger")]
@@ -202,6 +204,26 @@ pub struct PitchParams {
     pub fine: FloatParam,
     #[id = "ps_mx"]
     pub mix: FloatParam,
+    #[id = "ps_py"]
+    pub poly: BoolParam,
+    #[id = "ps_s2"]
+    pub semitones_2: FloatParam,
+    #[id = "ps_l2"]
+    pub level_2: FloatParam,
+    #[id = "ps_s3"]
+    pub semitones_3: FloatParam,
+    #[id = "ps_l3"]
+    pub level_3: FloatParam,
+}
+
+#[derive(Params)]
+pub struct SwellParams {
+    #[id = "sw_on"]
+    pub on: BoolParam,
+    #[id = "sw_th"]
+    pub threshold: FloatParam,
+    #[id = "sw_at"]
+    pub attack: FloatParam,
 }
 
 #[derive(Params)]
@@ -509,6 +531,7 @@ impl EightfoldParams {
             saturation,
             crusher,
             pitch,
+            swell,
             chorus,
             flanger,
             phaser,
@@ -608,8 +631,29 @@ impl EightfoldParams {
             pitch: (
                 pitch.on.value(),
                 PitchSettings {
-                    semitones: pitch.semitones.value() + pitch.fine.value() / 100.0,
+                    poly: pitch.poly.value(),
+                    voices: [
+                        Voice {
+                            semitones: pitch.semitones.value() + pitch.fine.value() / 100.0,
+                            level: 1.0,
+                        },
+                        Voice {
+                            semitones: pitch.semitones_2.value(),
+                            level: pitch.level_2.value(),
+                        },
+                        Voice {
+                            semitones: pitch.semitones_3.value(),
+                            level: pitch.level_3.value(),
+                        },
+                    ],
                     mix: pitch.mix.value(),
+                },
+            ),
+            swell: (
+                swell.on.value(),
+                SwellSettings {
+                    threshold_db: swell.threshold.value(),
+                    attack_ms: swell.attack.value(),
                 },
             ),
             chorus: (
@@ -813,6 +857,16 @@ impl Default for EightfoldParams {
                 .with_unit(" ct")
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
                 mix: percent("Pitch Mix", 0.5),
+                poly: BoolParam::new("Pitch Poly", false),
+                semitones_2: semitones("Pitch Voice 2", 7.0),
+                level_2: percent("Pitch Voice 2 Level", 0.0),
+                semitones_3: semitones("Pitch Voice 3", 12.0),
+                level_3: percent("Pitch Voice 3 Level", 0.0),
+            },
+            swell: SwellParams {
+                on: switch("Swell", false),
+                threshold: decibels("Swell Threshold", -50.0, -80.0, -10.0),
+                attack: milliseconds("Swell Attack", 300.0, 5.0, 3_000.0),
             },
             chorus: ChorusParams {
                 on: switch("Chorus", false),
@@ -899,6 +953,14 @@ impl Default for EightfoldParams {
 
 fn switch(effect: &str, on: bool) -> BoolParam {
     BoolParam::new(format!("{effect} On"), on)
+}
+
+/// A harmony voice's interval, two octaves either way.
+fn semitones(name: &str, default: f32) -> FloatParam {
+    FloatParam::new(name, default, FloatRange::Linear { min: -24.0, max: 24.0 })
+        .with_step_size(1.0)
+        .with_unit(" st")
+        .with_value_to_string(formatters::v2s_f32_rounded(0))
 }
 
 fn skewed(min: f32, max: f32, factor: f32) -> FloatRange {

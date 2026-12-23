@@ -24,6 +24,8 @@ struct Eightfold {
     repaint: RepaintNotifier,
     chain: Chain,
     mono_input: bool,
+    /// The latency the host was last told, in samples.
+    latency: usize,
 }
 
 impl Default for Eightfold {
@@ -36,6 +38,7 @@ impl Default for Eightfold {
             // The host's sample rate replaces this one in `activate`.
             chain: Chain::new(48_000.0),
             mono_input: false,
+            latency: 0,
         }
     }
 }
@@ -89,7 +92,8 @@ impl Plugin for Eightfold {
     ) -> bool {
         self.mono_input = audio_io_layout.main_input_channels == NonZeroU32::new(1);
         self.chain = Chain::new(buffer_config.sample_rate);
-        context.set_latency_samples(self.chain.latency() as u32);
+        self.latency = self.chain.latency();
+        context.set_latency_samples(self.latency as u32);
         true
     }
 
@@ -120,6 +124,11 @@ impl Plugin for Eightfold {
             right.copy_from_slice(left);
         }
         let levels = self.chain.process(&settings, left, right);
+        // Switching the pitch shifter to Poly delays the sound by its frame.
+        if self.chain.latency() != self.latency {
+            self.latency = self.chain.latency();
+            context.set_latency_samples(self.latency as u32);
+        }
 
         if self.editor_state.is_open() {
             self.meters.raise(&levels);

@@ -76,7 +76,7 @@ impl Page {
             Page::Modulation => &[&[5, 3, 4], &[5, 4]],
             Page::Rhythm => &[&[5, 4]],
             Page::Space => &[&[5, 5, 3]],
-            Page::Synth => &[&[3]],
+            Page::Synth => &[&[7, 2]],
         }
     }
 
@@ -92,7 +92,7 @@ impl Page {
             }
             Page::Rhythm => &[&p.trance_gate.on, &p.pump.on],
             Page::Space => &[&p.delay.on, &p.reverb.on, &p.width.on],
-            Page::Synth => &[&p.pitch.on],
+            Page::Synth => &[&p.pitch.on, &p.swell.on],
         };
         switches.iter().any(|switch| switch.value())
     }
@@ -382,12 +382,24 @@ impl EightfoldEditor {
     }
 
     fn draw_synth(&self, board: &mut Board<'_, impl Cells>) {
-        let pitch = &self.params.pitch;
+        let params = &*self.params;
+        let pitch = &params.pitch;
         board
             .card("Pitch", &pitch.on)
+            .chip("Poly", 38.0, &pitch.poly)
             .centred_knob("Semitones", &pitch.semitones)
             .centred_knob("Fine", &pitch.fine)
+            .centred_knob("Voice 2", &pitch.semitones_2)
+            .knob("Level 2", &pitch.level_2)
+            .centred_knob("Voice 3", &pitch.semitones_3)
+            .knob("Level 3", &pitch.level_3)
             .knob("Mix", &pitch.mix);
+
+        let swell = &params.swell;
+        board
+            .card("Swell", &swell.on)
+            .knob("Threshold", &swell.threshold)
+            .knob("Attack", &swell.attack);
     }
 
     fn draw_header(&mut self, ui: &mut Ui, host: &GuiContext, top_left: egui::Pos2) {

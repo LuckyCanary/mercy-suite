@@ -261,15 +261,172 @@ fn crusher_holds_and_rounds_samples() {
     assert!(changes <= output.len() / 4 + 1, "{changes} changes in {} samples", output.len());
 }
 
+/// Voices as (semitones, level), the rest left out.
+fn shifter(poly: bool, voices: &[(f32, f32)], mix: f32) -> PitchSettings {
+    let mut all = [Voice { semitones: 0.0, level: 0.0 }; 3];
+    for (voice, (semitones, level)) in all.iter_mut().zip(voices) {
+        *voice = Voice { semitones: *semitones, level: *level };
+    }
+    PitchSettings { poly, voices: all, mix }
+}
+
+/// How much of the last half second's power is not the one tone, in dB, after taking away the
+/// sine that fits it best. Warble moves power from the tone into its neighbours.
+fn impurity_db(samples: &[f32], hz: f32) -> f32 {
+    let tail = &samples[samples.len() - RATE as usize / 2..];
+    let (mut cc, mut cs, mut ss, mut xc, mut xs) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for (i, x) in tail.iter().enumerate() {
+        let angle = std::f64::consts::TAU * f64::from(hz) * i as f64 / f64::from(RATE);
+        let (s, c) = angle.sin_cos();
+        let x = f64::from(*x);
+        (cc, cs, ss, xc, xs) = (cc + c * c, cs + c * s, ss + s * s, xc + x * c, xs + x * s);
+    }
+    let determinant = cc * ss - cs * cs;
+    let (a, b) = ((xc * ss - xs * cs) / determinant, (xs * cc - xc * cs) / determinant);
+    let residual: Vec<f32> = tail
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let angle = std::f64::consts::TAU * f64::from(hz) * i as f64 / f64::from(RATE);
+            x - (a * angle.cos() + b * angle.sin()) as f32
+        })
+        .collect();
+    power_db(&residual) - power_db(tail)
+}
+
 #[test]
 fn pitch_shifter_moves_a_tone_by_its_interval() {
+    for poly in [false, true] {
+        let mut settings = all_off();
+        for (semitones, hz) in [(12.0, 880.0), (-12.0, 220.0), (7.0, 659.26)] {
+            settings.pitch = (true, shifter(poly, &[(semitones, 1.0)], 1.0));
+            let output = run(&settings, sine(440.0, 1.5));
+            let shifted = tone_db(&output, hz);
+            assert!(shifted > -4.0, "{poly} {semitones}: shifted tone at {shifted} dB");
+            assert!(
+                tone_db(&output, 440.0) - shifted < -20.0,
+                "{poly} {semitones}: original stays"
+            );
+        }
+    }
+}
+
+/// Splices that don't line up with the wave make low notes warble, which the old shifter did below
+/// 100 Hz. Both modes must stay smooth down to the lowest bass notes.
+#[test]
+fn low_notes_shift_without_warble() {
+    for poly in [false, true] {
+        let mut settings = all_off();
+        let cases = [
+            (30.87, 12.0),
+            (41.2, 12.0),
+            (61.74, -12.0),
+            (65.4, -12.0),
+            (82.4, -12.0),
+            (82.4, 7.0),
+        ];
+        for (hz, semitones) in cases {
+            settings.pitch = (true, shifter(poly, &[(semitones, 1.0)], 1.0));
+            let output = run(&settings, sine(hz, 2.0).iter().map(|x| 0.5 * x).collect());
+            let target = hz * (semitones / 12.0).exp2();
+            let impurity = impurity_db(&output, target);
+            assert!(
+                impurity < -35.0,
+                "{poly}: {hz} Hz by {semitones}: {impurity} dB beside the tone"
+            );
+        }
+    }
+}
+
+#[test]
+fn poly_shifts_every_note_of_a_chord() {
+    let notes = [110.0, 138.59, 164.81];
+    let chord: Vec<f32> = (0..(2.0 * RATE) as usize)
+        .map(|i| notes.iter().map(|hz| 0.25 * (TAU * hz * i as f32 / RATE).sin()).sum())
+        .collect();
     let mut settings = all_off();
-    for (semitones, hz) in [(12.0, 880.0), (-12.0, 220.0), (7.0, 659.26)] {
-        settings.pitch = (true, PitchSettings { semitones, mix: 1.0 });
-        let output = run(&settings, sine(440.0, 1.5));
-        let shifted = tone_db(&output, hz);
-        assert!(shifted > -4.0, "{semitones}: shifted tone at {shifted} dB");
-        assert!(tone_db(&output, 440.0) - shifted < -20.0, "{semitones}: original stays");
+    settings.pitch = (true, shifter(true, &[(12.0, 1.0)], 1.0));
+    let output = run(&settings, chord);
+    for hz in notes {
+        let shifted = tone_db(&output, 2.0 * hz);
+        assert_near(shifted, gain_to_db(0.25), 3.0, &format!("{hz} Hz moved up"));
+        assert!(tone_db(&output, hz) < shifted - 20.0, "{hz} Hz stays");
+    }
+}
+
+#[test]
+fn harmony_voices_play_beside_the_original() {
+    for poly in [false, true] {
+        let mut settings = all_off();
+        settings.pitch = (true, shifter(poly, &[(7.0, 1.0), (-12.0, 0.5), (12.0, 0.0)], 0.5));
+        let output = run(&settings, sine(220.0, 1.5));
+        let original = tone_db(&output, 220.0);
+        assert_near(tone_db(&output, 329.63) - original, 0.0, 2.5, "fifth beside the original");
+        assert_near(tone_db(&output, 110.0) - original, -6.0, 2.5, "octave down at half level");
+        assert!(tone_db(&output, 440.0) - original < -20.0, "a voice at level 0 is silent");
+    }
+}
+
+/// The host lines the track up by the latency the plugin reports, so it must be exact.
+#[test]
+fn poly_reports_the_delay_it_adds() {
+    let mut settings = all_off();
+    settings.pitch = (true, shifter(true, &[(0.0, 1.0)], 1.0));
+    let input = noise(6, RATE as usize);
+    let mut chain = Chain::new(RATE);
+    let (mut left, mut right) = (input.clone(), input.clone());
+    chain.process(&settings, &mut left, &mut right);
+    let latency = chain.latency();
+    assert!(latency > latency_off() + 2_000, "latency {latency}");
+    // The vocoder rebuilds unshifted sound almost exactly.
+    let settled = RATE as usize / 4;
+    let error: Vec<f32> = left[settled..]
+        .iter()
+        .zip(&input[settled - latency..])
+        .map(|(output, input)| output - input)
+        .collect();
+    let difference = power_db(&error) - power_db(&input);
+    assert!(difference < -25.0, "differs from the delayed input by {difference} dB");
+}
+
+fn latency_off() -> usize {
+    latency()
+}
+
+#[test]
+fn swell_fades_each_note_in() {
+    let mut settings = all_off();
+    settings.swell = (true, SwellSettings { threshold_db: -50.0, attack_ms: 150.0 });
+    let input = plucks(2.0);
+    let output = run(&settings, input.clone());
+    for note in 1..4 {
+        swell_check(&input, &output, note, true);
+    }
+
+    // Compression and drive even out the plucks, but the swell listens to them as played.
+    settings.compressor.0 = true;
+    settings.compressor.1.threshold_db = -40.0;
+    settings.compressor.1.ratio = 20.0;
+    settings.drive.0 = true;
+    let output = run(&settings, input.clone());
+    for note in 1..4 {
+        swell_check(&input, &output, note, false);
+    }
+}
+
+/// The pluck is gone and the note comes back as loud as played, or as the effects before make it.
+fn swell_check(input: &[f32], output: &[f32], note: usize, as_played: bool) {
+    let start = note * RATE as usize / 2 + latency();
+    let early = start + (0.003 * RATE) as usize..start + (0.02 * RATE) as usize;
+    let late = start + (0.2 * RATE) as usize..start + (0.3 * RATE) as usize;
+    let shifted = |range: std::ops::Range<usize>| range.start - latency()..range.end - latency();
+    let pluck = power_db(&output[early.clone()]) - power_db(&input[shifted(early)]);
+    assert!(pluck < -20.0, "note {note}: pluck only {pluck} dB quieter");
+    let held = power_db(&output[late.clone()]) - power_db(&input[shifted(late)]);
+    if as_played {
+        assert_near(held, 0.0, 0.5, &format!("note {note} once swelled"));
+    } else {
+        assert!(held - pluck > 20.0, "note {note} swells only {} dB", held - pluck);
     }
 }
 
@@ -679,6 +836,7 @@ fn everything_on() -> Settings {
     s.saturation.0 = true;
     s.crusher.0 = true;
     s.pitch.0 = true;
+    s.swell.0 = true;
     s.chorus.0 = true;
     s.flanger.0 = true;
     s.phaser.0 = true;

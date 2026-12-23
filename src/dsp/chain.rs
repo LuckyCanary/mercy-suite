@@ -16,6 +16,7 @@ use super::reverb::{Reverb, ReverbSettings};
 use super::saturation::{Saturation, SaturationSettings};
 use super::slot::{Fader, Slot};
 use super::smooth::Smooth;
+use super::swell::{Swell, SwellSettings};
 use super::trance_gate::{TranceGate, TranceGateSettings};
 use super::tremolo::{Tremolo, TremoloSettings};
 use super::wah::{Wah, WahSettings};
@@ -39,6 +40,7 @@ pub struct Settings {
     pub saturation: (bool, SaturationSettings),
     pub crusher: (bool, CrusherSettings),
     pub pitch: (bool, PitchSettings),
+    pub swell: (bool, SwellSettings),
     pub chorus: (bool, ChorusSettings),
     pub flanger: (bool, FlangerSettings),
     pub phaser: (bool, PhaserSettings),
@@ -63,6 +65,7 @@ pub struct Chain {
     saturation: Slot<Saturation>,
     crusher: Slot<Crusher>,
     pitch: Slot<PitchShifter>,
+    swell: Slot<Swell>,
     chorus: Slot<Chorus>,
     flanger: Slot<Flanger>,
     phaser: Slot<Phaser>,
@@ -77,6 +80,11 @@ pub struct Chain {
     bypass: Fader,
     /// The untouched input, delayed by the plugin's latency so that bypassing causes no jump.
     dry: [DelayLine; 2],
+    /// What the pitch shifter adds to the latency with the settings last given.
+    pitch_latency: usize,
+    /// How loud the input was, delayed as much as the pitch shifter delays it, for the swell to
+    /// find notes by. After compression and drive they hardly stand out.
+    played: DelayLine,
 }
 
 /// How many beats each wave that follows the tempo lasts.
@@ -100,6 +108,8 @@ pub struct Levels {
 impl Chain {
     pub fn new(sample_rate: f32) -> Self {
         let limiter = Limiter::new(sample_rate);
+        let pitch = PitchShifter::new(sample_rate);
+        let longest = limiter.latency() + pitch.longest_latency();
         Self {
             input: Smooth::new(sample_rate, 20.0),
             gate: Slot::new(sample_rate, Gate::new(sample_rate)),
@@ -110,7 +120,8 @@ impl Chain {
             drive: Slot::new(sample_rate, Drive::new(sample_rate)),
             saturation: Slot::new(sample_rate, Saturation::new(sample_rate)),
             crusher: Slot::new(sample_rate, Crusher::new(sample_rate)),
-            pitch: Slot::new(sample_rate, PitchShifter::new(sample_rate)),
+            pitch: Slot::new(sample_rate, pitch),
+            swell: Slot::new(sample_rate, Swell::new(sample_rate)),
             chorus: Slot::new(sample_rate, Chorus::new(sample_rate)),
             flanger: Slot::new(sample_rate, Flanger::new(sample_rate)),
             phaser: Slot::new(sample_rate, Phaser::new(sample_rate)),
@@ -122,13 +133,16 @@ impl Chain {
             width: Slot::new(sample_rate, Width::new(sample_rate)),
             output: Smooth::new(sample_rate, 20.0),
             bypass: Fader::new(sample_rate),
-            dry: std::array::from_fn(|_| DelayLine::new(limiter.latency())),
+            dry: std::array::from_fn(|_| DelayLine::new(longest)),
+            pitch_latency: 0,
+            played: DelayLine::new(longest),
             limiter,
         }
     }
 
+    /// In samples, for the settings last given. It changes with the pitch shifter's mode.
     pub fn latency(&self) -> usize {
-        self.limiter.latency()
+        self.limiter.latency() + self.pitch_latency
     }
 
     /// Puts the waves that follow the tempo where they belong `beats` into the song, for the next
@@ -171,6 +185,8 @@ impl Chain {
     }
 
     fn process_block(&mut self, settings: &Settings, frames: &mut [Frame]) {
+        self.pitch_latency =
+            if settings.pitch.0 { self.pitch.effect.latency(&settings.pitch.1) } else { 0 };
         let mut dry = [[0.0; 2]; BLOCK];
         let dry = &mut dry[..frames.len()];
         for (delayed, frame) in dry.iter_mut().zip(frames.iter_mut()) {
@@ -181,7 +197,7 @@ impl Chain {
                     0.0
                 };
                 line.push(*sample);
-                *delayed = line.read(self.limiter.latency());
+                *delayed = line.read(self.limiter.latency() + self.pitch_latency);
             }
         }
 
@@ -198,6 +214,7 @@ impl Chain {
             self.saturation.switch_off();
             self.crusher.switch_off();
             self.pitch.switch_off();
+            self.swell.switch_off();
             self.chorus.switch_off();
             self.flanger.switch_off();
             self.phaser.switch_off();
@@ -212,9 +229,12 @@ impl Chain {
         }
 
         self.input.set(db_to_gain(settings.input_db));
-        for frame in frames.iter_mut() {
+        let mut played = [0.0; BLOCK];
+        for (frame, played) in frames.iter_mut().zip(&mut played) {
             let gain = self.input.next();
             *frame = frame.map(|sample| sample * gain);
+            self.played.push(frame[0].abs().max(frame[1].abs()));
+            *played = self.played.read(self.pitch_latency);
         }
         self.gate.process(settings.gate.0, &settings.gate.1, frames);
         self.filter.process(settings.filter.0, &settings.filter.1, frames);
@@ -225,6 +245,8 @@ impl Chain {
         self.saturation.process(settings.saturation.0, &settings.saturation.1, frames);
         self.crusher.process(settings.crusher.0, &settings.crusher.1, frames);
         self.pitch.process(settings.pitch.0, &settings.pitch.1, frames);
+        self.swell.effect.listen(&played[..frames.len()]);
+        self.swell.process(settings.swell.0, &settings.swell.1, frames);
         self.chorus.process(settings.chorus.0, &settings.chorus.1, frames);
         self.flanger.process(settings.flanger.0, &settings.flanger.1, frames);
         self.phaser.process(settings.phaser.0, &settings.phaser.1, frames);
@@ -257,6 +279,7 @@ impl Chain {
         self.saturation.reset();
         self.crusher.reset();
         self.pitch.reset();
+        self.swell.reset();
         self.chorus.reset();
         self.flanger.reset();
         self.phaser.reset();
@@ -272,5 +295,6 @@ impl Chain {
         for line in &mut self.dry {
             line.clear();
         }
+        self.played.clear();
     }
 }
