@@ -1,9 +1,14 @@
+use std::sync::Arc;
+
+use super::capture::Capture;
+use super::delay_line::{DelayLine, Tap};
+use super::handover::{Handover, Received};
 use super::oversample::Times4;
 use super::shaper::{Curve, Shape};
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
-use super::{Frame, db_to_gain, keep, lerp};
+use super::{BLOCK, Frame, db_to_gain, keep, lerp};
 
 /// The level at which Gain and Master leave the loudness alone, as in the drive.
 const REFERENCE: f32 = 0.15;
@@ -14,6 +19,12 @@ const BASS_HZ: f32 = 120.0;
 const TREBLE_HZ: f32 = 2_500.0;
 /// How long the power supply takes to give way and to recover.
 const SAG_MS: f32 = 60.0;
+/// Where Gain leaves a capture as it was made: its default.
+pub const CAPTURED_GAIN_DB: f32 = 18.0;
+/// The mids of the tone knobs behind a capture.
+const CAPTURE_MID_HZ: f32 = 650.0;
+/// Takes out the offset a capture may add, far below anything it plays.
+pub const OFFSET_HZ: f32 = 5.0;
 const MOST_STAGES: usize = 3;
 /// How low one half clips with Bias all the way up.
 const MOST_LOPSIDED: f32 = 0.25;
@@ -47,6 +58,9 @@ pub struct AmpSettings {
     pub sag: f32,
     pub level_db: f32,
     pub mix: f32,
+    /// A capture to play instead of the built-in amp, once there is one. It has its own low cut,
+    /// bias, sag and power stage, so the knobs for those do nothing then.
+    pub capture: Arc<Handover<Capture>>,
 }
 
 /// How each kind is built.
@@ -131,9 +145,170 @@ impl Voicing {
     }
 }
 
-/// A tube guitar amp without its speaker, at four times the sample rate: preamp stages that clip
-/// one after another, tone knobs, then a power stage that gives way under loud playing.
+/// A capture and what the amp's knobs do around it.
+struct Captured {
+    capture: Received<Capture>,
+    gain_db: Smooth,
+    level: Smooth,
+    tone: [Smooth; 3],
+    mix: Smooth,
+    /// Offset, bass, mid and treble.
+    filters: [Glide; 4],
+    states: [[Svf; 4]; 2],
+    /// The sound without the amp, which has to wait for the capture's.
+    dry: [DelayLine; 2],
+    wait: Tap,
+}
+
+impl Captured {
+    fn new(sample_rate: f32) -> Self {
+        let smooth = || Smooth::new(sample_rate, 20.0);
+        let longest = Capture::longest_latency(sample_rate);
+        Self {
+            capture: Received::new(sample_rate),
+            gain_db: smooth(),
+            level: smooth(),
+            tone: std::array::from_fn(|_| smooth()),
+            mix: smooth(),
+            filters: Default::default(),
+            states: Default::default(),
+            dry: std::array::from_fn(|_| DelayLine::new(longest)),
+            wait: Tap::new(sample_rate),
+        }
+    }
+
+    fn latency(&self) -> usize {
+        self.capture.now().map_or(0, Capture::latency)
+    }
+
+    fn process(&mut self, rate: f32, settings: &AmpSettings, frames: &mut [Frame]) {
+        self.gain_db.set(settings.gain_db - CAPTURED_GAIN_DB);
+        let before = self.gain_db.advance(0);
+        let gain_db = [before, self.gain_db.advance(frames.len())];
+        self.level.set(db_to_gain(settings.level_db));
+        self.mix.set(settings.mix);
+        let tone = [settings.bass_db, settings.mid_db, settings.treble_db];
+        for (smooth, db) in self.tone.iter_mut().zip(tone) {
+            smooth.set(db);
+        }
+        let [bass, mid, treble] = self.tone.each_mut().map(|smooth| smooth.advance(frames.len()));
+        let targets = [
+            Coefficients::high_pass(rate, OFFSET_HZ, BUTTERWORTH_Q),
+            Coefficients::low_shelf(rate, BASS_HZ, BUTTERWORTH_Q, bass),
+            Coefficients::bell(rate, CAPTURE_MID_HZ, 0.7, mid),
+            Coefficients::high_shelf(rate, TREBLE_HZ, BUTTERWORTH_Q, treble),
+        ];
+        for (glide, target) in self.filters.iter_mut().zip(targets) {
+            glide.aim(target, frames.len());
+        }
+
+        let late = self.latency();
+        let mut sound = [[0.0; 2]; BLOCK];
+        let sound = &mut sound[..frames.len()];
+        self.capture.play(sound, |capture, sound| {
+            sound.copy_from_slice(frames);
+            capture.process(gain_db, sound);
+        });
+        for (frame, sound) in frames.iter_mut().zip(sound) {
+            let filters = self.filters.each_mut().map(Glide::next);
+            let (level, mix) = (self.level.next(), self.mix.next());
+            self.wait.advance(late);
+            let sides = sound.iter().zip(&mut self.states).zip(&mut self.dry);
+            for (sample, ((sound, states), dry)) in frame.iter_mut().zip(sides) {
+                dry.push(*sample);
+                let toned = filters
+                    .iter()
+                    .zip(states)
+                    .fold(*sound, |sound, (c, filter)| filter.process(c, sound));
+                *sample = lerp(level * toned, self.wait.read(dry), 1.0 - mix);
+            }
+        }
+    }
+
+    /// Forgets the sound, but not what fades in or out.
+    fn silence(&mut self) {
+        for smooth in [&mut self.gain_db, &mut self.level, &mut self.mix] {
+            smooth.reset();
+        }
+        self.tone.iter_mut().for_each(Smooth::reset);
+        self.filters.iter_mut().for_each(Glide::reset);
+        self.states = Default::default();
+        self.dry.iter_mut().for_each(DelayLine::clear);
+        self.wait.reset();
+    }
+}
+
+/// A tube guitar amp without its speaker, or a capture of a real one.
 pub struct Amp {
+    tube: TubeAmp,
+    captured: Captured,
+    /// How much of the built-in amp is heard.
+    built_in: Smooth,
+    sample_rate: f32,
+}
+
+impl Amp {
+    pub fn new(sample_rate: f32) -> Self {
+        Self {
+            tube: TubeAmp::new(sample_rate),
+            captured: Captured::new(sample_rate),
+            built_in: Smooth::new(sample_rate, 20.0),
+            sample_rate,
+        }
+    }
+}
+
+impl Effect for Amp {
+    type Settings = AmpSettings;
+
+    /// Both are heavy, so only what is heard is worked out.
+    fn process(&mut self, settings: &AmpSettings, frames: &mut [Frame]) {
+        self.captured.capture.update(&settings.capture);
+        let has_capture = self.captured.capture.now().is_some();
+        let share = if has_capture { 0.0 } else { 1.0 };
+        self.built_in.set(share);
+        if self.built_in.is_settled() && !self.captured.capture.is_playing() {
+            self.tube.process(settings, frames);
+            self.captured.silence();
+            return;
+        }
+        let mut captured = [[0.0; 2]; BLOCK];
+        let captured = &mut captured[..frames.len()];
+        captured.copy_from_slice(frames);
+        self.captured.process(self.sample_rate, settings, captured);
+        if has_capture && self.built_in.is_settled() {
+            self.tube.reset();
+            frames.copy_from_slice(captured);
+            return;
+        }
+        self.tube.process(settings, frames);
+        for (frame, captured) in frames.iter_mut().zip(captured) {
+            let share = self.built_in.next();
+            for (sample, captured) in frame.iter_mut().zip(captured) {
+                *sample = lerp(*captured, *sample, share);
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        self.tube.reset();
+        self.captured.capture.reset(Capture::reset);
+        self.captured.silence();
+        self.built_in.reset();
+    }
+
+    fn latency(&self, _settings: &AmpSettings) -> usize {
+        self.captured.latency()
+    }
+
+    fn longest_latency(&self) -> usize {
+        Capture::longest_latency(self.sample_rate)
+    }
+}
+
+/// The built-in amps, at four times the sample rate: preamp stages that clip
+/// one after another, tone knobs, then a power stage that gives way under loud playing.
+struct TubeAmp {
     sample_rate: f32,
     gain: Smooth,
     master: Smooth,
@@ -174,8 +349,8 @@ impl Channel {
     }
 }
 
-impl Amp {
-    pub fn new(sample_rate: f32) -> Self {
+impl TubeAmp {
+    fn new(sample_rate: f32) -> Self {
         let rate = 4.0 * sample_rate;
         Self {
             sample_rate,
@@ -194,9 +369,7 @@ impl Amp {
     }
 }
 
-impl Effect for Amp {
-    type Settings = AmpSettings;
-
+impl TubeAmp {
     fn process(&mut self, settings: &AmpSettings, frames: &mut [Frame]) {
         let mut voicing = settings.kind.voicing();
         let most = if settings.bias >= 0.0 { MOST_LOPSIDED } else { 1.0 };

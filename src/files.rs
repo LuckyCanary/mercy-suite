@@ -38,6 +38,8 @@ pub enum Status {
 pub struct FileSlot {
     /// Starts with the prefix of the effect, as its settings do.
     pub id: &'static str,
+    /// Of the names of the files that fit, in lower case.
+    pub extension: &'static str,
     choice: Mutex<Choice>,
     /// Held while loading, so what was chosen last also arrives last.
     loading: Mutex<()>,
@@ -47,9 +49,16 @@ pub struct FileSlot {
 impl FileSlot {
     pub fn new(
         id: &'static str,
+        extension: &'static str,
         deliver: impl Fn(Option<&Path>, f32) -> Result<(), String> + Send + Sync + 'static,
     ) -> Self {
-        Self { id, choice: Mutex::default(), loading: Mutex::default(), deliver: Box::new(deliver) }
+        Self {
+            id,
+            extension,
+            choice: Mutex::default(),
+            loading: Mutex::default(),
+            deliver: Box::new(deliver),
+        }
     }
 
     fn choice(&self) -> MutexGuard<'_, Choice> {
@@ -168,7 +177,7 @@ mod tests {
     fn what_was_chosen_last_arrives_last() {
         let arrived = Arc::new(Mutex::new(Vec::new()));
         let log = arrived.clone();
-        let slot = FileSlot::new("xx_f1", move |path, _| {
+        let slot = FileSlot::new("xx_f1", "xx", move |path, _| {
             let path = path.map(|path| path.to_str().unwrap().to_owned());
             // Slow for the first, so the second is chosen meanwhile.
             if path.as_deref() == Some("a") {

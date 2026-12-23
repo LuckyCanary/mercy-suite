@@ -73,7 +73,7 @@ impl Picker {
     fn list(&mut self) {
         if let Some(open) = &mut self.open {
             open.entries = match &self.folder {
-                Some(folder) => entries(folder, extension(&open.slot)),
+                Some(folder) => entries(folder, open.slot.extension),
                 None => drives(),
             };
         }
@@ -146,7 +146,7 @@ impl Picker {
                 text(ui, footer, &format!("{chosen}: {error}"), theme::WARNING);
             }
             _ if open.entries.is_empty() => {
-                let hint = format!("No folders or .{} files here.", extension(&slot));
+                let hint = format!("No folders or .{} files here.", slot.extension);
                 text(ui, footer, &hint, theme::TEXT_WEAK);
             }
             Status::Empty => text(ui, footer, "Click a file to hear it.", theme::TEXT_WEAK),
@@ -169,10 +169,6 @@ impl Picker {
         }
         slot.is_waiting()
     }
-}
-
-fn extension(_slot: &FileSlot) -> &'static str {
-    "wav"
 }
 
 /// Folders first. Leaves out what is hidden by its name or can't be saved with a project.

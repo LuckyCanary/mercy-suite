@@ -2,6 +2,7 @@
 
 mod amp;
 mod cabinet;
+mod capture;
 pub mod chain;
 mod chorus;
 mod compressor;
@@ -25,6 +26,7 @@ mod oversample;
 mod phaser;
 mod pitch;
 mod pump;
+mod resample;
 mod response;
 mod reverb;
 mod ring_mod;
@@ -52,6 +54,9 @@ mod width;
 
 pub use amp::{AmpKind, AmpSettings};
 pub use cabinet::{CabinetKind, CabinetSettings, HIGHEST_CUT, LOWEST_CUT, MOST_ALIGN_MS};
+pub use capture::Capture;
+#[cfg(test)]
+pub use capture::tests as capture_files;
 pub use chorus::ChorusSettings;
 pub use compressor::CompressorSettings;
 pub use convolver::Convolver;

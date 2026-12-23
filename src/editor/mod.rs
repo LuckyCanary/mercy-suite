@@ -502,18 +502,27 @@ impl EightfoldEditor {
             .knob("Tone", &crusher.tone)
             .knob("Mix", &crusher.mix);
 
+        // A capture has all but the gain and the tone of the real amp built in.
         let amp = &params.amp;
+        let built_in = !amp.capture.file.is_ready();
         board
             .card("Amp", &amp.on)
+            .file("Capture", &amp.capture.file)
+            .lit(built_in)
             .knob("Type", &amp.kind)
+            .lit(true)
             .knob("Gain", &amp.gain)
+            .lit(built_in)
             .centred_knob("Low cut", &amp.low_cut)
             .centred_knob("Bias", &amp.bias)
+            .lit(true)
             .centred_knob("Bass", &amp.bass)
             .centred_knob("Mid", &amp.mid)
             .centred_knob("Treble", &amp.treble)
+            .lit(built_in)
             .knob("Master", &amp.master)
             .knob("Sag", &amp.sag)
+            .lit(true)
             .centred_knob("Level", &amp.level)
             .knob("Mix", &amp.mix);
 

@@ -461,7 +461,7 @@ fn a_speaker_file_is_chosen_from_the_list() {
     window.click(up);
     let file = window.centre_of("Speaker.WAV");
     window.click(file);
-    let slot = window.editor.params.layers[0].files()[0].clone();
+    let slot = window.editor.params.layers[0].cabinet.responses[0].file.clone();
     assert_eq!(slot.path(), folder.join("Speaker.WAV").to_str().unwrap());
 
     // Once it plays, or here fails to, the window says so.

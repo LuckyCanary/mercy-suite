@@ -567,7 +567,7 @@ mod tests {
         let mut library = Library::open(Some(folder.0.clone()));
         let params = EightfoldParams::default();
         let paths = [r"D:\My speakers\dr_ 4x12.wav", "/home/me/2.wav"];
-        for (slot, path) in params.layers[0].files().iter().zip(paths) {
+        for (slot, path) in effect_files(&params.layers[0], Stage::Cabinet).iter().zip(paths) {
             slot.choose(path);
         }
         let copy = format!("c0 cb_ -\nc0_cb_on 1\nc0_cb_f2 {}\n", paths[0]);
@@ -583,7 +583,7 @@ mod tests {
             slot.choose(&path);
         }
         assert!(are_set(&mine.targets(&other, 0)));
-        assert_eq!(other.layers[0].files()[1].path(), paths[1]);
+        assert_eq!(effect_files(&other.layers[0], Stage::Cabinet)[1].path(), paths[1]);
         assert_eq!(write_copies(&mine.copies()), copy);
         let (speakers, targets) = &library.for_effect(&other.layers[0], Stage::Cabinet)[0];
         assert!(speakers.name == "Speakers" && are_set_files(targets));

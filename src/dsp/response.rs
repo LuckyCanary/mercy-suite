@@ -1,11 +1,10 @@
 //! Makes recorded speaker responses fit to be played: at the right rate, starting at once and all
 //! about as loud as the built-in cabinets.
 
-use std::f64::consts::PI;
-
 use super::Frame;
 use super::convolver::Convolver;
 use super::fft::{Complex, Fft};
+use super::resample::resample_response;
 
 /// Sound from a file.
 pub struct Audio {
@@ -56,7 +55,8 @@ fn prepare(audio: &Audio, sample_rate: f32) -> Option<Vec<Frame>> {
         }
     }
     if audio.sample_rate != sample_rate {
-        response = resample(&response, f64::from(audio.sample_rate), f64::from(sample_rate));
+        response =
+            resample_response(&response, f64::from(audio.sample_rate), f64::from(sample_rate));
     }
     let (loudness, loudest) = measure(&response, sample_rate);
     let gain = (LOUDNESS / loudness).min(MOST_GAIN / loudest);
@@ -64,42 +64,6 @@ fn prepare(audio: &Audio, sample_rate: f32) -> Option<Vec<Frame>> {
         *sample *= gain;
     }
     Some(response)
-}
-
-/// Works out the samples in between with a windowed sinc, which also takes out what the new rate
-/// has no room for.
-fn resample(frames: &[Frame], from: f64, to: f64) -> Vec<Frame> {
-    /// Zero crossings of the sinc on each side.
-    const REACH: f64 = 24.0;
-    let cutoff = (to / from).min(1.0);
-    let reach = REACH / cutoff;
-    let count = (frames.len() as f64 * to / from).ceil() as i32;
-    let sample = |index: i32| {
-        let centre = f64::from(index) * from / to;
-        let first = (centre - reach).ceil().max(0.0) as usize;
-        let last = ((centre + reach).max(0.0) as usize).min(frames.len() - 1);
-        let mut sum = [0.0; 2];
-        for (at, frame) in frames.iter().enumerate().take(last + 1).skip(first) {
-            let x = (at as f64 - centre) * cutoff;
-            let sinc = if x == 0.0 { 1.0 } else { (PI * x).sin() / (PI * x) };
-            let turn = PI * x / REACH;
-            let weight = sinc * (0.42 + 0.5 * turn.cos() + 0.08 * (2.0 * turn).cos());
-            for (sum, sample) in sum.iter_mut().zip(frame) {
-                *sum += weight * f64::from(*sample);
-            }
-        }
-        // The same sound spreads over more or fewer samples now.
-        sum.map(|sum| (sum * cutoff * from / to) as f32)
-    };
-    let mut resampled: Vec<Frame> = (0..count).map(sample).collect();
-    // A sudden start also rings before itself, which would have to be heard before the sound. The
-    // first sample takes that over, or the lows would change.
-    for early in (-((reach * to / from) as i32)..0).map(sample) {
-        for (first, early) in resampled[0].iter_mut().zip(early) {
-            *first += early;
-        }
-    }
-    resampled
 }
 
 /// The average gain in [`BAND`] over both sides, and the most either has at any frequency.

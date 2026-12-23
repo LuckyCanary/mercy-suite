@@ -810,6 +810,7 @@ fn amp(kind: AmpKind, gain_db: f32, master_db: f32) -> (bool, AmpSettings) {
         sag: 1.0,
         level_db: 0.0,
         mix: 1.0,
+        capture: Default::default(),
     };
     (true, settings)
 }
@@ -2310,31 +2311,203 @@ fn amp_knobs_shape_its_clipping_and_blend_in_the_dry_sound() {
         all.layers[0].amp = (true, settings);
         all
     };
-    let (_, crunch) = amp(AmpKind::Crunch, 24.0, 0.0);
-    let second = |bias| harmonics(&with(AmpSettings { bias, ..crunch }), 0.15)[0];
+    let crunch = || amp(AmpKind::Crunch, 24.0, 0.0).1;
+    let second = |bias| harmonics(&with(AmpSettings { bias, ..crunch() }), 0.15)[0];
     assert!(second(-1.0) < -50.0, "{} dB when even", second(-1.0));
     assert!(second(1.0) > second(0.0), "{} dB, {} dB as it was", second(1.0), second(0.0));
 
-    let (_, clean) = amp(AmpKind::Clean, 0.0, 0.0);
+    let clean = || amp(AmpKind::Clean, 0.0, 0.0).1;
     let low = |low_cut_octaves| {
-        let settings = with(AmpSettings { low_cut_octaves, ..clean });
+        let settings = with(AmpSettings { low_cut_octaves, ..clean() });
         tone_db(&run(&settings, sine(60.0, 1.0).iter().map(|x| x * 0.01).collect()), 60.0)
     };
     assert!(low(2.0) < low(0.0) - 12.0 && low(-2.0) > low(0.0) + 2.0, "low cut");
 
-    let (_, pushed) = amp(AmpKind::Crunch, 30.0, 18.0);
+    let pushed = || amp(AmpKind::Crunch, 30.0, 18.0).1;
     let dip = |sag| {
         let mut input = vec![0.0; (0.2 * RATE) as usize];
         input.extend(sine(220.0, 1.0).iter().map(|x| x * 0.3));
-        let output = run(&with(AmpSettings { sag, ..pushed }), input);
+        let output = run(&with(AmpSettings { sag, ..pushed() }), input);
         let level =
             |from: f32, to: f32| power_db(&output[(from * RATE) as usize..(to * RATE) as usize]);
         level(0.21, 0.23) - level(0.8, 1.0)
     };
     assert!(dip(0.0) < 0.5 && dip(2.0) > dip(1.0) + 1.0, "{} {} {}", dip(0.0), dip(1.0), dip(2.0));
 
-    let dry = run(&with(AmpSettings { mix: 0.0, ..pushed }), sine(1_000.0, 1.0));
+    let dry = run(&with(AmpSettings { mix: 0.0, ..pushed() }), sine(1_000.0, 1.0));
     assert_near(tone_db(&dry, 1_000.0), 0.0, 0.1, "dry path");
+}
+
+/// An amp with its knobs in the middle and a capture in it.
+fn captured(file: &[u8], sample_rate: f32) -> AmpSettings {
+    let (_, settings) = amp(AmpKind::Crunch, 18.0, 6.0);
+    settings.capture.send(Some(Box::new(Capture::new(file, sample_rate).unwrap())));
+    settings
+}
+
+#[test]
+fn a_capture_replaces_the_amp_at_any_sample_rate() {
+    for (rate, made_at) in [(48_000.0, 48_000), (44_100.0, 48_000), (96_000.0, 44_100)] {
+        let play = |settings: AmpSettings, input: &[f32]| {
+            let mut all = all_off();
+            all.layers[0].amp = (true, settings);
+            let mut chain = Chain::new(rate);
+            let (mut left, mut right) = (input.to_vec(), input.to_vec());
+            chain.process(&all, &mut left, &mut right, None);
+            assert_eq!(left, right);
+            (left, chain.latency())
+        };
+        let wire = || captured(&capture_files::wire(made_at, ""), rate);
+        let low = |i: usize| 0.2 * (i as f32 * TAU * 800.0 / rate).sin();
+        let input: Vec<f32> = (0..rate as usize).map(low).collect();
+        let without = Chain::new(rate).latency();
+        for mix in [0.0, 0.5, 1.0] {
+            let (output, late) = play(AmpSettings { mix, ..wire() }, &input);
+            assert_eq!(late > without, rate != made_at as f32, "reports what the rates cost");
+            for at in rate as usize / 2..input.len() {
+                assert_near(output[at], input[at - late], 3e-3, "passed on");
+            }
+        }
+        // It comes out as loud as it goes in, however hard it is driven, until Level says so.
+        for gain_db in [0.0, 18.0, 40.0] {
+            let file = capture_files::wavenet(made_at, "");
+            let settings = || AmpSettings { gain_db, ..captured(&file, rate) };
+            let level = |settings| power_db(&play(settings, &input).0) - power_db(&input);
+            assert_near(level(settings()), 0.0, 6.0, "loudness");
+            let louder = level(AmpSettings { level_db: 6.0, ..settings() });
+            assert_near(louder - level(settings()), 6.0, 0.1, "level");
+        }
+    }
+}
+
+#[test]
+fn a_capture_follows_its_input_level_and_the_knobs() {
+    // How much of the sound its clipping adds.
+    let dirt = |more: &str, gain_db: f32| {
+        let mut all = all_off();
+        let file = capture_files::wavenet(48_000, more);
+        all.layers[0].amp = (true, AmpSettings { gain_db, ..captured(&file, RATE) });
+        let output = run(&all, sine(220.0, 1.0).iter().map(|x| 0.3 * x).collect());
+        tone_db(&output, 660.0) - tone_db(&output, 220.0)
+    };
+    let plain = dirt("", 18.0);
+    assert!(dirt("", 34.0) > plain + 6.0, "gain drives it");
+    // Made for a level 12 dB hotter than an interface's, so it gets that much less.
+    let calibrated = dirt(r#", "metadata": {"input_level_dbu": 24.0}"#, 30.0);
+    assert_near(calibrated, plain, 0.5, "calibration");
+
+    let level = |hz: f32, change: fn(&mut AmpSettings)| {
+        let mut all = all_off();
+        let mut settings = captured(&capture_files::wire(48_000, ""), RATE);
+        change(&mut settings);
+        all.layers[0].amp = (true, settings);
+        tone_db(&run(&all, sine(hz, 1.0)), hz)
+    };
+    assert_near(level(40.0, |amp| amp.bass_db = 6.0), 6.0, 1.0, "bass");
+    assert_near(level(650.0, |amp| amp.mid_db = 6.0), 6.0, 0.5, "mid");
+    assert_near(level(9_000.0, |amp| amp.treble_db = 6.0), 6.0, 1.0, "treble");
+}
+
+/// The second side is only worked out while it differs, and must then sound as if it always were.
+#[test]
+fn a_capture_plays_both_sides_when_they_differ() {
+    let mut all = all_off();
+    all.layers[0].amp = (true, captured(&capture_files::wire(44_100, ""), RATE));
+    let mut chain = Chain::new(RATE);
+    let input: Vec<f32> = sine(220.0, 4.0).iter().map(|x| 0.3 * x).collect();
+    let (mut left, mut right) = (input.clone(), input.clone());
+    let second = RATE as usize;
+    // The second second is upside down on the right.
+    for (at, sample) in right[second..2 * second].iter_mut().enumerate() {
+        *sample *= (1.0 - at as f32 / 480.0).max(-1.0);
+    }
+    // As it is behind the filter that takes out offsets.
+    let filtered = |sound: &[f32]| -> Vec<f32> {
+        let high_pass = svf::Coefficients::high_pass(RATE, amp::OFFSET_HZ, svf::BUTTERWORTH_Q);
+        let mut filter = svf::Svf::default();
+        sound.iter().map(|x| filter.process(&high_pass, *x)).collect()
+    };
+    let wanted = [&left, &right].map(|side| filtered(side));
+    for (left, right) in left.chunks_mut(300).zip(right.chunks_mut(300)) {
+        chain.process(&all, left, right, None);
+    }
+    let late = chain.latency();
+    for at in 5_000..input.len() {
+        assert_near(left[at], wanted[0][at - late], 3e-3, "left");
+        // It takes a moment to come in.
+        if !(second..second + 6_000).contains(&at) {
+            assert_near(right[at], wanted[1][at - late], 3e-3, "right");
+        }
+    }
+}
+
+#[test]
+fn changing_captures_while_playing_neither_clicks_nor_allocates() {
+    let mut all = all_off();
+    let (_, settings) = amp(AmpKind::Clean, 0.0, 0.0);
+    let to = settings.capture.clone();
+    all.layers[0].amp = (true, settings);
+    let build = |file: Vec<u8>| Some(Box::new(Capture::new(&file, RATE).unwrap()));
+    let steps = [
+        build(capture_files::wavenet(48_000, "")),
+        build(capture_files::wire(48_000, "")),
+        build(capture_files::wavenet(44_100, "")),
+        None,
+    ];
+    let input: Vec<f32> = sine(110.0, 2.5).iter().map(|x| 0.05 * x).collect();
+    let (mut left, mut right) = (input.clone(), input.iter().map(|x| -x).collect::<Vec<_>>());
+    let step = input.len() / (steps.len() + 1);
+    let mut chain = Chain::new(RATE);
+    let mut steps = steps.into_iter();
+    for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
+        if round > 0
+            && let Some(step) = steps.next()
+        {
+            to.send(step);
+        }
+        COUNTING.with(|on| on.set(true));
+        for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
+            chain.process(&all, left, right, None);
+        }
+        COUNTING.with(|on| on.set(false));
+    }
+    assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);
+    let sharpest = left[step / 2..].windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs());
+    let sharpest = sharpest.fold(0.0f32, f32::max);
+    let loudest = left.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+    assert!(sharpest < 0.01 * loudest, "bends by {sharpest}, {loudest} high");
+}
+
+/// What captures cost. Run it like `cpu_cost`, with `EIGHTFOLD_CAPTURES` listing files,
+/// `;`-separated.
+#[test]
+#[ignore]
+fn capture_cost() {
+    let files = std::env::var("EIGHTFOLD_CAPTURES").expect("EIGHTFOLD_CAPTURES lists captures");
+    for (path, rate) in files.split(';').flat_map(|path| [(path, 48_000.0), (path, 44_100.0)]) {
+        let file = std::fs::read(path).unwrap();
+        let start = std::time::Instant::now();
+        let mut all = all_off();
+        all.layers[0].amp = (true, captured(&file, rate));
+        let load = start.elapsed().as_secs_f64() * 1e3;
+        let mut chain = Chain::new(rate);
+        for stereo in [false, true] {
+            let mut left: Vec<f32> = plucks(4.0);
+            let mut right: Vec<f32> =
+                left.iter().map(|x| if stereo { 0.5 * x } else { *x }).collect();
+            let before = power_db(&left);
+            let seconds = left.len() as f64 / f64::from(rate);
+            let start = std::time::Instant::now();
+            for (left, right) in left.chunks_mut(64).zip(right.chunks_mut(64)) {
+                chain.process(&all, left, right, None);
+            }
+            let percent = 100.0 * start.elapsed().as_secs_f64() / seconds;
+            println!(
+                "{path} at {rate} Hz, stereo {stereo}: {percent:.1}%, loaded in {load:.0} ms, {:+.1} dB",
+                power_db(&left) - before
+            );
+        }
+    }
 }
 
 type ReadKnobs = dyn Fn() -> (bool, EffectSettings) + Send + Sync;

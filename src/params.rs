@@ -8,15 +8,15 @@ use nice_plug::prelude::*;
 use crate::dsp::chain::Settings;
 use crate::dsp::copies::{Knobs, Placed, Publisher};
 use crate::dsp::{
-    AmpKind, AmpSettings, CabinetKind, CabinetSettings, ChorusSettings, CompressorSettings,
-    Convolver, CrusherSettings, Cycles, DelaySettings, DriveKind, DriveSettings, EffectSettings,
-    EqSettings, FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode,
-    GlitchSettings, HIGHEST_CUT, Handover, Harmonic, LAYERS, LOWEST_CUT, LayerSettings,
-    LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order, PhaserSettings,
-    PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS,
-    SaturationSettings, Scale, SequencerSettings, Stage, SustainerSettings, SwellSettings,
-    SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings,
-    Voice, WahSettings, Wave, WidthSettings, convolver,
+    AmpKind, AmpSettings, CabinetKind, CabinetSettings, Capture, ChorusSettings,
+    CompressorSettings, Convolver, CrusherSettings, Cycles, DelaySettings, DriveKind,
+    DriveSettings, EffectSettings, EqSettings, FilterKind, FilterSettings, FlangerSettings,
+    GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT, Handover, Harmonic, LAYERS, LOWEST_CUT,
+    LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order,
+    PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode,
+    RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings, Stage, SustainerSettings,
+    SwellSettings, SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings,
+    VocoderSettings, Voice, WahSettings, Wave, WidthSettings, convolver,
 };
 use crate::files::{self, FileSlot};
 use crate::wav;
@@ -677,6 +677,7 @@ pub struct AmpParams {
     pub sag: FloatParam,
     #[id = "am_mx"]
     pub mix: FloatParam,
+    pub capture: Loaded<Capture>,
 }
 
 #[derive(Params)]
@@ -709,10 +710,14 @@ pub struct Loaded<T> {
 }
 
 impl<T: Send + 'static> Loaded<T> {
-    fn new(id: &'static str, build: fn(&[u8], f32) -> Result<T, String>) -> Self {
+    fn new(
+        id: &'static str,
+        extension: &'static str,
+        build: fn(&[u8], f32) -> Result<T, String>,
+    ) -> Self {
         let sent = Arc::<Handover<T>>::default();
         let to = sent.clone();
-        let file = FileSlot::new(id, move |path, sample_rate| {
+        let file = FileSlot::new(id, extension, move |path, sample_rate| {
             to.send_loaded(path.map(|path| build(&files::read(path)?, sample_rate)))
         });
         Self { file: Arc::new(file), sent }
@@ -2075,6 +2080,7 @@ impl EffectKnobs for AmpParams {
             bias: percent_between(&name("Amp Bias"), 0.0, -1.0, 1.0),
             sag: percent_between(&name("Amp Sag"), 1.0, 0.0, 2.0),
             mix: percent(&name("Amp Mix"), 1.0),
+            capture: Loaded::new("am_fi", "nam", Capture::new),
         }
     }
 
@@ -2093,8 +2099,13 @@ impl EffectKnobs for AmpParams {
                 sag: self.sag.value(),
                 level_db: self.level.value(),
                 mix: self.mix.value(),
+                capture: self.capture.sent.clone(),
             },
         )
+    }
+
+    fn files(&self) -> Vec<Arc<FileSlot>> {
+        vec![self.capture.file.clone()]
     }
 }
 
@@ -2120,7 +2131,9 @@ impl EffectKnobs for CabinetParams {
             .with_unit(" ms")
             .with_value_to_string(formatters::v2s_f32_rounded(2)),
             responses: ["cb_f1", "cb_f2"].map(|id| {
-                Loaded::new(id, |bytes, sample_rate| convolver(&wav::read(bytes)?, sample_rate))
+                Loaded::new(id, "wav", |bytes, sample_rate| {
+                    convolver(&wav::read(bytes)?, sample_rate)
+                })
             }),
         }
     }
@@ -3084,7 +3097,7 @@ mod tests {
         let mut chain = start(&params);
         switch_on(&params);
         assert!(echo(&params, &mut chain) < 0.01);
-        let slot = params.layers[0].files()[0].clone();
+        let slot = params.layers[0].cabinet.files()[0].clone();
         slot.choose(&path);
         params.load_files();
         params.finish_loading();
@@ -3130,6 +3143,35 @@ mod tests {
             assert!(echo(&params, &mut chain) < 0.01);
             assert_eq!(slot.path(), path, "it stays chosen, in case it comes back");
         }
+    }
+
+    #[test]
+    fn a_capture_is_loaded_and_saved_with_its_amp() {
+        let folder = Folder::new("captures");
+        let path = folder.0.join("my amp.nam");
+        std::fs::write(&path, crate::dsp::capture_files::wavenet(44_100, "")).unwrap();
+        let path = path.to_str().unwrap();
+        let params = EightfoldParams::default();
+        params.layers[1].amp.capture.file.choose(path);
+        let copy = read_copies("c0 am_ -\nc0_am_on 1\n");
+        copy[0].knobs.files()[0].choose(path);
+        params.set_copies(0, copy);
+        let other = EightfoldParams::default();
+        other.deserialize_fields(&params.serialize_fields());
+        let mut chain = Chain::new(48_000.0);
+        other.attach(chain.publisher(48_000.0));
+        assert!(other.layers[1].amp.capture.file.is_ready());
+        let before = chain.latency();
+        for _ in 0..2 {
+            chain.process(&other.settings(120.0), &mut [0.0; 64], &mut [0.0; 64], None);
+        }
+        assert!(chain.latency() > before, "the copy's capture was made at another rate");
+        std::fs::write(path, "{}").unwrap();
+        other.deserialize_fields(&params.serialize_fields());
+        let file = &other.layers[1].amp.capture.file;
+        file.renew(48_000.0);
+        file.load();
+        assert_eq!(file.status(), Status::Failed("not a capture, or a damaged one".to_owned()));
     }
 
     #[test]
