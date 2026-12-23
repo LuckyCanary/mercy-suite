@@ -18,8 +18,10 @@ If it refuses to load, right-click the downloaded zip > Properties > Unblock,
 then unzip and copy again.
 
 USE
-- Click an effect's name to switch it on or off. Sound runs through them from
-  left to right, top to bottom. Delay and Reverb start switched on.
+- The tabs at the top group the effects. A light on a tab means an effect on
+  it is switched on. Whatever the tab, sound runs through the effects in the
+  order listed at the top of this file. Delay and Reverb start switched on.
+- Click an effect's name to switch it on or off.
 - Drag a knob up or down. Hold Shift for fine steps, double-click to reset,
   or use the mouse wheel.
 - Delay and Tremolo: "Sync" follows the project tempo. T is triplet, D is

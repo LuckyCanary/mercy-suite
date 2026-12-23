@@ -63,6 +63,7 @@ impl Window {
             params: Arc::default(),
             meters: Arc::default(),
             bars: Bars::default(),
+            page: Page::default(),
             host: None,
         };
         let mut window =
@@ -111,6 +112,12 @@ impl Window {
         }
     }
 
+    fn show(&mut self, page: Page) {
+        let tab = self.centre_of(page.name());
+        self.click(tab);
+        assert_eq!(self.editor.page, page);
+    }
+
     fn requests(&self) -> Vec<(&'static str, String, f32)> {
         std::mem::take(&mut self.host.0.lock().unwrap())
     }
@@ -135,25 +142,43 @@ fn every_text_fits_the_window_and_touches_no_other() {
         limiter_db: 40.0,
     };
     window.editor.meters.raise(&loud);
-    let texts = window.texts();
-    assert!(texts.len() > 60, "only {} texts drawn", texts.len());
-
     let bounds = Rect::from_min_size(Pos2::ZERO, vec2(WINDOW_SIZE.width, WINDOW_SIZE.height));
-    for (index, (text, rect)) in texts.iter().enumerate() {
-        assert!(bounds.contains_rect(*rect), "{text:?} leaves the window at {rect:?}");
-        for (other, other_rect) in &texts[index + 1..] {
-            let overlap = rect.intersect(*other_rect);
-            assert!(
-                overlap.width() <= 0.0 || overlap.height() <= 0.0,
-                "{text:?} overlaps {other:?}"
-            );
+    let mut drawn = 0;
+    for page in Page::ALL {
+        window.editor.page = page;
+        let texts = window.texts();
+        drawn += texts.len();
+        for (index, (text, rect)) in texts.iter().enumerate() {
+            assert!(bounds.contains_rect(*rect), "{text:?} leaves the window at {rect:?}");
+            for (other, other_rect) in &texts[index + 1..] {
+                let overlap = rect.intersect(*other_rect);
+                assert!(
+                    overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                    "{text:?} overlaps {other:?} on {page:?}"
+                );
+            }
         }
     }
+    assert!(drawn > 100, "only {drawn} texts drawn");
+}
+
+#[test]
+fn clicking_a_tab_shows_its_page() {
+    let mut window = Window::new();
+    let has =
+        |window: &mut Window, text: &str| window.texts().iter().any(|(found, _)| found == text);
+    assert!(has(&mut window, "Gate"));
+    assert!(!has(&mut window, "Reverb"));
+    window.show(Page::Space);
+    assert!(has(&mut window, "Reverb"));
+    assert!(!has(&mut window, "Gate"));
+    assert!(window.requests().is_empty(), "switching pages changes no setting");
 }
 
 #[test]
 fn dragging_a_knob_up_raises_its_value_as_one_change() {
     let mut window = Window::new();
+    window.show(Page::Space);
     let at = window.centre_of("Size") - vec2(0.0, 25.0);
     window.frame(vec![Event::PointerMoved(at)]);
     window.frame(vec![button(at, true)]);
@@ -174,6 +199,7 @@ fn dragging_a_knob_up_raises_its_value_as_one_change() {
 #[test]
 fn clicking_an_effects_name_switches_it() {
     let mut window = Window::new();
+    window.show(Page::Modulation);
     let name = window.centre_of("Chorus");
     window.click(name);
     let requests = window.requests();
@@ -203,6 +229,7 @@ fn choosing_a_preset_sets_what_differs() {
 #[test]
 fn small_touchpad_scrolls_add_up_to_single_steps() {
     let mut window = Window::new();
+    window.show(Page::Space);
     let at = window.centre_of("Size") - vec2(0.0, 25.0);
     window.frame(vec![Event::PointerMoved(at)]);
     let scroll = Event::MouseWheel {

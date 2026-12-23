@@ -6,7 +6,7 @@ mod theme;
 
 use std::sync::Arc;
 
-use egui::{self, Align2, Rect, Ui, UiBuilder, Vec2, Visuals, pos2, vec2};
+use egui::{self, Align2, Rect, Sense, Ui, UiBuilder, Vec2, Visuals, pos2, vec2};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
 use nice_plug::prelude::*;
@@ -28,21 +28,77 @@ const TITLE_HEIGHT: f32 = 28.0;
 const CARD_HEIGHT: f32 = TITLE_HEIGHT + KNOB_SIZE.y;
 /// Space inside a card around its knobs.
 const CARD_PADDING: f32 = 10.0;
-/// Every card in the order `draw` draws them, row by row, as the number of knob places it takes.
-/// The cards of a row share its width in proportion. Reading order is the order of the sound.
-const LAYOUT: &[&[usize]] = &[&[2, 5, 3, 7], &[6, 5, 5], &[3, 3, 3, 3, 4], &[5, 4, 5], &[5, 3, 4]];
 /// Wide enough that the fullest row still has a whole knob's width per place.
 const ROW_WIDTH: f32 = 1120.0;
+/// The most rows a page may have.
+const ROWS: usize = 5;
+/// Keeps the knobs of a sparse page from drifting apart.
+const MAX_PLACE: f32 = 96.0;
+const TAB_WIDTH: f32 = 96.0;
 
 pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(
     2.0 * MARGIN + ROW_WIDTH,
-    2.0 * MARGIN + HEADER_HEIGHT + LAYOUT.len() as f32 * (CARD_HEIGHT + GAP),
+    2.0 * MARGIN + HEADER_HEIGHT + ROWS as f32 * (CARD_HEIGHT + GAP),
 );
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Page {
+    #[default]
+    Dynamics,
+    Drive,
+    Modulation,
+    Space,
+    Synth,
+}
+
+impl Page {
+    const ALL: [Page; 5] =
+        [Page::Dynamics, Page::Drive, Page::Modulation, Page::Space, Page::Synth];
+
+    fn name(self) -> &'static str {
+        match self {
+            Page::Dynamics => "Dynamics",
+            Page::Drive => "Drive",
+            Page::Modulation => "Modulation",
+            Page::Space => "Space",
+            Page::Synth => "Synth",
+        }
+    }
+
+    /// Every card in the order the page draws them, row by row, as the number of knob places it
+    /// takes. All rows of a page share one place width. Reading order is the order of the sound.
+    fn layout(self) -> &'static [&'static [usize]] {
+        match self {
+            Page::Dynamics => &[&[2, 5, 3, 7], &[6, 4]],
+            Page::Drive => &[&[5, 3, 3]],
+            Page::Modulation => &[&[5, 3, 4], &[5, 4]],
+            Page::Space => &[&[5, 5, 3]],
+            Page::Synth => &[&[3]],
+        }
+    }
+
+    /// Whether an effect on the page is switched on, so it can't be forgotten behind another tab.
+    fn any_on(self, p: &EightfoldParams) -> bool {
+        let switches: &[&BoolParam] = match self {
+            Page::Dynamics => {
+                &[&p.gate.on, &p.filter.on, &p.eq.on, &p.compressor.on, &p.limiter.on]
+            }
+            Page::Drive => &[&p.drive.on, &p.saturation.on, &p.crusher.on],
+            Page::Modulation => {
+                &[&p.wah.on, &p.chorus.on, &p.flanger.on, &p.phaser.on, &p.tremolo.on]
+            }
+            Page::Space => &[&p.delay.on, &p.reverb.on, &p.width.on],
+            Page::Synth => &[&p.pitch.on],
+        };
+        switches.iter().any(|switch| switch.value())
+    }
+}
 
 pub struct EightfoldEditor {
     params: Arc<EightfoldParams>,
     meters: Arc<Meters>,
     bars: Bars,
+    page: Page,
     /// Only there while the window is open.
     host: Option<GuiContext>,
 }
@@ -53,7 +109,13 @@ pub fn create(
     state: Arc<EguiEditorState>,
     repaint: RepaintNotifier,
 ) -> Option<EguiEditor<EightfoldEditor>> {
-    let editor = EightfoldEditor { params, meters, bars: Bars::default(), host: None };
+    let editor = EightfoldEditor {
+        params,
+        meters,
+        bars: Bars::default(),
+        page: Page::default(),
+        host: None,
+    };
     create_egui_editor(state, repaint, EguiNiceSettings::new().with_tile("Eightfold"), editor)
 }
 
@@ -114,11 +176,21 @@ impl EightfoldEditor {
         ui.painter().rect_filled(window, 0.0, theme::BACKGROUND);
         self.draw_header(ui, host, window.min + Vec2::splat(MARGIN));
 
-        let setter = &host.param_setter();
-        let params = &*self.params;
         let top_left = window.min + vec2(MARGIN, MARGIN + HEADER_HEIGHT + GAP);
-        let mut board = Board { ui, setter, cells: cells(top_left) };
+        let mut board =
+            Board { ui, setter: &host.param_setter(), cells: cells(top_left, self.page.layout()) };
+        match self.page {
+            Page::Dynamics => self.draw_dynamics(&mut board),
+            Page::Drive => self.draw_drive(&mut board),
+            Page::Modulation => self.draw_modulation(&mut board),
+            Page::Space => self.draw_space(&mut board),
+            Page::Synth => self.draw_synth(&mut board),
+        }
+        debug_assert!(board.cells.next().is_none(), "a card for every place in the layout");
+    }
 
+    fn draw_dynamics(&self, board: &mut Board<'_, impl Cells>) {
+        let params = &*self.params;
         let trim = &params.trim;
         board.plain_card("Trim").centred_knob("Input", &trim.input).knob("Output", &trim.output);
 
@@ -162,19 +234,17 @@ impl EightfoldEditor {
             .knob("Makeup", &compressor.makeup)
             .knob("Mix", &compressor.mix);
 
-        let wah = &params.wah;
-        let wah_card = board.card("Wah", &wah.on).chip("Envelope", 62.0, &wah.envelope);
-        let wah_card = if wah.envelope.value() {
-            wah_card.knob("Sensitivity", &wah.sensitivity)
-        } else {
-            wah_card.knob("Rate", &wah.rate)
-        };
-        wah_card
-            .knob("Low", &wah.low)
-            .knob("High", &wah.high)
-            .knob("Resonance", &wah.resonance)
-            .knob("Mix", &wah.mix);
+        let limiter = &params.limiter;
+        board
+            .card("Limiter", &limiter.on)
+            .reduction(self.bars.limiter_db)
+            .knob("Gain", &limiter.gain)
+            .knob("Ceiling", &limiter.ceiling)
+            .knob("Release", &limiter.release);
+    }
 
+    fn draw_drive(&self, board: &mut Board<'_, impl Cells>) {
+        let params = &*self.params;
         let drive = &params.drive;
         board
             .card("Drive", &drive.on)
@@ -197,13 +267,22 @@ impl EightfoldEditor {
             .knob("Bits", &crusher.bits)
             .knob("Downsample", &crusher.downsample)
             .knob("Mix", &crusher.mix);
+    }
 
-        let pitch = &params.pitch;
-        board
-            .card("Pitch", &pitch.on)
-            .centred_knob("Semitones", &pitch.semitones)
-            .centred_knob("Fine", &pitch.fine)
-            .knob("Mix", &pitch.mix);
+    fn draw_modulation(&self, board: &mut Board<'_, impl Cells>) {
+        let params = &*self.params;
+        let wah = &params.wah;
+        let wah_card = board.card("Wah", &wah.on).chip("Envelope", 62.0, &wah.envelope);
+        let wah_card = if wah.envelope.value() {
+            wah_card.knob("Sensitivity", &wah.sensitivity)
+        } else {
+            wah_card.knob("Rate", &wah.rate)
+        };
+        wah_card
+            .knob("Low", &wah.low)
+            .knob("High", &wah.high)
+            .knob("Resonance", &wah.resonance)
+            .knob("Mix", &wah.mix);
 
         let chorus = &params.chorus;
         board
@@ -241,7 +320,10 @@ impl EightfoldEditor {
             tremolo_card.knob("Rate", &tremolo.rate)
         };
         tremolo_card.knob("Depth", &tremolo.depth).knob("Shape", &tremolo.shape);
+    }
 
+    fn draw_space(&self, board: &mut Board<'_, impl Cells>) {
+        let params = &*self.params;
         let delay = &params.delay;
         let delay_card = board
             .card("Delay", &delay.on)
@@ -272,19 +354,18 @@ impl EightfoldEditor {
             .card("Width", &width.on)
             .knob("Width", &width.width)
             .knob("Mono below", &width.mono_below);
-
-        let limiter = &params.limiter;
-        board
-            .card("Limiter", &limiter.on)
-            .reduction(self.bars.limiter_db)
-            .knob("Gain", &limiter.gain)
-            .knob("Ceiling", &limiter.ceiling)
-            .knob("Release", &limiter.release);
-
-        debug_assert!(board.cells.next().is_none(), "a card for every place in the layout");
     }
 
-    fn draw_header(&self, ui: &mut Ui, host: &GuiContext, top_left: egui::Pos2) {
+    fn draw_synth(&self, board: &mut Board<'_, impl Cells>) {
+        let pitch = &self.params.pitch;
+        board
+            .card("Pitch", &pitch.on)
+            .centred_knob("Semitones", &pitch.semitones)
+            .centred_knob("Fine", &pitch.fine)
+            .knob("Mix", &pitch.mix);
+    }
+
+    fn draw_header(&mut self, ui: &mut Ui, host: &GuiContext, top_left: egui::Pos2) {
         let header = Rect::from_min_size(top_left, vec2(ROW_WIDTH, HEADER_HEIGHT));
         ui.painter().text(
             header.left_center(),
@@ -294,7 +375,44 @@ impl EightfoldEditor {
             theme::TEXT,
         );
 
-        let menu = Rect::from_center_size(header.center(), vec2(80.0, 24.0));
+        for (index, page) in Page::ALL.into_iter().enumerate() {
+            let left = header.left() + 110.0 + index as f32 * (TAB_WIDTH + 4.0);
+            let tab = Rect::from_min_size(pos2(left, header.top() + 4.0), vec2(TAB_WIDTH, 28.0));
+            let response = ui.interact(tab, egui::Id::unique(("page", index)), Sense::click());
+            if response.clicked() {
+                self.page = page;
+            }
+            let selected = self.page == page;
+            if selected || response.hovered() {
+                ui.painter().rect_filled(tab, 6.0, theme::CARD);
+            }
+            if selected {
+                let line = Rect::from_min_max(
+                    tab.left_bottom() - vec2(-8.0, 2.0),
+                    tab.right_bottom() - vec2(8.0, 0.0),
+                );
+                ui.painter().rect_filled(line, 1.0, theme::ACCENT);
+            }
+            if page.any_on(&self.params) {
+                ui.painter().circle_filled(
+                    pos2(tab.left() + 10.0, tab.center().y),
+                    3.0,
+                    theme::ACCENT,
+                );
+            }
+            ui.painter().text(
+                tab.center() + vec2(4.0, 0.0),
+                Align2::CENTER_CENTER,
+                page.name(),
+                theme::heading(),
+                if selected || response.hovered() { theme::TEXT } else { theme::TEXT_WEAK },
+            );
+        }
+
+        let menu = Rect::from_min_size(
+            pos2(header.right() - 300.0, header.center().y - 12.0),
+            vec2(80.0, 24.0),
+        );
         ui.scope_builder(UiBuilder::new().max_rect(menu), |ui| {
             ui.menu_button("Presets", |ui| {
                 for preset in PRESETS {
@@ -322,12 +440,24 @@ impl EightfoldEditor {
 }
 
 /// Where each card goes, with the width of one knob place in it.
-fn cells(top_left: egui::Pos2) -> impl Iterator<Item = (Rect, f32)> {
-    LAYOUT.iter().enumerate().flat_map(move |(row, places)| {
-        let total: usize = places.iter().sum();
-        let spare =
-            ROW_WIDTH - (places.len() - 1) as f32 * GAP - places.len() as f32 * CARD_PADDING;
-        let place = spare / total as f32;
+trait Cells: Iterator<Item = (Rect, f32)> {}
+
+impl<T: Iterator<Item = (Rect, f32)>> Cells for T {}
+
+/// Lays out a page's rows from the left, with the place width that fits its fullest row.
+fn cells(top_left: egui::Pos2, layout: &'static [&'static [usize]]) -> impl Cells {
+    debug_assert!(layout.len() <= ROWS, "a page fits the window");
+    let place = layout
+        .iter()
+        .map(|places| {
+            let total: usize = places.iter().sum();
+            let spare =
+                ROW_WIDTH - (places.len() - 1) as f32 * GAP - places.len() as f32 * CARD_PADDING;
+            spare / total as f32
+        })
+        .fold(MAX_PLACE, f32::min);
+    debug_assert!(place >= KNOB_SIZE.x, "a whole knob's width per place");
+    layout.iter().enumerate().flat_map(move |(row, places)| {
         let mut left = top_left.x;
         let top = top_left.y + row as f32 * (CARD_HEIGHT + GAP);
         places.iter().map(move |count| {
@@ -346,7 +476,7 @@ struct Board<'a, Cells> {
     cells: Cells,
 }
 
-impl<'a, Cells: Iterator<Item = (Rect, f32)>> Board<'a, Cells> {
+impl<'a, C: Cells> Board<'a, C> {
     fn card(&mut self, name: &str, power: &BoolParam) -> Card<'a> {
         let (rect, place) = self.cells.next().expect("a place in the layout for every card");
         Card::new(self.ui, self.setter, rect, place, name, Some(power))
