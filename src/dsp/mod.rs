@@ -15,6 +15,7 @@ mod filter;
 mod flanger;
 mod gate;
 mod glitch;
+mod layer;
 mod limiter;
 mod octaver;
 mod oversample;
@@ -56,6 +57,7 @@ pub use filter::FilterSettings;
 pub use flanger::FlangerSettings;
 pub use gate::GateSettings;
 pub use glitch::{GlitchMode, GlitchSettings};
+pub use layer::{Cycles, LayerSettings, Reduction};
 pub use limiter::LimiterSettings;
 pub use octaver::OctaverSettings;
 pub use phaser::PhaserSettings;
@@ -79,6 +81,9 @@ pub use width::WidthSettings;
 
 /// The effects in the order the sound runs through them, each exactly once.
 pub type Order = [Stage; Stage::ALL.len()];
+
+/// How many chains play side by side. More can be added, but projects may use every one there is.
+pub const LAYERS: usize = 3;
 
 /// One stereo sample.
 pub type Frame = [f32; 2];

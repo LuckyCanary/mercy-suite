@@ -3,13 +3,13 @@ use std::collections::BTreeMap;
 use nice_plug::plugin::ParamValue;
 use nice_plug::prelude::*;
 
-use crate::dsp::chain::{Cycles, Settings};
+use crate::dsp::chain::Settings;
 use crate::dsp::{
     AmpKind, AmpSettings, CabinetKind, CabinetSettings, ChorusSettings, CompressorSettings,
-    CrusherSettings, DelaySettings, DriveKind, DriveSettings, EqSettings, FilterKind,
-    FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings, Harmonic,
-    LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, Order, PhaserSettings, PitchSettings,
-    PumpSettings, ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS,
+    CrusherSettings, Cycles, DelaySettings, DriveKind, DriveSettings, EqSettings, FilterKind,
+    FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings, Harmonic, LAYERS,
+    LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, Order, PhaserSettings,
+    PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS,
     SaturationSettings, Scale, SequencerSettings, Stage, SustainerSettings, SwellSettings,
     SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings,
     Voice, WahSettings, Wave, WidthSettings,
@@ -17,12 +17,46 @@ use crate::dsp::{
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
 /// New settings must default to how the plugin sounded without them, so old projects stay the same.
-#[derive(Params)]
 pub struct EightfoldParams {
-    #[id = "bypass"]
     pub bypass: BoolParam,
-    #[nested(group = "Trim")]
     pub trim: TrimParams,
+    pub limiter: LimiterParams,
+    pub layers: [LayerParams; LAYERS],
+}
+
+// SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
+unsafe impl Params for EightfoldParams {
+    fn param_map(&self) -> Vec<(String, ParamPtr, String)> {
+        let group = |name: &str, params: &dyn Params| -> Vec<_> {
+            let map = params.param_map().into_iter();
+            map.map(|(id, param, _)| (id, param, name.to_owned())).collect()
+        };
+        let mut map = vec![("bypass".to_owned(), self.bypass.as_ptr(), String::new())];
+        map.extend(group("Trim", &self.trim));
+        for (index, layer) in self.layers.iter().enumerate() {
+            let mut params = layer.param_map();
+            if index == 0 {
+                // Hosts may also know settings by their number, so those from before there were
+                // layers stay where they were, and new ones follow them.
+                let places = params.iter().position(|(id, ..)| id == PLACES[0].0).unwrap_or(0);
+                params.splice(places..places, group("Limiter", &self.limiter));
+            } else {
+                let number = index + 1;
+                for (id, _, group) in &mut params {
+                    *id = format!("l{number}_{id}");
+                    *group = format!("Layer {number}/{group}").trim_end_matches('/').to_owned();
+                }
+            }
+            map.extend(params);
+        }
+        map
+    }
+}
+
+/// One layer's effects and its place in the mix. The first layer has the ids from before there were
+/// others, which put their number in front.
+#[derive(Params)]
+pub struct LayerParams {
     #[nested(group = "Gate")]
     pub gate: GateParams,
     #[nested(group = "Filter")]
@@ -83,10 +117,25 @@ pub struct EightfoldParams {
     pub pump: PumpParams,
     #[nested(group = "Width")]
     pub width: WidthParams,
-    #[nested(group = "Limiter")]
-    pub limiter: LimiterParams,
     #[nested(group = "Order")]
     pub places: PlaceParams,
+    #[nested(group = "Mix")]
+    pub mix: MixParams,
+}
+
+/// How a layer sits beside the others.
+#[derive(Params)]
+pub struct MixParams {
+    #[id = "ly_on"]
+    pub on: BoolParam,
+    #[id = "ly_lv"]
+    pub level: FloatParam,
+    #[id = "ly_pn"]
+    pub pan: FloatParam,
+    #[id = "ly_mt"]
+    pub mute: BoolParam,
+    #[id = "ly_so"]
+    pub solo: BoolParam,
 }
 
 /// The id of each effect's place in the order, and the effect's name, in the default order.
@@ -141,11 +190,11 @@ impl PlaceParams {
     }
 }
 
-impl Default for PlaceParams {
-    fn default() -> Self {
+impl PlaceParams {
+    fn new(prefix: &str) -> Self {
         let last = PLACES.len() as i32 - 1;
         Self(std::array::from_fn(|index| {
-            let name = format!("{} Place", PLACES[index].1);
+            let name = format!("{prefix}{} Place", PLACES[index].1);
             IntParam::new(name, index as i32, IntRange::Linear { min: 0, max: last })
                 .non_automatable()
         }))
@@ -160,11 +209,20 @@ unsafe impl Params for PlaceParams {
     }
 }
 
-/// Gives a saved state from before the order could change the default one. The framework leaves
-/// settings a state lacks as they are.
-pub fn add_missing_places(saved: &mut BTreeMap<String, ParamValue>) {
-    for (index, (id, _)) in PLACES.iter().enumerate() {
-        saved.entry((*id).to_owned()).or_insert(ParamValue::I32(index as i32));
+/// Gives settings that a saved state doesn't know yet their defaults, which sound as if they were
+/// not there. The framework would leave them as they are.
+pub fn add_missing(saved: &mut BTreeMap<String, ParamValue>) {
+    let params = EightfoldParams::default();
+    for (id, param, _) in params.param_map() {
+        saved.entry(id).or_insert_with(|| {
+            // SAFETY: `params` is still alive.
+            let default = unsafe { param.default_plain_value() };
+            match param {
+                ParamPtr::FloatParam(_) => ParamValue::F32(default),
+                ParamPtr::BoolParam(_) => ParamValue::Bool(default > 0.5),
+                ParamPtr::IntParam(_) | ParamPtr::EnumParam(_) => ParamValue::I32(default as i32),
+            }
+        });
     }
 }
 
@@ -1118,6 +1176,30 @@ impl Division {
 }
 
 impl EightfoldParams {
+    pub fn cycles(&self, tempo: f32) -> [Cycles; LAYERS] {
+        std::array::from_fn(|index| self.layers[index].cycles(tempo))
+    }
+
+    pub fn settings(&self, tempo: f32) -> Settings {
+        let Self { trim, limiter, .. } = self;
+        Settings {
+            bypass: self.bypass.value(),
+            input_db: trim.input.value(),
+            output_db: trim.output.value(),
+            limiter: (
+                limiter.on.value(),
+                LimiterSettings {
+                    gain_db: limiter.gain.value(),
+                    ceiling_db: limiter.ceiling.value(),
+                    release_ms: limiter.release.value(),
+                },
+            ),
+            layers: std::array::from_fn(|index| self.layers[index].settings(tempo)),
+        }
+    }
+}
+
+impl LayerParams {
     pub fn order(&self) -> Order {
         let mut order = Stage::ALL;
         order.sort_unstable_by_key(|stage| (self.places.of(*stage).value(), *stage as usize));
@@ -1173,9 +1255,8 @@ impl EightfoldParams {
         }
     }
 
-    pub fn settings(&self, tempo: f32) -> Settings {
+    pub fn settings(&self, tempo: f32) -> LayerSettings {
         let Self {
-            trim,
             gate,
             filter,
             eq,
@@ -1206,13 +1287,15 @@ impl EightfoldParams {
             reverb,
             pump,
             width,
-            limiter,
-            ..
+            mix,
+            places: _,
         } = self;
-        Settings {
-            bypass: self.bypass.value(),
-            input_db: trim.input.value(),
-            output_db: trim.output.value(),
+        LayerSettings {
+            on: mix.on.value(),
+            level_db: mix.level.value(),
+            pan: mix.pan.value(),
+            mute: mix.mute.value(),
+            solo: mix.solo.value(),
             order: self.order(),
             gate: (
                 gate.on.value(),
@@ -1539,14 +1622,6 @@ impl EightfoldParams {
                     mono_below_hz: width.mono_below.value(),
                 },
             ),
-            limiter: (
-                limiter.on.value(),
-                LimiterSettings {
-                    gain_db: limiter.gain.value(),
-                    ceiling_db: limiter.ceiling.value(),
-                    release_ms: limiter.release.value(),
-                },
-            ),
         }
     }
 }
@@ -1560,115 +1635,146 @@ impl Default for EightfoldParams {
                 // Raising this can push the sound past the limiter's ceiling.
                 output: decibels("Output Trim", 0.0, -24.0, 6.0),
             },
+            limiter: LimiterParams {
+                on: switch("Limiter", false),
+                gain: decibels("Limiter Gain", 0.0, 0.0, 24.0),
+                ceiling: decibels("Limiter Ceiling", -0.3, -12.0, 0.0),
+                release: milliseconds("Limiter Release", 100.0, 10.0, 1_000.0),
+            },
+            layers: std::array::from_fn(|index| match index {
+                0 => LayerParams::new("", true),
+                _ => LayerParams::new(&format!("Layer {} ", index + 1), false),
+            }),
+        }
+    }
+}
+
+impl LayerParams {
+    /// The prefix tells the layers' settings apart in the host's lists.
+    fn new(prefix: &str, on: bool) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        // The first layer's settings go by the effects alone, as before there were others.
+        let layer = |name: &str| {
+            if prefix.is_empty() { format!("Layer 1 {name}") } else { format!("{prefix}{name}") }
+        };
+        Self {
             gate: GateParams {
-                on: switch("Gate", false),
-                threshold: decibels("Gate Threshold", -50.0, -80.0, 0.0),
-                ratio: ratio("Gate Ratio", 10.0),
-                range: decibels("Gate Range", 40.0, 0.0, 80.0),
-                attack: milliseconds("Gate Attack", 1.0, 0.1, 50.0),
-                release: milliseconds("Gate Release", 100.0, 10.0, 1_000.0),
+                on: switch(&name("Gate"), false),
+                threshold: decibels(&name("Gate Threshold"), -50.0, -80.0, 0.0),
+                ratio: ratio(&name("Gate Ratio"), 10.0),
+                range: decibels(&name("Gate Range"), 40.0, 0.0, 80.0),
+                attack: milliseconds(&name("Gate Attack"), 1.0, 0.1, 50.0),
+                release: milliseconds(&name("Gate Release"), 100.0, 10.0, 1_000.0),
             },
             filter: FilterParams {
-                on: switch("Filter", false),
-                low_cut: hertz("Filter Low Cut", 20.0, 20.0, 2_000.0),
-                high_cut: hertz("Filter High Cut", 20_000.0, 200.0, 20_000.0),
-                resonance: q("Filter Resonance", 0.707, 0.5, 8.0),
+                on: switch(&name("Filter"), false),
+                low_cut: hertz(&name("Filter Low Cut"), 20.0, 20.0, 2_000.0),
+                high_cut: hertz(&name("Filter High Cut"), 20_000.0, 200.0, 20_000.0),
+                resonance: q(&name("Filter Resonance"), 0.707, 0.5, 8.0),
             },
             eq: EqParams {
-                on: switch("EQ", false),
-                low: decibels("EQ Low", 0.0, -15.0, 15.0),
-                low_frequency: hertz("EQ Low Freq", 120.0, 30.0, 500.0),
-                mid: decibels("EQ Mid", 0.0, -15.0, 15.0),
-                mid_frequency: hertz("EQ Mid Freq", 1_000.0, 200.0, 8_000.0),
-                mid_q: q("EQ Mid Q", 0.9, 0.3, 6.0),
-                high: decibels("EQ High", 0.0, -15.0, 15.0),
-                high_frequency: hertz("EQ High Freq", 8_000.0, 2_000.0, 16_000.0),
+                on: switch(&name("EQ"), false),
+                low: decibels(&name("EQ Low"), 0.0, -15.0, 15.0),
+                low_frequency: hertz(&name("EQ Low Freq"), 120.0, 30.0, 500.0),
+                mid: decibels(&name("EQ Mid"), 0.0, -15.0, 15.0),
+                mid_frequency: hertz(&name("EQ Mid Freq"), 1_000.0, 200.0, 8_000.0),
+                mid_q: q(&name("EQ Mid Q"), 0.9, 0.3, 6.0),
+                high: decibels(&name("EQ High"), 0.0, -15.0, 15.0),
+                high_frequency: hertz(&name("EQ High Freq"), 8_000.0, 2_000.0, 16_000.0),
             },
             compressor: CompressorParams {
-                on: switch("Compressor", false),
-                threshold: decibels("Compressor Threshold", -18.0, -60.0, 0.0),
-                ratio: ratio("Compressor Ratio", 3.0),
-                attack: milliseconds("Compressor Attack", 10.0, 0.5, 100.0),
-                release: milliseconds("Compressor Release", 120.0, 20.0, 1_000.0),
-                makeup: decibels("Compressor Makeup", 0.0, 0.0, 24.0),
-                mix: percent("Compressor Mix", 1.0),
-                sidechain_filter: BoolParam::new("Compressor Sidechain HPF", false),
+                on: switch(&name("Compressor"), false),
+                threshold: decibels(&name("Compressor Threshold"), -18.0, -60.0, 0.0),
+                ratio: ratio(&name("Compressor Ratio"), 3.0),
+                attack: milliseconds(&name("Compressor Attack"), 10.0, 0.5, 100.0),
+                release: milliseconds(&name("Compressor Release"), 120.0, 20.0, 1_000.0),
+                makeup: decibels(&name("Compressor Makeup"), 0.0, 0.0, 24.0),
+                mix: percent(&name("Compressor Mix"), 1.0),
+                sidechain_filter: BoolParam::new(name("Compressor Sidechain HPF"), false),
             },
             sustainer: SustainerParams {
-                on: switch("Sustainer", false),
-                sustain: percent("Sustainer Sustain", 0.7),
-                bloom: percent("Sustainer Bloom", 0.0),
-                harmonic: EnumParam::new("Sustainer Harmonic", FeedbackHarmonic::Octave),
-                bloom_time: FloatParam::new("Sustainer Bloom Time", 2.0, logarithmic(0.3, 8.0))
-                    .with_unit(" s")
-                    .with_value_to_string(formatters::v2s_f32_rounded(1)),
-                freeze: BoolParam::new("Sustainer Freeze", false),
-                freeze_level: percent("Sustainer Freeze Level", 0.8),
+                on: switch(&name("Sustainer"), false),
+                sustain: percent(&name("Sustainer Sustain"), 0.7),
+                bloom: percent(&name("Sustainer Bloom"), 0.0),
+                harmonic: EnumParam::new(name("Sustainer Harmonic"), FeedbackHarmonic::Octave),
+                bloom_time: FloatParam::new(
+                    name("Sustainer Bloom Time"),
+                    2.0,
+                    logarithmic(0.3, 8.0),
+                )
+                .with_unit(" s")
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
+                freeze: BoolParam::new(name("Sustainer Freeze"), false),
+                freeze_level: percent(&name("Sustainer Freeze Level"), 0.8),
             },
             octaver: OctaverParams {
-                on: switch("Octaver", false),
-                first: percent("Octaver Octave Down", 0.7),
-                second: percent("Octaver Two Down", 0.0),
-                dry: percent("Octaver Dry", 1.0),
-                tone: hertz("Octaver Tone", 600.0, 100.0, 4_000.0),
+                on: switch(&name("Octaver"), false),
+                first: percent(&name("Octaver Octave Down"), 0.7),
+                second: percent(&name("Octaver Two Down"), 0.0),
+                dry: percent(&name("Octaver Dry"), 1.0),
+                tone: hertz(&name("Octaver Tone"), 600.0, 100.0, 4_000.0),
             },
             wah: WahParams {
-                on: switch("Wah", false),
-                envelope: BoolParam::new("Wah Envelope", false),
-                rate: rate("Wah Rate", 1.5, 0.1, 10.0),
-                sensitivity: percent("Wah Sensitivity", 0.5),
-                low: hertz("Wah Low", 400.0, 100.0, 2_000.0),
-                high: hertz("Wah High", 2_500.0, 500.0, 8_000.0),
-                resonance: q("Wah Resonance", 3.0, 0.7, 10.0),
-                mix: percent("Wah Mix", 1.0),
+                on: switch(&name("Wah"), false),
+                envelope: BoolParam::new(name("Wah Envelope"), false),
+                rate: rate(&name("Wah Rate"), 1.5, 0.1, 10.0),
+                sensitivity: percent(&name("Wah Sensitivity"), 0.5),
+                low: hertz(&name("Wah Low"), 400.0, 100.0, 2_000.0),
+                high: hertz(&name("Wah High"), 2_500.0, 500.0, 8_000.0),
+                resonance: q(&name("Wah Resonance"), 3.0, 0.7, 10.0),
+                mix: percent(&name("Wah Mix"), 1.0),
             },
             drive: DriveParams {
-                on: switch("Drive", false),
-                kind: EnumParam::new("Drive Type", DriveType::Overdrive),
-                drive: decibels("Drive Drive", 18.0, 0.0, 40.0),
-                tone: hertz("Drive Tone", 4_000.0, 500.0, 12_000.0),
-                level: decibels("Drive Level", 0.0, -24.0, 12.0),
-                mix: percent("Drive Mix", 1.0),
+                on: switch(&name("Drive"), false),
+                kind: EnumParam::new(name("Drive Type"), DriveType::Overdrive),
+                drive: decibels(&name("Drive Drive"), 18.0, 0.0, 40.0),
+                tone: hertz(&name("Drive Tone"), 4_000.0, 500.0, 12_000.0),
+                level: decibels(&name("Drive Level"), 0.0, -24.0, 12.0),
+                mix: percent(&name("Drive Mix"), 1.0),
             },
             saturation: SaturationParams {
-                on: switch("Saturation", false),
-                drive: decibels("Saturation Drive", 9.0, 0.0, 36.0),
-                tone: hertz("Saturation Tone", 20_000.0, 1_000.0, 20_000.0),
-                mix: percent("Saturation Mix", 1.0),
+                on: switch(&name("Saturation"), false),
+                drive: decibels(&name("Saturation Drive"), 9.0, 0.0, 36.0),
+                tone: hertz(&name("Saturation Tone"), 20_000.0, 1_000.0, 20_000.0),
+                mix: percent(&name("Saturation Mix"), 1.0),
             },
             crusher: CrusherParams {
-                on: switch("Crusher", false),
+                on: switch(&name("Crusher"), false),
                 bits: FloatParam::new(
-                    "Crusher Bits",
+                    name("Crusher Bits"),
                     8.0,
                     FloatRange::Linear { min: 1.0, max: 16.0 },
                 )
                 .with_value_to_string(formatters::v2s_f32_rounded(1)),
-                downsample: FloatParam::new("Crusher Downsample", 1.0, skewed(1.0, 32.0, 0.4))
-                    .with_unit("x")
-                    .with_value_to_string(formatters::v2s_f32_rounded(1)),
-                mix: percent("Crusher Mix", 1.0),
+                downsample: FloatParam::new(
+                    name("Crusher Downsample"),
+                    1.0,
+                    skewed(1.0, 32.0, 0.4),
+                )
+                .with_unit("x")
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
+                mix: percent(&name("Crusher Mix"), 1.0),
             },
             amp: AmpParams {
-                on: switch("Amp", false),
-                kind: EnumParam::new("Amp Type", AmpType::Crunch),
-                gain: decibels("Amp Gain", 18.0, 0.0, 40.0),
-                bass: decibels("Amp Bass", 0.0, -12.0, 12.0),
-                mid: decibels("Amp Mid", 0.0, -12.0, 12.0),
-                treble: decibels("Amp Treble", 0.0, -12.0, 12.0),
-                master: decibels("Amp Master", 6.0, 0.0, 24.0),
-                level: decibels("Amp Level", 0.0, -24.0, 12.0),
+                on: switch(&name("Amp"), false),
+                kind: EnumParam::new(name("Amp Type"), AmpType::Crunch),
+                gain: decibels(&name("Amp Gain"), 18.0, 0.0, 40.0),
+                bass: decibels(&name("Amp Bass"), 0.0, -12.0, 12.0),
+                mid: decibels(&name("Amp Mid"), 0.0, -12.0, 12.0),
+                treble: decibels(&name("Amp Treble"), 0.0, -12.0, 12.0),
+                master: decibels(&name("Amp Master"), 6.0, 0.0, 24.0),
+                level: decibels(&name("Amp Level"), 0.0, -24.0, 12.0),
             },
             cabinet: CabinetParams {
-                on: switch("Cabinet", false),
-                kind: EnumParam::new("Cabinet Type", CabinetType::British),
-                presence: decibels("Cabinet Presence", 0.0, -6.0, 6.0),
-                mix: percent("Cabinet Mix", 1.0),
+                on: switch(&name("Cabinet"), false),
+                kind: EnumParam::new(name("Cabinet Type"), CabinetType::British),
+                presence: decibels(&name("Cabinet Presence"), 0.0, -6.0, 6.0),
+                mix: percent(&name("Cabinet Mix"), 1.0),
             },
             pitch: PitchParams {
-                on: switch("Pitch", false),
+                on: switch(&name("Pitch"), false),
                 semitones: FloatParam::new(
-                    "Pitch Semitones",
+                    name("Pitch Semitones"),
                     12.0,
                     FloatRange::Linear { min: -12.0, max: 12.0 },
                 )
@@ -1676,68 +1782,68 @@ impl Default for EightfoldParams {
                 .with_unit(" st")
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
                 fine: FloatParam::new(
-                    "Pitch Fine",
+                    name("Pitch Fine"),
                     0.0,
                     FloatRange::Linear { min: -50.0, max: 50.0 },
                 )
                 .with_unit(" ct")
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                mix: percent("Pitch Mix", 0.5),
-                poly: BoolParam::new("Pitch Poly", false),
-                semitones_2: semitones("Pitch Voice 2", 7.0),
-                level_2: percent("Pitch Voice 2 Level", 0.0),
-                semitones_3: semitones("Pitch Voice 3", 12.0),
-                level_3: percent("Pitch Voice 3 Level", 0.0),
-                key: EnumParam::new("Pitch Key", KeyNote::C),
-                scale: EnumParam::new("Pitch Scale", ScaleKind::Chromatic),
+                mix: percent(&name("Pitch Mix"), 0.5),
+                poly: BoolParam::new(name("Pitch Poly"), false),
+                semitones_2: semitones(&name("Pitch Voice 2"), 7.0),
+                level_2: percent(&name("Pitch Voice 2 Level"), 0.0),
+                semitones_3: semitones(&name("Pitch Voice 3"), 12.0),
+                level_3: percent(&name("Pitch Voice 3 Level"), 0.0),
+                key: EnumParam::new(name("Pitch Key"), KeyNote::C),
+                scale: EnumParam::new(name("Pitch Scale"), ScaleKind::Chromatic),
             },
             sequencer: SequencerParams {
-                on: switch("Sequencer", false),
-                pattern: EnumParam::new("Sequencer Pattern", StepPattern::MajorArpeggio),
-                division: EnumParam::new("Sequencer Division", Division::Sixteenth),
-                glide: percent("Sequencer Glide", 0.0),
-                mix: percent("Sequencer Mix", 1.0),
+                on: switch(&name("Sequencer"), false),
+                pattern: EnumParam::new(name("Sequencer Pattern"), StepPattern::MajorArpeggio),
+                division: EnumParam::new(name("Sequencer Division"), Division::Sixteenth),
+                glide: percent(&name("Sequencer Glide"), 0.0),
+                mix: percent(&name("Sequencer Mix"), 1.0),
             },
             synth_voice: SynthVoiceParams {
-                on: switch("Synth Voice", false),
-                wave: EnumParam::new("Synth Voice Wave", WaveShape::Saw),
+                on: switch(&name("Synth Voice"), false),
+                wave: EnumParam::new(name("Synth Voice Wave"), WaveShape::Saw),
                 octave: FloatParam::new(
-                    "Synth Voice Octave",
+                    name("Synth Voice Octave"),
                     0.0,
                     FloatRange::Linear { min: -2.0, max: 2.0 },
                 )
                 .with_step_size(1.0)
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                sub: percent("Synth Voice Sub", 0.0),
+                sub: percent(&name("Synth Voice Sub"), 0.0),
                 detune: FloatParam::new(
-                    "Synth Voice Detune",
+                    name("Synth Voice Detune"),
                     0.0,
                     FloatRange::Linear { min: 0.0, max: 50.0 },
                 )
                 .with_unit(" ct")
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                glide: milliseconds("Synth Voice Glide", 15.0, 1.0, 500.0),
+                glide: milliseconds(&name("Synth Voice Glide"), 15.0, 1.0, 500.0),
                 vibrato: FloatParam::new(
-                    "Synth Voice Vibrato",
+                    name("Synth Voice Vibrato"),
                     0.0,
                     FloatRange::Linear { min: 0.0, max: 60.0 },
                 )
                 .with_unit(" ct")
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
                 // The 5 to 7 a second that string and brass players use.
-                vibrato_rate: rate("Synth Voice Vibrato Rate", 5.5, 3.0, 9.0),
+                vibrato_rate: rate(&name("Synth Voice Vibrato Rate"), 5.5, 3.0, 9.0),
                 scoop: FloatParam::new(
-                    "Synth Voice Scoop",
+                    name("Synth Voice Scoop"),
                     0.0,
                     FloatRange::Linear { min: 0.0, max: 200.0 },
                 )
                 .with_unit(" ct")
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                breath: percent("Synth Voice Breath", 0.0),
-                chiff: percent("Synth Voice Chiff", 0.0),
-                attack: milliseconds("Synth Voice Attack", 5.0, 1.0, 1_000.0),
+                breath: percent(&name("Synth Voice Breath"), 0.0),
+                chiff: percent(&name("Synth Voice Chiff"), 0.0),
+                attack: milliseconds(&name("Synth Voice Attack"), 5.0, 1.0, 1_000.0),
                 decay: FloatParam::new(
-                    "Synth Voice Decay",
+                    name("Synth Voice Decay"),
                     DECAY_HELD,
                     logarithmic(0.1, DECAY_HELD),
                 )
@@ -1747,135 +1853,142 @@ impl Default for EightfoldParams {
                         seconds => format!("{seconds:.1} s"),
                     },
                 )),
-                release: milliseconds("Synth Voice Release", 120.0, 10.0, 2_000.0),
-                mix: percent("Synth Voice Mix", 1.0),
+                release: milliseconds(&name("Synth Voice Release"), 120.0, 10.0, 2_000.0),
+                mix: percent(&name("Synth Voice Mix"), 1.0),
             },
             swell: SwellParams {
-                on: switch("Swell", false),
-                threshold: decibels("Swell Threshold", -50.0, -80.0, -10.0),
-                attack: milliseconds("Swell Attack", 300.0, 5.0, 3_000.0),
+                on: switch(&name("Swell"), false),
+                threshold: decibels(&name("Swell Threshold"), -50.0, -80.0, -10.0),
+                attack: milliseconds(&name("Swell Attack"), 300.0, 5.0, 3_000.0),
             },
             vocoder: VocoderParams {
-                on: switch("Vocoder", false),
-                response: milliseconds("Vocoder Response", 10.0, 2.0, 100.0),
-                hiss: percent("Vocoder Hiss", 0.3),
-                gate: decibels("Vocoder Gate", -45.0, -80.0, -20.0),
-                mix: percent("Vocoder Mix", 1.0),
+                on: switch(&name("Vocoder"), false),
+                response: milliseconds(&name("Vocoder Response"), 10.0, 2.0, 100.0),
+                hiss: percent(&name("Vocoder Hiss"), 0.3),
+                gate: decibels(&name("Vocoder Gate"), -45.0, -80.0, -20.0),
+                mix: percent(&name("Vocoder Mix"), 1.0),
             },
             synth_filter: SynthFilterParams {
-                on: switch("Synth Filter", false),
-                kind: EnumParam::new("Synth Filter Type", FilterType::Low),
-                steep: BoolParam::new("Synth Filter 24 dB", true),
-                cutoff: hertz("Synth Filter Cutoff", 800.0, 40.0, 12_000.0),
-                resonance: FloatParam::new("Synth Filter Resonance", 2.0, logarithmic(0.5, 10.0))
-                    .with_value_to_string(formatters::v2s_f32_rounded(1)),
-                envelope: percent_between("Synth Filter Envelope", 0.5, -1.0, 1.0),
-                lfo_depth: percent("Synth Filter LFO", 0.0),
-                division: EnumParam::new("Synth Filter LFO Rate", Division::Whole),
-                drive: decibels("Synth Filter Drive", 0.0, 0.0, 24.0),
-                mix: percent("Synth Filter Mix", 1.0),
+                on: switch(&name("Synth Filter"), false),
+                kind: EnumParam::new(name("Synth Filter Type"), FilterType::Low),
+                steep: BoolParam::new(name("Synth Filter 24 dB"), true),
+                cutoff: hertz(&name("Synth Filter Cutoff"), 800.0, 40.0, 12_000.0),
+                resonance: FloatParam::new(
+                    name("Synth Filter Resonance"),
+                    2.0,
+                    logarithmic(0.5, 10.0),
+                )
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
+                envelope: percent_between(&name("Synth Filter Envelope"), 0.5, -1.0, 1.0),
+                lfo_depth: percent(&name("Synth Filter LFO"), 0.0),
+                division: EnumParam::new(name("Synth Filter LFO Rate"), Division::Whole),
+                drive: decibels(&name("Synth Filter Drive"), 0.0, 0.0, 24.0),
+                mix: percent(&name("Synth Filter Mix"), 1.0),
             },
             ring_mod: RingModParams {
-                on: switch("Ring Mod", false),
-                mode: EnumParam::new("Ring Mod Mode", RingModeParam::Ring),
-                frequency: hertz("Ring Mod Frequency", 220.0, 1.0, 3_000.0),
-                mix: percent("Ring Mod Mix", 1.0),
+                on: switch(&name("Ring Mod"), false),
+                mode: EnumParam::new(name("Ring Mod Mode"), RingModeParam::Ring),
+                frequency: hertz(&name("Ring Mod Frequency"), 220.0, 1.0, 3_000.0),
+                mix: percent(&name("Ring Mod Mix"), 1.0),
             },
             chorus: ChorusParams {
-                on: switch("Chorus", false),
-                rate: rate("Chorus Rate", 0.6, 0.05, 5.0),
-                depth: percent("Chorus Depth", 0.5),
-                mix: percent("Chorus Mix", 0.5),
+                on: switch(&name("Chorus"), false),
+                rate: rate(&name("Chorus Rate"), 0.6, 0.05, 5.0),
+                depth: percent(&name("Chorus Depth"), 0.5),
+                mix: percent(&name("Chorus Mix"), 0.5),
             },
             flanger: FlangerParams {
-                on: switch("Flanger", false),
-                rate: rate("Flanger Rate", 0.2, 0.02, 5.0),
-                depth: percent("Flanger Depth", 0.7),
-                feedback: percent_between("Flanger Feedback", 0.5, -0.9, 0.9),
-                mix: percent("Flanger Mix", 0.5),
+                on: switch(&name("Flanger"), false),
+                rate: rate(&name("Flanger Rate"), 0.2, 0.02, 5.0),
+                depth: percent(&name("Flanger Depth"), 0.7),
+                feedback: percent_between(&name("Flanger Feedback"), 0.5, -0.9, 0.9),
+                mix: percent(&name("Flanger Mix"), 0.5),
             },
             phaser: PhaserParams {
-                on: switch("Phaser", false),
-                rate: rate("Phaser Rate", 0.4, 0.02, 8.0),
-                depth: percent("Phaser Depth", 0.6),
-                centre: hertz("Phaser Centre", 800.0, 200.0, 4_000.0),
-                feedback: percent_between("Phaser Feedback", 0.4, 0.0, 0.9),
-                mix: percent("Phaser Mix", 0.5),
+                on: switch(&name("Phaser"), false),
+                rate: rate(&name("Phaser Rate"), 0.4, 0.02, 8.0),
+                depth: percent(&name("Phaser Depth"), 0.6),
+                centre: hertz(&name("Phaser Centre"), 800.0, 200.0, 4_000.0),
+                feedback: percent_between(&name("Phaser Feedback"), 0.4, 0.0, 0.9),
+                mix: percent(&name("Phaser Mix"), 0.5),
             },
             tremolo: TremoloParams {
-                on: switch("Tremolo", false),
-                sync: BoolParam::new("Tremolo Sync", false),
-                division: EnumParam::new("Tremolo Division", Division::Eighth),
-                rate: rate("Tremolo Rate", 5.0, 0.1, 20.0),
-                depth: percent("Tremolo Depth", 0.6),
-                shape: percent("Tremolo Shape", 0.0),
-                pan: BoolParam::new("Tremolo Pan", false),
+                on: switch(&name("Tremolo"), false),
+                sync: BoolParam::new(name("Tremolo Sync"), false),
+                division: EnumParam::new(name("Tremolo Division"), Division::Eighth),
+                rate: rate(&name("Tremolo Rate"), 5.0, 0.1, 20.0),
+                depth: percent(&name("Tremolo Depth"), 0.6),
+                shape: percent(&name("Tremolo Shape"), 0.0),
+                pan: BoolParam::new(name("Tremolo Pan"), false),
             },
             rotary: RotaryParams {
-                on: switch("Rotary", false),
-                fast: BoolParam::new("Rotary Fast", false),
-                depth: percent("Rotary Depth", 0.7),
-                mix: percent("Rotary Mix", 1.0),
+                on: switch(&name("Rotary"), false),
+                fast: BoolParam::new(name("Rotary Fast"), false),
+                depth: percent(&name("Rotary Depth"), 0.7),
+                mix: percent(&name("Rotary Mix"), 1.0),
             },
             trance_gate: TranceGateParams {
-                on: switch("Trance Gate", false),
-                pattern: EnumParam::new("Trance Gate Pattern", GatePattern::Trance),
-                division: EnumParam::new("Trance Gate Division", Division::Sixteenth),
-                depth: percent("Trance Gate Depth", 1.0),
-                length: percent_between("Trance Gate Length", 0.75, 0.05, 1.0),
-                smooth: milliseconds("Trance Gate Smooth", 3.0, 0.5, 50.0),
+                on: switch(&name("Trance Gate"), false),
+                pattern: EnumParam::new(name("Trance Gate Pattern"), GatePattern::Trance),
+                division: EnumParam::new(name("Trance Gate Division"), Division::Sixteenth),
+                depth: percent(&name("Trance Gate Depth"), 1.0),
+                length: percent_between(&name("Trance Gate Length"), 0.75, 0.05, 1.0),
+                smooth: milliseconds(&name("Trance Gate Smooth"), 3.0, 0.5, 50.0),
             },
             glitch: GlitchParams {
-                on: switch("Glitch", false),
-                mode: EnumParam::new("Glitch Mode", GlitchModeParam::Stutter),
-                hold: BoolParam::new("Glitch Hold", false),
-                division: EnumParam::new("Glitch Slice", Division::Sixteenth),
-                stop: milliseconds("Glitch Stop Time", 600.0, 50.0, 2_000.0),
+                on: switch(&name("Glitch"), false),
+                mode: EnumParam::new(name("Glitch Mode"), GlitchModeParam::Stutter),
+                hold: BoolParam::new(name("Glitch Hold"), false),
+                division: EnumParam::new(name("Glitch Slice"), Division::Sixteenth),
+                stop: milliseconds(&name("Glitch Stop Time"), 600.0, 50.0, 2_000.0),
             },
             delay: DelayParams {
-                on: switch("Delay", true),
-                sync: BoolParam::new("Delay Sync", true),
-                division: EnumParam::new("Delay Division", Division::Quarter),
-                time: milliseconds("Delay Time", 350.0, 1.0, 2_000.0),
-                feedback: percent_between("Delay Feedback", 0.35, 0.0, 0.95),
-                tone: hertz("Delay Tone", 6_000.0, 500.0, 20_000.0),
-                modulation: percent("Delay Modulation", 0.0),
-                ping_pong: BoolParam::new("Delay Ping-pong", false),
-                mix: percent("Delay Mix", 0.2),
+                on: switch(&name("Delay"), true),
+                sync: BoolParam::new(name("Delay Sync"), true),
+                division: EnumParam::new(name("Delay Division"), Division::Quarter),
+                time: milliseconds(&name("Delay Time"), 350.0, 1.0, 2_000.0),
+                feedback: percent_between(&name("Delay Feedback"), 0.35, 0.0, 0.95),
+                tone: hertz(&name("Delay Tone"), 6_000.0, 500.0, 20_000.0),
+                modulation: percent(&name("Delay Modulation"), 0.0),
+                ping_pong: BoolParam::new(name("Delay Ping-pong"), false),
+                mix: percent(&name("Delay Mix"), 0.2),
             },
             reverb: ReverbParams {
-                on: switch("Reverb", true),
-                pre_delay: FloatParam::new("Reverb Pre-delay", 15.0, skewed(0.0, 200.0, 0.5))
+                on: switch(&name("Reverb"), true),
+                pre_delay: FloatParam::new(name("Reverb Pre-delay"), 15.0, skewed(0.0, 200.0, 0.5))
                     .with_unit(" ms")
                     .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                size: percent("Reverb Size", 0.5),
-                decay: FloatParam::new("Reverb Decay", 1.8, skewed(0.2, 20.0, 0.35))
+                size: percent(&name("Reverb Size"), 0.5),
+                decay: FloatParam::new(name("Reverb Decay"), 1.8, skewed(0.2, 20.0, 0.35))
                     .with_unit(" s")
                     .with_value_to_string(formatters::v2s_f32_rounded(1)),
-                damping: percent("Reverb Damping", 0.4),
-                shimmer: percent("Reverb Shimmer", 0.0),
-                freeze: BoolParam::new("Reverb Freeze", false),
-                mix: percent("Reverb Mix", 0.25),
+                damping: percent(&name("Reverb Damping"), 0.4),
+                shimmer: percent(&name("Reverb Shimmer"), 0.0),
+                freeze: BoolParam::new(name("Reverb Freeze"), false),
+                mix: percent(&name("Reverb Mix"), 0.25),
             },
             pump: PumpParams {
-                on: switch("Pump", false),
-                division: EnumParam::new("Pump Division", Division::Quarter),
-                depth: percent("Pump Depth", 0.75),
-                release: percent_between("Pump Release", 0.6, 0.1, 1.0),
-                curve: percent("Pump Curve", 0.5),
+                on: switch(&name("Pump"), false),
+                division: EnumParam::new(name("Pump Division"), Division::Quarter),
+                depth: percent(&name("Pump Depth"), 0.75),
+                release: percent_between(&name("Pump Release"), 0.6, 0.1, 1.0),
+                curve: percent(&name("Pump Curve"), 0.5),
             },
             width: WidthParams {
-                on: switch("Width", false),
-                width: percent_between("Width Amount", 1.3, 0.0, 2.0),
-                mono_below: hertz("Width Mono Below", 120.0, 20.0, 500.0),
+                on: switch(&name("Width"), false),
+                width: percent_between(&name("Width Amount"), 1.3, 0.0, 2.0),
+                mono_below: hertz(&name("Width Mono Below"), 120.0, 20.0, 500.0),
             },
-            limiter: LimiterParams {
-                on: switch("Limiter", false),
-                gain: decibels("Limiter Gain", 0.0, 0.0, 24.0),
-                ceiling: decibels("Limiter Ceiling", -0.3, -12.0, 0.0),
-                release: milliseconds("Limiter Release", 100.0, 10.0, 1_000.0),
+            places: PlaceParams::new(prefix),
+            mix: MixParams {
+                on: BoolParam::new(layer("On"), on),
+                level: decibels(&layer("Level"), 0.0, -40.0, 12.0),
+                pan: FloatParam::new(layer("Pan"), 0.0, FloatRange::Linear { min: -1.0, max: 1.0 })
+                    .with_value_to_string(formatters::v2s_f32_panning())
+                    .with_string_to_value(formatters::s2v_f32_panning()),
+                mute: BoolParam::new(layer("Mute"), false),
+                solo: BoolParam::new(layer("Solo"), false),
             },
-            places: PlaceParams::default(),
         }
     }
 }
@@ -1954,11 +2067,13 @@ fn percent_between(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     #[test]
     fn places_belong_to_their_effects_and_always_make_a_whole_order() {
-        let params = EightfoldParams::default();
+        let params = &EightfoldParams::default().layers[0];
         assert_eq!(params.order(), Stage::ALL);
         let map = params.param_map();
         for stage in Stage::ALL {
@@ -1978,11 +2093,28 @@ mod tests {
     }
 
     #[test]
-    fn states_saved_without_an_order_get_the_default_one() {
+    fn states_lacking_settings_get_their_defaults() {
         let mut saved = BTreeMap::from([("dl_pl".to_owned(), ParamValue::I32(0))]);
-        add_missing_places(&mut saved);
-        assert_eq!(saved.len(), PLACES.len());
+        add_missing(&mut saved);
+        assert_eq!(saved.len(), EightfoldParams::default().param_map().len());
         assert!(matches!(saved["dl_pl"], ParamValue::I32(0)), "a saved place stays");
         assert!(matches!(saved["fl_pl"], ParamValue::I32(1)));
+        assert!(matches!(saved["ly_on"], ParamValue::Bool(true)));
+        assert!(matches!(saved["l2_ly_on"], ParamValue::Bool(false)));
+    }
+
+    #[test]
+    fn layers_add_settings_only_behind_the_old_ones() {
+        let params = EightfoldParams::default();
+        let map = params.param_map();
+        let ids: Vec<&str> = map.iter().map(|(id, ..)| id.as_str()).collect();
+        let at = |id: &str| ids.iter().position(|found| *found == id).expect(id);
+        assert_eq!(at("lm_on"), at("wd_mn") + 1, "the limiter still follows the width");
+        assert_eq!(at("gt_pl"), at("lm_re") + 1);
+        assert_eq!(at("ly_on"), at("wd_pl") + 1);
+        // SAFETY: `params` is still alive.
+        let names: BTreeSet<_> = map.iter().map(|(_, param, _)| unsafe { param.name() }).collect();
+        assert_eq!(names.len(), ids.len(), "every setting has its own name");
+        assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), ids.len());
     }
 }

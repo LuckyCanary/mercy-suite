@@ -3,7 +3,7 @@ use nice_plug::prelude::{Param, ParamSetter};
 
 use super::{CARD_HEIGHT, GAP, ROW_WIDTH, theme};
 use crate::dsp::{Order, Stage};
-use crate::params::{EightfoldParams, stage_name};
+use crate::params::{LayerParams, LimiterParams, stage_name};
 
 const COLUMNS: usize = 7;
 const TILE: Vec2 = vec2((ROW_WIDTH - (COLUMNS - 1) as f32 * GAP) / COLUMNS as f32, CARD_HEIGHT);
@@ -16,7 +16,13 @@ fn tile(top_left: Pos2, index: usize) -> Rect {
 
 /// Every effect as a tile, in the order the sound runs through them. Dragging a tile moves the
 /// effect, and clicking it switches it.
-pub fn draw(ui: &Ui, setter: &ParamSetter, params: &EightfoldParams, top_left: Pos2) {
+pub fn draw(
+    ui: &Ui,
+    setter: &ParamSetter,
+    params: &LayerParams,
+    limiter: &LimiterParams,
+    top_left: Pos2,
+) {
     let saved = params.order();
     let mut shown = saved;
     let mut dragged = None;
@@ -53,12 +59,12 @@ pub fn draw(ui: &Ui, setter: &ParamSetter, params: &EightfoldParams, top_left: P
             paint(ui, rect, Some(index), stage_name(stage), params.switch(stage).value(), hovered);
         }
     }
-    let limiter = tile(top_left, shown.len());
-    paint(ui, limiter, None, "Limiter", params.limiter.on.value(), false);
+    let last = tile(top_left, shown.len());
+    paint(ui, last, None, "Limiter", limiter.on.value(), false);
     ui.painter().text(
-        limiter.center() + vec2(0.0, 24.0),
+        last.center() + vec2(0.0, 24.0),
         Align2::CENTER_CENTER,
-        "always last",
+        "after all layers",
         theme::small(),
         theme::TEXT_WEAK,
     );
@@ -135,7 +141,7 @@ fn move_to(order: &mut Order, from: usize, to: usize) {
     }
 }
 
-fn save(setter: &ParamSetter, params: &EightfoldParams, order: &Order) {
+fn save(setter: &ParamSetter, params: &LayerParams, order: &Order) {
     for (index, stage) in order.iter().enumerate() {
         let place = params.places.of(*stage);
         if place.unmodulated_plain_value() != index as i32 {

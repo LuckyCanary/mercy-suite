@@ -51,7 +51,7 @@ impl Bank {
     }
 }
 
-/// Settings that differ from the defaults, by parameter id, in the units of the knob
+/// Settings that differ from the defaults, by the parameter ids of the first layer, in the units of the knob
 /// (percentages from 0 to 1, switches 0 or 1).
 pub struct Preset {
     pub name: &'static str,
@@ -164,7 +164,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Drum Glue",
         bank: Bank::Mixing,
         values: &[
-            ("tm_ou", -2.5),
+            ("ly_lv", -2.5),
             ("cp_on", 1.0),
             ("cp_th", -16.0),
             ("cp_ra", 4.0),
@@ -202,7 +202,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Funky Wah",
         bank: Bank::Modulation,
         values: &[
-            ("tm_ou", 3.0),
+            ("ly_lv", 3.0),
             ("gt_on", 1.0),
             ("gt_th", -55.0),
             ("wh_on", 1.0),
@@ -223,7 +223,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Fuzz Lead",
         bank: Bank::Drive,
         values: &[
-            ("tm_ou", -16.0),
+            ("ly_lv", -16.0),
             ("gt_on", 1.0),
             ("gt_th", -50.0),
             ("dr_on", 1.0),
@@ -240,7 +240,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Crunch Rhythm",
         bank: Bank::Drive,
         values: &[
-            ("tm_ou", -5.0),
+            ("ly_lv", -5.0),
             ("gt_on", 1.0),
             ("gt_th", -55.0),
             ("dr_on", 1.0),
@@ -271,7 +271,7 @@ pub const PRESETS: &[Preset] = &[
             ("dr_tn", 2_500.0),
             ("dl_on", 0.0),
             ("rv_mx", 0.12),
-            ("tm_ou", -17.0),
+            ("ly_lv", -17.0),
         ],
     },
     Preset {
@@ -279,7 +279,7 @@ pub const PRESETS: &[Preset] = &[
         name: "British Stack",
         bank: Bank::Drive,
         values: &[
-            ("tm_ou", -10.0),
+            ("ly_lv", -10.0),
             ("gt_on", 1.0),
             ("gt_th", -50.0),
             ("dr_on", 1.0),
@@ -450,7 +450,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Lo-Fi Tape",
         bank: Bank::Drive,
         values: &[
-            ("tm_ou", -2.0),
+            ("ly_lv", -2.0),
             ("fl_on", 1.0),
             ("fl_lc", 120.0),
             ("fl_hc", 5_000.0),
@@ -526,7 +526,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Auto-Wah",
         bank: Bank::Modulation,
         values: &[
-            ("tm_ou", 6.0),
+            ("ly_lv", 6.0),
             ("wh_on", 1.0),
             ("wh_rt", 1.2),
             ("wh_lo", 400.0),
@@ -559,7 +559,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Downward Envelope",
         bank: Bank::Modulation,
         values: &[
-            ("tm_ou", -3.0),
+            ("ly_lv", -3.0),
             ("sf_on", 1.0),
             ("sf_st", 0.0),
             ("sf_ct", 3_000.0),
@@ -573,7 +573,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Surf Tremolo",
         bank: Bank::Modulation,
         values: &[
-            ("tm_ou", 2.0),
+            ("ly_lv", 2.0),
             ("tr_on", 1.0),
             ("tr_rt", 6.0),
             ("tr_dp", 0.65),
@@ -618,7 +618,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Trance Gate",
         bank: Bank::Rhythm,
         values: &[
-            ("tm_ou", 3.0),
+            ("ly_lv", 3.0),
             ("tg_on", 1.0),
             ("tg_ln", 0.6),
             ("dl_pp", 1.0),
@@ -646,7 +646,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Sidechain Pump",
         bank: Bank::Rhythm,
         values: &[
-            ("tm_ou", 2.0),
+            ("ly_lv", 2.0),
             ("pu_on", 1.0),
             ("pu_dp", 0.8),
             ("dl_mx", 0.2),
@@ -802,7 +802,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Synth Swell",
         bank: Bank::Synths,
         values: &[
-            ("tm_ou", 4.0),
+            ("ly_lv", 4.0),
             ("fl_on", 1.0),
             ("fl_lc", 80.0),
             ("fl_hc", 5_000.0),
@@ -838,7 +838,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Organ",
         bank: Bank::Keys,
         values: &[
-            ("tm_ou", -9.0),
+            ("ly_lv", -9.0),
             ("fl_on", 1.0),
             ("fl_lc", 50.0),
             ("fl_hc", 6_000.0),
@@ -874,7 +874,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Organ Chorale",
         bank: Bank::Keys,
         values: &[
-            ("tm_ou", -9.0),
+            ("ly_lv", -9.0),
             ("fl_on", 1.0),
             ("fl_lc", 50.0),
             ("fl_hc", 6_000.0),
@@ -905,7 +905,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Bowed Guitar",
         bank: Bank::Strings,
         values: &[
-            ("tm_ou", 4.0),
+            ("ly_lv", 4.0),
             ("fl_on", 1.0),
             ("fl_lc", 190.0),
             ("fl_hc", 7_500.0),
@@ -944,7 +944,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Violin",
         bank: Bank::Strings,
         values: &[
-            ("tm_ou", -4.0),
+            ("ly_lv", -4.0),
             ("su_on", 1.0),
             ("su_su", 0.8),
             ("cp_on", 1.0),
@@ -987,7 +987,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Cello",
         bank: Bank::Strings,
         values: &[
-            ("tm_ou", -4.0),
+            ("ly_lv", -4.0),
             ("su_on", 1.0),
             ("su_su", 0.8),
             ("cp_on", 1.0),
@@ -1028,7 +1028,7 @@ pub const PRESETS: &[Preset] = &[
         name: "String Section",
         bank: Bank::Strings,
         values: &[
-            ("tm_ou", -2.0),
+            ("ly_lv", -2.0),
             ("su_on", 1.0),
             ("su_su", 0.9),
             ("cp_on", 1.0),
@@ -1070,7 +1070,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Pizzicato",
         bank: Bank::Strings,
         values: &[
-            ("tm_ou", 0.0),
+            ("ly_lv", 0.0),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
@@ -1102,7 +1102,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Double Bass",
         bank: Bank::Strings,
         values: &[
-            ("tm_ou", -2.0),
+            ("ly_lv", -2.0),
             ("su_on", 1.0),
             ("su_su", 0.8),
             ("cp_on", 1.0),
@@ -1140,7 +1140,7 @@ pub const PRESETS: &[Preset] = &[
         values: &[
             ("su_on", 1.0),
             ("su_su", 0.8),
-            ("tm_ou", -8.0),
+            ("ly_lv", -8.0),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
@@ -1204,7 +1204,7 @@ pub const PRESETS: &[Preset] = &[
             ("rv_sz", 0.5),
             ("rv_dc", 1.6),
             ("rv_mx", 0.2),
-            ("tm_ou", 4.0),
+            ("ly_lv", 4.0),
         ],
     },
     Preset {
@@ -1214,7 +1214,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Harpsichord",
         bank: Bank::Keys,
         values: &[
-            ("tm_ou", 5.0),
+            ("ly_lv", 5.0),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
@@ -1250,7 +1250,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Electric Piano",
         bank: Bank::Keys,
         values: &[
-            ("tm_ou", -2.0),
+            ("ly_lv", -2.0),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
@@ -1281,7 +1281,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Vibraphone",
         bank: Bank::Keys,
         values: &[
-            ("tm_ou", 0.0),
+            ("ly_lv", 0.0),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
@@ -1307,7 +1307,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Bells",
         bank: Bank::Keys,
         values: &[
-            ("tm_ou", -3.0),
+            ("ly_lv", -3.0),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
@@ -1331,7 +1331,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Music Box",
         bank: Bank::Keys,
         values: &[
-            ("tm_ou", -1.0),
+            ("ly_lv", -1.0),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
@@ -1358,7 +1358,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Clavinet",
         bank: Bank::Keys,
         values: &[
-            ("tm_ou", -2.0),
+            ("ly_lv", -2.0),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
@@ -1383,7 +1383,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Flute",
         bank: Bank::Winds,
         values: &[
-            ("tm_ou", -4.0),
+            ("ly_lv", -4.0),
             ("su_on", 1.0),
             ("su_su", 0.8),
             ("cp_on", 1.0),
@@ -1412,7 +1412,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Clarinet",
         bank: Bank::Winds,
         values: &[
-            ("tm_ou", -4.0),
+            ("ly_lv", -4.0),
             ("su_on", 1.0),
             ("su_su", 0.8),
             ("cp_on", 1.0),
@@ -1444,7 +1444,7 @@ pub const PRESETS: &[Preset] = &[
         values: &[
             ("su_on", 1.0),
             ("su_su", 0.8),
-            ("tm_ou", 0.0),
+            ("ly_lv", 0.0),
             ("cp_on", 1.0),
             ("cp_th", -38.0),
             ("cp_ra", 6.0),
@@ -1477,7 +1477,7 @@ pub const PRESETS: &[Preset] = &[
         values: &[
             ("su_on", 1.0),
             ("su_su", 0.8),
-            ("tm_ou", -6.0),
+            ("ly_lv", -6.0),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
@@ -1509,7 +1509,7 @@ pub const PRESETS: &[Preset] = &[
         values: &[
             ("su_on", 1.0),
             ("su_su", 0.8),
-            ("tm_ou", -7.0),
+            ("ly_lv", -7.0),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
@@ -1545,7 +1545,7 @@ pub const PRESETS: &[Preset] = &[
         values: &[
             ("su_on", 1.0),
             ("su_su", 0.8),
-            ("tm_ou", -8.0),
+            ("ly_lv", -8.0),
             ("cp_on", 1.0),
             ("cp_th", -38.0),
             ("cp_ra", 6.0),
@@ -1578,7 +1578,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Pan Flute",
         bank: Bank::Winds,
         values: &[
-            ("tm_ou", -6.0),
+            ("ly_lv", -6.0),
             ("su_on", 1.0),
             ("su_su", 0.8),
             ("cp_on", 1.0),
@@ -1609,7 +1609,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Synth Lead",
         bank: Bank::Synths,
         values: &[
-            ("tm_ou", -6.0),
+            ("ly_lv", -6.0),
             ("cp_on", 1.0),
             ("cp_th", -34.0),
             ("cp_ra", 6.0),
@@ -1636,7 +1636,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Synth Bass",
         bank: Bank::Synths,
         values: &[
-            ("tm_ou", -7.0),
+            ("ly_lv", -7.0),
             ("sv_on", 1.0),
             ("sv_oc", -1.0),
             ("sv_sb", 0.6),
@@ -1657,7 +1657,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Square Sweep",
         bank: Bank::Synths,
         values: &[
-            ("tm_ou", -4.0),
+            ("ly_lv", -4.0),
             ("cp_on", 1.0),
             ("cp_th", -34.0),
             ("cp_ra", 6.0),
@@ -1682,7 +1682,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Theremin",
         bank: Bank::Synths,
         values: &[
-            ("tm_ou", -4.0),
+            ("ly_lv", -4.0),
             ("su_on", 1.0),
             ("su_su", 0.8),
             ("cp_on", 1.0),
@@ -1708,7 +1708,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Pluck",
         bank: Bank::Synths,
         values: &[
-            ("tm_ou", 0.0),
+            ("ly_lv", 0.0),
             ("cp_on", 1.0),
             ("cp_th", -34.0),
             ("cp_ra", 6.0),
@@ -1734,7 +1734,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Supersaw",
         bank: Bank::Synths,
         values: &[
-            ("tm_ou", -3.0),
+            ("ly_lv", -3.0),
             ("cp_on", 1.0),
             ("cp_th", -34.0),
             ("cp_ra", 6.0),
@@ -1766,7 +1766,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Acid Bass",
         bank: Bank::Synths,
         values: &[
-            ("tm_ou", -6.0),
+            ("ly_lv", -6.0),
             ("sv_on", 1.0),
             ("sv_oc", -1.0),
             ("sv_at", 1.0),
@@ -1787,7 +1787,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Warm Pad",
         bank: Bank::Synths,
         values: &[
-            ("tm_ou", -2.0),
+            ("ly_lv", -2.0),
             ("su_on", 1.0),
             ("su_su", 0.9),
             ("cp_on", 1.0),
@@ -1824,7 +1824,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Endless Lead",
         bank: Bank::Drive,
         values: &[
-            ("tm_ou", -3.0),
+            ("ly_lv", -3.0),
             ("su_on", 1.0),
             ("su_su", 1.0),
             ("dr_on", 1.0),
@@ -1854,7 +1854,7 @@ pub const PRESETS: &[Preset] = &[
             ("dl_fb", 0.3),
             ("dl_mx", 0.2),
             ("rv_mx", 0.2),
-            ("tm_ou", -16.0),
+            ("ly_lv", -16.0),
         ],
     },
     Preset {
@@ -1902,7 +1902,7 @@ pub const PRESETS: &[Preset] = &[
         name: "Arpeggiator",
         bank: Bank::Pitch,
         values: &[
-            ("tm_ou", -3.0),
+            ("ly_lv", -3.0),
             ("cp_on", 1.0),
             ("cp_th", -30.0),
             ("cp_ra", 4.0),
@@ -1951,17 +1951,24 @@ pub const PRESETS: &[Preset] = &[
 ];
 
 impl Preset {
-    /// Every parameter's normalized value under this preset, except the bypass.
-    fn targets(&self, params: &EightfoldParams) -> Vec<(ParamPtr, f32)> {
-        params
-            .param_map()
-            .into_iter()
-            .filter(|(id, ..)| id != "bypass")
+    /// The normalized value under this preset of everything it sets: one layer's effects, level and
+    /// switch, but not where or whether it is heard beside the others. What the layers share is
+    /// only set while no other layer is on.
+    fn targets(&self, params: &EightfoldParams, layer: usize) -> Vec<(ParamPtr, f32)> {
+        let mut others = params.layers.iter().enumerate().filter(|(index, _)| *index != layer);
+        let mut map = params.layers[layer].param_map();
+        if others.all(|(_, other)| !other.mix.on.value()) {
+            map.extend(params.trim.param_map());
+            map.extend(params.limiter.param_map());
+        }
+        map.into_iter()
+            .filter(|(id, ..)| !["ly_pn", "ly_mt", "ly_so"].contains(&id.as_str()))
             .map(|(id, param, _)| {
                 let value = self.values.iter().find(|(name, _)| *name == id);
                 // SAFETY: the pointers stay valid as long as `params`, which outlives this call.
                 let target = unsafe {
                     match value {
+                        _ if id == "ly_on" => 1.0,
                         Some((_, value)) => param.preview_normalized(*value),
                         None => param.default_normalized_value(),
                     }
@@ -1971,8 +1978,8 @@ impl Preset {
             .collect()
     }
 
-    pub fn apply(&self, params: &EightfoldParams, host: &GuiContext) {
-        for (param, target) in self.targets(params) {
+    pub fn apply(&self, params: &EightfoldParams, layer: usize, host: &GuiContext) {
+        for (param, target) in self.targets(params, layer) {
             // SAFETY: as in `targets`, and each change is wrapped in its own begin and end.
             unsafe {
                 if param.unmodulated_normalized_value() != target {
@@ -2094,7 +2101,7 @@ pub(crate) mod report {
     }
 
     fn set(params: &EightfoldParams, preset: &Preset) {
-        for (param, target) in preset.targets(params) {
+        for (param, target) in preset.targets(params, 0) {
             // SAFETY: `params` is alive and nothing else uses it.
             unsafe {
                 param._internal_set_normalized_value(target);

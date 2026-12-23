@@ -1,6 +1,5 @@
 use super::amp::Amp;
 use super::cabinet::Cabinet;
-use super::chain::Settings;
 use super::chorus::Chorus;
 use super::compressor::Compressor;
 use super::crusher::Crusher;
@@ -11,6 +10,7 @@ use super::filter::Filter;
 use super::flanger::Flanger;
 use super::gate::Gate;
 use super::glitch::Glitch;
+use super::layer::LayerSettings;
 use super::octaver::Octaver;
 use super::phaser::Phaser;
 use super::pitch::PitchShifter;
@@ -61,7 +61,7 @@ macro_rules! stages {
                 &mut self,
                 stage: Stage,
                 held: bool,
-                settings: &Settings,
+                settings: &LayerSettings,
                 frames: &mut [Frame],
             ) {
                 match stage {
@@ -87,7 +87,7 @@ macro_rules! stages {
             }
         }
 
-        impl Settings {
+        impl LayerSettings {
             fn is_on(&self, stage: Stage) -> bool {
                 match stage {
                     $(Stage::$stage => self.$slot.0,)*
@@ -133,7 +133,7 @@ stages! {
 /// Which effects, by their index in [`Stage::ALL`], have to move to turn `from` into `to`. The
 /// rest already follow each other in the right order. Those that are switched on stay in place
 /// where possible, since moving one interrupts it.
-pub fn moving(from: &Order, to: &Order, settings: &Settings) -> [bool; Stage::ALL.len()] {
+pub fn moving(from: &Order, to: &Order, settings: &LayerSettings) -> [bool; Stage::ALL.len()] {
     const COUNT: usize = Stage::ALL.len();
     let mut place = [0; COUNT];
     for (index, stage) in to.iter().enumerate() {

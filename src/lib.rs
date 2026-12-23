@@ -85,7 +85,7 @@ impl Plugin for Eightfold {
     }
 
     fn filter_state(state: &mut PluginState) {
-        params::add_missing_places(&mut state.params);
+        params::add_missing(&mut state.params);
     }
 
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
@@ -160,7 +160,7 @@ impl Plugin for Eightfold {
             self.repaint.request_repaint();
         }
 
-        if settings.delay.0 || settings.reverb.0 {
+        if settings.layers.iter().any(|layer| layer.on && (layer.delay.0 || layer.reverb.0)) {
             ProcessStatus::KeepAlive
         } else {
             let tail = (SHORT_TAIL_SECONDS * context.transport().sample_rate) as usize;

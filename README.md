@@ -1,17 +1,19 @@
 # Eightfold
 
-A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver,
-wah, drive, saturation, bitcrusher, amp, cabinet, pitch shifter with harmony voices, pitch sequencer,
+A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver, wah,
+drive, saturation, bitcrusher, amp, cabinet, pitch shifter with harmony voices, pitch sequencer,
 synth voice, swell, vocoder, synth filter, ring mod, chorus, flanger, phaser, tremolo, rotary,
 trance gate, delay, reverb, pump, width, limiter and output trim. That is the default order: the
-trance gate comes before the delay so its echoes fill the gaps, and the pump after the reverb
-so the tail ducks with the beat. Everything between the trims except the limiter can be moved on
-the Order page. The vocoder talks with the voice on the sidechain input. The
-pitch shifter's Poly mode delays the whole plugin by its 85 ms frame, and the swell by its 5 ms
-lookahead, and tells the host; the bypass path is delayed to match, and the swell, synth voice and
-vocoder listen as late as the sound that reaches them (`run_effects` in `chain.rs`). The name predates all but eight of them.
+trance gate comes before the delay so its echoes fill the gaps, and the pump after the reverb so the
+tail ducks with the beat. Everything between the trims except the limiter can be moved on the Order
+page. Three such chains, the layers, can play the same input side by side, each with its own
+effects, order, level and pan. The vocoder talks with the voice on the sidechain input. The pitch
+shifter's Poly mode delays the whole plugin by its 85 ms frame, and the swell by its 5 ms lookahead,
+and tells the host; faster layers wait for the slowest that is on, muted or not; the bypass path is
+delayed to match, and the swell, synth voice and vocoder listen as late as the sound that reaches
+them (`run_effects` in `layer.rs`). The name predates all but eight of them.
 
-- Adding an effect: a `dsp` module implementing `Effect`, its settings in `chain.rs`, its line in
+- Adding an effect: a `dsp` module implementing `Effect`, its settings in `layer.rs`, its line in
   `stages.rs` (which sets its default place), a params struct with new ids and an entry in
   `PLACES` in `params.rs`, a card on one of the pages in `editor/mod.rs` (with a place
   in that page's `layout` and its switch in `any_on`) and a test in `dsp/tests.rs` that measures
@@ -20,6 +22,11 @@ vocoder listen as late as the sound that reaches them (`run_effects` in `chain.r
 
 - The order is one parameter per effect, its place. When it changes, only the effects that have to
   move fade out and in again; the others play on (`moving` in `stages.rs`).
+
+- The trims, the limiter and the bypass are shared by all layers (`EightfoldParams`), the rest
+  belongs to each (`LayerParams`). The first layer has the ids from before there were others; the
+  others prefix them with `l2_`, `l3_`. A preset fills the layer shown, and sets what is shared only
+  while no other layer is on, so its loudness belongs in `ly_lv` rather than the output trim.
 
 - Test: `cargo test`. The tests measure the sound, run the window without a display, and fail if
   processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints

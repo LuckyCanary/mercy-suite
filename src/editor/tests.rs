@@ -66,6 +66,7 @@ impl Window {
             bars: Bars::default(),
             needle: Needle::default(),
             page: Page::default(),
+            layer: 0,
             host: None,
         };
         let mut window =
@@ -139,9 +140,8 @@ fn every_text_fits_the_window_and_touches_no_other() {
     let mut window = Window::new();
     let loud = crate::dsp::chain::Levels {
         output_peak: [1.5; 2],
-        gate_db: 40.0,
-        compressor_db: 40.0,
         limiter_db: 40.0,
+        layers: [crate::dsp::Reduction { gate_db: 40.0, compressor_db: 40.0 }; LAYERS],
     };
     window.editor.meters.raise(&loud);
     let bounds = Rect::from_min_size(Pos2::ZERO, vec2(WINDOW_SIZE.width, WINDOW_SIZE.height));
@@ -324,4 +324,29 @@ fn the_tuner_only_shows_once_clicked() {
     window.click(tuner);
     assert!(!shows_note(&mut window));
     assert!(window.requests().is_empty(), "the tuner is no setting of the sound");
+}
+
+#[test]
+fn clicking_a_layer_shows_its_effects_and_only_its_light_switches_it() {
+    let mut window = Window::new();
+    let name = window.centre_of("Layer 2");
+    window.click(name);
+    assert_eq!(window.editor.layer, 1);
+    assert!(window.requests().is_empty(), "showing a layer changes no setting");
+    let gate = window.centre_of("Gate");
+    window.click(gate);
+    assert_eq!(window.requests()[1], ("set", "Layer 2 Gate On".to_owned(), 1.0));
+    window.click(pos2(name.x - 40.0, name.y));
+    assert_eq!(window.requests()[1], ("set", "Layer 2 On".to_owned(), 1.0));
+}
+
+#[test]
+fn a_preset_fills_the_layer_shown_and_leaves_the_others_alone() {
+    let window = Window::new();
+    let preset = PRESETS.iter().find(|preset| preset.name == "Slapback").unwrap();
+    let host = GuiContext::new(window.host.clone());
+    preset.apply(&window.editor.params, 1, &host);
+    let requests = window.requests();
+    assert!(requests.iter().all(|(_, name, _)| name.starts_with("Layer 2 ")), "{requests:?}");
+    assert!(requests.contains(&("set", "Layer 2 On".to_owned(), 1.0)));
 }

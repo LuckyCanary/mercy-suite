@@ -25,6 +25,15 @@ pub enum Origin {
     Centre,
 }
 
+impl Origin {
+    fn position(self) -> f32 {
+        match self {
+            Origin::Minimum => 0.0,
+            Origin::Centre => 0.5,
+        }
+    }
+}
+
 pub fn knob<P: Param>(
     ui: &Ui,
     setter: &ParamSetter,
@@ -35,7 +44,7 @@ pub fn knob<P: Param>(
     on: bool,
 ) {
     let response = ui.interact(rect, Id::unique(param.name()), Sense::click_and_drag());
-    handle_input(ui, setter, param, &response);
+    handle_input(ui, setter, param, &response, -response.drag_delta().y / DRAG_DISTANCE);
 
     let value = param.modulated_normalized_value();
     let painter = ui.painter();
@@ -44,10 +53,7 @@ pub fn knob<P: Param>(
     let body = if response.hovered() || response.dragged() { theme::TRACK } else { theme::KNOB };
     painter.circle_filled(centre, RADIUS - 4.0, body);
     painter.add(arc(centre, 0.0, 1.0, Stroke::new(3.0, theme::TRACK)));
-    let from: f32 = match origin {
-        Origin::Minimum => 0.0,
-        Origin::Centre => 0.5,
-    };
+    let from = origin.position();
     painter.add(arc(centre, from.min(value), from.max(value), Stroke::new(3.0, accent)));
     painter.line_segment(
         [on_circle(centre, value, 6.0), on_circle(centre, value, RADIUS - 5.0)],
@@ -70,7 +76,46 @@ pub fn knob<P: Param>(
     );
 }
 
-fn handle_input<P: Param>(ui: &Ui, setter: &ParamSetter, param: &P, response: &Response) {
+/// A flat bar with its label and value inside, dragged sideways. It needs little height.
+pub fn slider<P: Param>(
+    ui: &Ui,
+    setter: &ParamSetter,
+    rect: Rect,
+    label: &str,
+    param: &P,
+    origin: Origin,
+    on: bool,
+) {
+    let response = ui.interact(rect, Id::unique(param.name()), Sense::click_and_drag());
+    handle_input(ui, setter, param, &response, response.drag_delta().x / rect.width());
+
+    let value = param.modulated_normalized_value();
+    let painter = ui.painter();
+    let body = if response.hovered() || response.dragged() { theme::TRACK } else { theme::KNOB };
+    painter.rect_filled(rect, 4.0, body);
+    let from = origin.position();
+    let line = Rect::from_x_y_ranges(
+        rect.left() + from.min(value) * rect.width()..=rect.left() + from.max(value) * rect.width(),
+        rect.bottom() - 3.0..=rect.bottom(),
+    );
+    painter.rect_filled(line, 1.0, theme::dim_unless(on, theme::ACCENT));
+    painter.text(
+        rect.center() - vec2(0.0, 1.0),
+        Align2::CENTER_CENTER,
+        format!("{label} {}", param.normalized_value_to_string(value, true)),
+        theme::small(),
+        theme::dim_unless(on, theme::TEXT),
+    );
+}
+
+/// `moved` is how far the pointer went since the last frame, as a share of the whole range.
+fn handle_input<P: Param>(
+    ui: &Ui,
+    setter: &ParamSetter,
+    param: &P,
+    response: &Response,
+    moved: f32,
+) {
     if response.double_clicked() {
         change(setter, param, param.default_normalized_value());
     }
@@ -83,11 +128,10 @@ fn handle_input<P: Param>(ui: &Ui, setter: &ParamSetter, param: &P, response: &R
     }
     if response.dragged() {
         let fine = if ui.input(|input| input.modifiers.shift) { FINE } else { 1.0 };
-        let moved = -response.drag_delta().y / DRAG_DISTANCE * fine;
         let value = ui.data_mut(|data| {
             let value: &mut f32 =
                 data.get_temp_mut_or(position, param.unmodulated_normalized_value());
-            *value = (*value + moved).clamp(0.0, 1.0);
+            *value = (*value + moved * fine).clamp(0.0, 1.0);
             *value
         });
         setter.set_parameter_normalized(param, value);
@@ -167,17 +211,23 @@ fn toggle(ui: &Ui, setter: &ParamSetter, rect: Rect, param: &BoolParam) -> Respo
     response
 }
 
-/// An effect's name with its on/off light. The whole area is the switch.
-pub fn power_switch(ui: &Ui, setter: &ParamSetter, rect: Rect, name: &str, param: &BoolParam) {
+/// An on/off light at the left of the area that switches it.
+pub fn light(ui: &Ui, setter: &ParamSetter, rect: Rect, param: &BoolParam) -> Response {
     let response = toggle(ui, setter, rect, param);
-    let on = param.value();
     let light = pos2(rect.left() + 9.0, rect.center().y);
-    if on {
+    if param.value() {
         ui.painter().circle_filled(light, 5.0, theme::ACCENT);
     } else {
         let color = if response.hovered() { theme::TEXT } else { theme::TEXT_WEAK };
         ui.painter().circle_stroke(light, 4.5, Stroke::new(1.5, color));
     }
+    response
+}
+
+/// An effect's name with its on/off light. The whole area is the switch.
+pub fn power_switch(ui: &Ui, setter: &ParamSetter, rect: Rect, name: &str, param: &BoolParam) {
+    let response = light(ui, setter, rect, param);
+    let on = param.value();
     ui.painter().text(
         pos2(rect.left() + 21.0, rect.center().y),
         Align2::LEFT_CENTER,

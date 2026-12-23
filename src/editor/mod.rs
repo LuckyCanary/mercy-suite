@@ -8,7 +8,9 @@ mod tuner;
 
 use std::sync::Arc;
 
-use egui::{self, Align2, Rect, Sense, Ui, UiBuilder, Vec2, Visuals, pos2, vec2};
+use egui::{
+    self, Align2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, Visuals, pos2, vec2,
+};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
 use nice_plug::prelude::*;
@@ -17,9 +19,10 @@ use nice_plug_egui::{
     create_egui_editor,
 };
 
-use crate::params::EightfoldParams;
+use crate::dsp::LAYERS;
+use crate::params::{EightfoldParams, LayerParams};
 use crate::presets::{Bank, PRESETS};
-use controls::{KNOB_SIZE, Origin, chip, knob, power_switch};
+use controls::{KNOB_SIZE, Origin, chip, knob, light, power_switch, slider};
 pub use meters::Meters;
 use meters::{Bars, draw_reduction};
 use tuner::Needle;
@@ -27,6 +30,8 @@ use tuner::Needle;
 const MARGIN: f32 = 12.0;
 const GAP: f32 = 8.0;
 const HEADER_HEIGHT: f32 = 36.0;
+/// The strip with every layer's place in the mix, below the header.
+const LAYERS_HEIGHT: f32 = 32.0;
 const TITLE_HEIGHT: f32 = 28.0;
 const CARD_HEIGHT: f32 = TITLE_HEIGHT + KNOB_SIZE.y;
 /// Space inside a card around its knobs.
@@ -41,7 +46,7 @@ const TAB_WIDTH: f32 = 86.0;
 
 pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(
     2.0 * MARGIN + ROW_WIDTH,
-    2.0 * MARGIN + HEADER_HEIGHT + ROWS as f32 * (CARD_HEIGHT + GAP),
+    2.0 * MARGIN + HEADER_HEIGHT + LAYERS_HEIGHT + GAP + ROWS as f32 * (CARD_HEIGHT + GAP),
 );
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,16 +101,11 @@ impl Page {
     }
 
     /// Whether an effect on the page is switched on, so it can't be forgotten behind another tab.
-    fn any_on(self, p: &EightfoldParams) -> bool {
+    fn any_on(self, p: &LayerParams, limiter: &BoolParam) -> bool {
         let switches: &[&BoolParam] = match self {
-            Page::Dynamics => &[
-                &p.gate.on,
-                &p.filter.on,
-                &p.eq.on,
-                &p.compressor.on,
-                &p.sustainer.on,
-                &p.limiter.on,
-            ],
+            Page::Dynamics => {
+                &[&p.gate.on, &p.filter.on, &p.eq.on, &p.compressor.on, &p.sustainer.on, limiter]
+            }
             Page::Drive => &[
                 &p.octaver.on,
                 &p.drive.on,
@@ -140,6 +140,8 @@ pub struct EightfoldEditor {
     bars: Bars,
     needle: Needle,
     page: Page,
+    /// The layer whose effects the pages show.
+    layer: usize,
     /// Only there while the window is open.
     host: Option<GuiContext>,
 }
@@ -156,6 +158,7 @@ pub fn create(
         bars: Bars::default(),
         needle: Needle::default(),
         page: Page::default(),
+        layer: 0,
         host: None,
     };
     create_egui_editor(state, repaint, EguiNiceSettings::new().with_tile("Eightfold"), editor)
@@ -220,7 +223,10 @@ impl EightfoldEditor {
         ui.painter().rect_filled(window, 0.0, theme::BACKGROUND);
         self.draw_header(ui, host, window.min + Vec2::splat(MARGIN));
 
-        let top_left = window.min + vec2(MARGIN, MARGIN + HEADER_HEIGHT + GAP);
+        let strip = window.min + vec2(MARGIN, MARGIN + HEADER_HEIGHT);
+        self.draw_layers(ui, &host.param_setter(), strip);
+
+        let top_left = strip + vec2(0.0, LAYERS_HEIGHT + GAP);
         let mut board =
             Board { ui, setter: &host.param_setter(), cells: cells(top_left, self.page.layout()) };
         match self.page {
@@ -230,20 +236,65 @@ impl EightfoldEditor {
             Page::Rhythm => self.draw_rhythm(&mut board),
             Page::Space => self.draw_space(&mut board),
             Page::Synth => self.draw_synth(&mut board),
-            Page::Order => order::draw(board.ui, board.setter, &self.params, top_left),
+            Page::Order => {
+                let limiter = &self.params.limiter;
+                order::draw(board.ui, board.setter, self.shown(), limiter, top_left);
+            }
         }
         debug_assert!(board.cells.next().is_none(), "a card for every place in the layout");
     }
 
+    fn shown(&self) -> &LayerParams {
+        &self.params.layers[self.layer]
+    }
+
+    /// Clicking a layer shows its effects on the pages below.
+    fn draw_layers(&mut self, ui: &Ui, setter: &ParamSetter, top_left: egui::Pos2) {
+        let width = (ROW_WIDTH - (LAYERS - 1) as f32 * GAP) / LAYERS as f32;
+        for (index, layer) in self.params.layers.iter().enumerate() {
+            let left = top_left.x + index as f32 * (width + GAP);
+            let strip = Rect::from_min_size(pos2(left, top_left.y), vec2(width, LAYERS_HEIGHT));
+            let response = ui.interact(strip, egui::Id::unique(("layer", index)), Sense::click());
+            if response.clicked() {
+                self.layer = index;
+            }
+            let selected = self.layer == index;
+            ui.painter().rect_filled(strip, 6.0, theme::CARD);
+            if selected {
+                let outline = Stroke::new(1.0, theme::ACCENT);
+                ui.painter().rect_stroke(strip, 6.0, outline, StrokeKind::Inside);
+            }
+
+            let mix = &layer.mix;
+            let on = mix.on.value();
+            let at = |from: f32, width: f32, height: f32| {
+                let top = strip.center().y - height / 2.0;
+                Rect::from_min_size(pos2(strip.left() + from, top), vec2(width, height))
+            };
+            light(ui, setter, at(4.0, 20.0, 24.0), &mix.on);
+            ui.painter().text(
+                pos2(strip.left() + 28.0, strip.center().y),
+                Align2::LEFT_CENTER,
+                format!("Layer {}", index + 1),
+                theme::heading(),
+                if selected || response.hovered() { theme::TEXT } else { theme::TEXT_WEAK },
+            );
+            chip(ui, setter, at(92.0, 22.0, 18.0), "M", &mix.mute, on);
+            chip(ui, setter, at(118.0, 22.0, 18.0), "S", &mix.solo, on);
+            slider(ui, setter, at(150.0, 110.0, 20.0), "Level", &mix.level, Origin::Minimum, on);
+            slider(ui, setter, at(268.0, 92.0, 20.0), "Pan", &mix.pan, Origin::Centre, on);
+        }
+    }
+
     fn draw_dynamics(&self, board: &mut Board<'_, impl Cells>) {
-        let params = &*self.params;
-        let trim = &params.trim;
+        let params = self.shown();
+        let trim = &self.params.trim;
         board.plain_card("Trim").centred_knob("Input", &trim.input).knob("Output", &trim.output);
 
         let gate = &params.gate;
         board
             .card("Gate", &gate.on)
-            .reduction(self.bars.gate_db)
+            .reduction(self.bars.layers[self.layer].gate_db)
             .knob("Threshold", &gate.threshold)
             .knob("Ratio", &gate.ratio)
             .knob("Range", &gate.range)
@@ -272,7 +323,7 @@ impl EightfoldEditor {
         board
             .card("Compressor", &compressor.on)
             .chip("HPF", 36.0, &compressor.sidechain_filter)
-            .reduction(self.bars.compressor_db)
+            .reduction(self.bars.layers[self.layer].compressor_db)
             .knob("Threshold", &compressor.threshold)
             .knob("Ratio", &compressor.ratio)
             .knob("Attack", &compressor.attack)
@@ -290,7 +341,7 @@ impl EightfoldEditor {
             .knob("Bloom time", &sustainer.bloom_time)
             .knob("Freeze level", &sustainer.freeze_level);
 
-        let limiter = &params.limiter;
+        let limiter = &self.params.limiter;
         board
             .card("Limiter", &limiter.on)
             .reduction(self.bars.limiter_db)
@@ -300,7 +351,7 @@ impl EightfoldEditor {
     }
 
     fn draw_drive(&self, board: &mut Board<'_, impl Cells>) {
-        let params = &*self.params;
+        let params = self.shown();
         // It divides single notes, as the pedals it copies do; chords make it sputter.
         let octaver = &params.octaver;
         board
@@ -354,7 +405,7 @@ impl EightfoldEditor {
     }
 
     fn draw_modulation(&self, board: &mut Board<'_, impl Cells>) {
-        let params = &*self.params;
+        let params = self.shown();
         let wah = &params.wah;
         let wah_card = board.card("Wah", &wah.on).chip("Envelope", 62.0, &wah.envelope);
         let wah_card = if wah.envelope.value() {
@@ -421,7 +472,7 @@ impl EightfoldEditor {
     }
 
     fn draw_rhythm(&self, board: &mut Board<'_, impl Cells>) {
-        let params = &*self.params;
+        let params = self.shown();
         let sequencer = &params.sequencer;
         board
             .card("Sequencer", &sequencer.on)
@@ -458,7 +509,7 @@ impl EightfoldEditor {
     }
 
     fn draw_space(&self, board: &mut Board<'_, impl Cells>) {
-        let params = &*self.params;
+        let params = self.shown();
         let delay = &params.delay;
         let delay_card = board
             .card("Delay", &delay.on)
@@ -494,7 +545,7 @@ impl EightfoldEditor {
     }
 
     fn draw_synth(&self, board: &mut Board<'_, impl Cells>) {
-        let params = &*self.params;
+        let params = self.shown();
         let pitch = &params.pitch;
         board
             .card("Pitch", &pitch.on)
@@ -585,7 +636,7 @@ impl EightfoldEditor {
                 );
                 ui.painter().rect_filled(line, 1.0, theme::ACCENT);
             }
-            if page.any_on(&self.params) {
+            if page.any_on(self.shown(), &self.params.limiter.on) {
                 ui.painter().circle_filled(
                     pos2(tab.left() + 6.0, tab.center().y),
                     3.0,
@@ -624,7 +675,7 @@ impl EightfoldEditor {
                     ui.menu_button(bank.name(), |ui| {
                         for preset in PRESETS.iter().filter(|preset| preset.bank == bank) {
                             if ui.button(preset.name).clicked() {
-                                preset.apply(&self.params, host);
+                                preset.apply(&self.params, self.layer, host);
                                 ui.close();
                             }
                         }
