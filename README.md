@@ -28,6 +28,8 @@ Copies that delay the sound add to that without a limit. The name predates all b
   users save are text files in `%APPDATA%\Eightfold\Presets`, single effects in a folder of the
   effect's name (`library.rs`). They hold only what differs from the defaults, one more reason not
   to change a default. The name of the sound each layer plays is saved with the project.
+  Those in Genres, Players and Songs come from what is known of the rigs, not from recordings. Their
+  `ly_lv` brings each to 7 dB below the input where the playing is loud, by `preset_report`.
 
 - The order is one parameter per effect, its place. When it changes, only the effects that have to
   move fade out and in again; the others play on (`find_moves` in `run.rs`).
