@@ -74,7 +74,7 @@ impl Page {
     fn layout(self) -> &'static [&'static [usize]] {
         match self {
             Page::Dynamics => &[&[2, 5, 3, 7], &[6, 5, 4]],
-            Page::Drive => &[&[4, 5], &[3, 3, 3]],
+            Page::Drive => &[&[4, 5, 3], &[3, 7, 3]],
             Page::Modulation => &[&[5, 3, 3, 4], &[5, 4, 2]],
             Page::Rhythm => &[&[4, 5, 3, 4]],
             Page::Space => &[&[5, 6, 3]],
@@ -93,9 +93,14 @@ impl Page {
                 &p.sustainer.on,
                 &p.limiter.on,
             ],
-            Page::Drive => {
-                &[&p.octaver.on, &p.drive.on, &p.saturation.on, &p.crusher.on, &p.cabinet.on]
-            }
+            Page::Drive => &[
+                &p.octaver.on,
+                &p.drive.on,
+                &p.saturation.on,
+                &p.crusher.on,
+                &p.amp.on,
+                &p.cabinet.on,
+            ],
             Page::Modulation => &[
                 &p.wah.on,
                 &p.ring_mod.on,
@@ -313,7 +318,18 @@ impl EightfoldEditor {
             .knob("Downsample", &crusher.downsample)
             .knob("Mix", &crusher.mix);
 
-        // After the drive, as a speaker would be.
+        let amp = &params.amp;
+        board
+            .card("Amp", &amp.on)
+            .knob("Type", &amp.kind)
+            .knob("Gain", &amp.gain)
+            .centred_knob("Bass", &amp.bass)
+            .centred_knob("Mid", &amp.mid)
+            .centred_knob("Treble", &amp.treble)
+            .knob("Master", &amp.master)
+            .centred_knob("Level", &amp.level);
+
+        // After the amp, as a speaker would be.
         let cabinet = &params.cabinet;
         board
             .card("Cabinet", &cabinet.on)

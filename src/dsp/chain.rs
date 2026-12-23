@@ -1,3 +1,4 @@
+use super::amp::{Amp, AmpSettings};
 use super::cabinet::{Cabinet, CabinetSettings};
 use super::chorus::{Chorus, ChorusSettings};
 use super::compressor::{Compressor, CompressorSettings};
@@ -51,6 +52,7 @@ pub struct Settings {
     pub drive: (bool, DriveSettings),
     pub saturation: (bool, SaturationSettings),
     pub crusher: (bool, CrusherSettings),
+    pub amp: (bool, AmpSettings),
     pub cabinet: (bool, CabinetSettings),
     pub pitch: (bool, PitchSettings),
     pub sequencer: (bool, SequencerSettings),
@@ -86,6 +88,7 @@ pub struct Chain {
     drive: Slot<Drive>,
     saturation: Slot<Saturation>,
     crusher: Slot<Crusher>,
+    amp: Slot<Amp>,
     cabinet: Slot<Cabinet>,
     pitch: Slot<PitchShifter>,
     sequencer: Slot<Sequencer>,
@@ -166,6 +169,7 @@ impl Chain {
             drive: Slot::new(sample_rate, Drive::new(sample_rate)),
             saturation: Slot::new(sample_rate, Saturation::new(sample_rate)),
             crusher: Slot::new(sample_rate, Crusher::new(sample_rate)),
+            amp: Slot::new(sample_rate, Amp::new(sample_rate)),
             cabinet: Slot::new(sample_rate, Cabinet::new(sample_rate)),
             pitch: Slot::new(sample_rate, pitch),
             sequencer: Slot::new(sample_rate, Sequencer::new(sample_rate)),
@@ -295,6 +299,7 @@ impl Chain {
             self.drive.switch_off();
             self.saturation.switch_off();
             self.crusher.switch_off();
+            self.amp.switch_off();
             self.cabinet.switch_off();
             self.pitch.switch_off();
             self.sequencer.switch_off();
@@ -343,6 +348,7 @@ impl Chain {
         self.drive.process(settings.drive.0, &settings.drive.1, frames);
         self.saturation.process(settings.saturation.0, &settings.saturation.1, frames);
         self.crusher.process(settings.crusher.0, &settings.crusher.1, frames);
+        self.amp.process(settings.amp.0, &settings.amp.1, frames);
         self.cabinet.process(settings.cabinet.0, &settings.cabinet.1, frames);
         self.pitch.process(settings.pitch.0, &settings.pitch.1, frames);
         self.sequencer.process(settings.sequencer.0, &settings.sequencer.1, frames);
@@ -396,6 +402,7 @@ impl Chain {
         self.drive.reset();
         self.saturation.reset();
         self.crusher.reset();
+        self.amp.reset();
         self.cabinet.reset();
         self.pitch.reset();
         self.sequencer.reset();

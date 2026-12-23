@@ -766,6 +766,104 @@ fn rotary_swirls_the_highs_more_than_the_lows_and_speeds_up() {
     assert!(turns(&envelope(&slow)) < 1.5, "slow turns {}", turns(&envelope(&slow)));
 }
 
+/// An amp setting with the knobs in the middle.
+fn amp(kind: AmpKind, gain_db: f32, master_db: f32) -> (bool, AmpSettings) {
+    let settings = AmpSettings {
+        kind,
+        gain_db,
+        bass_db: 0.0,
+        mid_db: 0.0,
+        treble_db: 0.0,
+        master_db,
+        level_db: 0.0,
+    };
+    (true, settings)
+}
+
+const AMPS: [AmpKind; 4] = [AmpKind::Clean, AmpKind::Crunch, AmpKind::HighGain, AmpKind::Bass];
+
+#[test]
+fn amp_keeps_its_loudness_and_follows_dying_notes() {
+    let input = plucks(3.0);
+    for kind in AMPS {
+        for gain_db in [0.0, 20.0, 40.0] {
+            for master_db in [0.0, 24.0] {
+                let what = format!("{} at {gain_db} dB into {master_db} dB", kind as u8);
+                let mut settings = all_off();
+                settings.amp = amp(kind, gain_db, master_db);
+                let output = run(&settings, input.clone());
+                assert_near(power_db(&output) - power_db(&input), 0.0, 6.0, &what);
+                let silenced = output
+                    .chunks(480)
+                    .zip(input.chunks(480))
+                    .skip(10)
+                    .filter(|(output, input)| power_db(input) > -40.0 && power_db(output) < -46.0)
+                    .count();
+                assert_eq!(silenced, 0, "{what}: notes cut off");
+            }
+        }
+    }
+}
+
+#[test]
+fn amps_break_up_in_order_and_with_the_playing() {
+    // How far the harmonics stand below the note, played at this level.
+    let dirt = |kind, level: f32| {
+        let mut settings = all_off();
+        settings.amp = amp(kind, 18.0, 6.0);
+        let output = run(&settings, sine(220.0, 1.0).iter().map(|x| x * level).collect());
+        let harmonics: f32 =
+            (2..8).map(|n| 10f32.powf(tone_db(&output, 220.0 * n as f32) / 10.0)).sum();
+        10.0 * harmonics.log10() - tone_db(&output, 220.0)
+    };
+    let [clean, crunch, high_gain, _] = AMPS.map(|kind| dirt(kind, 0.15));
+    assert!(clean < -20.0, "clean at {clean} dB");
+    assert!(crunch > clean + 6.0, "crunch at {crunch} dB, clean at {clean} dB");
+    assert!(high_gain > crunch, "high gain at {high_gain} dB, crunch at {crunch} dB");
+    let soft = dirt(AmpKind::Crunch, 0.015);
+    assert!(soft < crunch - 10.0, "crunch at {soft} dB when played softly, {crunch} dB when not");
+}
+
+#[test]
+fn amp_tone_knobs_move_their_band() {
+    // Quiet and clean, so that clipping doesn't hide the change.
+    let level = |hz: f32, change: fn(&mut AmpSettings)| {
+        let mut settings = all_off();
+        settings.amp = amp(AmpKind::Clean, 0.0, 0.0);
+        change(&mut settings.amp.1);
+        tone_db(&run(&settings, sine(hz, 1.0).iter().map(|x| x * 0.01).collect()), hz)
+    };
+    let gained = |hz, change| level(hz, change) - level(hz, |_| ());
+    assert_near(gained(50.0, |amp| amp.bass_db = 6.0), 6.0, 1.0, "bass");
+    assert_near(gained(500.0, |amp| amp.mid_db = 6.0), 6.0, 0.5, "mid");
+    assert_near(gained(8_000.0, |amp| amp.treble_db = 6.0), 6.0, 1.0, "treble");
+}
+
+#[test]
+fn amp_gives_way_under_a_loud_note() {
+    let mut settings = all_off();
+    settings.amp = amp(AmpKind::Crunch, 30.0, 18.0);
+    let mut input = vec![0.0; (0.2 * RATE) as usize];
+    input.extend(sine(220.0, 1.0).iter().map(|x| x * 0.3));
+    let output = run(&settings, input);
+    let level =
+        |from: f32, to: f32| power_db(&output[(from * RATE) as usize..(to * RATE) as usize]);
+    let dip = level(0.21, 0.23) - level(0.8, 1.0);
+    assert!(dip > 1.0 && dip < 4.0, "gives way by {dip} dB");
+}
+
+#[test]
+fn amp_adds_no_aliasing() {
+    let mut settings = all_off();
+    settings.amp = amp(AmpKind::HighGain, 30.0, 6.0);
+    let output = run(&settings, sine(5_000.0, 1.0).iter().map(|x| x * 0.3).collect());
+    // The harmonics at 5 kHz steps fold back onto multiples of 1 kHz between them.
+    for hz in [1_000.0, 2_000.0, 3_000.0, 4_000.0, 7_000.0, 8_000.0] {
+        let alias = tone_db(&output, hz) - tone_db(&output, 5_000.0);
+        assert!(alias < -50.0, "{alias} dB at {hz} Hz");
+    }
+}
+
 #[test]
 fn cabinet_takes_the_fizz_off_drive() {
     let mut settings = all_off();
@@ -1380,6 +1478,7 @@ fn everything_on() -> Settings {
     s.ring_mod.0 = true;
     s.glitch.0 = true;
     s.rotary.0 = true;
+    s.amp.0 = true;
     s.cabinet.0 = true;
     s.swell.0 = true;
     s.vocoder.0 = true;

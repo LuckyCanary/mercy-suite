@@ -1,0 +1,254 @@
+use super::oversample::Times4;
+use super::shaper::Curve;
+use super::slot::Effect;
+use super::smooth::Smooth;
+use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
+use super::{Frame, db_to_gain, keep};
+
+/// The level at which Gain and Master leave the loudness alone, as in the drive.
+const REFERENCE: f32 = 0.15;
+/// Between two stages, takes out the offset that lopsided clipping leaves, so the next stage
+/// clips around the middle again.
+const COUPLING_HZ: f32 = 20.0;
+const BASS_HZ: f32 = 120.0;
+const TREBLE_HZ: f32 = 2_500.0;
+/// How long the power supply takes to give way and to recover.
+const SAG_MS: f32 = 60.0;
+const MOST_STAGES: usize = 3;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum AmpKind {
+    /// Stays clear until pushed hard, scooped in the mids.
+    Clean,
+    /// Breaks up with the playing, forward in the mids.
+    Crunch,
+    /// Three stages into each other, with tight lows.
+    HighGain,
+    /// Keeps the lowest notes whole, and growls when pushed.
+    Bass,
+}
+
+pub struct AmpSettings {
+    pub kind: AmpKind,
+    pub gain_db: f32,
+    pub bass_db: f32,
+    pub mid_db: f32,
+    pub treble_db: f32,
+    /// How hard the preamp pushes the power stage.
+    pub master_db: f32,
+    pub level_db: f32,
+}
+
+/// How each kind is built.
+struct Voicing {
+    gain: f32,
+    /// The gain into each preamp stage after the first.
+    stage_gains: &'static [f32],
+    /// Each stage clips one half of the wave at this share of the other, and turns the wave over
+    /// for the next, as tubes do.
+    lopsided: f32,
+    /// The bass cut before the first stage, so low notes don't turn to mud.
+    low_cut_hz: f32,
+    /// The fizz cut after the last preamp stage.
+    high_cut_hz: f32,
+    mid_hz: f32,
+    /// The mids with the knob in the middle.
+    mid_db: f32,
+    /// How far the power stage's ceiling drops under a full load.
+    sag: f32,
+}
+
+impl AmpKind {
+    fn voicing(self) -> Voicing {
+        match self {
+            Self::Clean => Voicing {
+                gain: 0.3,
+                stage_gains: &[1.0],
+                lopsided: 0.7,
+                low_cut_hz: 60.0,
+                high_cut_hz: 10_000.0,
+                mid_hz: 500.0,
+                mid_db: -4.0,
+                sag: 0.2,
+            },
+            Self::Crunch => Voicing {
+                gain: 1.0,
+                stage_gains: &[2.0],
+                lopsided: 0.6,
+                low_cut_hz: 110.0,
+                high_cut_hz: 8_000.0,
+                mid_hz: 700.0,
+                mid_db: 2.0,
+                sag: 0.35,
+            },
+            Self::HighGain => Voicing {
+                gain: 3.0,
+                stage_gains: &[3.0, 3.0],
+                lopsided: 0.6,
+                low_cut_hz: 150.0,
+                high_cut_hz: 6_500.0,
+                mid_hz: 600.0,
+                mid_db: -1.0,
+                sag: 0.15,
+            },
+            Self::Bass => Voicing {
+                gain: 0.5,
+                stage_gains: &[1.5],
+                lopsided: 0.7,
+                low_cut_hz: 25.0,
+                high_cut_hz: 5_000.0,
+                mid_hz: 800.0,
+                mid_db: 1.0,
+                sag: 0.25,
+            },
+        }
+    }
+}
+
+impl Voicing {
+    /// The clipping stages without the filters and the sag, to work out levels.
+    fn shape(&self, driven: f32, master: f32) -> f32 {
+        let stage = |x: f32| {
+            if x >= 0.0 { x.tanh() } else { self.lopsided * (x / self.lopsided).tanh() }
+        };
+        let preamp = self.stage_gains.iter().fold(stage(driven), |x, gain| -stage(-gain * x));
+        (master * preamp).tanh()
+    }
+
+    /// Half the swing of a sine at the reference level.
+    fn size(&self, gain: f32, master: f32) -> f32 {
+        0.5 * (self.shape(gain * REFERENCE, master) - self.shape(-gain * REFERENCE, master))
+    }
+}
+
+/// A tube guitar amp without its speaker, at four times the sample rate: preamp stages that clip
+/// one after another, tone knobs, then a power stage that gives way under loud playing.
+pub struct Amp {
+    sample_rate: f32,
+    gain: Smooth,
+    master: Smooth,
+    level: Smooth,
+    /// Bass, mid and treble, in dB.
+    tone: [Smooth; 3],
+    /// Low cut, high cut, bass, mid and treble.
+    filters: [Glide; 5],
+    coupling: Coefficients,
+    sag_keep: f32,
+    channels: [Channel; 2],
+}
+
+#[derive(Clone)]
+struct Channel {
+    oversampled: Times4,
+    filters: [Svf; 5],
+    stages: [Curve; MOST_STAGES],
+    couplings: [Svf; MOST_STAGES],
+    power: Curve,
+    /// The average size of what the power stage puts out.
+    load: f32,
+}
+
+impl Channel {
+    fn new(sample_rate: f32) -> Self {
+        Self {
+            oversampled: Times4::new(sample_rate),
+            filters: Default::default(),
+            stages: Default::default(),
+            couplings: Default::default(),
+            power: Curve::default(),
+            load: 0.0,
+        }
+    }
+}
+
+impl Amp {
+    pub fn new(sample_rate: f32) -> Self {
+        let rate = 4.0 * sample_rate;
+        Self {
+            sample_rate,
+            gain: Smooth::new(sample_rate, 20.0),
+            master: Smooth::new(sample_rate, 20.0),
+            level: Smooth::new(sample_rate, 20.0),
+            tone: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
+            filters: Default::default(),
+            coupling: Coefficients::high_pass(rate, COUPLING_HZ, BUTTERWORTH_Q),
+            sag_keep: keep(rate, SAG_MS),
+            channels: std::array::from_fn(|_| Channel::new(sample_rate)),
+        }
+    }
+}
+
+impl Effect for Amp {
+    type Settings = AmpSettings;
+
+    fn process(&mut self, settings: &AmpSettings, frames: &mut [Frame]) {
+        let voicing = settings.kind.voicing();
+        // The kind's own gain and mids glide along with the knobs, as in the drive.
+        let gain = voicing.gain * db_to_gain(settings.gain_db);
+        let master = db_to_gain(settings.master_db);
+        self.gain.set(gain);
+        self.master.set(master);
+        self.level.set(db_to_gain(settings.level_db) * REFERENCE / voicing.size(gain, master));
+        let tone = [settings.bass_db, voicing.mid_db + settings.mid_db, settings.treble_db];
+        for (smooth, db) in self.tone.iter_mut().zip(tone) {
+            smooth.set(db);
+        }
+        let [bass, mid, treble] = self.tone.each_mut().map(|smooth| smooth.advance(frames.len()));
+        let rate = 4.0 * self.sample_rate;
+        let targets = [
+            Coefficients::high_pass(rate, voicing.low_cut_hz, BUTTERWORTH_Q),
+            Coefficients::low_pass(rate, voicing.high_cut_hz, BUTTERWORTH_Q),
+            Coefficients::low_shelf(rate, BASS_HZ, BUTTERWORTH_Q, bass),
+            Coefficients::bell(rate, voicing.mid_hz, 0.7, mid),
+            Coefficients::high_shelf(rate, TREBLE_HZ, BUTTERWORTH_Q, treble),
+        ];
+        for (glide, target) in self.filters.iter_mut().zip(targets) {
+            glide.aim(target, frames.len());
+        }
+        let coupling = self.coupling;
+
+        for frame in frames {
+            let [low_cut, high_cut, bass, mid, treble] = self.filters.each_mut().map(Glide::next);
+            let gain = self.gain.next();
+            let master = self.master.next();
+            let level = self.level.next();
+            for (sample, channel) in frame.iter_mut().zip(&mut self.channels) {
+                let Channel { oversampled, filters, stages, couplings, power, load } = channel;
+                *sample = oversampled.process(*sample, |dry| {
+                    let input = gain * filters[0].process(&low_cut, dry);
+                    let mut sound = couplings[0]
+                        .process(&coupling, stages[0].process_lopsided(input, voicing.lopsided));
+                    let later = stages[1..].iter_mut().zip(&mut couplings[1..]);
+                    for ((stage, filter), gain) in later.zip(voicing.stage_gains) {
+                        let turned = -stage.process_lopsided(-gain * sound, voicing.lopsided);
+                        sound = filter.process(&coupling, turned);
+                    }
+                    let toned = [&high_cut, &bass, &mid, &treble]
+                        .into_iter()
+                        .zip(&mut filters[1..])
+                        .fold(sound, |sound, (c, filter)| filter.process(c, sound));
+                    let ceiling = 1.0 - voicing.sag * *load;
+                    let output = ceiling * power.process(master * toned / ceiling);
+                    *load = output.abs() + (*load - output.abs()) * self.sag_keep;
+                    level * output
+                });
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        for smooth in [&mut self.gain, &mut self.master, &mut self.level] {
+            smooth.reset();
+        }
+        self.tone.iter_mut().for_each(Smooth::reset);
+        self.filters.iter_mut().for_each(Glide::reset);
+        for channel in &mut self.channels {
+            channel.oversampled.reset();
+            channel.filters = Default::default();
+            channel.stages = Default::default();
+            channel.couplings = Default::default();
+            channel.power = Curve::default();
+            channel.load = 0.0;
+        }
+    }
+}

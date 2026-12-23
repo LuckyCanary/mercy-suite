@@ -1,7 +1,7 @@
 # Eightfold
 
 A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver,
-wah, drive, saturation, bitcrusher, cabinet, pitch shifter with harmony voices, pitch sequencer,
+wah, drive, saturation, bitcrusher, amp, cabinet, pitch shifter with harmony voices, pitch sequencer,
 synth voice, swell, vocoder, synth filter, ring mod, chorus, flanger, phaser, tremolo, rotary,
 trance gate, delay, reverb, pump, width, limiter and output trim, always in that order. The
 trance gate comes before the delay so its echoes fill the gaps, and the pump after the reverb
@@ -20,7 +20,8 @@ to match (`pitch_latency`, `swell_latency` in `chain.rs`). The name predates all
   processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints
   the processor load. `preset_report` (same flags, with `EIGHTFOLD_AUDIO` listing WAV takes,
   `;`-separated) runs every preset over real playing and prints level, noise between phrases,
-  hiss, peaks, clicks and load, for evening out the presets. `tracker_report` (same way) counts
+  hiss, peaks, clicks and load, for evening out the presets; `EIGHTFOLD_PRESETS` limits it to
+  names containing one of its `;`-separated parts. `tracker_report` (same way) counts
   how often the pitch tracker briefly loses a ringing note or flips an octave over those takes.
 - Build for Windows from Linux: `cargo xwin build --release --target x86_64-pc-windows-msvc`
   (on Windows itself, `cargo build --release`). Then copy `eightfold.dll` from

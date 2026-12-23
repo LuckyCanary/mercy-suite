@@ -314,6 +314,107 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        // A scooped, sparkling two-by-twelve that only breaks up when dug into.
+        name: "American Clean",
+        bank: Bank::CleanSpace,
+        values: &[
+            ("am_on", 1.0),
+            ("am_ty", 0.0),
+            ("am_lv", 3.0),
+            ("am_gn", 16.0),
+            ("am_tr", 2.0),
+            ("cb_on", 1.0),
+            ("cb_ty", 2.0),
+            ("dl_on", 0.0),
+            ("rv_sz", 0.4),
+            ("rv_dc", 1.8),
+            ("rv_mx", 0.2),
+        ],
+    },
+    Preset {
+        // Clean when played softly, crunchy when played hard: the picking hand is the gain knob.
+        name: "Edge of Breakup",
+        bank: Bank::Drive,
+        values: &[
+            ("am_on", 1.0),
+            ("am_ty", 1.0),
+            ("am_lv", -5.0),
+            ("am_gn", 12.0),
+            ("am_ms", 8.0),
+            ("cb_on", 1.0),
+            ("cb_ty", 0.0),
+            ("dl_on", 0.0),
+            ("rv_sz", 0.25),
+            ("rv_dc", 0.8),
+            ("rv_mx", 0.1),
+        ],
+    },
+    Preset {
+        // A cranked power stage does much of the work, so chords sag and bloom.
+        name: "Classic Rock Amp",
+        bank: Bank::Drive,
+        values: &[
+            ("gt_on", 1.0),
+            ("gt_th", -55.0),
+            ("am_on", 1.0),
+            ("am_ty", 1.0),
+            ("am_lv", -11.0),
+            ("am_gn", 24.0),
+            ("am_ms", 14.0),
+            ("am_md", 2.0),
+            ("cb_on", 1.0),
+            ("cb_ty", 1.0),
+            ("dl_on", 0.0),
+            ("rv_sz", 0.25),
+            ("rv_dc", 0.8),
+            ("rv_mx", 0.1),
+        ],
+    },
+    Preset {
+        // An overdrive with little gain in front keeps the lows tight, as many players do.
+        name: "Tight Metal",
+        bank: Bank::Drive,
+        values: &[
+            ("gt_on", 1.0),
+            ("gt_th", -50.0),
+            ("dr_on", 1.0),
+            ("dr_dr", 6.0),
+            ("dr_tn", 6_000.0),
+            ("am_on", 1.0),
+            ("am_ty", 2.0),
+            ("am_lv", -13.0),
+            ("am_gn", 20.0),
+            ("am_ms", 4.0),
+            ("am_bs", 3.0),
+            ("am_md", -2.0),
+            ("am_tr", 2.0),
+            ("cb_on", 1.0),
+            ("cb_ty", 1.0),
+            ("cb_pr", 2.0),
+            ("dl_on", 0.0),
+            ("rv_mx", 0.06),
+        ],
+    },
+    Preset {
+        // For a bass guitar: a tube head with some growl into an eight-by-ten.
+        name: "Bass Amp",
+        bank: Bank::Tunings,
+        values: &[
+            ("cp_on", 1.0),
+            ("cp_th", -22.0),
+            ("cp_ra", 3.0),
+            ("am_on", 1.0),
+            ("am_ty", 3.0),
+            ("am_lv", -4.0),
+            ("am_gn", 20.0),
+            ("am_ms", 8.0),
+            ("cb_on", 1.0),
+            ("cb_ty", 3.0),
+            ("dl_on", 0.0),
+            ("rv_on", 0.0),
+        ],
+    },
+    Preset {
         // Few bits at a low sample rate, like an old game console.
         name: "8-Bit",
         bank: Bank::Drive,
@@ -2045,7 +2146,9 @@ pub(crate) mod report {
             "{:<18} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5}",
             "preset", "loud", "quiet", "hiss", "peak", "over", "clicks", "cpu"
         );
-        for preset in PRESETS {
+        let wanted = std::env::var("EIGHTFOLD_PRESETS").unwrap_or_default();
+        let listed = |preset: &&Preset| wanted.split(';').any(|part| preset.name.contains(part));
+        for preset in PRESETS.iter().filter(listed) {
             let params = EightfoldParams::default();
             set(&params, preset);
             let settings = params.settings(120.0);

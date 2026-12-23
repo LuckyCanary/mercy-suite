@@ -2,13 +2,14 @@ use nice_plug::prelude::*;
 
 use crate::dsp::chain::{Cycles, Settings};
 use crate::dsp::{
-    CabinetKind, CabinetSettings, ChorusSettings, CompressorSettings, CrusherSettings,
-    DelaySettings, DriveKind, DriveSettings, EqSettings, FilterKind, FilterSettings,
-    FlangerSettings, GateSettings, GlitchMode, GlitchSettings, Harmonic, LimiterSettings,
-    MAX_DELAY_SECONDS, OctaverSettings, PhaserSettings, PitchSettings, PumpSettings,
-    ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS, SaturationSettings, Scale,
-    SequencerSettings, SustainerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings,
-    TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
+    AmpKind, AmpSettings, CabinetKind, CabinetSettings, ChorusSettings, CompressorSettings,
+    CrusherSettings, DelaySettings, DriveKind, DriveSettings, EqSettings, FilterKind,
+    FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings, Harmonic,
+    LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, PhaserSettings, PitchSettings,
+    PumpSettings, ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS,
+    SaturationSettings, Scale, SequencerSettings, SustainerSettings, SwellSettings,
+    SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings,
+    Voice, WahSettings, Wave, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -39,6 +40,8 @@ pub struct EightfoldParams {
     pub saturation: SaturationParams,
     #[nested(group = "Crusher")]
     pub crusher: CrusherParams,
+    #[nested(group = "Amp")]
+    pub amp: AmpParams,
     #[nested(group = "Cabinet")]
     pub cabinet: CabinetParams,
     #[nested(group = "Pitch")]
@@ -247,6 +250,26 @@ pub struct CrusherParams {
     pub downsample: FloatParam,
     #[id = "cr_mx"]
     pub mix: FloatParam,
+}
+
+#[derive(Params)]
+pub struct AmpParams {
+    #[id = "am_on"]
+    pub on: BoolParam,
+    #[id = "am_ty"]
+    pub kind: EnumParam<AmpType>,
+    #[id = "am_gn"]
+    pub gain: FloatParam,
+    #[id = "am_bs"]
+    pub bass: FloatParam,
+    #[id = "am_md"]
+    pub mid: FloatParam,
+    #[id = "am_tr"]
+    pub treble: FloatParam,
+    #[id = "am_ms"]
+    pub master: FloatParam,
+    #[id = "am_lv"]
+    pub level: FloatParam,
 }
 
 #[derive(Params)]
@@ -779,6 +802,30 @@ impl ScaleKind {
 }
 
 #[derive(Enum, Clone, Copy, PartialEq)]
+pub enum AmpType {
+    #[id = "cln"]
+    Clean,
+    #[id = "crn"]
+    Crunch,
+    #[id = "hgn"]
+    #[name = "High gain"]
+    HighGain,
+    #[id = "bas"]
+    Bass,
+}
+
+impl AmpType {
+    fn kind(self) -> AmpKind {
+        match self {
+            Self::Clean => AmpKind::Clean,
+            Self::Crunch => AmpKind::Crunch,
+            Self::HighGain => AmpKind::HighGain,
+            Self::Bass => AmpKind::Bass,
+        }
+    }
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
 pub enum CabinetType {
     #[id = "cmb"]
     #[name = "1x12 combo"]
@@ -1014,6 +1061,7 @@ impl EightfoldParams {
             drive,
             saturation,
             crusher,
+            amp,
             cabinet,
             pitch,
             sequencer,
@@ -1138,6 +1186,18 @@ impl EightfoldParams {
                     bits: crusher.bits.value(),
                     downsample: crusher.downsample.value(),
                     mix: crusher.mix.value(),
+                },
+            ),
+            amp: (
+                amp.on.value(),
+                AmpSettings {
+                    kind: amp.kind.value().kind(),
+                    gain_db: amp.gain.value(),
+                    bass_db: amp.bass.value(),
+                    mid_db: amp.mid.value(),
+                    treble_db: amp.treble.value(),
+                    master_db: amp.master.value(),
+                    level_db: amp.level.value(),
                 },
             ),
             cabinet: (
@@ -1462,6 +1522,16 @@ impl Default for EightfoldParams {
                     .with_unit("x")
                     .with_value_to_string(formatters::v2s_f32_rounded(1)),
                 mix: percent("Crusher Mix", 1.0),
+            },
+            amp: AmpParams {
+                on: switch("Amp", false),
+                kind: EnumParam::new("Amp Type", AmpType::Crunch),
+                gain: decibels("Amp Gain", 18.0, 0.0, 40.0),
+                bass: decibels("Amp Bass", 0.0, -12.0, 12.0),
+                mid: decibels("Amp Mid", 0.0, -12.0, 12.0),
+                treble: decibels("Amp Treble", 0.0, -12.0, 12.0),
+                master: decibels("Amp Master", 6.0, 0.0, 24.0),
+                level: decibels("Amp Level", 0.0, -24.0, 12.0),
             },
             cabinet: CabinetParams {
                 on: switch("Cabinet", false),

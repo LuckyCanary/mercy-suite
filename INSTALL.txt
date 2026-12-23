@@ -1,6 +1,6 @@
 EIGHTFOLD - a full effects chain in one plugin
 Gate, filter, EQ, compressor, wah, drive (overdrive, distortion, fuzz),
-saturation, bitcrusher, pitch shifter and harmonizer, swell, vocoder,
+saturation, bitcrusher, amp and cabinet, pitch shifter and harmonizer, swell, vocoder,
 chorus, flanger, phaser, tremolo/auto-pan, delay, reverb, stereo width and
 limiter, with input and output trim.
 Needs 64-bit Windows and a DAW that loads VST3 plugins, such as Reaper.
@@ -68,6 +68,10 @@ USE
   Frequency for bell and robot sounds; Shift up/down moves every frequency
   by that many hertz. A shift of a few hertz half mixed in gives an
   endlessly rising (or falling) phaser.
+- Amp (Drive page): a tube amp's preamp, tone knobs and power stage, before
+  the Cabinet; use the two together. Type picks Clean, Crunch, High gain or
+  Bass. Gain drives the preamp, Master the power stage, which gives way
+  under loud chords and recovers. Level sets the loudness.
 - Cabinet (Drive page): a speaker cabinet after the drive (1x12 combo,
   4x12 British, 2x12 American, 8x10 bass), so drive played straight into
   the interface sounds like a miked amp. Presence lifts or cuts the bite.
