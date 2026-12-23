@@ -16,7 +16,7 @@ use nice_plug_egui::{
 };
 
 use crate::params::EightfoldParams;
-use crate::presets::PRESETS;
+use crate::presets::{Bank, PRESETS};
 use controls::{KNOB_SIZE, Origin, chip, knob, power_switch};
 pub use meters::Meters;
 use meters::{Bars, draw_reduction};
@@ -566,11 +566,15 @@ impl EightfoldEditor {
         );
         ui.scope_builder(UiBuilder::new().max_rect(menu), |ui| {
             ui.menu_button("Presets", |ui| {
-                for preset in PRESETS {
-                    if ui.button(preset.name).clicked() {
-                        preset.apply(&self.params, host);
-                        ui.close();
-                    }
+                for bank in Bank::ALL {
+                    ui.menu_button(bank.name(), |ui| {
+                        for preset in PRESETS.iter().filter(|preset| preset.bank == bank) {
+                            if ui.button(preset.name).clicked() {
+                                preset.apply(&self.params, host);
+                                ui.close();
+                            }
+                        }
+                    });
                 }
             });
         });

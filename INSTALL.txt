@@ -100,14 +100,12 @@ USE
   monitoring live. A single string can't be retuned in software, so for
   drop tunings tune your low E to D yourself and use Drop C, B or A (from
   Drop D).
-- "Presets" at the top has starting points. Synth Swell, Organ, Bowed
-  Guitar, Bass Guitar and Talking Guitar turn the guitar into other
-  instruments; Violin, Cello, Trumpet, Muted Trumpet,
-  Harpsichord, Flute, Clarinet, Oboe, Synth Lead, Synth Bass, Square Sweep
-  and Theremin play single notes through the synth voice; Endless Lead,
-  Feedback Lead and Freeze Pad show off the sustainer; Arpeggiator
-  plays a held note as an arpeggio. To save your own in Reaper, use the +
-  button at the top of the FX window.
+- "Presets" at the top has starting points in banks: Clean & Space,
+  Drive & Sustain, Modulation, Pitch & Harmony, Strings, Brass & Winds,
+  Keys, Synths, Tunings & Bass, and Mixing (for vocals, drums and the
+  master). The instruments in Strings, Brass & Winds and Synths play
+  single notes through the synth voice. To save your own in Reaper, use
+  the + button at the top of the FX window.
 
 UNINSTALL
 Delete the "Eightfold.vst3" folder again.

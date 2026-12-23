@@ -3,17 +3,64 @@ use nice_plug::prelude::*;
 
 use crate::params::EightfoldParams;
 
+/// Groups of presets, each its own list in the menu.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Bank {
+    CleanSpace,
+    Drive,
+    Modulation,
+    Pitch,
+    Strings,
+    Winds,
+    Keys,
+    Synths,
+    Tunings,
+    Mixing,
+}
+
+impl Bank {
+    pub const ALL: [Bank; 10] = [
+        Bank::CleanSpace,
+        Bank::Drive,
+        Bank::Modulation,
+        Bank::Pitch,
+        Bank::Strings,
+        Bank::Winds,
+        Bank::Keys,
+        Bank::Synths,
+        Bank::Tunings,
+        Bank::Mixing,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Bank::CleanSpace => "Clean & Space",
+            Bank::Drive => "Drive & Sustain",
+            Bank::Modulation => "Modulation",
+            Bank::Pitch => "Pitch & Harmony",
+            Bank::Strings => "Strings",
+            Bank::Winds => "Brass & Winds",
+            Bank::Keys => "Keys",
+            Bank::Synths => "Synths",
+            Bank::Tunings => "Tunings & Bass",
+            Bank::Mixing => "Mixing",
+        }
+    }
+}
+
 /// Settings that differ from the defaults, by parameter id, in the units of the knob
 /// (percentages from 0 to 1, switches 0 or 1).
 pub struct Preset {
     pub name: &'static str,
+    pub bank: Bank,
     values: &'static [(&'static str, f32)],
 }
 
 pub const PRESETS: &[Preset] = &[
-    Preset { name: "Default", values: &[] },
+    Preset { name: "Default", bank: Bank::CleanSpace, values: &[] },
     Preset {
         name: "Small Room",
+        bank: Bank::CleanSpace,
         values: &[
             ("dl_on", 0.0),
             ("rv_pd", 5.0),
@@ -25,6 +72,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Large Hall",
+        bank: Bank::CleanSpace,
         values: &[
             ("dl_on", 0.0),
             ("rv_pd", 35.0),
@@ -37,6 +85,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // A huge hall whose tail climbs an octave on every pass, like a choir above the guitar.
         name: "Shimmer Hall",
+        bank: Bank::CleanSpace,
         values: &[
             ("dl_fb", 0.4),
             ("dl_mx", 0.2),
@@ -50,6 +99,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Ambient Wash",
+        bank: Bank::CleanSpace,
         values: &[
             ("ch_on", 1.0),
             ("ch_rt", 0.25),
@@ -68,10 +118,12 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Wide Ping-Pong",
+        bank: Bank::CleanSpace,
         values: &[("dl_pp", 1.0), ("dl_fb", 0.45), ("dl_mx", 0.35), ("rv_on", 0.0)],
     },
     Preset {
         name: "Slapback",
+        bank: Bank::CleanSpace,
         values: &[
             ("dl_sy", 0.0),
             ("dl_ms", 110.0),
@@ -83,6 +135,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Vocal Polish",
+        bank: Bank::Mixing,
         values: &[
             ("fl_on", 1.0),
             ("fl_lc", 90.0),
@@ -106,6 +159,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Drum Glue",
+        bank: Bank::Mixing,
         values: &[
             ("tm_ou", -2.5),
             ("cp_on", 1.0),
@@ -126,6 +180,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Loud Master",
+        bank: Bank::Mixing,
         values: &[
             ("cp_on", 1.0),
             ("cp_th", -14.0),
@@ -142,6 +197,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Funky Wah",
+        bank: Bank::Modulation,
         values: &[
             ("tm_ou", 3.0),
             ("gt_on", 1.0),
@@ -162,6 +218,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Fuzz Lead",
+        bank: Bank::Drive,
         values: &[
             ("tm_ou", -16.0),
             ("gt_on", 1.0),
@@ -178,6 +235,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Crunch Rhythm",
+        bank: Bank::Drive,
         values: &[
             ("tm_ou", -5.0),
             ("gt_on", 1.0),
@@ -198,6 +256,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // A square an octave under every note, into fuzz: huge single-note riffs.
         name: "Octave Fuzz",
+        bank: Bank::Drive,
         values: &[
             ("oc_on", 1.0),
             ("oc_o1", 0.8),
@@ -214,10 +273,12 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Octave Up",
+        bank: Bank::Pitch,
         values: &[("ps_on", 1.0), ("ps_st", 12.0), ("ps_mx", 0.4), ("dl_on", 0.0), ("rv_mx", 0.2)],
     },
     Preset {
         name: "Lo-Fi Tape",
+        bank: Bank::Drive,
         values: &[
             ("tm_ou", -2.0),
             ("fl_on", 1.0),
@@ -241,6 +302,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // Ring modulated half and half with the guitar: clanging, bell-like overtones.
         name: "Ring Bells",
+        bank: Bank::Modulation,
         values: &[
             ("rm_on", 1.0),
             ("rm_fq", 660.0),
@@ -254,10 +316,12 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // The guitar beside itself shifted up 1.5 Hz: a phaser that seems to rise forever.
         name: "Barber Pole",
+        bank: Bank::Modulation,
         values: &[("rm_on", 1.0), ("rm_md", 1.0), ("rm_fq", 1.5), ("rm_mx", 0.5), ("dl_on", 0.0)],
     },
     Preset {
         name: "Jet Flanger",
+        bank: Bank::Modulation,
         values: &[
             ("lm_on", 1.0),
             ("tm_ou", -3.0),
@@ -271,6 +335,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Swirl",
+        bank: Bank::Modulation,
         values: &[
             ("lm_on", 1.0),
             ("ph_on", 1.0),
@@ -292,6 +357,7 @@ pub const PRESETS: &[Preset] = &[
     // already tuned to Drop D.
     Preset {
         name: "Half Step Down",
+        bank: Bank::Tunings,
         values: &[
             ("ps_on", 1.0),
             ("ps_py", 1.0),
@@ -303,6 +369,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Whole Step Down",
+        bank: Bank::Tunings,
         values: &[
             ("ps_on", 1.0),
             ("ps_py", 1.0),
@@ -314,6 +381,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "C Standard",
+        bank: Bank::Tunings,
         values: &[
             ("ps_on", 1.0),
             ("ps_py", 1.0),
@@ -325,6 +393,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "B Standard",
+        bank: Bank::Tunings,
         values: &[
             ("ps_on", 1.0),
             ("ps_py", 1.0),
@@ -336,6 +405,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "A Standard",
+        bank: Bank::Tunings,
         values: &[
             ("ps_on", 1.0),
             ("ps_py", 1.0),
@@ -347,6 +417,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Drop C (from Drop D)",
+        bank: Bank::Tunings,
         values: &[
             ("ps_on", 1.0),
             ("ps_py", 1.0),
@@ -358,6 +429,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Drop B (from Drop D)",
+        bank: Bank::Tunings,
         values: &[
             ("ps_on", 1.0),
             ("ps_py", 1.0),
@@ -369,6 +441,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Drop A (from Drop D)",
+        bank: Bank::Tunings,
         values: &[
             ("ps_on", 1.0),
             ("ps_py", 1.0),
@@ -381,6 +454,7 @@ pub const PRESETS: &[Preset] = &[
     // Guitar as other instruments.
     Preset {
         name: "Synth Swell",
+        bank: Bank::Synths,
         values: &[
             ("tm_ou", 4.0),
             ("fl_on", 1.0),
@@ -416,6 +490,7 @@ pub const PRESETS: &[Preset] = &[
         // Drawbars an octave down, an octave up and a twelfth up beside the played note, held
         // level like an organ's, through a spinning speaker.
         name: "Organ",
+        bank: Bank::Keys,
         values: &[
             ("tm_ou", -9.0),
             ("fl_on", 1.0),
@@ -451,6 +526,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // The same drawbars with the rotary speaker turning slowly, for ballads.
         name: "Organ Chorale",
+        bank: Bank::Keys,
         values: &[
             ("tm_ou", -9.0),
             ("fl_on", 1.0),
@@ -481,6 +557,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // The guitar itself bowed: each pick swelled in, with a fast shimmer like a section.
         name: "Bowed Guitar",
+        bank: Bank::Strings,
         values: &[
             ("tm_ou", 4.0),
             ("fl_on", 1.0),
@@ -517,6 +594,7 @@ pub const PRESETS: &[Preset] = &[
         // A bowed string is close to a sawtooth. The bow comes in over 60 ms with its noise, the
         // vibrato after the note has settled, and the body's bridge hill around 2.5 kHz.
         name: "Violin",
+        bank: Bank::Strings,
         values: &[
             ("tm_ou", -4.0),
             ("su_on", 1.0),
@@ -553,6 +631,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // The violin an octave down, darker and with a slower, wider vibrato.
         name: "Cello",
+        bank: Bank::Strings,
         values: &[
             ("tm_ou", -4.0),
             ("su_on", 1.0),
@@ -588,6 +667,7 @@ pub const PRESETS: &[Preset] = &[
         // Brass gets brighter the harder it is blown: a sawtooth through a low-pass that the
         // envelope opens, a tongued 30 ms start and a little breath.
         name: "Trumpet",
+        bank: Bank::Winds,
         values: &[
             ("su_on", 1.0),
             ("su_su", 0.8),
@@ -619,6 +699,7 @@ pub const PRESETS: &[Preset] = &[
         // A Harmon mute leaves a thin, nasal band near 1.6 kHz with almost nothing below 500 Hz.
         // The band-pass opens on every note like a hand moving over the mute: the trumpet wah.
         name: "Muted Trumpet",
+        bank: Bank::Winds,
         values: &[
             ("su_on", 1.0),
             ("su_su", 0.8),
@@ -652,6 +733,7 @@ pub const PRESETS: &[Preset] = &[
         // Two sets of strings a few cents apart, plucked by a quill: bright, buzzy and dying
         // away as the guitar note does, with the thin bass of a small soundboard.
         name: "Harpsichord",
+        bank: Bank::Keys,
         values: &[
             ("tm_ou", 5.0),
             ("sv_on", 1.0),
@@ -680,6 +762,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // A sine with plenty of breath, a gentle start and a light vibrato.
         name: "Flute",
+        bank: Bank::Winds,
         values: &[
             ("tm_ou", -4.0),
             ("su_on", 1.0),
@@ -706,6 +789,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // A clarinet's bore leaves mostly odd harmonics, as a square wave has, softened above.
         name: "Clarinet",
+        bank: Bank::Winds,
         values: &[
             ("tm_ou", -4.0),
             ("su_on", 1.0),
@@ -734,6 +818,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // A narrow pulse through a band near 1.2 kHz: an oboe's nasal reed.
         name: "Oboe",
+        bank: Bank::Winds,
         values: &[
             ("su_on", 1.0),
             ("su_su", 0.8),
@@ -766,6 +851,7 @@ pub const PRESETS: &[Preset] = &[
         // Two detuned saws through a resonant low-pass that opens with each pick, gliding
         // between notes.
         name: "Synth Lead",
+        bank: Bank::Synths,
         values: &[
             ("tm_ou", -6.0),
             ("cp_on", 1.0),
@@ -792,6 +878,7 @@ pub const PRESETS: &[Preset] = &[
         // A saw an octave down with a square under it, through a low-pass that snaps open on
         // every pick and shuts as the note fades.
         name: "Synth Bass",
+        bank: Bank::Synths,
         values: &[
             ("tm_ou", -7.0),
             ("sv_on", 1.0),
@@ -812,6 +899,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // A hollow square lead with a slow filter sweep in time with the song.
         name: "Square Sweep",
+        bank: Bank::Synths,
         values: &[
             ("tm_ou", -4.0),
             ("cp_on", 1.0),
@@ -836,6 +924,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // A sine an octave up that slides slowly between notes and wavers: a theremin.
         name: "Theremin",
+        bank: Bank::Synths,
         values: &[
             ("tm_ou", -4.0),
             ("su_on", 1.0),
@@ -862,6 +951,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // Every note held at the level it was picked until the string is muted, like an EBow.
         name: "Endless Lead",
+        bank: Bank::Drive,
         values: &[
             ("tm_ou", -3.0),
             ("su_on", 1.0),
@@ -879,6 +969,7 @@ pub const PRESETS: &[Preset] = &[
         // A held note rings, then blooms into the octave and a fifth like an amp on the edge of
         // feedback.
         name: "Feedback Lead",
+        bank: Bank::Drive,
         values: &[
             ("su_on", 1.0),
             ("su_su", 0.9),
@@ -899,6 +990,7 @@ pub const PRESETS: &[Preset] = &[
         // Switch Freeze on over a chord and it hangs there as a pad, softened by a large hall,
         // while you play over it.
         name: "Freeze Pad",
+        bank: Bank::CleanSpace,
         values: &[
             ("su_on", 1.0),
             ("su_su", 0.0),
@@ -917,6 +1009,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // An octave down in place of the guitar, for single-note bass lines.
         name: "Bass Guitar",
+        bank: Bank::Tunings,
         values: &[
             ("fl_on", 1.0),
             ("fl_hc", 2_500.0),
@@ -940,6 +1033,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // Needs a voice on the sidechain. Drive gives the vocoder more harmonics to shape.
         name: "Talking Guitar",
+        bank: Bank::Synths,
         values: &[
             ("cp_on", 1.0),
             ("cp_th", -30.0),
@@ -959,6 +1053,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         // A held note played back as a rising and falling arpeggio, in time with the song.
         name: "Arpeggiator",
+        bank: Bank::Pitch,
         values: &[
             ("tm_ou", -3.0),
             ("cp_on", 1.0),
@@ -979,6 +1074,7 @@ pub const PRESETS: &[Preset] = &[
         // Thirds and fifths above every note that stay in the key (C major: change Key and
         // Scale to suit the song), like a twin-guitar harmony.
         name: "Harmony in Key",
+        bank: Bank::Pitch,
         values: &[
             ("ps_on", 1.0),
             ("ps_st", 4.0),
@@ -992,6 +1088,7 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Fifths & Octaves",
+        bank: Bank::Pitch,
         values: &[
             ("lm_on", 1.0),
             ("ps_on", 1.0),

@@ -212,6 +212,10 @@ fn choosing_a_preset_sets_what_differs() {
     let menu = window.centre_of("Presets");
     window.click(menu);
     window.frame(vec![]);
+    // Each bank opens its own list when the pointer rests on it.
+    let bank = window.centre_of("Clean & Space");
+    window.frame(vec![Event::PointerMoved(bank)]);
+    window.frame(vec![]);
     let preset = window.centre_of("Slapback");
     window.click(preset);
     let requests = window.requests();
