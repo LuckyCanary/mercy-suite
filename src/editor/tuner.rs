@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use egui::{Align2, Rect, Ui, pos2, vec2};
+use egui::{Align2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::meters::Meters;
 use super::theme;
@@ -20,6 +20,14 @@ pub fn note(semitones: f32) -> (&'static str, i32, f32) {
     let nearest = semitones.round();
     let index = nearest as i32;
     (NAMES[index.rem_euclid(12) as usize], index.div_euclid(12) - 1, 100.0 * (semitones - nearest))
+}
+
+/// What shows in the tuner's place until a click starts it.
+pub fn draw_button(ui: &Ui, rect: Rect) {
+    let button = Rect::from_center_size(rect.center(), vec2(60.0, 24.0));
+    let color = if ui.rect_contains_pointer(rect) { theme::TEXT } else { theme::TEXT_WEAK };
+    ui.painter().rect_stroke(button, 4.0, Stroke::new(1.0, color), StrokeKind::Inside);
+    ui.painter().text(button.center(), Align2::CENTER_CENTER, "Tuner", theme::small(), color);
 }
 
 /// The pitch as drawn, in semitones on the MIDI scale (A4 is 69).

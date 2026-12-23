@@ -308,3 +308,20 @@ fn dragging_a_tile_moves_the_effect_and_clicking_switches_it() {
         ))
     );
 }
+
+#[test]
+fn the_tuner_only_shows_once_clicked() {
+    let mut window = Window::new();
+    let shows_note = |window: &mut Window| {
+        window.editor.meters.show_pitch(Some(110.0));
+        window.frame(vec![]);
+        window.texts().iter().any(|(text, _)| text == "A2")
+    };
+    assert!(!shows_note(&mut window));
+    let tuner = window.centre_of("Tuner");
+    window.click(tuner);
+    assert!(shows_note(&mut window));
+    window.click(tuner);
+    assert!(!shows_note(&mut window));
+    assert!(window.requests().is_empty(), "the tuner is no setting of the sound");
+}

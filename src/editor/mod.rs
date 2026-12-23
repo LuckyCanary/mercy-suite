@@ -605,7 +605,14 @@ impl EightfoldEditor {
             pos2(header.left() + 718.0, header.top()),
             vec2(88.0, HEADER_HEIGHT),
         );
-        self.needle.draw(ui, tuner);
+        if ui.interact(tuner, egui::Id::unique("tuner"), Sense::click()).clicked() {
+            self.meters.toggle_tuner();
+        }
+        if self.meters.is_tuning() {
+            self.needle.draw(ui, tuner);
+        } else {
+            tuner::draw_button(ui, tuner);
+        }
 
         let menu = Rect::from_min_size(
             pos2(header.right() - 300.0, header.center().y - 12.0),

@@ -145,7 +145,7 @@ impl Plugin for Eightfold {
         });
         // Only while someone can see it, and even with everything bypassed.
         let editor_open = self.editor_state.is_open();
-        if editor_open {
+        if editor_open && self.meters.is_tuning() {
             self.meters.show_pitch(self.tuner.listen(left, right));
         }
         let levels = self.chain.process(&settings, left, right, sidechain);

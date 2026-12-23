@@ -1,4 +1,4 @@
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{Align2, Rect, Ui, pos2, vec2};
 use nice_plug::prelude::AtomicF32;
@@ -21,9 +21,19 @@ pub struct Meters {
     limiter: AtomicF32,
     /// The latest note in hertz, or zero for none.
     pub(super) pitch: AtomicF32,
+    tuning: AtomicBool,
 }
 
 impl Meters {
+    /// Whether the tuner is switched on. It starts off, and costs nothing while it is.
+    pub fn is_tuning(&self) -> bool {
+        self.tuning.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn toggle_tuner(&self) {
+        self.tuning.fetch_xor(true, Ordering::Relaxed);
+    }
+
     pub fn show_pitch(&self, hz: Option<f32>) {
         self.pitch.store(hz.unwrap_or(0.0), Ordering::Relaxed);
     }

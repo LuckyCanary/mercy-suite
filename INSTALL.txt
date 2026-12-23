@@ -24,6 +24,7 @@ USE
   Drag one to move it, click it to switch it on or off. The limiter always
   comes last. The order is saved with your project, and choosing a preset
   sets it back to the default.
+- Click "Tuner" at the top to show the tuner, and again to hide it.
 - Click an effect's name to switch it on or off.
 - Drag a knob up or down. Hold Shift for fine steps, double-click to reset,
   or use the mouse wheel.
