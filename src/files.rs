@@ -192,10 +192,12 @@ mod tests {
     fn what_was_chosen_last_arrives_last() {
         let arrived = Arc::new(Mutex::new(Vec::new()));
         let log = arrived.clone();
+        let (begin, has_begun) = std::sync::mpsc::channel();
         let slot = FileSlot::new("xx_f1", "xx", move |path, _| {
             let path = path.map(|path| path.to_str().unwrap().to_owned());
             // Slow for the first, so the second is chosen meanwhile.
             if path.as_deref() == Some("a") {
+                begin.send(()).unwrap();
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
             log.lock().unwrap().push(path.clone());
@@ -207,7 +209,7 @@ mod tests {
         slot.renew(48_000.0);
         std::thread::scope(|threads| {
             threads.spawn(|| slot.load());
-            std::thread::sleep(std::time::Duration::from_millis(30));
+            has_begun.recv().unwrap();
             slot.choose("b");
             assert_eq!(slot.status(), Status::Loading);
             slot.load();

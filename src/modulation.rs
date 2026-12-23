@@ -150,6 +150,10 @@ impl KnobMoves {
     }
 }
 
+/// A switch goes on halfway up and only goes off again this much lower, or a source that hovers
+/// around the middle, such as the envelope of a dying note, would make it flutter.
+const SWITCH_OFF_BELOW: f32 = 0.1;
+
 struct Knob {
     set: ParamPtr,
     moved: ParamPtr,
@@ -168,7 +172,12 @@ impl Knob {
         // SAFETY: up to the caller.
         unsafe {
             if offset != 0.0 {
-                let position = self.set.modulated_normalized_value() + offset;
+                let mut position = self.set.modulated_normalized_value() + offset;
+                if let ParamPtr::BoolParam(moved) = self.moved
+                    && (*moved).modulated_plain_value()
+                {
+                    position += SWITCH_OFF_BELOW;
+                }
                 self.moved._internal_set_normalized_value(position.clamp(0.0, 1.0));
                 return;
             }
@@ -781,6 +790,21 @@ mod tests {
         set_id(&params, "mc_2", 1.0);
         let off = power_db(&play(&params, &input)[12_000..]);
         assert!(on < open - 40.0 && (off - open).abs() < 0.1, "{on} dB on, {off} dB off");
+    }
+
+    #[test]
+    fn a_switch_does_not_flutter_around_the_middle() {
+        let params = with(&[]);
+        assign(&params, "m1>fl_on", 1.0);
+        let mut chain = Chain::new(RATE);
+        params.attach(chain.publisher(RATE));
+        for (position, on) in
+            [(0.45, 0.0), (0.55, 1.0), (0.45, 1.0), (0.55, 1.0), (0.35, 0.0), (0.45, 0.0)]
+        {
+            set_id(&params, "mc_1", position);
+            chain.process(&params.settings(120.0), &mut [0.0; 9_600], &mut [0.0; 9_600], None);
+            assert_eq!(moved_value(&params, 0, &first("fl_on")), Some(on), "at {position}");
+        }
     }
 
     /// The sources see the same blocks however the host cuts up the sound.

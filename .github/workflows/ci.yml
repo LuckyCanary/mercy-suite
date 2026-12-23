@@ -16,8 +16,6 @@ env:
   # Raise on purpose, so a new compiler's lints don't fail an unrelated change.
   RUSTUP_TOOLCHAIN: "1.100.1"
   CARGO_TERM_COLOR: always
-  # nice-plug announces latency changes at the wrong moment in CLAP (#40).
-  FRAMEWORK_FAULT: ^param-fuzz-(basic|bounds|sample-accurate)$
 
 jobs:
   # One job: a second one would compile the dependencies again, and private repositories pay
@@ -87,14 +85,22 @@ jobs:
         # Report on both formats even when the first one fails.
         if: ${{ !cancelled() && steps.validators.outcome == 'success' }}
         timeout-minutes: 15
+        shell: pwsh
+        # nice-plug announces latency changes at the wrong moment in CLAP (#40). Which tests run into
+        # that varies, so it is told by its message, and anything else fails the check.
         run: |
-          "$RUNNER_TEMP/clap-validator/clap-validator.exe" validate --only-failed \
-            --exclude "$FRAMEWORK_FAULT" target/bundle/Eightfold.clap
-
-      - name: clap-validator, tests that fail in the framework (#40)
-        if: ${{ !cancelled() && steps.validators.outcome == 'success' }}
-        continue-on-error: true
-        timeout-minutes: 15
-        run: |
-          "$RUNNER_TEMP/clap-validator/clap-validator.exe" validate --only-failed \
-            --include "$FRAMEWORK_FAULT" target/bundle/Eightfold.clap
+          $known = "clap_host_latency::changed`nMust only be called within 'clap_plugin::activate'"
+          $report = & "$env:RUNNER_TEMP/clap-validator/clap-validator.exe" validate --only-failed `
+            --hide-output --json target/bundle/Eightfold.clap
+          $results = ($report -join "`n" | ConvertFrom-Json).results
+          if ($null -eq $results) { throw "no report" }
+          $faults = 0
+          foreach ($result in $results) {
+            $status = $result.status
+            $isKnown = $status.code -eq "failed" -and "$($status.details)".Trim() -ceq $known
+            if (-not $isKnown -and $status.code -ne "warning") { $faults++ }
+            "$($status.code)$(if ($isKnown) { ' (#40)' }): $($result.test | ConvertTo-Json -Compress)"
+            if (-not $isKnown) { $status.details }
+          }
+          if ($faults) { throw "$faults tests failed" }
+          exit 0
