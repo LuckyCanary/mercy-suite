@@ -43,7 +43,9 @@ Copies that delay the sound add to that without a limit. The name predates all b
 - The trims, the limiter and the bypass are shared by all layers (`EightfoldParams`), the rest
   belongs to each (`LayerParams`). The first layer has the ids from before there were others; the
   others prefix them with `l2_`, `l3_`. A preset fills the layer shown, and sets what is shared only
-  while no other layer is on, so its loudness belongs in `ly_lv` rather than the output trim.
+  while no other layer is on, so its loudness belongs in `ly_lv` rather than the output trim. The
+  input gain (`tm_gn`) belongs to the instrument, so no preset sets or keeps it. Set gain by
+  playing (`editor/level.rs`) picks it so that the hardest picking peaks at -12 dB.
 
 - The reverb types (`dsp/reverb/`) all work in the same delay lines, whose lengths come from the
   natural type, so a new one costs no memory and no time while another plays. Changing the type

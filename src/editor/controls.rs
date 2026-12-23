@@ -185,7 +185,7 @@ fn turn_with_wheel<P: Param>(ui: &Ui, setter: &ParamSetter, param: &P, id: Id) {
     }
 }
 
-fn change<P: Param>(setter: &ParamSetter, param: &P, normalized: f32) {
+pub fn change<P: Param>(setter: &ParamSetter, param: &P, normalized: f32) {
     setter.begin_set_parameter(param);
     setter.set_parameter_normalized(param, normalized);
     setter.end_set_parameter(param);

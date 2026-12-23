@@ -1,5 +1,6 @@
 mod browser;
 mod controls;
+mod level;
 mod meters;
 mod order;
 #[cfg(test)]
@@ -90,7 +91,7 @@ impl Page {
     /// the sound.
     fn layout(self) -> &'static [&'static [usize]] {
         match self {
-            Page::Dynamics => &[&[2, 5, 3, 7], &[6, 5, 5]],
+            Page::Dynamics => &[&[5, 5, 3], &[7, 6], &[5, 5]],
             Page::Drive => &[&[4, 8], &[5, 5], &[11, 3]],
             Page::Modulation => &[&[5, 3, 3, 4], &[5, 4, 2]],
             Page::Rhythm => &[&[4, 5, 3, 4]],
@@ -198,6 +199,7 @@ impl NiceEguiApp for EightfoldEditor {
     }
 
     fn editor_closed(&mut self) {
+        self.meters.listen(false);
         self.host = None;
     }
 }
@@ -386,7 +388,12 @@ impl EightfoldEditor {
     fn draw_dynamics(&self, board: &mut Board<'_, impl Cells>) {
         let params = self.shown();
         let trim = &self.params.trim;
-        board.plain_card("Trim").centred_knob("Input", &trim.input).knob("Output", &trim.output);
+        let mut card = board
+            .plain_card("Trim")
+            .centred_knob("Input gain", &trim.gain)
+            .centred_knob("Input", &trim.input)
+            .knob("Output", &trim.output);
+        level::draw(board.ui, board.setter, card.free_places(2), &self.meters, &trim.gain);
 
         let gate = &params.gate;
         board
@@ -936,6 +943,14 @@ impl<'a> Card<'a> {
         knob(self.ui, self.setter, rect, label, param, origin, self.on);
         self.knobs += 1;
         self
+    }
+
+    /// The space of the next knobs, for something else.
+    fn free_places(&mut self, count: usize) -> Rect {
+        let left = CARD_PADDING / 2.0 + self.knobs as f32 * self.place;
+        self.knobs += count;
+        let size = vec2(count as f32 * self.place, KNOB_SIZE.y);
+        Rect::from_min_size(self.rect.min + vec2(left, TITLE_HEIGHT), size).shrink2(vec2(6.0, 8.0))
     }
 
     fn extra(&mut self, size: Vec2) -> Rect {

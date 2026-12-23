@@ -390,6 +390,10 @@ pub struct TrimParams {
     pub input: FloatParam,
     #[id = "tm_ou"]
     pub output: FloatParam,
+    /// Brings the instrument to the level the effects expect. It belongs to the instrument and
+    /// not to the sound, so presets leave it alone.
+    #[id = "tm_gn"]
+    pub gain: FloatParam,
 }
 
 #[derive(Params)]
@@ -1420,7 +1424,7 @@ impl EightfoldParams {
         Settings {
             tempo,
             bypass: self.bypass.value(),
-            input_db: trim.input.value(),
+            input_db: trim.input.value() + trim.gain.value(),
             output_db: trim.output.value(),
             limiter: (
                 limiter.on.value(),
@@ -1582,6 +1586,8 @@ impl Default for EightfoldParams {
                 input: decibels("Input Trim", 0.0, -24.0, 12.0),
                 // Raising this can push the sound past the limiter's ceiling.
                 output: decibels("Output Trim", 0.0, -24.0, 6.0),
+                // Quiet interfaces send peaks as low as -60 dB.
+                gain: decibels("Input Gain", 0.0, -48.0, 48.0),
             },
             limiter: LimiterParams {
                 on: switch("Limiter", false),
@@ -2770,6 +2776,19 @@ mod tests {
         assert!(matches!(saved["fl_pl"], ParamValue::I32(1)));
         assert!(matches!(saved["ly_on"], ParamValue::Bool(true)));
         assert!(matches!(saved["l2_ly_on"], ParamValue::Bool(false)));
+    }
+
+    #[test]
+    fn the_input_gain_adds_to_the_trim() {
+        let params = EightfoldParams::default();
+        assert_eq!(params.settings(120.0).input_db, 0.0);
+        let trim = &params.trim;
+        // SAFETY: `params` is alive and nothing else uses it.
+        unsafe {
+            trim.input.as_ptr()._internal_set_normalized_value(trim.input.preview_normalized(-6.0));
+            trim.gain.as_ptr()._internal_set_normalized_value(trim.gain.preview_normalized(40.0));
+        }
+        assert!((params.settings(120.0).input_db - 34.0).abs() < 0.01);
     }
 
     #[test]

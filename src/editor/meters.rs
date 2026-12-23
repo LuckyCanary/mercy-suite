@@ -22,6 +22,9 @@ pub struct Meters {
     /// The latest note in hertz, or zero for none.
     pub(super) pitch: AtomicF32,
     tuning: AtomicBool,
+    listening: AtomicBool,
+    /// The loudest sample that came in since the window began to listen for one.
+    loudest: AtomicF32,
 }
 
 impl Meters {
@@ -36,6 +39,27 @@ impl Meters {
 
     pub fn show_pitch(&self, hz: Option<f32>) {
         self.pitch.store(hz.unwrap_or(0.0), Ordering::Relaxed);
+    }
+
+    /// Whether the window wants to know how loud the input gets. That costs nothing otherwise.
+    pub fn is_listening(&self) -> bool {
+        self.listening.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn listen(&self, on: bool) {
+        self.loudest.store(0.0, Ordering::Relaxed);
+        self.listening.store(on, Ordering::Relaxed);
+    }
+
+    /// Takes in what the instrument sends, before any gain.
+    pub fn hear(&self, left: &[f32], right: &[f32]) {
+        let samples = left.iter().chain(right).map(|sample| sample.abs());
+        let peak = samples.filter(|sample| sample.is_finite()).fold(0.0, f32::max);
+        self.loudest.fetch_max(peak, Ordering::Relaxed);
+    }
+
+    pub(super) fn loudest(&self) -> f32 {
+        self.loudest.load(Ordering::Relaxed)
     }
 
     /// Keeps the highest value until the window has shown it.
