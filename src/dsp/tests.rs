@@ -7,7 +7,7 @@ use nice_plug::prelude::{Param, Params};
 use super::chain::{Chain, Levels, Settings};
 use super::*;
 use crate::modulation::{Assignment, Target};
-use crate::params::{CopyParams, EffectParams, EightfoldParams, Link};
+use crate::params::{CopyParams, EffectParams, EightfoldParams, Link, Subchain};
 
 const RATE: f32 = 48_000.0;
 
@@ -2292,7 +2292,15 @@ fn processing_never_allocates() {
         // SAFETY: the copies are alive, and nothing else uses them yet.
         unsafe { param._internal_set_normalized_value(1.0) };
     }
-    params.set_copies(0, of_each.into());
+    // Every other one is in the subchain of the one before it, and of the first of an effect.
+    let mut of_each: Vec<CopyParams> = of_each.into();
+    let holders: Vec<_> = of_each.iter().map(|copy| Link::Copy(copy.knobs.clone())).collect();
+    for (index, copy) in of_each.iter_mut().enumerate().skip(1).step_by(2) {
+        let holder =
+            if index % 4 == 1 { holders[index - 1].clone() } else { Link::First(Stage::Delay) };
+        copy.within = Some(Subchain::new(holder, 0.6));
+    }
+    params.set_copies(0, of_each);
     // Every source moves something, in every effect and every copy.
     let targets = params.copies(0).into_iter().flat_map(|copy| {
         let knobs = copy.knobs.params().param_map().into_iter();
@@ -2570,10 +2578,9 @@ fn reordering_only_interrupts_what_has_to_move() {
     let mut settings = all_off();
     settings.layers[0].drive.0 = true;
     let moved = |to: &Order, settings: &Settings| -> Vec<Stage> {
-        let is_on =
-            |node| matches!(node, run::Node::First(stage) if settings.layers[0].is_on(stage));
+        let is_on = |node: run::Node| matches!(node.id, run::EffectId::First(stage) if settings.layers[0].is_on(stage));
         let mut moves = Vec::new();
-        let [from, to] = [&Stage::ALL, to].map(|order| order.map(run::Node::First));
+        let [from, to] = [&Stage::ALL, to].map(|order| order.map(run::Node::first));
         run::find_moves(&from, &to, is_on, &mut moves);
         let moves = Stage::ALL.into_iter().zip(moves);
         moves.filter(|(_, to)| to.held).map(|(stage, _)| stage).collect()
@@ -3084,7 +3091,7 @@ fn copy(
     settings: impl Fn() -> EffectSettings + Send + Sync + 'static,
 ) -> copies::Placed {
     let read = Box::new(move || (true, settings()));
-    copies::Placed { knobs: std::sync::Arc::new(Fixed(stage, read)), after }
+    copies::Placed { knobs: std::sync::Arc::new(Fixed(stage, read)), after, within: None }
 }
 
 fn poly_copy(after: Option<Stage>) -> copies::Placed {
@@ -3267,4 +3274,148 @@ fn nothing_too_small_to_be_a_normal_number_comes_out() {
     let mut right = left.clone();
     Chain::new(RATE).process(&settings, &mut left, &mut right, None);
     assert!(left.iter().chain(&right).all(|sample| !sample.is_subnormal()));
+}
+
+/// A holder's subchain, with this blend if the holder has no mix.
+fn within(holder: copies::Owner, blend: f32, mut copy: copies::Placed) -> copies::Placed {
+    struct Still(f32);
+    impl subchain::Amount for Still {
+        fn get(&self) -> f32 {
+            self.0
+        }
+    }
+    copy.within = Some(copies::Within { holder, blend: std::sync::Arc::new(Still(blend)) });
+    copy
+}
+
+fn echoing() -> chain::Settings {
+    let mut settings = all_off();
+    let delay = &mut settings.layers[0].delay;
+    delay.0 = true;
+    delay.1.mix = 0.5;
+    settings
+}
+
+#[test]
+fn a_subchain_works_on_nothing_but_the_sound_of_its_holder() {
+    let settings = echoing();
+    let burst: Vec<f32> = sine(3_000.0, 0.05).iter().map(|x| 0.3 * x).collect();
+    let mut input = burst.clone();
+    input.resize(2 * RATE as usize, 0.0);
+    let play = |copies| {
+        let (mut left, mut right) = (input.clone(), input.clone());
+        let mut chain = chain_with(copies);
+        chain.process(&settings, &mut left, &mut right, None);
+        left.drain(..chain.latency());
+        left
+    };
+    let holder = copies::Owner::First(Stage::Delay);
+    let plain = play(Vec::new());
+    let cut = play(vec![within(holder, 1.0, low_pass_copy(None, 200.0))]);
+    let behind = play(vec![low_pass_copy(Some(Stage::Delay), 200.0)]);
+    let level = |sound: &[f32]| tone_db_over(sound, 3_000.0);
+    let (own, echoes) = (0..burst.len() / 2, burst.len()..RATE as usize);
+    assert_near(level(&cut[own.clone()]), level(&plain[own.clone()]), 0.3, "the notes");
+    assert!(level(&behind[own.clone()]) < level(&plain[own]) - 20.0, "all of it otherwise");
+    assert!(level(&cut[echoes.clone()]) < level(&plain[echoes]) - 20.0, "the echoes");
+}
+
+#[test]
+fn a_subchain_blends_and_waits_for_the_slowest_in_it() {
+    let input = noise(5, RATE as usize);
+    let mut settings = all_off();
+    settings.layers[0].eq = (true, all_off_eq());
+    let holder = copies::Owner::First(Stage::Eq);
+    for blend in [0.0, 0.5, 1.0] {
+        let mut chain = chain_with(vec![within(holder, blend, poly_copy(None))]);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        chain.process(&settings, &mut left, &mut right, None);
+        assert_eq!(chain.latency(), latency_off() + shifter_frame());
+        let start = left.len() / 2;
+        for (output, input) in left[start..].iter().zip(&input[start - chain.latency()..]) {
+            assert_near(*output, *input, 0.01, "nothing combs");
+        }
+    }
+    // Without its holder it neither plays nor delays anything.
+    settings.layers[0].eq.0 = false;
+    let mut chain = chain_with(vec![
+        within(holder, 1.0, poly_copy(None)),
+        within(holder, 1.0, low_pass_copy(None, 200.0)),
+    ]);
+    let (mut left, mut right) = (input.clone(), input.clone());
+    chain.process(&settings, &mut left, &mut right, None);
+    assert_eq!(chain.latency(), latency_off());
+    for (output, input) in left[latency_off()..].iter().zip(&input) {
+        assert_near(*output, *input, 1e-6, "passes");
+    }
+}
+
+#[test]
+fn a_copy_holds_a_subchain_too() {
+    let mut settings = all_off();
+    settings.layers[0].drive.0 = true;
+    let input: Vec<f32> = sine(3_000.0, 0.5).iter().map(|x| 0.3 * x).collect();
+    let level = |copies| {
+        let (mut left, mut right) = (input.clone(), input.clone());
+        chain_with(copies).process(&settings, &mut left, &mut right, None);
+        tone_db(&left, 3_000.0)
+    };
+    let eq = || copy(Stage::Eq, None, || EffectSettings::Eq(all_off_eq()));
+    let cut = |blend| within(copies::Owner::Copy(0), blend, low_pass_copy(None, 200.0));
+    let open = level(vec![eq()]);
+    assert!(level(vec![eq(), cut(1.0)]) < open - 20.0);
+    // Half of the sound goes around it.
+    assert!((-7.0..-1.0).contains(&(level(vec![eq(), cut(0.5)]) - open)));
+}
+
+#[test]
+fn changing_subchains_while_playing_neither_clicks_nor_allocates() {
+    let boost =
+        copy(Stage::Eq, None, || EffectSettings::Eq(EqSettings { low_db: 6.0, ..all_off_eq() }));
+    let other = copy(Stage::Eq, None, || EffectSettings::Eq(all_off_eq()));
+    let first = copies::Owner::First(Stage::Chorus);
+    let steps = [
+        vec![within(first, 1.0, boost.clone())],
+        vec![within(first, 1.0, boost.clone()), within(first, 1.0, other.clone())],
+        vec![within(first, 1.0, other.clone()), within(first, 1.0, boost.clone())],
+        // Out of it, right behind it.
+        vec![
+            within(first, 1.0, other.clone()),
+            copies::Placed { after: Some(Stage::Chorus), ..boost.clone() },
+        ],
+        vec![other.clone(), within(copies::Owner::Copy(0), 0.5, boost.clone())],
+        vec![within(first, 1.0, poly_copy(None)), within(first, 1.0, boost.clone())],
+        Vec::new(),
+        vec![within(first, 1.0, boost)],
+    ];
+    let mut settings = all_off();
+    settings.layers[0].chorus.0 = true;
+    settings.layers[0].chorus.1.mix = 0.3;
+    let step = RATE as usize / 4;
+    let input: Vec<f32> = sine(220.0, 2.5).iter().map(|x| 0.2 * x).collect();
+    let bend = |part: &[f32]| {
+        part.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0f32, f32::max)
+    };
+    // As loud as it gets with the boost.
+    let steady = 2.0 * bend(&input);
+    let mut chain = Chain::new(RATE);
+    let mut publisher = chain.publisher(RATE);
+    let (mut left, mut right) = (input.clone(), input);
+    for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
+        if let Some(copies) = round.checked_sub(1).and_then(|round| steps.get(round)) {
+            // Twice in a row, so the second replaces a plan nobody has taken yet.
+            publisher.publish(&[Vec::new(), copies.clone(), Vec::new()], Default::default());
+            publisher.publish(&[copies.clone(), copies.clone(), Vec::new()], Default::default());
+        }
+        COUNTING.with(|on| on.set(true));
+        for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
+            chain.process(&settings, left, right, None);
+        }
+        COUNTING.with(|on| on.set(false));
+    }
+    assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);
+    for (round, part) in left.chunks(step).enumerate().skip(1) {
+        let sharpest = bend(part);
+        assert!(sharpest < 1.5 * steady, "round {round} bends by {sharpest}, steady {steady}");
+    }
 }

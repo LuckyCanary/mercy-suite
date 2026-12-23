@@ -93,6 +93,10 @@ impl Rotary {
 impl Effect for Rotary {
     type Settings = RotarySettings;
 
+    fn mix(settings: &mut RotarySettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
+
     fn process(&mut self, settings: &RotarySettings, frames: &mut [Frame]) {
         let speed = usize::from(settings.fast);
         let (horn_target, drum_target) = (HORN_HZ[speed], DRUM_HZ[speed]);

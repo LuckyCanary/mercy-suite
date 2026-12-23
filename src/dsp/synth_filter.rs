@@ -86,6 +86,10 @@ fn coefficients(kind: FilterKind, sample_rate: f32, hz: f32, q: f32) -> Coeffici
 impl Effect for SynthFilter {
     type Settings = SynthFilterSettings;
 
+    fn mix(settings: &mut SynthFilterSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
+
     fn process(&mut self, settings: &SynthFilterSettings, frames: &mut [Frame]) {
         let count = frames.len();
         for frame in frames.iter() {

@@ -7,8 +7,9 @@ use nice_plug::plugin::ParamValue;
 use nice_plug::prelude::*;
 
 use crate::dsp::chain::Settings;
-use crate::dsp::copies::{Knobs, Moved, Owner, Placed, Publisher};
+use crate::dsp::copies::{Knobs, Moved, Owner, Placed, Publisher, Within};
 use crate::dsp::modulation::{MovedKnobs, Source};
+use crate::dsp::subchain::Amount;
 use crate::dsp::{
     AmpKind, AmpSettings, CabinetKind, CabinetSettings, Capture, ChorusSettings,
     CompressorSettings, Convolver, CrusherSettings, Cycles, DelaySettings, DriveKind,
@@ -145,9 +146,36 @@ impl Link {
 pub struct CopyParams {
     pub knobs: Arc<EffectParams>,
     pub after: Option<Stage>,
+    /// The subchain it is in, instead of a place of its own in the layer.
+    pub within: Option<Subchain>,
     /// Which copy of the layer this is, wherever it goes. Assignments and saved states know it by
     /// that.
     number: u32,
+}
+
+/// The subchain of an effect: copies that work on nothing but its sound, in the order they are
+/// listed in. An effect in a subchain has none itself.
+#[derive(Clone)]
+pub struct Subchain {
+    pub holder: Link,
+    /// How much of it is heard, for holders without a mix of their own. All in it share this one.
+    pub blend: Arc<FloatParam>,
+}
+
+impl Subchain {
+    pub fn new(holder: Link, blend: f32) -> Self {
+        let param = percent("Subchain Mix", 1.0);
+        let blend = param.preview_normalized(blend);
+        // SAFETY: it was just made, and nothing else uses it yet.
+        unsafe { param.as_ptr()._internal_set_normalized_value(blend) };
+        Self { holder, blend: Arc::new(param) }
+    }
+}
+
+impl Amount for FloatParam {
+    fn get(&self) -> f32 {
+        self.value()
+    }
 }
 
 /// What a copy has for a number until [`EightfoldParams::set_copies`] gives it one.
@@ -155,7 +183,20 @@ const UNNUMBERED: u32 = u32::MAX;
 
 impl CopyParams {
     pub fn new(knobs: Arc<EffectParams>, after: Option<Stage>) -> Self {
-        Self { knobs, after, number: UNNUMBERED }
+        Self { knobs, after, within: None, number: UNNUMBERED }
+    }
+
+    pub fn new_within(knobs: Arc<EffectParams>, subchain: Subchain) -> Self {
+        Self { within: Some(subchain), ..Self::new(knobs, None) }
+    }
+
+    /// The same copy for another layer or beside those there, where it gets a new number.
+    pub fn unnumbered(self) -> Self {
+        Self { number: UNNUMBERED, ..self }
+    }
+
+    pub fn is_within(&self, holder: &Link) -> bool {
+        self.within.as_ref().is_some_and(|within| within.holder == *holder)
     }
 
     pub fn number(&self) -> u32 {
@@ -197,9 +238,22 @@ impl Copies {
         }
         let moved = std::array::from_fn(|layer| self.move_knobs(layers, layer));
         let copies = std::array::from_fn(|layer| {
-            let placed =
-                |copy: &CopyParams| Placed { knobs: copy.knobs.clone(), after: copy.after };
-            self.playing(layer).iter().map(placed).collect()
+            let playing = self.playing(layer);
+            let owner = |link: &Link| match link {
+                Link::First(stage) => Some(Owner::First(*stage)),
+                Link::Copy(knobs) => {
+                    let index = playing.iter().position(|copy| Arc::ptr_eq(&copy.knobs, knobs));
+                    index.map(Owner::Copy)
+                }
+            };
+            let placed = |copy: &CopyParams| Placed {
+                knobs: copy.knobs.clone(),
+                after: copy.after,
+                within: copy.within.as_ref().and_then(|within| {
+                    Some(Within { holder: owner(&within.holder)?, blend: within.blend.clone() })
+                }),
+            };
+            playing.iter().map(placed).collect()
         });
         if let Some(publisher) = &mut self.publisher {
             publisher.publish(&copies, moved);
@@ -208,13 +262,20 @@ impl Copies {
 
     /// The copies of a layer without those beyond the limits. Saved projects and sounds may have
     /// more, which stay in the chain, silent, so that nothing gets lost.
-    fn playing(&self, layer: usize) -> &[CopyParams] {
+    fn playing(&self, layer: usize) -> Vec<CopyParams> {
         let count =
             |copies: &Vec<CopyParams>, room: usize| copies.len().min(MOST_IN_LAYER).min(room);
         let room = self.layers[..layer]
             .iter()
             .fold(MOST_COPIES, |room, copies| room - count(copies, room));
-        &self.layers[layer][..count(&self.layers[layer], room)]
+        let mut playing = self.layers[layer][..count(&self.layers[layer], room)].to_vec();
+        // Nothing goes into the subchain of one that doesn't play.
+        let there: Vec<Link> = playing.iter().map(|copy| Link::Copy(copy.knobs.clone())).collect();
+        playing.retain(|copy| {
+            let holder = copy.within.as_ref().map(|within| &within.holder);
+            holder.is_none_or(|holder| !holder.is_copy() || there.contains(holder))
+        });
+        playing
     }
 
     /// Prepares the effects of a layer that have assignments, and leaves out those that aren't
@@ -275,14 +336,20 @@ impl Copies {
 
     /// Has the files of all copies that weren't there before loaded for them.
     fn prepare_files(&self, copies: &mut [CopyParams], before: &[CopyParams]) {
-        for copy in copies {
+        for index in 0..copies.len() {
+            let copy = &mut copies[index];
             if before.iter().any(|old| Arc::ptr_eq(&old.knobs, &copy.knobs)) {
                 continue;
             }
             // One that was removed may still fade out, and would take what is meant for this one.
             if copy.knobs.files().iter().any(|file| file.is_in_use()) {
-                *copy = read_copies(&write_copies(std::slice::from_ref(copy))).remove(0);
+                let within = copy.within.take();
+                let fresh = read_copies(&write_copies(std::slice::from_ref(copy))).remove(0);
+                let old = std::mem::replace(copy, CopyParams { within, ..fresh });
+                let new = copy.knobs.clone();
+                hand_over(copies, &old.knobs, &new);
             }
+            let copy = &copies[index];
             if let Some(publisher) = &self.publisher {
                 copy.knobs.files().iter().for_each(|file| file.renew(publisher.sample_rate()));
             }
@@ -303,6 +370,18 @@ impl Copies {
     /// Gives a layer these copies, and a number of its own to each that has none yet, or that of
     /// one that was there before, as when it was made from what that one saves.
     fn set(&mut self, layer: usize, mut copies: Vec<CopyParams>) {
+        for index in 0..copies.len() {
+            let Some(Subchain { holder, .. }) = &copies[index].within else { continue };
+            // A holder has a place of its own, or else what is in its subchain gets one.
+            let is_there = match holder {
+                Link::First(_) => true,
+                Link::Copy(knobs) => copies
+                    .iter()
+                    .any(|copy| Arc::ptr_eq(&copy.knobs, knobs) && copy.within.is_none()),
+            };
+            let first = copies.iter().find(|copy| copy.is_within(holder));
+            copies[index].within = first.filter(|_| is_there).and_then(|copy| copy.within.clone());
+        }
         let before = &self.layers[layer];
         let was_there = |copy: &CopyParams| {
             before
@@ -349,24 +428,25 @@ impl EightfoldParams {
     /// Those that were there before play on, and keep their number. The files of new ones are
     /// loaded behind the scenes.
     pub fn set_copies(&self, layer: usize, copies: Vec<CopyParams>) {
-        self.set_copies_with_twin(layer, copies, None);
+        self.set_copies_with_twins(layer, copies, &[]);
     }
 
-    /// Also lets everything that moves the first of two effects move the second, which may be one
-    /// of the new copies.
-    pub fn set_copies_with_twin(
+    /// Also lets everything that moves the first of each two effects move the second, which may be
+    /// one of the new copies.
+    pub fn set_copies_with_twins(
         &self,
         layer: usize,
         mut copies: Vec<CopyParams>,
-        twins: Option<(&Link, &Link)>,
+        twins: &[(Link, Link)],
     ) {
         let mut all = self.all_copies();
         let before = all.layers[layer].clone();
         all.prepare_files(&mut copies, &before);
         all.set(layer, copies);
-        if let Some((from, to)) = twins
-            && let (Some(old), Some(new)) = (all.number(layer, from), all.number(layer, to))
-        {
+        for (from, to) in twins {
+            let (Some(old), Some(new)) = (all.number(layer, from), all.number(layer, to)) else {
+                continue;
+            };
             let own = all.assignments[layer].iter().filter(|other| other.is_on(from.stage(), old));
             let twins = own.cloned().map(|mut assignment| {
                 assignment.target.copy = new;
@@ -380,11 +460,25 @@ impl EightfoldParams {
         self.load_files();
     }
 
-    /// Whether one more copy in a layer would play.
-    pub fn has_room(&self, layer: usize) -> bool {
+    /// Whether so many more copies in a layer would play.
+    pub fn has_room(&self, layer: usize, more: usize) -> bool {
         let all = self.all_copies();
-        all.layers[layer].len() < MOST_IN_LAYER
-            && all.layers.iter().map(Vec::len).sum::<usize>() < MOST_COPIES
+        all.layers[layer].len() + more <= MOST_IN_LAYER
+            && all.layers.iter().map(Vec::len).sum::<usize>() + more <= MOST_COPIES
+    }
+
+    /// What is in the subchain of an effect.
+    pub fn members(&self, layer: usize, holder: &Link) -> Vec<CopyParams> {
+        let mut copies = self.copies(layer);
+        copies.retain(|copy| copy.is_within(holder));
+        copies
+    }
+
+    /// The subchain an effect is in.
+    pub fn subchain_with(&self, layer: usize, link: &Link) -> Option<Subchain> {
+        let Link::Copy(knobs) = link else { return None };
+        let copies = self.copies(layer).into_iter();
+        copies.into_iter().find(|copy| Arc::ptr_eq(&copy.knobs, knobs))?.within
     }
 
     /// Whether an effect is one of the copies beyond the limits, which don't play.
@@ -393,13 +487,18 @@ impl EightfoldParams {
         !self.all_copies().playing(layer).iter().any(|copy| Arc::ptr_eq(&copy.knobs, knobs))
     }
 
-    /// Takes away a copy and whatever moves its knobs. The first of an effect stays, as it can only
+    /// Takes away a copy with its subchain and whatever moves their knobs. The first of an effect stays, as it can only
     /// be switched off, but nothing moves it any more.
     pub fn remove(&self, layer: usize, link: &Link) {
         let mut all = self.all_copies();
         let Some(copy) = all.number(layer, link) else { return };
-        all.assignments[layer].retain(|other| !other.is_on(link.stage(), copy));
-        all.layers[layer].retain(|other| Some(other.number) != copy);
+        let gone = |other: &CopyParams| Some(other.number) == copy || other.is_within(link);
+        let all_gone = all.layers[layer].iter().filter(|other| gone(other));
+        let numbers: Vec<Option<u32>> = all_gone.map(|other| Some(other.number)).collect();
+        all.assignments[layer].retain(|other| {
+            !other.is_on(link.stage(), copy) && !numbers.contains(&other.target.copy)
+        });
+        all.layers[layer].retain(|other| !gone(other));
         all.publish(&self.layers);
         drop(all);
         // Its capture may have kept another from being loaded.
@@ -476,14 +575,21 @@ impl EightfoldParams {
         knobs.collect()
     }
 
-    /// The whole chain of a layer in playing order, with the effects that aren't in use.
+    /// The whole chain of a layer in playing order, with the effects that aren't in use. Subchains
+    /// follow the effects that hold them.
     pub fn links(&self, layer: usize) -> Vec<Link> {
         let copies = self.copies(layer);
         let mut links = Vec::new();
         for stage in std::iter::once(None).chain(self.layers[layer].order().map(Some)) {
-            links.extend(stage.map(Link::First));
-            let behind = copies.iter().filter(|copy| copy.after == stage);
-            links.extend(behind.map(|copy| Link::Copy(copy.knobs.clone())));
+            let behind = copies.iter().filter(|copy| copy.within.is_none() && copy.after == stage);
+            let behind = behind.map(|copy| Link::Copy(copy.knobs.clone()));
+            for link in stage.map(Link::First).into_iter().chain(behind) {
+                let members = copies.iter().filter(|copy| copy.is_within(&link));
+                let members: Vec<Link> =
+                    members.map(|copy| Link::Copy(copy.knobs.clone())).collect();
+                links.push(link);
+                links.extend(members);
+            }
         }
         links
     }
@@ -573,8 +679,9 @@ fn shown_key(layer: usize) -> String {
 /// effect: that with the same number, or else one with the same settings, or any. An undo then only
 /// changes what differs, rather than fading everything out and in.
 fn keep_playing(mut playing: Vec<CopyParams>, read: Vec<CopyParams>) -> Vec<CopyParams> {
-    let text =
-        |copy: &CopyParams| write_copies(&[CopyParams { after: None, number: 0, ..copy.clone() }]);
+    let text = |copy: &CopyParams| {
+        write_copies(&[CopyParams { after: None, within: None, number: 0, ..copy.clone() }])
+    };
     let mut kept: Vec<Option<CopyParams>> = vec![None; read.len()];
     for likeness in 0..3 {
         for (kept, read) in kept.iter_mut().zip(&read).filter(|(kept, _)| kept.is_none()) {
@@ -602,7 +709,23 @@ fn keep_playing(mut playing: Vec<CopyParams>, read: Vec<CopyParams>) -> Vec<Copy
             });
         }
     }
-    kept.into_iter().zip(read).map(|(kept, read)| kept.unwrap_or(read)).collect()
+    let old: Vec<Arc<EffectParams>> = read.iter().map(|copy| copy.knobs.clone()).collect();
+    let kept = kept.into_iter().zip(read).map(|(kept, read)| kept.unwrap_or(read));
+    let mut kept: Vec<CopyParams> = kept.collect();
+    for (index, old) in old.iter().enumerate() {
+        let new = kept[index].knobs.clone();
+        hand_over(&mut kept, old, &new);
+    }
+    kept
+}
+
+/// Gives the subchain of a copy to the one that takes its place.
+fn hand_over(copies: &mut [CopyParams], from: &Arc<EffectParams>, to: &Arc<EffectParams>) {
+    for within in copies.iter_mut().filter_map(|copy| copy.within.as_mut()) {
+        if within.holder == Link::Copy(from.clone()) {
+            within.holder = Link::Copy(to.clone());
+        }
+    }
 }
 
 /// Where a layer's copies are kept in a saved state.
@@ -616,14 +739,25 @@ fn assignments_key(layer: usize) -> String {
 }
 
 /// One line per copy with its number, its effect and the one it comes after, both by the start of
-/// their ids, then one for each setting that isn't at its default and one for each file. In a preset,
+/// their ids, or `in` and the holder of the subchain it is in with its blend, then one for each setting that isn't at its default and one for each file. In a preset,
 /// versions that know no copies take these lines for settings they don't know.
 pub fn write_copies(copies: &[CopyParams]) -> String {
     let mut text = String::new();
     for copy in copies {
         let number = copy.number;
         let effect = stage_prefix(copy.stage());
-        let after = copy.after.map_or("-", stage_prefix);
+        let holder = copy.within.as_ref().and_then(|within| {
+            let holder = match &within.holder {
+                Link::First(stage) => stage_prefix(*stage).to_owned(),
+                Link::Copy(knobs) => {
+                    let holder = copies.iter().find(|copy| Arc::ptr_eq(&copy.knobs, knobs))?;
+                    format!("c{}", holder.number)
+                }
+            };
+            Some(format!("in {holder} {}", within.blend.unmodulated_plain_value()))
+        });
+        let after = copy.after.map_or("-", stage_prefix).to_owned();
+        let after = holder.unwrap_or(after);
         text += &format!("c{number} {effect} {after}\n");
         for (id, param, _) in copy.knobs.params().param_map() {
             // SAFETY: the knobs are borrowed for the whole call.
@@ -650,6 +784,8 @@ pub fn write_copies(copies: &[CopyParams]) -> String {
 pub fn read_copies(text: &str) -> Vec<CopyParams> {
     let stage = |prefix: &str| Stage::ALL.into_iter().find(|stage| stage_prefix(*stage) == prefix);
     let mut copies: Vec<(&str, CopyParams)> = Vec::new();
+    // Holders may come after what is in their subchains.
+    let mut held: Vec<(usize, &str, f32)> = Vec::new();
     for line in text.lines() {
         let Some((id, value)) = line.split_once(' ') else { continue };
         // Paths may hold spaces, so they come first.
@@ -665,7 +801,12 @@ pub fn read_copies(text: &str) -> Vec<CopyParams> {
                 let after = if after == "-" { None } else { stage(after).or(Some(effect)) };
                 let knobs = Arc::new(EffectParams::new(effect));
                 let number = copy_number(id).unwrap_or(UNNUMBERED);
-                copies.push((id, CopyParams { knobs, after, number }));
+                if let Some((holder, blend)) =
+                    value.split_once(" in ").and_then(|(_, within)| within.split_once(' '))
+                {
+                    held.push((copies.len(), holder, blend.trim().parse().unwrap_or(1.0)));
+                }
+                copies.push((id, CopyParams { knobs, after, within: None, number }));
             }
         } else if let Some((name, id)) = id.split_once('_')
             && let Some((_, copy)) = copies.iter().find(|(copy, _)| *copy == name)
@@ -676,6 +817,19 @@ pub fn read_copies(text: &str) -> Vec<CopyParams> {
                 // SAFETY: the knobs were just made, and nothing else uses them yet.
                 unsafe { param._internal_set_normalized_value(param.preview_normalized(value)) };
             }
+        }
+    }
+    for (index, name, blend) in held {
+        let holder = match copies.iter().position(|(id, _)| *id == name) {
+            Some(holder) if holder != index => Some(Link::Copy(copies[holder].1.knobs.clone())),
+            _ => stage(name).map(Link::First),
+        };
+        if let Some(holder) = holder {
+            let known = copies.iter().find(|(_, copy)| copy.is_within(&holder));
+            let known = known.and_then(|(_, copy)| copy.within.clone());
+            let copy = &mut copies[index].1;
+            copy.within = Some(known.unwrap_or_else(|| Subchain::new(holder, blend)));
+            copy.after = None;
         }
     }
     copies.into_iter().map(|(_, copy)| copy).collect()
@@ -3964,15 +4118,15 @@ mod tests {
             copies.map(|link| params.is_left_out(layer, &link)).filter(|out| *out).count()
         };
         params.set_copies(0, many(MOST_IN_LAYER - 1));
-        assert!(params.has_room(0));
+        assert!(params.has_room(0, 1));
         params.set_copies(0, many(MOST_IN_LAYER));
-        assert!(!params.has_room(0) && params.has_room(1));
+        assert!(!params.has_room(0, 1) && params.has_room(1, 1));
         assert_eq!(left_out(&params, 0), 0);
         params.set_copies(0, many(MOST_IN_LAYER + 3));
         params.set_copies(1, many(20));
         params.set_copies(2, many(20));
         assert_eq!([0, 1, 2].map(|layer| left_out(&params, layer)), [3, 0, 8]);
-        assert!(!params.has_room(1), "all layers together");
+        assert!(!params.has_room(1, 1), "all layers together");
 
         let other = EightfoldParams::default();
         other.deserialize_fields(&params.serialize_fields());
@@ -4029,6 +4183,62 @@ mod tests {
         params.remove(0, &Link::Copy(params.copies(0)[0].knobs.clone()));
         params.finish_loading();
         assert!(first.is_ready(), "there is room again");
+    }
+
+    fn holders(copies: &[CopyParams]) -> Vec<Option<(Stage, Option<u32>, f32)>> {
+        let holder = |copy: &CopyParams| {
+            let Subchain { holder, blend } = copy.within.as_ref()?;
+            let number = copies.iter().find(|copy| Link::Copy(copy.knobs.clone()) == *holder);
+            Some((holder.stage(), number.map(CopyParams::number), blend.value()))
+        };
+        copies.iter().map(holder).collect()
+    }
+
+    #[test]
+    fn subchains_are_saved_and_undone_with_their_holders() {
+        // The holder may come after what it holds, and all in a subchain share its blend.
+        let text = "c0 dr_ in dl_ 1\nc1 fl_ in c2 0.25\nc2 eq_ rv_\nc3 ch_ in c2 0.25\n";
+        let params = EightfoldParams::default();
+        params.set_copies(0, read_copies(text));
+        let expected = [
+            Some((Stage::Delay, None, 1.0)),
+            Some((Stage::Eq, Some(2), 0.25)),
+            None,
+            Some((Stage::Eq, Some(2), 0.25)),
+        ];
+        assert_eq!(holders(&params.copies(0)), expected);
+        assert_eq!(write_copies(&params.copies(0)), text);
+        let blend = |index: usize| params.copies(0)[index].within.clone().unwrap().blend;
+        assert!(Arc::ptr_eq(&blend(1), &blend(3)));
+
+        // Loading it again, as an undo does, leaves what plays in place.
+        let saved = params.serialize_fields();
+        let before = params.copies(0);
+        params.deserialize_fields(&saved);
+        let after = params.copies(0);
+        assert!(before.iter().zip(&after).all(|(a, b)| Arc::ptr_eq(&a.knobs, &b.knobs)));
+        assert_eq!(holders(&after), expected);
+        let other = EightfoldParams::default();
+        other.deserialize_fields(&saved);
+        assert_eq!(write_copies(&other.copies(0)), text);
+    }
+
+    #[test]
+    fn a_subchain_goes_with_its_holder_and_is_only_one_deep() {
+        let params = EightfoldParams::default();
+        params.set_copies(0, read_copies("c0 eq_ -\nc1 dr_ in c0 1\nc2 fl_ in dl_ 1\n"));
+        for id in ["m1>c1_dr_dr", "m1>c2_fl_hc", "m1>dl_mx"] {
+            params.assign(0, Assignment::read(id, 0.5).unwrap());
+        }
+        params.remove(0, &Link::Copy(params.copies(0)[0].knobs.clone()));
+        assert_eq!(write_copies(&params.copies(0)), "c2 fl_ in dl_ 1\n");
+        params.remove(0, &Link::First(Stage::Delay));
+        assert!(params.copies(0).is_empty() && params.assignments(0).is_empty());
+
+        // One in the subchain of another that is in one itself, or of one that isn't there.
+        params.set_copies(0, read_copies("c0 eq_ in dl_ 1\nc1 dr_ in c0 1\nc2 fl_ in c9 1\n"));
+        let within = holders(&params.copies(0));
+        assert!(within[0].is_some() && within[1].is_none() && within[2].is_none(), "{within:?}");
     }
 
     #[test]

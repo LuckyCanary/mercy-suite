@@ -309,11 +309,12 @@ impl Panel<'_> {
         );
     }
 
-    /// A flat bar with its label and value inside, dragged sideways. It needs little height.
-    pub fn slider(&self, rect: Rect, control: Control, hint: &'static str) {
+    /// A flat bar with its label and value inside, dragged sideways. It needs little height. The id
+    /// tells it from a knob for the same setting.
+    pub fn slider(&self, id: Id, rect: Rect, control: Control, hint: &'static str) {
         let Self { ui, hand, on, .. } = *self;
         let Control { label, setting, origin } = control;
-        let response = ui.interact(rect, setting.id(), Sense::click_and_drag());
+        let response = ui.interact(rect, id, Sense::click_and_drag());
         hand.explain(&response, hint);
         self.turn(setting, &response, response.drag_delta().x / rect.width());
         if self.edit_value(setting, &response, rect, false, None) {

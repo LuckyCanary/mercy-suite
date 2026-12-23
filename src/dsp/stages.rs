@@ -21,7 +21,8 @@ use super::ring_mod::RingMod;
 use super::rotary::Rotary;
 use super::saturation::Saturation;
 use super::sequencer::Sequencer;
-use super::slot::{AnySlot, Effect, Slot};
+use super::slot::{AnySlot, Effect, Slot, mix_of};
+use super::subchain::Mix;
 use super::sustainer::Sustainer;
 use super::swell::Swell;
 use super::synth_filter::SynthFilter;
@@ -56,18 +57,24 @@ macro_rules! stages {
                 Self { $($slot: Slot::new(sample_rate, <$effect>::new(sample_rate)),)* }
             }
 
-            /// Runs one effect, which fades out while it is `held` off.
+            /// Runs one effect, which fades out while it is `held` off. `alone` leaves out its mix.
             pub fn process(
                 &mut self,
                 stage: Stage,
                 held: bool,
+                alone: bool,
                 settings: &LayerSettings,
                 frames: &mut [Frame],
             ) {
                 match stage {
                     $(Stage::$stage => {
                         let (on, settings) = &settings.$slot;
-                        self.$slot.process(*on && !held, settings, frames);
+                        let on = *on && !held;
+                        if alone {
+                            self.$slot.process_alone(on, settings, frames);
+                        } else {
+                            self.$slot.process(on, settings, frames);
+                        }
                     })*
                 }
             }
@@ -96,6 +103,14 @@ macro_rules! stages {
             $($stage(<$effect as Effect>::Settings),)*
         }
 
+        impl EffectSettings {
+            pub fn mix(&self) -> Option<Mix> {
+                match self {
+                    $(Self::$stage(settings) => mix_of::<$effect>(settings),)*
+                }
+            }
+        }
+
         /// A slot of its own for a copy of any one effect.
         pub enum CopySlot {
             $($stage(Box<Slot<$effect>>),)*
@@ -111,11 +126,21 @@ macro_rules! stages {
                 }
             }
 
-            /// Settings of another effect leave the sound as it is.
-            pub fn process(&mut self, on: bool, settings: &EffectSettings, frames: &mut [Frame]) {
+            /// Settings of another effect leave the sound as it is. `alone` leaves out its mix.
+            pub fn process(
+                &mut self,
+                on: bool,
+                alone: bool,
+                settings: &EffectSettings,
+                frames: &mut [Frame],
+            ) {
                 match (self, settings) {
                     $((Self::$stage(slot), EffectSettings::$stage(settings)) => {
-                        slot.process(on, settings, frames);
+                        if alone {
+                            slot.process_alone(on, settings, frames);
+                        } else {
+                            slot.process(on, settings, frames);
+                        }
                     })*
                     _ => debug_assert!(false, "settings of another effect"),
                 }
@@ -147,6 +172,13 @@ macro_rules! stages {
             pub fn is_on(&self, stage: Stage) -> bool {
                 match stage {
                     $(Stage::$stage => self.$slot.0,)*
+                }
+            }
+
+            /// The mix of the first of an effect, if it has one.
+            pub fn mix(&self, stage: Stage) -> Option<Mix> {
+                match stage {
+                    $(Stage::$stage => mix_of::<$effect>(&self.$slot.1),)*
                 }
             }
 

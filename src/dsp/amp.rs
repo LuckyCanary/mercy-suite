@@ -262,6 +262,10 @@ impl Amp {
 impl Effect for Amp {
     type Settings = AmpSettings;
 
+    fn mix(settings: &mut AmpSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
+
     /// Both are heavy, so only what is heard is worked out.
     fn process(&mut self, settings: &AmpSettings, frames: &mut [Frame]) {
         self.captured.capture.update(&settings.capture);

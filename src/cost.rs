@@ -48,7 +48,7 @@ pub fn of(link: &Link, layer: &LayerParams) -> f32 {
     }
 }
 
-/// Every effect that plays with its layer, the heaviest first.
+/// Every effect that plays with its layer and the holder of its subchain, the heaviest first.
 pub fn playing(params: &EightfoldParams) -> Vec<(usize, Link, f32)> {
     let mut all = Vec::new();
     for (index, layer) in params.layers.iter().enumerate() {
@@ -56,8 +56,12 @@ pub fn playing(params: &EightfoldParams) -> Vec<(usize, Link, f32)> {
             continue;
         }
         let links = params.links(index).into_iter();
-        let on =
-            links.filter(|link| link.switch(layer).value() && !params.is_left_out(index, link));
+        let on = links.filter(|link| {
+            let subchain = params.subchain_with(index, link);
+            link.switch(layer).value()
+                && subchain.is_none_or(|subchain| subchain.holder.switch(layer).value())
+                && !params.is_left_out(index, link)
+        });
         all.extend(on.map(|link| {
             let cost = of(&link, layer);
             (index, link, cost)

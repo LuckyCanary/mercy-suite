@@ -60,6 +60,10 @@ impl Crusher {
 impl Effect for Crusher {
     type Settings = CrusherSettings;
 
+    fn mix(settings: &mut CrusherSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
+
     fn process(&mut self, settings: &CrusherSettings, frames: &mut [Frame]) {
         self.follow.set(settings.follow);
         self.tone.set(settings.tone_hz.log2());

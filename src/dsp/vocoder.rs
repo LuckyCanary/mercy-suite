@@ -109,6 +109,11 @@ fn follow(level: &mut f32, input: f32, attack: f32, release: f32) {
 
 impl Effect for Vocoder {
     type Settings = VocoderSettings;
+    const EVEN_POWER: bool = true;
+
+    fn mix(settings: &mut VocoderSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
 
     fn process(&mut self, settings: &VocoderSettings, frames: &mut [Frame]) {
         // Vowels open in a few milliseconds and fade more slowly.

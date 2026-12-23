@@ -97,6 +97,10 @@ fn wanted_reduction(settings: &CompressorSettings, level_db: f32) -> f32 {
 impl Effect for Compressor {
     type Settings = CompressorSettings;
 
+    fn mix(settings: &mut CompressorSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
+
     fn process(&mut self, settings: &CompressorSettings, frames: &mut [Frame]) {
         self.makeup.set(db_to_gain(settings.makeup_db));
         self.mix.set(settings.mix);

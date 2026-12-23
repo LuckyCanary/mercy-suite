@@ -90,6 +90,10 @@ impl RingMod {
 impl Effect for RingMod {
     type Settings = RingModSettings;
 
+    fn mix(settings: &mut RingModSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
+
     fn process(&mut self, settings: &RingModSettings, frames: &mut [Frame]) {
         self.hz.set(settings.hz);
         self.mix.set(settings.mix);

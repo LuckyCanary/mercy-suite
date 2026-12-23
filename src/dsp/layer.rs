@@ -5,7 +5,7 @@ use super::amp::AmpSettings;
 use super::cabinet::CabinetSettings;
 use super::chorus::ChorusSettings;
 use super::compressor::CompressorSettings;
-use super::copies::{EffectCopy, Key, LayerPlan};
+use super::copies::{EffectCopy, Key, LayerPlan, Place};
 use super::crusher::CrusherSettings;
 use super::delay::DelaySettings;
 use super::delay_line::{DelayLine, Tap};
@@ -23,12 +23,13 @@ use super::pump::PumpSettings;
 use super::reverb::ReverbSettings;
 use super::ring_mod::RingModSettings;
 use super::rotary::RotarySettings;
-use super::run::{Move, Node, find_moves};
+use super::run::{EffectId, Move, Node, find_moves};
 use super::saturation::SaturationSettings;
 use super::sequencer::SequencerSettings;
 use super::slot::{AnySlot, Fader};
 use super::smooth::Smooth;
 use super::stages::{CopySlot, Slots};
+use super::subchain::Group;
 use super::sustainer::SustainerSettings;
 use super::swell::SwellSettings;
 use super::synth_filter::SynthFilterSettings;
@@ -116,7 +117,7 @@ pub struct Layer {
     slots: Slots,
     copies: Vec<EffectCopy>,
     /// Which copies there should be, and where.
-    places: Vec<(Key, Option<Stage>)>,
+    places: Vec<Place>,
     /// Copies that have fallen silent and wait to be freed elsewhere.
     leaving: Vec<EffectCopy>,
     /// The order now playing, which follows the wanted one once the effects that move are silent.
@@ -127,7 +128,11 @@ pub struct Layer {
     /// have changed since.
     order: Option<Order>,
     /// The effects some of whose knobs the sources move.
-    moved: Vec<(Node, Arc<dyn MovedKnobs>)>,
+    moved: Vec<(EffectId, Arc<dyn MovedKnobs>)>,
+    /// The effects that hold subchains, or did.
+    groups: Vec<Group>,
+    /// Those that wait to be freed elsewhere.
+    old_groups: Vec<Group>,
     sources: Sources,
     /// Whether copies taken over last are not all in place yet, or those they replace not gone.
     settling: bool,
@@ -142,7 +147,7 @@ impl Layer {
     pub fn new(sample_rate: f32) -> Self {
         let nodes = || Vec::with_capacity(Stage::ALL.len());
         let mut playing = nodes();
-        playing.extend(Stage::ALL.map(Node::First));
+        playing.extend(Stage::ALL.map(Node::first));
         Self {
             slots: Slots::new(sample_rate),
             copies: Vec::new(),
@@ -153,6 +158,8 @@ impl Layer {
             moves: Vec::with_capacity(Stage::ALL.len()),
             order: None,
             moved: Vec::new(),
+            groups: Vec::new(),
+            old_groups: Vec::new(),
             sources: Sources::new(sample_rate),
             settling: false,
             latency: 0,
@@ -164,7 +171,12 @@ impl Layer {
 
     /// The most [`prepare`](Self::prepare) can return without any copies.
     pub fn longest_latency(&self) -> usize {
-        Stage::ALL.iter().map(|stage| self.slots.get(*stage).longest_latency()).sum()
+        self.longest_latencies().iter().sum()
+    }
+
+    /// Of the first of each effect.
+    pub fn longest_latencies(&self) -> [usize; Stage::ALL.len()] {
+        Stage::ALL.map(|stage| self.slots.get(stage).longest_latency())
     }
 
     /// Takes over the copies in the plan and leaves there what they replace, except for those
@@ -174,7 +186,22 @@ impl Layer {
             for copy in &mut plan.copies {
                 copy.slot.get_mut().switch_off();
             }
+        } else {
+            plan.groups.iter_mut().for_each(Group::reset);
         }
+        // Handed back empty with the last plan.
+        swap(&mut self.old_groups, &mut plan.old_groups);
+        for mut group in self.groups.drain(..) {
+            match plan.groups.iter_mut().find(|newer| newer.holder == group.holder) {
+                Some(newer) => {
+                    group.renew(newer);
+                    swap(&mut group, newer);
+                    self.old_groups.push(group);
+                }
+                None => plan.groups.push(group),
+            }
+        }
+        swap(&mut self.groups, &mut plan.groups);
         plan.copies.append(&mut self.copies);
         plan.playing.append(&mut self.playing);
         swap(&mut self.copies, &mut plan.copies);
@@ -193,6 +220,7 @@ impl Layer {
     pub fn hand_back(&mut self, plan: &mut LayerPlan) -> bool {
         if !self.settling {
             plan.leaving.append(&mut self.leaving);
+            swap(&mut self.old_groups, &mut plan.old_groups);
         }
         !self.settling
     }
@@ -228,11 +256,11 @@ impl Layer {
         }
         let values = self.sources.advance(&settings.sources, macros, input, tempo, watched);
         settings.presence = layer_presence(&settings.sources, &values);
-        for (node, knobs) in &self.moved {
+        for (id, knobs) in &self.moved {
             let (on, moved) = knobs.read(&values, tempo);
-            match node {
-                Node::First(_) => settings.set(on, moved),
-                Node::Copy(key) => {
+            match id {
+                EffectId::First(_) => settings.set(on, moved),
+                EffectId::Copy(key) => {
                     if let Some(copy) = self.copies.iter_mut().find(|copy| copy.key == *key) {
                         (copy.on, copy.settings) = (on, moved);
                     }
@@ -245,7 +273,13 @@ impl Layer {
     pub fn prepare(&mut self, settings: &LayerSettings) -> usize {
         let first = Stage::ALL.iter().map(|stage| self.slots.latency(*stage, settings));
         // Those on their way out no longer count, just like effects that are switched off.
-        let staying = self.copies.iter().filter(|copy| is_placed(&self.places, copy.key));
+        // Neither does a subchain whose holder is off.
+        let staying = self.copies.iter().filter(|copy| {
+            let place = self.places.iter().find(|place| place.key == copy.key);
+            place.is_some_and(|place| {
+                place.holder.is_none_or(|holder| is_on(&self.copies, settings, holder))
+            })
+        });
         self.latency = first.sum::<usize>() + staying.map(EffectCopy::latency).sum::<usize>();
         self.latency
     }
@@ -275,11 +309,11 @@ impl Layer {
                 copy.slot.get_mut().align(phase(cycle));
             }
         }
-        for (node, knobs) in &self.moved {
+        for (id, knobs) in &self.moved {
             let Some(cycle) = knobs.cycle(tempo) else { continue };
-            let slot = match node {
-                Node::First(stage) => self.slots.get_mut(*stage),
-                Node::Copy(key) => match self.copies.iter_mut().find(|copy| copy.key == *key) {
+            let slot = match id {
+                EffectId::First(stage) => self.slots.get_mut(*stage),
+                EffectId::Copy(key) => match self.copies.iter_mut().find(|copy| copy.key == *key) {
                     Some(copy) => copy.slot.get_mut(),
                     None => continue,
                 },
@@ -340,14 +374,13 @@ impl Layer {
         self.update_wanted(&settings.order);
         let mut moving = self.playing != self.wanted;
         if moving {
-            let is_on = |node| match node {
-                Node::First(stage) => settings.is_on(stage),
-                Node::Copy(key) => find(&self.copies, key).is_some_and(|copy| copy.on),
-            };
+            let is_on = |node: Node| is_on(&self.copies, settings, node.id);
             find_moves(&self.playing, &self.wanted, is_on, &mut self.moves);
-            let is_off = |node: &Node| match node {
-                Node::First(stage) => self.slots.get(*stage).is_off(),
-                Node::Copy(key) => find(&self.copies, *key).is_none_or(|c| c.slot.get().is_off()),
+            let is_off = |node: &Node| match node.id {
+                EffectId::First(stage) => self.slots.get(stage).is_off(),
+                EffectId::Copy(key) => {
+                    find(&self.copies, key).is_none_or(|copy| copy.slot.get().is_off())
+                }
             };
             moving =
                 self.playing.iter().zip(&self.moves).any(|(node, to)| to.held && !is_off(node));
@@ -358,24 +391,92 @@ impl Layer {
 
         // How far the sound has fallen behind the input by the time it reaches an effect.
         let mut late = 0;
-        for (index, node) in self.playing.iter().enumerate() {
-            let held = moving && self.moves[index].held;
-            match node {
-                Node::First(stage) => {
-                    self.slots.get_mut(*stage).listen(heard, late, frames.len());
-                    self.slots.process(*stage, held, settings, frames);
-                    late += self.slots.latency(*stage, settings);
+        let mut index = 0;
+        while index < self.playing.len() {
+            let id = self.playing[index].id;
+            let following = self.playing[index + 1..].iter();
+            let members = following.take_while(|node| node.holder == Some(id)).count();
+            late += match self.groups.iter().position(|group| group.holder == id) {
+                Some(group) => {
+                    self.run_group(group, index, members, moving, settings, heard, late, frames)
                 }
-                Node::Copy(key) => {
-                    let Some(copy) = self.copies.iter_mut().find(|copy| copy.key == *key) else {
-                        continue;
-                    };
-                    copy.slot.get_mut().listen(heard, late, frames.len());
-                    copy.slot.process(copy.on && !held, &copy.settings, frames);
-                    if is_placed(&self.places, *key) {
-                        late += copy.latency();
-                    }
+                None => self.run_node(index, moving, false, settings, heard, late, frames),
+            };
+            index += 1 + members;
+        }
+    }
+
+    /// Runs an effect with its subchain, the nodes that follow it. Returns the delay both add.
+    #[expect(clippy::too_many_arguments, reason = "the state of one block")]
+    fn run_group(
+        &mut self,
+        group: usize,
+        index: usize,
+        members: usize,
+        moving: bool,
+        settings: &LayerSettings,
+        heard: &Heard,
+        late: usize,
+        frames: &mut [Frame],
+    ) -> usize {
+        let id = self.playing[index].id;
+        let held = moving && self.moves[index].held;
+        let subchain = index + 1..index + 1 + members;
+        if !self.groups[group].switch(is_on(&self.copies, settings, id) && !held) {
+            self.groups[group].pass(frames);
+            for node in &self.playing[subchain] {
+                if let EffectId::Copy(key) = node.id
+                    && let Some(copy) = self.copies.iter_mut().find(|copy| copy.key == key)
+                {
+                    copy.slot.get_mut().switch_off();
                 }
+            }
+            // The holder's own slot has faded along, and starts over the next time.
+            return self.run_node(index, moving, false, settings, heard, late, frames);
+        }
+        let mut before = [[0.0; 2]; BLOCK];
+        let before = &mut before[..frames.len()];
+        before.copy_from_slice(frames);
+        let is_empty = members == 0;
+        let mut latency = self.run_node(index, moving, !is_empty, settings, heard, late, frames);
+        for index in subchain {
+            let late = late + latency;
+            latency += self.run_node(index, moving, false, settings, heard, late, frames);
+        }
+        let mix = match id {
+            EffectId::First(stage) => settings.mix(stage),
+            EffectId::Copy(key) => find(&self.copies, key).and_then(|copy| copy.settings.mix()),
+        };
+        self.groups[group].blend(is_empty, mix, latency, before, frames);
+        latency
+    }
+
+    /// Runs one effect, `alone` without its own mix. Returns the delay it adds.
+    #[expect(clippy::too_many_arguments, reason = "the state of one block")]
+    fn run_node(
+        &mut self,
+        index: usize,
+        moving: bool,
+        alone: bool,
+        settings: &LayerSettings,
+        heard: &Heard,
+        late: usize,
+        frames: &mut [Frame],
+    ) -> usize {
+        let held = moving && self.moves[index].held;
+        match self.playing[index].id {
+            EffectId::First(stage) => {
+                self.slots.get_mut(stage).listen(heard, late, frames.len());
+                self.slots.process(stage, held, alone, settings, frames);
+                self.slots.latency(stage, settings)
+            }
+            EffectId::Copy(key) => {
+                let Some(copy) = self.copies.iter_mut().find(|copy| copy.key == key) else {
+                    return 0;
+                };
+                copy.slot.get_mut().listen(heard, late, frames.len());
+                copy.slot.process(copy.on && !held, alone, &copy.settings, frames);
+                if is_placed(&self.places, key) { copy.latency() } else { 0 }
             }
         }
     }
@@ -387,9 +488,16 @@ impl Layer {
         }
         self.wanted.clear();
         for stage in std::iter::once(None).chain(order.iter().copied().map(Some)) {
-            self.wanted.extend(stage.map(Node::First));
-            let behind = self.places.iter().filter(|(_, after)| *after == stage);
-            self.wanted.extend(behind.map(|(key, _)| Node::Copy(*key)));
+            let behind =
+                self.places.iter().filter(|place| place.holder.is_none() && place.after == stage);
+            let first = stage.map(EffectId::First).into_iter();
+            for id in first.chain(behind.map(|place| EffectId::Copy(place.key))) {
+                self.wanted.push(Node { id, holder: None });
+                let held = self.places.iter().filter(|place| place.holder == Some(id));
+                self.wanted.extend(
+                    held.map(|place| Node { id: EffectId::Copy(place.key), holder: place.holder }),
+                );
+            }
         }
         self.order = Some(*order);
     }
@@ -401,6 +509,11 @@ impl Layer {
         if self.settling {
             let gone = |copy: &mut EffectCopy| !is_placed(&self.places, copy.key);
             self.leaving.extend(self.copies.extract_if(.., gone));
+            let gone = |group: &mut Group| match group.holder {
+                EffectId::First(_) => false,
+                EffectId::Copy(key) => !is_placed(&self.places, key),
+            };
+            self.old_groups.extend(self.groups.extract_if(.., gone));
             self.settling = false;
         }
     }
@@ -427,6 +540,7 @@ impl Layer {
     /// Stops at once and forgets all sound. The layer starts over with a fade.
     pub fn switch_off(&mut self, settings: &LayerSettings, waiting: &mut [DelayLine; 2]) {
         self.each_slot(|slot| slot.switch_off());
+        self.groups.iter_mut().for_each(Group::switch_off);
         self.update_wanted(&settings.order);
         self.settle();
         self.fader.switch_off();
@@ -436,6 +550,7 @@ impl Layer {
 
     pub fn reset(&mut self, waiting: &mut [DelayLine; 2]) {
         self.each_slot(|slot| slot.reset());
+        self.groups.iter_mut().for_each(Group::reset);
         self.fader.reset();
         self.sources.reset();
         self.forget(waiting);
@@ -465,6 +580,13 @@ fn find(copies: &[EffectCopy], key: Key) -> Option<&EffectCopy> {
     copies.iter().find(|copy| copy.key == key)
 }
 
-fn is_placed(places: &[(Key, Option<Stage>)], key: Key) -> bool {
-    places.iter().any(|(placed, _)| *placed == key)
+fn is_placed(places: &[Place], key: Key) -> bool {
+    places.iter().any(|place| place.key == key)
+}
+
+fn is_on(copies: &[EffectCopy], settings: &LayerSettings, id: EffectId) -> bool {
+    match id {
+        EffectId::First(stage) => settings.is_on(stage),
+        EffectId::Copy(key) => find(copies, key).is_some_and(|copy| copy.on),
+    }
 }

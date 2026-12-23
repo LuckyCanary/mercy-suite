@@ -301,6 +301,10 @@ impl Cabinet {
 impl Effect for Cabinet {
     type Settings = CabinetSettings;
 
+    fn mix(settings: &mut CabinetSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
+
     fn process(&mut self, settings: &CabinetSettings, frames: &mut [Frame]) {
         let mut dry = [[0.0; 2]; BLOCK];
         let dry = &mut dry[..frames.len()];

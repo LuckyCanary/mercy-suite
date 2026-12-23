@@ -81,7 +81,7 @@ impl Chain {
 
     /// What gives this chain its copies. There must only be one.
     pub fn publisher(&self, sample_rate: f32) -> Publisher {
-        let layer = self.layers[0].longest_latency();
+        let layer = self.layers[0].longest_latencies();
         Publisher::new(self.mailbox.clone(), sample_rate, self.limiter.latency(), layer)
     }
 

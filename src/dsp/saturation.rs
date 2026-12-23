@@ -79,6 +79,10 @@ impl Saturation {
 impl Effect for Saturation {
     type Settings = SaturationSettings;
 
+    fn mix(settings: &mut SaturationSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
+
     fn process(&mut self, settings: &SaturationSettings, frames: &mut [Frame]) {
         self.drive.set(db_to_gain(settings.drive_db));
         self.tone.set(settings.tone_hz.log2());
