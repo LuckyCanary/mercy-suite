@@ -1,18 +1,24 @@
+use super::pitch::tracker::Tracker;
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
 use super::{Frame, keep};
 
 /// The input is narrowed to its fundamental before its crossings are counted, so higher
-/// harmonics can't add crossings of their own.
+/// harmonics can't add crossings of their own: a steep low-pass this far above the note the
+/// tracker hears. A bridge pickup's second harmonic is often louder than the note, and a fixed
+/// filter would let it double the crossings.
+const LISTEN_ABOVE: f32 = 1.3;
+/// Where the filter sits before the first note is heard.
 const LISTEN_HZ: f32 = 500.0;
+const LISTEN_STAGES: usize = 3;
 /// A crossing counts only once the wave has swung this share of its level past zero, so noise
 /// near zero doesn't flip the divider back and forth.
 const HYSTERESIS: f32 = 0.15;
 const ENVELOPE_ATTACK_MS: f32 = 2.0;
 const ENVELOPE_RELEASE_MS: f32 = 60.0;
-/// Quieter than this (-55 dB) the octaves stay silent instead of buzzing on noise.
-const FLOOR: f32 = 0.002;
+/// Quieter than this (-70 dB) the octaves stay silent instead of buzzing on noise.
+const FLOOR: f32 = 3e-4;
 
 pub struct OctaverSettings {
     /// The octave below, from 0 to 1.
@@ -28,8 +34,12 @@ pub struct OctaverSettings {
 /// squares follow the note's level and are rounded by a tone filter. Single notes only, as with
 /// the pedals it copies.
 pub struct Octaver {
-    listen: Coefficients,
-    listen_filters: [Svf; 2],
+    tracker: Tracker,
+    /// Where the narrowing filter sits, in octaves above 1 Hz.
+    listen_target: f32,
+    listen_pitch: Smooth,
+    listen: Glide,
+    listen_filters: [Svf; LISTEN_STAGES],
     envelope: f32,
     attack: f32,
     release: f32,
@@ -47,7 +57,10 @@ impl Octaver {
     pub fn new(sample_rate: f32) -> Self {
         let smooth = || Smooth::new(sample_rate, 20.0);
         Self {
-            listen: Coefficients::low_pass(sample_rate, LISTEN_HZ, BUTTERWORTH_Q),
+            tracker: Tracker::new(sample_rate),
+            listen_target: LISTEN_HZ.log2(),
+            listen_pitch: Smooth::new(sample_rate, 10.0),
+            listen: Glide::default(),
             listen_filters: Default::default(),
             envelope: 0.0,
             attack: keep(sample_rate, ENVELOPE_ATTACK_MS),
@@ -67,6 +80,17 @@ impl Effect for Octaver {
     type Settings = OctaverSettings;
 
     fn process(&mut self, settings: &OctaverSettings, frames: &mut [Frame]) {
+        for frame in frames.iter() {
+            self.tracker.push(0.5 * (frame[0] + frame[1]));
+        }
+        // Chords and silence have no period; the filter stays where the last note put it.
+        if let Some(period) = self.tracker.period() {
+            self.listen_target = (LISTEN_ABOVE * self.sample_rate / period).log2();
+        }
+        self.listen_pitch.set(self.listen_target);
+        let listen_hz = self.listen_pitch.advance(frames.len()).exp2().min(0.4 * self.sample_rate);
+        let listen = Coefficients::low_pass(self.sample_rate, listen_hz, BUTTERWORTH_Q);
+        self.listen.aim(listen, frames.len());
         let tone = Coefficients::low_pass(self.sample_rate, settings.tone_hz, BUTTERWORTH_Q);
         self.tone.aim(tone, frames.len());
         for (level, target) in
@@ -77,8 +101,11 @@ impl Effect for Octaver {
 
         for frame in frames {
             let mono = 0.5 * (frame[0] + frame[1]);
-            let [one, two] = &mut self.listen_filters;
-            let narrowed = two.process(&self.listen, one.process(&self.listen, mono));
+            let listen = self.listen.next();
+            let narrowed = self
+                .listen_filters
+                .iter_mut()
+                .fold(mono, |sound, filter| filter.process(&listen, sound));
             let level = narrowed.abs();
             let keep = if level > self.envelope { self.attack } else { self.release };
             self.envelope = level + keep * (self.envelope - level);
@@ -111,6 +138,10 @@ impl Effect for Octaver {
 
     fn reset(&mut self) {
         self.listen_filters = Default::default();
+        self.tracker.reset();
+        self.listen_pitch.reset();
+        self.listen_target = LISTEN_HZ.log2();
+        self.listen.reset();
         self.envelope = 0.0;
         self.above = false;
         self.first_up = false;

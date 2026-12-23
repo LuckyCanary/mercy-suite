@@ -102,7 +102,7 @@ USE
   Drop D).
 - "Presets" at the top has starting points in banks: Clean & Space,
   Drive & Sustain, Modulation, Pitch & Harmony, Strings, Brass & Winds,
-  Keys, Synths, Tunings & Bass, and Mixing (for vocals, drums and the
+  Keys, Synths, Bass & Tunings, and Mixing (for vocals, drums and the
   master). The instruments in Strings, Brass & Winds and Synths play
   single notes through the synth voice. To save your own in Reaper, use
   the + button at the top of the FX window.

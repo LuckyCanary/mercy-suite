@@ -465,6 +465,34 @@ fn octaver_divides_the_note_by_two_and_four() {
     let mut settings = all_off();
     settings.octaver =
         (true, OctaverSettings { first: 1.0, second: 0.0, dry: 0.0, tone_hz: 1_000.0 });
+    // A bridge pickup on a low E: the second harmonic louder than the note itself, decaying.
+    let bridge: Vec<f32> = (0..(1.5 * RATE) as usize)
+        .map(|i| {
+            let t = i as f32 / RATE;
+            let wave: f32 = [0.4, 1.0, 0.7, 0.5, 0.3]
+                .iter()
+                .enumerate()
+                .map(|(h, a)| a * (TAU * 82.4 * (h + 1) as f32 * t).sin())
+                .sum();
+            0.05 * wave * (-1.5 * t).exp()
+        })
+        .collect();
+    let output = run(&settings, bridge);
+    let tail = |output: &[f32], hz: f32| tone_db(&output[..RATE as usize], hz);
+    assert!(
+        tail(&output, 41.2) > tail(&output, 82.4) + 6.0,
+        "an octave under a bridge-pickup E: {} vs {}",
+        tail(&output, 41.2),
+        tail(&output, 82.4)
+    );
+    // A low E, with harmonics strong enough to add crossings of their own.
+    let low: Vec<f32> = sawtooth(82.4, 1.5).iter().map(|x| 0.1 * x).collect();
+    let output = run(&settings, low);
+    assert!(tone_db(&output, 41.2) > tone_db(&output, 82.4) + 10.0, "an octave under a low E");
+    let subharmonics = [61.8, 103.0].map(|hz| tone_db(&output, hz));
+    for level in subharmonics {
+        assert!(level < tone_db(&output, 41.2) - 15.0, "the divider stumbles: {subharmonics:?}");
+    }
     let input: Vec<f32> = sawtooth(220.0, 1.5);
     let output = run(&settings, input.clone());
     assert!(tone_db(&output, 110.0) > tone_db(&output, 220.0) + 10.0, "an octave down");
