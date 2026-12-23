@@ -1,9 +1,10 @@
 //! Copies of effects, beyond the one of each that every layer has. They are built and freed off
 //! the audio thread, which only swaps them in and out.
 
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::Arc;
 
 use super::delay_line::DelayLine;
+use super::handover::Shared;
 use super::run::{Move, Node};
 use super::stages::{CopySlot, EffectSettings};
 use super::{BLOCK, LAYERS, Stage};
@@ -117,30 +118,17 @@ struct Exchange {
 
 /// Where plans change hands.
 #[derive(Default)]
-pub struct Mailbox(Mutex<Exchange>);
+pub struct Mailbox(Shared<Exchange>);
 
 impl Mailbox {
-    fn wait(&self) -> MutexGuard<'_, Exchange> {
-        self.0.lock().unwrap_or_else(|error| error.into_inner())
-    }
-
-    /// For the audio thread: None while the other side holds it.
-    fn peek(&self) -> Option<MutexGuard<'_, Exchange>> {
-        match self.0.try_lock() {
-            Ok(exchange) => Some(exchange),
-            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
-            Err(TryLockError::WouldBlock) => None,
-        }
-    }
-
     /// The next plan, if there is one.
     pub fn take(&self) -> Option<Box<Plan>> {
-        self.peek()?.next.take()
+        self.0.peek()?.next.take()
     }
 
     /// Hands a used plan back, or leaves it where it is if that has to wait.
     pub fn give_back(&self, plan: &mut Option<Box<Plan>>) {
-        if let Some(mut exchange) = self.peek()
+        if let Some(mut exchange) = self.0.peek()
             && let Some(mut plan) = plan.take()
         {
             // Dropping the one that lies here would free it on the audio thread.
@@ -190,10 +178,14 @@ impl Publisher {
         }
     }
 
+    pub fn sample_rate(&self) -> f32 {
+        self.sample_rate
+    }
+
     /// Gives every layer exactly these copies. Those it already has play on.
     pub fn publish(&mut self, layers: &[Vec<Placed>; LAYERS]) {
         let (recalled, _used) = {
-            let mut exchange = self.mailbox.wait();
+            let mut exchange = self.mailbox.0.wait();
             (exchange.next.take(), exchange.used.take())
         };
         // What the audio thread never got goes along with this plan.
@@ -247,6 +239,6 @@ impl Publisher {
             self.longest = longest;
             lines = Some(Lines::new(longest));
         }
-        self.mailbox.wait().next = Some(Box::new(Plan { layers: plans, lines, earlier: None }));
+        self.mailbox.0.wait().next = Some(Box::new(Plan { layers: plans, lines, earlier: None }));
     }
 }

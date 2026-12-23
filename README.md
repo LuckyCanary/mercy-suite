@@ -40,6 +40,17 @@ Copies that delay the sound add to that without a limit. The name predates all b
   for everything; the audio thread swaps it in, lets what leaves fade out, and hands the old one
   back to be freed at the next change.
 
+- Files: an effect can play what is in a file, so far the recorded speaker responses (WAV) of the
+  cabinet. A `FileSlot` (`files.rs`) beside the effect's knobs keeps the path, which goes into the
+  saved state (`l1_files`) and into presets as a line older versions skip, and says why a file
+  can't be used; the effect then plays its built-in sound. Files are read, prepared and built
+  off the audio thread, on a thread of their own when chosen in the window, and handed over by
+  `dsp/handover.rs` with a fade. An effect that plays files lists its slots in
+  `EffectKnobs::files`. Never commit recordings made by others; the tests make their own.
+- Speaker responses play without latency. The long part of a response is worked on in blocks whose
+  work is spread over the time they last (`dsp/convolver.rs`); `speaker_spikes` (run like
+  `cpu_cost`) prints the worst 32 samples beside the average.
+
 - The trims, the limiter and the bypass are shared by all layers (`EightfoldParams`), the rest
   belongs to each (`LayerParams`). The first layer has the ids from before there were others; the
   others prefix them with `l2_`, `l3_`. A preset fills the layer shown, and sets what is shared only

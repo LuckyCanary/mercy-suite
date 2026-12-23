@@ -69,6 +69,7 @@ impl Window {
             layer: 0,
             library: Library::open(None),
             browser: Browser::default(),
+            picker: Picker::default(),
             notice: String::new(),
             host: None,
         };
@@ -436,4 +437,47 @@ fn the_names_of_the_sounds_are_saved_with_the_project() {
     assert_eq!(params.sound_name(0), "Slapback");
     params.deserialize_fields(&Default::default());
     assert_eq!(params.sound_name(0), "");
+}
+
+#[test]
+fn a_speaker_file_is_chosen_from_the_list() {
+    let folder = std::env::temp_dir().join(format!("eightfold-picker-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("More")).unwrap();
+    std::fs::write(folder.join("Speaker.WAV"), b"no sound").unwrap();
+    std::fs::write(folder.join("notes.txt"), b"").unwrap();
+    let mut window = Window::new();
+    window.show(Page::Drive);
+    window.editor.picker = Picker::starting_in(folder.join("More"));
+    let button = window.centre_of("Speaker 1: no file");
+    window.click(button);
+    assert!(window.editor.picker.is_open());
+    let up = window.centre_of("Up");
+    window.click(up);
+    let texts = window.texts();
+    assert!(!texts.iter().any(|(text, _)| text == "notes.txt"));
+    let more = window.centre_of("More/");
+    window.click(more);
+    let up = window.centre_of("Up");
+    window.click(up);
+    let file = window.centre_of("Speaker.WAV");
+    window.click(file);
+    let slot = window.editor.params.layers[0].files()[0].clone();
+    assert_eq!(slot.path(), folder.join("Speaker.WAV").to_str().unwrap());
+
+    // Once it plays, or here fails to, the window says so.
+    slot.renew(48_000.0);
+    slot.load();
+    let told = |window: &mut Window, part: &str| {
+        window.texts().iter().any(|(text, _)| text.contains(part))
+    };
+    assert!(told(&mut window, "not a WAV file"));
+    let done = window.centre_of("Done");
+    window.click(done);
+    assert!(!window.editor.picker.is_open() && told(&mut window, "not a WAV file"));
+    window.click(button);
+    let none = window.centre_of("No file");
+    window.click(none);
+    assert_eq!(slot.path(), "");
+    assert!(window.requests().is_empty(), "files are no parameters of the host");
+    std::fs::remove_dir_all(folder).unwrap();
 }

@@ -904,8 +904,7 @@ fn cabinet_takes_the_fizz_off_drive() {
     settings.layers[0].drive.0 = true;
     settings.layers[0].drive.1.drive_db = 30.0;
     let raw = run(&settings, sawtooth(110.0, 1.5));
-    settings.layers[0].cabinet =
-        (true, CabinetSettings { kind: CabinetKind::British, presence_db: 0.0, mix: 1.0 });
+    settings.layers[0].cabinet.0 = true;
     let cabbed = run(&settings, sawtooth(110.0, 1.5));
     // Relative to the body of the note, the top above the speaker's range drops far.
     let top = |output: &[f32]| tone_db(output, 9_900.0) - tone_db(output, 330.0);
@@ -1529,6 +1528,149 @@ fn everything_on() -> Settings {
     s.layers[0].width.0 = true;
     s.limiter.0 = true;
     s
+}
+
+/// Two recorded speakers, given as responses, in place of the built-in cabinet.
+fn recorded(responses: [Option<&[Frame]>; 2]) -> CabinetSettings {
+    let (_, settings) =
+        EightfoldParams::default().settings(120.0).layers.into_iter().next().unwrap().cabinet;
+    for (to, response) in settings.responses.iter().zip(responses) {
+        to.send(response.map(|response| Box::new(Convolver::new(response))));
+    }
+    settings
+}
+
+#[test]
+fn recorded_speakers_replace_the_built_in_one_without_delay() {
+    let play = |cabinet: CabinetSettings, input: &[f32]| {
+        let mut settings = all_off();
+        settings.layers[0].cabinet = (true, cabinet);
+        run(&settings, input.into())[latency()..].to_vec()
+    };
+    let input = noise(5, 24_000);
+    let expect = |output: &[f32], wanted: &dyn Fn(usize) -> f32, what: &str| {
+        // The switches glide at first.
+        for at in (5_000..output.len()).step_by(11) {
+            assert_near(output[at], wanted(at), 1e-3, what);
+        }
+    };
+    let (first, second) = ([[0.5; 2]], [[0.0; 2], [0.8; 2]]);
+    let both = || recorded([Some(&first), Some(&second)]);
+    let blend =
+        |a: f32, b: f32, input: &[f32], at: usize| a * 0.5 * input[at] + b * 0.8 * input[at - 1];
+    let alone = play(recorded([Some(&first), None]), &input);
+    expect(&alone, &|at| 0.5 * input[at], "only the first");
+    let alone = play(recorded([None, Some(&second)]), &input);
+    expect(&alone, &|at| 0.8 * input[at - 1], "only the second");
+    let output = play(CabinetSettings { blend: 0.25, ..both() }, &input);
+    expect(&output, &|at| blend(0.75, 0.25, &input, at), "blend");
+    let output = play(CabinetSettings { blend: 0.5, second_db: -6.0, ..both() }, &input);
+    expect(&output, &|at| blend(0.5, 0.5 * db_to_gain(-6.0), &input, at), "level");
+    for (align_ms, [a, b]) in [(1.0, [0, 48]), (-2.0, [96, 0])] {
+        let output = play(CabinetSettings { align_ms, ..both() }, &input);
+        let wanted = |at: usize| 0.25 * input[at - a] + 0.4 * input[at - b - 1];
+        expect(&output, &wanted, "alignment");
+    }
+
+    for hz in [100.0, 5_000.0] {
+        let cuts = CabinetSettings {
+            low_cut: 100.0,
+            high_cut: 5_000.0,
+            ..recorded([Some(&[[1.0; 2]]), None])
+        };
+        let mut settings = all_off();
+        settings.layers[0].cabinet = (true, cuts);
+        assert_near(tone_db(&run(&settings, sine(hz, 1.0)), hz), -3.0, 0.2, "cut");
+    }
+}
+
+#[test]
+fn changing_speakers_while_playing_neither_clicks_nor_allocates() {
+    let mut response = vec![[0.0; 2]; 3_000];
+    for (index, frame) in response.iter_mut().enumerate() {
+        *frame = [0.02 * (-(index as f32) / 500.0).exp(); 2];
+    }
+    let steps: [[Option<&[Frame]>; 2]; 5] = [
+        [Some(&response), None],
+        [Some(&response[..700]), Some(&response)],
+        [None, Some(&response[..20])],
+        [Some(&response[..1_500]), None],
+        [None, None],
+    ];
+    let mut settings = all_off();
+    settings.layers[0].cabinet = (true, recorded([None, None]));
+    let responses = settings.layers[0].cabinet.1.responses.clone();
+    let input: Vec<f32> = sine(110.0, 3.0).iter().map(|x| 0.3 * x).collect();
+    let step = input.len() / (steps.len() + 1);
+    let mut chain = Chain::new(RATE);
+    let (mut left, mut right) = (input.clone(), input.clone());
+    for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
+        if let Some(step) = round.checked_sub(1).and_then(|round| steps.get(round)) {
+            for (to, response) in responses.iter().zip(step) {
+                // The first gives way to the second, either before or after it was taken.
+                to.send(Some(Box::new(Convolver::new(&[[1.0; 2]]))));
+                if round % 2 == 0 {
+                    chain.process(&settings, &mut [0.0; 0], &mut [0.0; 0], None);
+                }
+                to.send(response.map(|response| Box::new(Convolver::new(response))));
+            }
+        }
+        COUNTING.with(|on| on.set(true));
+        for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
+            chain.process(&settings, left, right, None);
+        }
+        COUNTING.with(|on| on.set(false));
+    }
+    assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);
+    let bend = |part: &[f32]| {
+        part.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0f32, f32::max)
+    };
+    let (sharpest, loudest) =
+        (bend(&left[step / 2..]), left.iter().fold(0.0f32, |a, b| a.max(b.abs())));
+    // Any jump would bend the wave by a good part of its height.
+    assert!(sharpest < 0.003 * loudest, "bends by {sharpest}, {loudest} high");
+}
+
+/// How evenly long responses spread their work: the average and the worst time for 32 samples, as
+/// a share of the time they last. Run it like `cpu_cost`.
+#[test]
+#[ignore]
+fn speaker_spikes() {
+    for length in [2_048, 8_192, 24_000] {
+        for stereo in [false, true] {
+            let response: Vec<Frame> = noise(3, length)
+                .iter()
+                .enumerate()
+                .map(|(i, x)| [*x, if stereo && i % 2 == 0 { -x } else { *x }])
+                .collect();
+            let mut settings = all_off();
+            settings.layers.fill_with(|| {
+                let mut layer = plain_layer();
+                layer.cabinet = (true, recorded([Some(&response), Some(&response)]));
+                layer
+            });
+            let mut chain = Chain::new(RATE);
+            let input = noise(9, 4 * RATE as usize);
+            // The best of several runs for each block, since other programs get in the way.
+            let mut times = vec![f64::MAX; input.len() / BLOCK];
+            for _ in 0..8 {
+                chain.reset();
+                let (mut left, mut right) = (input.clone(), input.clone());
+                let blocks = left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK));
+                for ((left, right), time) in blocks.zip(&mut times) {
+                    let start = std::time::Instant::now();
+                    chain.process(&settings, left, right, None);
+                    *time = time.min(start.elapsed().as_secs_f64());
+                }
+            }
+            let percent = |time: f64| 100.0 * time * f64::from(RATE) / BLOCK as f64;
+            let mean = percent(times.iter().sum::<f64>() / times.len() as f64);
+            let worst = percent(times.iter().copied().fold(0.0, f64::max));
+            println!(
+                "six responses of {length}, stereo {stereo}: {mean:.2}% on average, {worst:.2}% at worst"
+            );
+        }
+    }
 }
 
 /// What each effect costs, in percent of one processor core. Run it with

@@ -1,8 +1,10 @@
 mod dsp;
 mod editor;
+mod files;
 mod library;
 mod params;
 mod presets;
+mod wav;
 
 use std::sync::Arc;
 

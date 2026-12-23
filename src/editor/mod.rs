@@ -1,5 +1,6 @@
 mod browser;
 mod controls;
+mod files;
 mod meters;
 mod order;
 #[cfg(test)]
@@ -20,10 +21,12 @@ use nice_plug_egui::{
 };
 
 use crate::dsp::{LAYERS, Stage};
+use crate::files::FileSlot;
 use crate::library::{self, Library};
 use crate::params::{EightfoldParams, LayerParams};
 use browser::{Browser, EffectMenus, Request};
 use controls::{KNOB_SIZE, Origin, arrow, chip, knob, light, power_switch, slider};
+use files::{Picker, file_button};
 pub use meters::Meters;
 use meters::{Bars, draw_reduction};
 use tuner::Needle;
@@ -91,7 +94,7 @@ impl Page {
     fn layout(self) -> &'static [&'static [usize]] {
         match self {
             Page::Dynamics => &[&[2, 5, 3, 7], &[6, 5, 4]],
-            Page::Drive => &[&[4, 8], &[5, 5], &[11, 3]],
+            Page::Drive => &[&[4, 8], &[5, 5], &[11], &[8]],
             Page::Modulation => &[&[5, 3, 3, 4], &[5, 4, 2]],
             Page::Rhythm => &[&[4, 5, 3, 4]],
             Page::Space => &[&[5, 6, 3]],
@@ -145,6 +148,7 @@ pub struct EightfoldEditor {
     layer: usize,
     library: Library,
     browser: Browser,
+    picker: Picker,
     /// Why the last sound could not be saved or deleted, or empty.
     notice: String,
     /// Only there while the window is open.
@@ -166,6 +170,7 @@ pub fn create(
         layer: 0,
         library: Library::open(library::default_folder()),
         browser: Browser::default(),
+        picker: Picker::default(),
         notice: String::new(),
         host: None,
     };
@@ -246,6 +251,12 @@ impl EightfoldEditor {
             self.handle(request, host);
             return;
         }
+        if self.picker.is_open() {
+            if self.picker.draw(ui, top_left) {
+                self.params.load_files();
+            }
+            return;
+        }
 
         let menus = EffectMenus {
             library: &self.library,
@@ -317,7 +328,9 @@ impl EightfoldEditor {
                 }
             }
             Request::Refresh => self.library.refresh(),
+            Request::PickFile(slot, purpose) => self.picker.open(slot, purpose),
         }
+        self.params.load_files();
     }
 
     /// Loads the sound before or after the current one among those the browser lists.
@@ -354,6 +367,7 @@ impl EightfoldEditor {
             let response = ui.interact(strip, egui::Id::unique(("layer", index)), Sense::click());
             if response.clicked() {
                 self.layer = index;
+                self.picker.close();
             }
             let selected = self.layer == index;
             ui.painter().rect_filled(strip, 6.0, theme::CARD);
@@ -505,10 +519,23 @@ impl EightfoldEditor {
 
         // After the amp, as a speaker would be.
         let cabinet = &params.cabinet;
+        let [first, second] = cabinet.responses.each_ref().map(|response| &response.file);
+        let recorded = [first, second].map(|file| file.is_ready());
         board
             .card("Cabinet", &cabinet.on)
+            .file("Speaker 2", second)
+            .file("Speaker 1", first)
+            .lit(recorded == [false; 2])
             .knob("Type", &cabinet.kind)
-            .knob("Presence", &cabinet.presence)
+            .lit(true)
+            .centred_knob("Presence", &cabinet.presence)
+            .knob("Low cut", &cabinet.low_cut)
+            .knob("High cut", &cabinet.high_cut)
+            .lit(recorded == [true; 2])
+            .knob("Blend 1-2", &cabinet.blend)
+            .centred_knob("Level 2", &cabinet.second)
+            .centred_knob("Align 2", &cabinet.align)
+            .lit(true)
             .knob("Mix", &cabinet.mix);
     }
 
@@ -733,6 +760,7 @@ impl EightfoldEditor {
             if response.clicked() {
                 self.page = page;
                 self.browser.is_open = false;
+                self.picker.close();
             }
             let selected = self.page == page && !self.browser.is_open;
             if selected || response.hovered() {
@@ -854,7 +882,7 @@ struct Board<'a, Cells> {
 impl<'a, C: Cells> Board<'a, C> {
     fn card(&mut self, name: &str, power: &BoolParam) -> Card<'a> {
         let (rect, place) = self.cells.next().expect("a place in the layout for every card");
-        let mut card = Card::new(self.ui, self.setter, rect, place, name, Some(power));
+        let mut card = Card::new(self, rect, place, name, Some(power));
         let layer = self.menus.layer;
         // The limiter is no layer's effect, and has no presets of its own.
         if let Some(stage) =
@@ -869,7 +897,7 @@ impl<'a, C: Cells> Board<'a, C> {
     /// A card that is always on, so it has no switch.
     fn plain_card(&mut self, name: &str) -> Card<'a> {
         let (rect, place) = self.cells.next().expect("a place in the layout for every card");
-        Card::new(self.ui, self.setter, rect, place, name, None)
+        Card::new(self, rect, place, name, None)
     }
 }
 
@@ -877,23 +905,26 @@ impl<'a, C: Cells> Board<'a, C> {
 struct Card<'a> {
     ui: &'a Ui,
     setter: &'a ParamSetter<'a>,
+    menus: &'a EffectMenus<'a>,
     rect: Rect,
     /// The width of one knob place.
     place: f32,
     on: bool,
+    /// Whether the knobs that follow do anything as things are.
+    is_lit: bool,
     knobs: usize,
     extras_left: f32,
 }
 
 impl<'a> Card<'a> {
-    fn new(
-        ui: &'a Ui,
-        setter: &'a ParamSetter<'a>,
+    fn new<Cells>(
+        board: &Board<'a, Cells>,
         rect: Rect,
         place: f32,
         name: &str,
         power: Option<&BoolParam>,
     ) -> Self {
+        let Board { ui, setter, menus, .. } = *board;
         ui.painter().rect_filled(rect, 6.0, theme::CARD);
         let switch =
             Rect::from_min_size(rect.min + vec2(4.0, 2.0), vec2(120.0, TITLE_HEIGHT - 2.0));
@@ -913,7 +944,17 @@ impl<'a> Card<'a> {
                 true
             }
         };
-        Self { ui, setter, rect, place, on, knobs: 0, extras_left: rect.right() - 10.0 }
+        Self {
+            ui,
+            setter,
+            menus,
+            rect,
+            place,
+            on,
+            is_lit: true,
+            knobs: 0,
+            extras_left: rect.right() - 10.0,
+        }
     }
 
     fn knob<P: Param>(self, label: &str, param: &P) -> Self {
@@ -927,8 +968,23 @@ impl<'a> Card<'a> {
     fn place_knob<P: Param>(mut self, label: &str, param: &P, origin: Origin) -> Self {
         let left = CARD_PADDING / 2.0 + (self.knobs as f32 + 0.5) * self.place - KNOB_SIZE.x / 2.0;
         let rect = Rect::from_min_size(self.rect.min + vec2(left, TITLE_HEIGHT), KNOB_SIZE);
-        knob(self.ui, self.setter, rect, label, param, origin, self.on);
+        knob(self.ui, self.setter, rect, label, param, origin, self.on && self.is_lit);
         self.knobs += 1;
+        self
+    }
+
+    fn lit(mut self, is_lit: bool) -> Self {
+        self.is_lit = is_lit;
+        self
+    }
+
+    /// A button that shows a file and lets the user choose another.
+    fn file(mut self, purpose: &str, slot: &Arc<FileSlot>) -> Self {
+        let rect = self.extra(vec2(190.0, 18.0));
+        if file_button(self.ui, rect, purpose, slot, self.on) {
+            let request = Request::PickFile(slot.clone(), purpose.to_owned());
+            self.menus.request.replace(Some(request));
+        }
         self
     }
 

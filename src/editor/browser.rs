@@ -1,6 +1,7 @@
 //! Choosing, stacking and saving sounds, whole or for one effect.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use egui::{
     Align2, Button, Id, Popup, PopupCloseBehavior, Pos2, Rect, ScrollArea, Sense, Stroke,
@@ -10,6 +11,7 @@ use egui::{
 use super::controls::arrow;
 use super::{CARD_HEIGHT, GAP, ROW_WIDTH, ROWS, theme};
 use crate::dsp::Stage;
+use crate::files::FileSlot;
 use crate::library::{Library, Targets, are_set, clean_name, default_effect};
 use crate::params::{EightfoldParams, LayerParams, stage_name};
 use crate::presets::Bank;
@@ -32,6 +34,8 @@ pub enum Request {
     Delete(Option<Stage>, String),
     /// Reads the saved sounds again.
     Refresh,
+    /// Shows the files to choose from for a slot, by the name of what it is for.
+    PickFile(Arc<FileSlot>, String),
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -203,7 +207,7 @@ impl Browser {
     }
 }
 
-fn line(ui: &Ui, rect: Rect, text: &str, selected: bool, hovered: bool) {
+pub fn line(ui: &Ui, rect: Rect, text: &str, selected: bool, hovered: bool) {
     let body = if hovered { theme::KNOB } else { theme::CARD };
     ui.painter().rect_filled(rect, 4.0, body);
     if selected {

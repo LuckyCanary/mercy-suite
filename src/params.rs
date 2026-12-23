@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 
 use nice_plug::plugin::ParamValue;
 use nice_plug::prelude::*;
@@ -8,14 +9,17 @@ use crate::dsp::chain::Settings;
 use crate::dsp::copies::{Knobs, Placed, Publisher};
 use crate::dsp::{
     AmpKind, AmpSettings, CabinetKind, CabinetSettings, ChorusSettings, CompressorSettings,
-    CrusherSettings, Cycles, DelaySettings, DriveKind, DriveSettings, EffectSettings, EqSettings,
-    FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings,
-    Harmonic, LAYERS, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, Order,
-    PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode,
-    RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings, Stage, SustainerSettings,
-    SwellSettings, SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings,
-    VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
+    Convolver, CrusherSettings, Cycles, DelaySettings, DriveKind, DriveSettings, EffectSettings,
+    EqSettings, FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode,
+    GlitchSettings, HIGHEST_CUT, Handover, Harmonic, LAYERS, LOWEST_CUT, LayerSettings,
+    LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order, PhaserSettings,
+    PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS,
+    SaturationSettings, Scale, SequencerSettings, Stage, SustainerSettings, SwellSettings,
+    SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings,
+    Voice, WahSettings, Wave, WidthSettings, convolver,
 };
+use crate::files::{self, FileSlot};
+use crate::wav;
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
 /// New settings must default to how the plugin sounded without them, so old projects stay the same.
@@ -27,6 +31,8 @@ pub struct EightfoldParams {
     /// The sound each layer was last given, by name, or empty. Only the window uses it.
     sounds: Mutex<[String; LAYERS]>,
     copies: Mutex<Copies>,
+    /// The threads that load files. None may outlive the plugin, whose code they run.
+    loading: Mutex<Vec<JoinHandle<()>>>,
 }
 
 /// An effect beyond the first of its kind, and what it comes after: the first of an effect, or
@@ -73,18 +79,75 @@ impl EightfoldParams {
         self.all_copies().layers[layer].clone()
     }
 
-    /// Those that were there before play on.
+    /// Those that were there before play on. The files of new ones are loaded behind the scenes.
     pub fn set_copies(&self, layer: usize, copies: Vec<CopyParams>) {
+        self.replace_copies(layer, copies);
+        self.load_files();
+    }
+
+    fn replace_copies(&self, layer: usize, mut copies: Vec<CopyParams>) {
         let mut all = self.all_copies();
+        let old = std::mem::take(&mut all.layers[layer]);
+        for copy in &mut copies {
+            if old.iter().any(|old| Arc::ptr_eq(&old.knobs, &copy.knobs)) {
+                continue;
+            }
+            // One that was removed may still fade out, and would take what is meant for this one.
+            if copy.knobs.files().iter().any(|file| file.is_in_use()) {
+                *copy = read_copies(&write_copies(std::slice::from_ref(copy))).remove(0);
+            }
+            if let Some(publisher) = &all.publisher {
+                copy.knobs.files().iter().for_each(|file| file.renew(publisher.sample_rate()));
+            }
+        }
         all.layers[layer] = copies;
         all.publish();
     }
 
-    /// Gives a new chain its copies, now and whenever they change.
+    /// Gives a new chain its copies, now and whenever they change, and the files of all effects.
+    /// Those are loaded on this thread, so a render that starts right away has them.
     pub fn attach(&self, publisher: Publisher) {
+        let sample_rate = publisher.sample_rate();
         let mut all = self.all_copies();
         all.publisher = Some(publisher);
         all.publish();
+        drop(all);
+        let files = self.files();
+        files.iter().for_each(|file| file.renew(sample_rate));
+        files.iter().for_each(|file| file.load());
+    }
+
+    fn files(&self) -> Vec<Arc<FileSlot>> {
+        let copies = self.all_copies();
+        let copied = copies.layers.iter().flatten().flat_map(|copy| copy.knobs.files());
+        let first = self.layers.iter().flat_map(LayerParams::files);
+        first.chain(copied).collect()
+    }
+
+    /// Loads the files chosen since the last time on a thread of its own, for the window.
+    pub fn load_files(&self) {
+        let mut files = self.files();
+        files.retain(|file| file.is_waiting());
+        if files.is_empty() {
+            return;
+        }
+        let mut loading = self.loading.lock().unwrap_or_else(|error| error.into_inner());
+        loading.retain(|thread| !thread.is_finished());
+        loading.push(std::thread::spawn(move || files.iter().for_each(|file| file.load())));
+    }
+
+    pub fn finish_loading(&self) {
+        let mut loading = self.loading.lock().unwrap_or_else(|error| error.into_inner());
+        for thread in loading.drain(..) {
+            // One that panicked has nothing more to do.
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for EightfoldParams {
+    fn drop(&mut self) {
+        self.finish_loading();
     }
 }
 
@@ -94,8 +157,8 @@ fn copies_key(layer: usize) -> String {
 }
 
 /// One line per copy with its effect and the one it comes after, both by the start of their ids,
-/// then one for each setting that isn't at its default. In a preset, versions that know no copies
-/// take these lines for settings they don't know.
+/// then one for each setting that isn't at its default and one for each file. In a preset, versions
+/// that know no copies take these lines for settings they don't know.
 pub fn write_copies(copies: &[CopyParams]) -> String {
     let mut text = String::new();
     for (index, copy) in copies.iter().enumerate() {
@@ -115,6 +178,9 @@ pub fn write_copies(copies: &[CopyParams]) -> String {
                 text += &format!("c{index}_{id} {value}\n");
             }
         }
+        for line in files::write(copy.knobs.files().iter().map(Arc::as_ref)).lines() {
+            text += &format!("c{index}_{line}\n");
+        }
     }
     text
 }
@@ -126,7 +192,14 @@ pub fn read_copies(text: &str) -> Vec<CopyParams> {
     let mut copies: Vec<(&str, CopyParams)> = Vec::new();
     for line in text.lines() {
         let Some((id, value)) = line.split_once(' ') else { continue };
-        if let Some((effect, after)) = value.split_once(' ') {
+        // Paths may hold spaces, so they come first.
+        let file = id.split_once('_').and_then(|(name, id)| {
+            let (_, copy) = copies.iter().find(|(copy, _)| *copy == name)?;
+            copy.knobs.files().into_iter().find(|file| file.id == id)
+        });
+        if let Some(file) = file {
+            file.choose(value);
+        } else if let Some((effect, after)) = value.split_once(' ') {
             if let Some(effect) = stage(effect) {
                 // Beside the first of its kind if it came after an effect only a later version has.
                 let after = if after == "-" { None } else { stage(after).or(Some(effect)) };
@@ -150,6 +223,11 @@ pub fn read_copies(text: &str) -> Vec<CopyParams> {
 /// Where a layer's sound is kept in a saved state.
 fn sound_key(layer: usize) -> String {
     format!("l{}_sound", layer + 1)
+}
+
+/// Where the files of a layer's first effects are kept in a saved state.
+fn files_key(layer: usize) -> String {
+    format!("l{}_files", layer + 1)
 }
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -187,21 +265,29 @@ unsafe impl Params for EightfoldParams {
         let copies = all.layers.iter().enumerate();
         names
             .chain(copies.map(|(layer, copies)| (copies_key(layer), write_copies(copies))))
+            .chain(self.layers.iter().enumerate().map(|(index, layer)| {
+                (files_key(index), files::write(layer.files().iter().map(Arc::as_ref)))
+            }))
             .collect()
     }
 
-    /// States from before the names and copies were kept have none.
+    /// States from before the names, copies and files were kept have none. The files are loaded
+    /// on this thread, so a render that starts right away has them.
     fn deserialize_fields(&self, saved: &BTreeMap<String, String>) {
         let mut sounds = self.sounds.lock().unwrap_or_else(|error| error.into_inner());
         for (layer, name) in sounds.iter_mut().enumerate() {
             *name = saved.get(&sound_key(layer)).cloned().unwrap_or_default();
         }
-        let mut all = self.all_copies();
-        for (layer, copies) in all.layers.iter_mut().enumerate() {
-            *copies =
-                saved.get(&copies_key(layer)).map(|text| read_copies(text)).unwrap_or_default();
+        for (index, layer) in self.layers.iter().enumerate() {
+            let copies = saved.get(&copies_key(index)).map(|text| read_copies(text));
+            self.replace_copies(index, copies.unwrap_or_default());
+            let paths = saved.get(&files_key(index)).map(|text| files::parse(text));
+            let paths = paths.unwrap_or_default();
+            for file in layer.files() {
+                file.choose(paths.get(file.id).map_or("", String::as_str));
+            }
         }
-        all.publish();
+        self.files().iter().for_each(|file| file.load());
     }
 }
 
@@ -603,6 +689,34 @@ pub struct CabinetParams {
     pub presence: FloatParam,
     #[id = "cb_mx"]
     pub mix: FloatParam,
+    #[id = "cb_lc"]
+    pub low_cut: FloatParam,
+    #[id = "cb_hc"]
+    pub high_cut: FloatParam,
+    #[id = "cb_bl"]
+    pub blend: FloatParam,
+    #[id = "cb_l2"]
+    pub second: FloatParam,
+    #[id = "cb_al"]
+    pub align: FloatParam,
+    pub responses: [Loaded<Convolver>; 2],
+}
+
+/// A file an effect plays: where it is chosen, and where the effect gets what is in it.
+pub struct Loaded<T> {
+    pub file: Arc<FileSlot>,
+    sent: Arc<Handover<T>>,
+}
+
+impl<T: Send + 'static> Loaded<T> {
+    fn new(id: &'static str, build: fn(&[u8], f32) -> Result<T, String>) -> Self {
+        let sent = Arc::<Handover<T>>::default();
+        let to = sent.clone();
+        let file = FileSlot::new(id, move |path, sample_rate| {
+            to.send_loaded(path.map(|path| build(&files::read(path)?, sample_rate)))
+        });
+        Self { file: Arc::new(file), sent }
+    }
 }
 
 #[derive(Params)]
@@ -1420,6 +1534,11 @@ trait EffectKnobs: Params {
     fn cycle(&self, _tempo: f32) -> Option<f64> {
         None
     }
+
+    /// The files it plays.
+    fn files(&self) -> Vec<Arc<FileSlot>> {
+        Vec::new()
+    }
 }
 
 /// Which knobs each effect has, and what is done to all of them alike.
@@ -1430,6 +1549,11 @@ macro_rules! effects {
                 match stage {
                     $(Stage::$stage => &self.$effect.on,)*
                 }
+            }
+
+            /// Of the first of each effect.
+            pub fn files(&self) -> Vec<Arc<FileSlot>> {
+                [$(self.$effect.files(),)*].concat()
             }
 
             pub fn cycles(&self, tempo: f32) -> Cycles {
@@ -1469,6 +1593,12 @@ macro_rules! effects {
             pub fn params(&self) -> &dyn Params {
                 match self {
                     $(Self::$stage(params) => params,)*
+                }
+            }
+
+            pub fn files(&self) -> Vec<Arc<FileSlot>> {
+                match self {
+                    $(Self::$stage(params) => params.files(),)*
                 }
             }
         }
@@ -1557,6 +1687,7 @@ impl Default for EightfoldParams {
             }),
             sounds: Mutex::default(),
             copies: Mutex::default(),
+            loading: Mutex::default(),
         }
     }
 }
@@ -1977,6 +2108,20 @@ impl EffectKnobs for CabinetParams {
             kind: EnumParam::new(name("Cabinet Type"), CabinetType::British),
             presence: decibels(&name("Cabinet Presence"), 0.0, -6.0, 6.0),
             mix: percent(&name("Cabinet Mix"), 1.0),
+            low_cut: cut(&name("Cabinet Low Cut"), LOWEST_CUT, 800.0, LOWEST_CUT),
+            high_cut: cut(&name("Cabinet High Cut"), 1_000.0, HIGHEST_CUT, HIGHEST_CUT),
+            blend: percent(&name("Cabinet Blend"), 0.5),
+            second: decibels(&name("Cabinet Level 2"), 0.0, -24.0, 12.0),
+            align: FloatParam::new(
+                name("Cabinet Align"),
+                0.0,
+                FloatRange::Linear { min: -MOST_ALIGN_MS, max: MOST_ALIGN_MS },
+            )
+            .with_unit(" ms")
+            .with_value_to_string(formatters::v2s_f32_rounded(2)),
+            responses: ["cb_f1", "cb_f2"].map(|id| {
+                Loaded::new(id, |bytes, sample_rate| convolver(&wav::read(bytes)?, sample_rate))
+            }),
         }
     }
 
@@ -1987,8 +2132,18 @@ impl EffectKnobs for CabinetParams {
                 kind: self.kind.value().kind(),
                 presence_db: self.presence.value(),
                 mix: self.mix.value(),
+                low_cut: self.low_cut.value(),
+                high_cut: self.high_cut.value(),
+                responses: self.responses.each_ref().map(|response| response.sent.clone()),
+                blend: self.blend.value(),
+                second_db: self.second.value(),
+                align_ms: self.align.value(),
             },
         )
+    }
+
+    fn files(&self) -> Vec<Arc<FileSlot>> {
+        self.responses.iter().map(|response| response.file.clone()).collect()
     }
 }
 
@@ -2643,6 +2798,22 @@ fn hertz(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
         .with_string_to_value(formatters::s2v_f32_hz_then_khz())
 }
 
+/// A filter that is off at one end of its range, which is also its default.
+fn cut(name: &str, min: f32, max: f32, off: f32) -> FloatParam {
+    let hertz = formatters::v2s_f32_hz_then_khz(0);
+    FloatParam::new(name, off, logarithmic(min, max))
+        .with_value_to_string(Arc::new(move |value| {
+            if (value / off - 1.0).abs() < 1e-3 { "Off".to_owned() } else { hertz(value) }
+        }))
+        .with_string_to_value(Arc::new(move |text| {
+            if text.trim().eq_ignore_ascii_case("off") {
+                Some(off)
+            } else {
+                formatters::s2v_f32_hz_then_khz()(text)
+            }
+        }))
+}
+
 /// Speeds of a wave, in hertz with two decimals.
 fn rate(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
     FloatParam::new(name, default, skewed(min, max, 0.4))
@@ -2690,6 +2861,7 @@ mod tests {
 
     use super::*;
     use crate::dsp::chain::Chain;
+    use crate::files::Status;
 
     #[test]
     fn places_belong_to_their_effects_and_always_make_a_whole_order() {
@@ -2843,6 +3015,121 @@ mod tests {
 
         other.deserialize_fields(&BTreeMap::new());
         assert!(other.copies(1).is_empty(), "projects from before there were copies have none");
+    }
+
+    /// A folder of its own for each test, removed at the end.
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let name = format!("eightfold-{name}-{}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn speaker(&self, name: &str, samples: &[f32]) -> String {
+            let path = self.0.join(name);
+            std::fs::write(&path, wav::tests::mono(48_000, samples)).unwrap();
+            path.to_str().unwrap().to_owned()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Plays an impulse and returns what comes 2,000 samples after it, where only the test's
+    /// speakers sound.
+    fn echo(params: &EightfoldParams, chain: &mut Chain) -> f32 {
+        let (mut left, mut right) = (vec![0.0; 9_600], vec![0.0; 9_600]);
+        chain.process(&params.settings(120.0), &mut left, &mut right, None);
+        (left, right) = (vec![0.0; 9_600], vec![0.0; 9_600]);
+        (left[0], right[0]) = (1.0, 1.0);
+        chain.process(&params.settings(120.0), &mut left, &mut right, None);
+        let at = 2_000 + chain.latency();
+        left[at - 5..at + 5].iter().map(|x| x.abs()).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn files_are_saved_with_the_project_and_loaded_with_it() {
+        let folder = Folder::new("speakers");
+        let mut samples = vec![0.0; 2_100];
+        (samples[50], samples[2_050]) = (1.0, 0.9);
+        let path = folder.speaker("my 4x12.wav", &samples);
+        let project = || {
+            let params = EightfoldParams::default();
+            for stage in [Stage::Delay, Stage::Reverb] {
+                let switch = params.layers[0].switch(stage).as_ptr();
+                // SAFETY: as in `set`.
+                unsafe { switch._internal_set_normalized_value(0.0) };
+            }
+            params
+        };
+        let switch_on = |params: &EightfoldParams| {
+            let switch = params.layers[0].cabinet.on.as_ptr();
+            // SAFETY: as in `set`.
+            unsafe { switch._internal_set_normalized_value(1.0) };
+        };
+        let start = |params: &EightfoldParams| {
+            let chain = Chain::new(48_000.0);
+            params.attach(chain.publisher(48_000.0));
+            chain
+        };
+
+        // One in the first cabinet, one in a copy.
+        let params = project();
+        let mut chain = start(&params);
+        switch_on(&params);
+        assert!(echo(&params, &mut chain) < 0.01);
+        let slot = params.layers[0].files()[0].clone();
+        slot.choose(&path);
+        params.load_files();
+        params.finish_loading();
+        assert!(slot.is_ready() && echo(&params, &mut chain) > 0.1);
+
+        let copied = project();
+        let copy = read_copies(&format!("c0 cb_ -\nc0_cb_on 1\nc0_cb_f2 {path}\n"));
+        copied.set_copies(0, copy.clone());
+        let mut chain = start(&copied);
+        assert!(echo(&copied, &mut chain) > 0.1);
+        // Brought back while the one before may still fade out.
+        copied.set_copies(0, Vec::new());
+        copied.set_copies(0, copy);
+        copied.finish_loading();
+        assert!(echo(&copied, &mut chain) > 0.1, "brought back");
+
+        for (saved, on) in [(params.serialize_fields(), true), (copied.serialize_fields(), false)] {
+            let other = project();
+            if on {
+                switch_on(&other);
+            }
+            // The state may come before the host starts to play or after.
+            other.deserialize_fields(&saved);
+            let mut chain = start(&other);
+            assert!(echo(&other, &mut chain) > 0.1);
+            other.deserialize_fields(&BTreeMap::new());
+            assert!(echo(&other, &mut chain) < 0.01, "projects without files have none");
+            other.deserialize_fields(&saved);
+            assert!(echo(&other, &mut chain) > 0.1);
+        }
+
+        // A missing or damaged file says so, and the built-in cabinet plays.
+        let bad = folder.0.join("bad.wav");
+        std::fs::write(&bad, b"RIFF1234WAVEjunk").unwrap();
+        let mut chain = start(&params);
+        for (path, error) in [("gone.wav", "not found"), (bad.to_str().unwrap(), "without sound")] {
+            slot.choose(path);
+            params.load_files();
+            params.finish_loading();
+            let status = slot.status();
+            let Status::Failed(message) = &status else { panic!("{status:?}") };
+            assert!(message.contains(error), "{message}");
+            assert!(echo(&params, &mut chain) < 0.01);
+            assert_eq!(slot.path(), path, "it stays chosen, in case it comes back");
+        }
     }
 
     #[test]
