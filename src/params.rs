@@ -19,8 +19,8 @@ use crate::dsp::{
     VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
 };
 use crate::modulation::{
-    Assignment, MacroParams, MovedEffect, SourceParams, Target, copy_number, read_assignments,
-    write_assignments,
+    Assignment, KnobMoves, MacroParams, MovedEffect, SourceParams, Target, copy_number,
+    read_assignments, write_assignments,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -223,6 +223,17 @@ impl Copies {
         all
     }
 
+    /// The number of a copy, or none for the first of an effect. Nothing if it isn't there.
+    fn number(&self, layer: usize, link: &Link) -> Option<Option<u32>> {
+        match link {
+            Link::First(_) => Some(None),
+            Link::Copy(knobs) => {
+                let copy = self.layers[layer].iter().find(|copy| Arc::ptr_eq(&copy.knobs, knobs));
+                copy.map(|copy| Some(copy.number))
+            }
+        }
+    }
+
     /// Gives a layer these copies, and a number of its own to each that has none yet, or that of
     /// one that was there before, as when it was made from what that one saves.
     fn set(&mut self, layer: usize, mut copies: Vec<CopyParams>) {
@@ -271,8 +282,40 @@ impl EightfoldParams {
 
     /// Those that were there before play on, and keep their number.
     pub fn set_copies(&self, layer: usize, copies: Vec<CopyParams>) {
+        self.set_copies_with_twin(layer, copies, None);
+    }
+
+    /// Also lets everything that moves the first of two effects move the second, which may be one
+    /// of the new copies.
+    pub fn set_copies_with_twin(
+        &self,
+        layer: usize,
+        copies: Vec<CopyParams>,
+        twins: Option<(&Link, &Link)>,
+    ) {
         let mut all = self.all_copies();
         all.set(layer, copies);
+        if let Some((from, to)) = twins
+            && let (Some(old), Some(new)) = (all.number(layer, from), all.number(layer, to))
+        {
+            let own = all.assignments[layer].iter().filter(|other| other.is_on(from.stage(), old));
+            let twins = own.cloned().map(|mut assignment| {
+                assignment.target.copy = new;
+                assignment
+            });
+            let twins: Vec<Assignment> = twins.collect();
+            all.assignments[layer].extend(twins);
+        }
+        all.publish(&self.layers);
+    }
+
+    /// Takes away a copy and whatever moves its knobs. The first of an effect stays, as it can only
+    /// be switched off, but nothing moves it any more.
+    pub fn remove(&self, layer: usize, link: &Link) {
+        let mut all = self.all_copies();
+        let Some(copy) = all.number(layer, link) else { return };
+        all.assignments[layer].retain(|other| !other.is_on(link.stage(), copy));
+        all.layers[layer].retain(|other| Some(other.number) != copy);
         all.publish(&self.layers);
     }
 
@@ -289,12 +332,6 @@ impl EightfoldParams {
     /// What moves the knobs of a layer, also those of copies that are gone.
     pub fn assignments(&self, layer: usize) -> Vec<Assignment> {
         self.all_copies().assignments[layer].clone()
-    }
-
-    /// What moves one knob.
-    pub fn assignments_of(&self, layer: usize, target: &Target) -> Vec<Assignment> {
-        let all = self.all_copies();
-        all.assignments[layer].iter().filter(|other| other.target == *target).cloned().collect()
     }
 
     /// Lets a source move a knob, or changes how far it already does.
@@ -317,16 +354,31 @@ impl EightfoldParams {
         all.publish(&self.layers);
     }
 
-    /// Where in its range a knob is right now, from 0 to 1. None while nothing moves its effect.
-    pub fn moved_value(&self, layer: usize, target: &Target) -> Option<f32> {
+    /// What moves each knob of an effect, its switch included. The window asks once per effect and
+    /// frame. The audio thread never waits for it, as it has the knobs without this lock.
+    pub fn moves(&self, layer: usize, link: &Link) -> Vec<KnobMoves> {
+        let map = match link {
+            Link::First(stage) => self.layers[layer].effect(*stage).param_map(),
+            Link::Copy(knobs) => knobs.params().param_map(),
+        };
         let all = self.all_copies();
-        let moved = all.moved[layer]
-            .iter()
-            .find(|(copy, knobs)| *copy == target.copy && Some(knobs.stage()) == target.stage());
-        let map = moved?.1.params().param_map();
-        let (_, param, _) = map.iter().find(|(id, ..)| *id == target.id)?;
-        // SAFETY: the knobs are borrowed from `all`.
-        Some(unsafe { param.modulated_normalized_value() })
+        let Some(copy) = all.number(layer, link) else { return Vec::new() };
+        let own = |(of, knobs): &&MovedParams| *of == copy && knobs.stage() == link.stage();
+        let moved = all.moved[layer].iter().find(own);
+        let moved = moved.map(|(_, knobs)| knobs.params().param_map());
+        let knobs = map.into_iter().enumerate().map(|(index, (id, param, _))| {
+            let target = Target { copy, id };
+            let own = all.assignments[layer].iter().filter(|other| other.target == target);
+            KnobMoves {
+                layer,
+                param,
+                pulls: own.map(|assignment| (assignment.source, assignment.amount)).collect(),
+                // SAFETY: the knobs are borrowed from `all`.
+                now: moved.as_ref().map(|map| unsafe { map[index].1.modulated_normalized_value() }),
+                target,
+            }
+        });
+        knobs.collect()
     }
 
     /// The whole chain of a layer in playing order, with the effects that aren't in use.

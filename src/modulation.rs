@@ -92,6 +92,11 @@ impl Assignment {
         Self { source, target, amount: amount.clamp(-1.0, 1.0) }
     }
 
+    /// Whether it moves a knob of this effect: the copy with this number, or the first.
+    pub fn is_on(&self, stage: Stage, copy: Option<u32>) -> bool {
+        self.target.copy == copy && self.target.stage() == Some(stage)
+    }
+
     /// From an id like `env>dr_dr` or `env>c2_dr_dr`, and its value. None if it is no assignment,
     /// or one by a source only a later version has.
     pub fn read(id: &str, amount: f32) -> Option<Self> {
@@ -115,6 +120,34 @@ pub fn read_assignments(text: &str) -> Vec<Assignment> {
         Assignment::read(id, amount.trim().parse().ok()?)
     };
     text.lines().filter_map(line).collect()
+}
+
+/// What moves one knob of a layer's effect, for the window.
+pub struct KnobMoves {
+    pub layer: usize,
+    pub target: Target,
+    /// The knob as it was set.
+    pub param: ParamPtr,
+    pub pulls: Vec<(Source, f32)>,
+    /// Where in its range the knob is right now, from 0 to 1. None while nothing moves its effect.
+    pub now: Option<f32>,
+}
+
+impl KnobMoves {
+    /// Between which positions the sources can move the knob from where it is set.
+    pub fn range(&self, set: f32) -> (f32, f32) {
+        let (mut low, mut high) = (set, set);
+        for (source, amount) in &self.pulls {
+            if source.goes_both_ways() {
+                low -= amount.abs();
+                high += amount.abs();
+            } else {
+                low += amount.min(0.0);
+                high += amount.max(0.0);
+            }
+        }
+        (low.max(0.0), high.min(1.0))
+    }
 }
 
 struct Knob {
@@ -478,7 +511,7 @@ mod tests {
     use super::*;
     use crate::dsp::chain::Chain;
     use crate::dsp::modulation::Sources;
-    use crate::params::{CopyParams, EightfoldParams, read_copies};
+    use crate::params::{CopyParams, EightfoldParams, Link, read_copies};
 
     const RATE: f32 = 48_000.0;
 
@@ -519,6 +552,14 @@ mod tests {
 
     fn first(id: &str) -> Target {
         Target { copy: None, id: id.to_owned() }
+    }
+
+    fn moved_value(params: &EightfoldParams, layer: usize, target: &Target) -> Option<f32> {
+        let copies = params.copies(layer).into_iter();
+        let copies = copies.map(|copy| (Some(copy.number()), Link::Copy(copy.knobs)));
+        let first = (None, Link::First(target.stage()?));
+        let (_, link) = copies.chain([first]).find(|(copy, _)| *copy == target.copy)?;
+        params.moves(layer, &link).into_iter().find(|knob| knob.target == *target)?.now
     }
 
     fn play_with(params: &EightfoldParams, input: &[f32], buffer: usize) -> Vec<f32> {
@@ -701,11 +742,11 @@ mod tests {
         play(&params, &sine(110.0, 0.3, 0.3));
         assert_eq!(before, read(&params));
         // Half the range of a logarithmic knob from 20 to 2,000 Hz is 200 Hz.
-        assert_near(params.moved_value(0, &first("fl_lc")).unwrap(), 0.5, 1e-3);
+        assert_near(moved_value(&params, 0, &first("fl_lc")).unwrap(), 0.5, 1e-3);
         let set = params.layers[0].filter.high_cut.unmodulated_normalized_value();
-        let moved = params.moved_value(0, &first("fl_hc")).unwrap();
+        let moved = moved_value(&params, 0, &first("fl_hc")).unwrap();
         assert!((moved - set).abs() > 0.05, "{set} was moved to {moved}");
-        assert_eq!(params.moved_value(0, &first("dr_dr")), None);
+        assert_eq!(moved_value(&params, 0, &first("dr_dr")), None);
     }
 
     /// A knob at the end of its range still follows the hand.
@@ -714,11 +755,11 @@ mod tests {
         let params = with(&[("mc_1", 1.0), ("dr_mx", 0.9)]);
         assign(&params, "m1>dr_mx", 0.5);
         play(&params, &[0.0; 9_600]);
-        assert_eq!(params.moved_value(0, &first("dr_mx")), Some(1.0));
+        assert_eq!(moved_value(&params, 0, &first("dr_mx")), Some(1.0));
         set_id(&params, "dr_mx", 0.6);
         set_id(&params, "mc_1", 0.2);
         play(&params, &[0.0; 9_600]);
-        assert_near(params.moved_value(0, &first("dr_mx")).unwrap(), 0.7, 1e-3);
+        assert_near(moved_value(&params, 0, &first("dr_mx")).unwrap(), 0.7, 1e-3);
     }
 
     #[test]

@@ -5,6 +5,8 @@ pub const CARD: Color32 = Color32::from_rgb(0x1c, 0x1f, 0x27);
 pub const RAISED: Color32 = Color32::from_rgb(0x28, 0x2c, 0x36);
 pub const TRACK: Color32 = Color32::from_rgb(0x3b, 0x41, 0x4e);
 pub const ACCENT: Color32 = Color32::from_rgb(0x4f, 0xc8, 0xcc);
+/// Whatever moves knobs by itself.
+pub const MOTION: Color32 = Color32::from_rgb(0xf0, 0x82, 0xb8);
 pub const WARNING: Color32 = Color32::from_rgb(0xf4, 0x5d, 0x5d);
 pub const TEXT: Color32 = Color32::from_rgb(0xee, 0xf0, 0xf4);
 pub const TEXT_WEAK: Color32 = Color32::from_rgb(0xa3, 0xaa, 0xb8);

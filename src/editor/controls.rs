@@ -6,15 +6,16 @@ use std::marker::PhantomData;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Align2, Area, Button, Color32, Event, Id, Key, MouseWheelUnit, Order, Popup, Pos2, Rect,
-    Response, ScrollArea, Sense, SetOpenCommand, Shape, Stroke, StrokeKind, TextEdit, Ui, Vec2,
-    pos2, vec2,
+    Align2, Area, Button, Color32, Event, Id, Key, MouseWheelUnit, Order, Popup,
+    PopupCloseBehavior, Pos2, Rect, Response, ScrollArea, Sense, SetOpenCommand, Shape, Stroke,
+    StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
 use nice_plug::context::gui::GuiContext;
 use nice_plug::prelude::{Param, ParamPtr};
 
-use super::theme;
+use super::{modulation, theme};
 use crate::library::Targets;
+use crate::modulation::KnobMoves;
 use crate::params::{EDITS, EightfoldParams};
 
 pub const KNOB_SIZE: Vec2 = vec2(68.0, 96.0);
@@ -68,11 +69,18 @@ impl Setting<'_> {
         unsafe { self.param.default_normalized_value() }
     }
 
-    /// Between which positions a modulation moves the setting right now.
-    fn modulation(self) -> Option<(f32, f32)> {
+    /// Between which positions the plugin's sources, or else the host, move the setting.
+    fn moved_range(self, moves: Option<&KnobMoves>) -> Option<(f32, f32)> {
         // SAFETY: see `value`.
         let (set, played) = (self.value(), unsafe { self.param.modulated_normalized_value() });
-        (set != played).then(|| (set.min(played), set.max(played)))
+        match moves.filter(|moves| !moves.pulls.is_empty()) {
+            Some(moves) => Some(moves.range(played)),
+            None => (set != played).then(|| (set.min(played), set.max(played))),
+        }
+    }
+
+    pub fn is(self, param: ParamPtr) -> bool {
+        self.param == param
     }
 
     pub fn text(self, value: f32) -> String {
@@ -228,7 +236,14 @@ pub struct Panel<'a> {
 }
 
 impl Panel<'_> {
-    pub fn knob(&self, rect: Rect, control: Control, hint: &'static str) {
+    /// `moves` is what moves it, or nothing for a knob that can't be moved.
+    pub fn knob(
+        &self,
+        rect: Rect,
+        control: Control,
+        hint: &'static str,
+        moves: Option<&KnobMoves>,
+    ) {
         let Self { ui, hand, on, .. } = *self;
         let Control { label, setting, origin } = control;
         let response = ui.interact(rect, setting.id(), Sense::click_and_drag());
@@ -237,7 +252,7 @@ impl Panel<'_> {
         let value_rect =
             Rect::from_min_max(pos2(rect.left(), rect.bottom() - VALUE_HEIGHT), rect.max);
         let over_value = !response.dragged() && ui.rect_contains_pointer(value_rect);
-        let typing = self.edit_value(setting, &response, value_rect, over_value);
+        let typing = self.edit_value(setting, &response, value_rect, over_value, moves);
 
         let value = setting.value();
         let painter = ui.painter();
@@ -247,8 +262,13 @@ impl Panel<'_> {
         painter.add(arc(centre, RADIUS, 0.0, 1.0, Stroke::new(4.0, theme::TRACK)));
         let from = origin.position();
         painter.add(arc(centre, RADIUS, from.min(value), from.max(value), Stroke::new(4.0, color)));
-        if let Some((low, high)) = setting.modulation() {
-            painter.add(arc(centre, MODULATION_RADIUS, low, high, Stroke::new(2.0, theme::TEXT)));
+        if let Some((low, high)) = setting.moved_range(moves) {
+            let stroke = Stroke::new(2.0, theme::dim_unless(on, theme::MOTION));
+            painter.add(arc(centre, MODULATION_RADIUS, low, high, stroke));
+        }
+        if let Some(moves) = moves.filter(|moves| !moves.pulls.is_empty()) {
+            let now = on_circle(centre, moves.now.unwrap_or(value), MODULATION_RADIUS);
+            painter.circle_filled(now, 3.0, theme::dim_unless(on, theme::TEXT));
         }
         let body = RADIUS - 5.5;
         painter.circle_filled(centre + vec2(0.0, 1.5), body, theme::BACKGROUND);
@@ -292,7 +312,7 @@ impl Panel<'_> {
         let response = ui.interact(rect, setting.id(), Sense::click_and_drag());
         hand.explain(&response, hint);
         self.turn(setting, &response, response.drag_delta().x / rect.width());
-        if self.edit_value(setting, &response, rect, false) {
+        if self.edit_value(setting, &response, rect, false, None) {
             return;
         }
 
@@ -324,10 +344,17 @@ impl Panel<'_> {
         response: &Response,
         rect: Rect,
         over_value: bool,
+        moves: Option<&KnobMoves>,
     ) -> bool {
         let choices = setting.choices();
         let mut start = over_value && response.clicked();
-        response.context_menu(|ui| self.setting_menu(ui, setting, &mut start));
+        context_menu(response, |ui| {
+            self.setting_menu(ui, setting, &mut start);
+            if let Some(moves) = moves {
+                ui.separator();
+                modulation::draw_menu(ui, self.hand, moves);
+            }
+        });
 
         if let Some(choices) = choices {
             let open = start.then_some(SetOpenCommand::Toggle);
@@ -486,7 +513,22 @@ impl Panel<'_> {
         response
     }
 
-    pub fn chip(&self, rect: Rect, control: Control, hint: &'static str) {
+    /// Lets a switch be moved too. Marks it if it is.
+    pub fn switch_moves(&self, response: &Response, moves: &KnobMoves) {
+        if !moves.pulls.is_empty() {
+            let corner = response.rect.right_top() + vec2(-1.0, 1.0);
+            self.ui.painter().circle_filled(corner, 3.0, theme::MOTION);
+        }
+        context_menu(response, |ui| modulation::draw_menu(ui, self.hand, moves));
+    }
+
+    pub fn chip(
+        &self,
+        rect: Rect,
+        control: Control,
+        hint: &'static str,
+        moves: Option<&KnobMoves>,
+    ) {
         let response = self.toggle(rect, control.setting);
         self.hand.explain(&response, hint);
         let color = if control.setting.is_on() {
@@ -499,7 +541,16 @@ impl Panel<'_> {
             theme::dim_unless(self.on, theme::TEXT_WEAK)
         };
         frame_text(self.ui, rect, control.label, color);
+        if let Some(moves) = moves {
+            self.switch_moves(&response, moves);
+        }
     }
+}
+
+/// Stays open while things in it are clicked, unless they close it.
+fn context_menu(response: &Response, contents: impl FnOnce(&mut Ui)) {
+    let behavior = PopupCloseBehavior::CloseOnClickOutside;
+    Popup::context_menu(response).close_behavior(behavior).show(contents);
 }
 
 fn frame_text(ui: &Ui, rect: Rect, text: &str, color: Color32) {
@@ -536,6 +587,13 @@ pub fn draw_light(ui: &Ui, centre: Pos2, color: Color32, on: bool, hovered: bool
     } else {
         let color = if hovered { theme::TEXT } else { theme::TEXT_WEAK };
         ui.painter().circle_stroke(centre, 4.5, Stroke::new(1.5, color));
+    }
+}
+
+pub fn draw_cross(ui: &Ui, centre: Pos2, hovered: bool) {
+    let stroke = Stroke::new(1.5, if hovered { theme::WARNING } else { theme::TEXT_WEAK });
+    for side in [vec2(3.5, 3.5), vec2(3.5, -3.5)] {
+        ui.painter().line_segment([centre - side, centre + side], stroke);
     }
 }
 

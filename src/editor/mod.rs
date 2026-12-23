@@ -113,7 +113,7 @@ impl Page {
             Page::Rhythm => Color32::from_rgb(0xec, 0xcb, 0x55),
             Page::Space => Color32::from_rgb(0x69, 0xa8, 0xf8),
             Page::Synth => Color32::from_rgb(0x73, 0xd1, 0x7e),
-            Page::Motion => Color32::from_rgb(0xf0, 0x82, 0xb8),
+            Page::Motion => theme::MOTION,
         }
     }
 
@@ -182,7 +182,6 @@ pub struct EightfoldEditor {
     layer: usize,
     library: Library,
     browser: Browser,
-    picker: modulation::Picker,
     /// Why the last sound could not be saved or deleted, or empty.
     notice: String,
     /// Only there while the window is open.
@@ -206,7 +205,6 @@ pub fn create(
         layer: 0,
         library: Library::open(library::default_folder()),
         browser: Browser::default(),
-        picker: modulation::Picker::default(),
         notice: String::new(),
         host: None,
     };
@@ -335,7 +333,7 @@ impl EightfoldEditor {
         let request = menus.request.into_inner();
         if self.page == Page::Motion {
             let below = top_left + vec2(0.0, 2.0 * (CARD_HEIGHT + GAP));
-            self.picker.draw(ui, &self.params, self.layer, below);
+            modulation::draw_list(ui, hand, self.layer, below);
         }
         request
     }
@@ -355,6 +353,7 @@ impl EightfoldEditor {
                 help: help::of(stage),
                 power: Some(self.shown().switch(stage)),
                 face: link.face(self.shown()),
+                moves: params.moves(self.layer, link),
                 reduction_db: self.bars.reduction(self.layer, link),
                 menu: Some((menus, link.clone())),
             },
@@ -377,6 +376,7 @@ impl EightfoldEditor {
                     help,
                     power: None,
                     face,
+                    moves: Vec::new(),
                     reduction_db: None,
                     menu: None,
                 }
@@ -535,8 +535,8 @@ impl EightfoldEditor {
             let solo = Control { label: "S", setting: (&mix.solo).into(), origin: minimum };
             let level = Control { label: "Level", setting: (&mix.level).into(), origin: minimum };
             let pan = Control { label: "Pan", setting: (&mix.pan).into(), origin: Origin::Centre };
-            panel.chip(at(98.0, 22.0, 20.0), mute, help::MUTE);
-            panel.chip(at(124.0, 22.0, 20.0), solo, help::SOLO);
+            panel.chip(at(98.0, 22.0, 20.0), mute, help::MUTE, None);
+            panel.chip(at(124.0, 22.0, 20.0), solo, help::SOLO, None);
             panel.slider(at(156.0, 112.0, 22.0), level, help::LEVEL);
             panel.slider(at(274.0, 86.0, 22.0), pan, help::PAN);
         }
@@ -560,6 +560,9 @@ impl EightfoldEditor {
             let tab = Rect::from_min_size(pos2(left, header.top() + 4.0), size);
             left = tab.right() + 2.0;
             let response = ui.interact(tab, egui::Id::unique(("page", index)), Sense::click());
+            if page == Page::Motion && response.hovered() {
+                self.notes.hint.set("What moves knobs for you: waves, your playing and macros.");
+            }
             if response.clicked() {
                 self.page = page;
                 self.browser.is_open = false;

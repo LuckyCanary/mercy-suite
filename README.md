@@ -44,7 +44,7 @@ Copies that delay the sound add to that without a limit. The name predates all b
   played, and the pitch of the note (`dsp/modulation.rs`); the plugin has eight macros for the
   host's automation, which also reach the knobs of copies. Any of them can move any knob of the
   layer's effects by an amount either way, in shares of the knob's range (`modulation.rs`, the
-  Motion page).
+  Motion page and the right-click menu of every effect's knob or switch).
   - A knob is addressed by its layer, the copy it is on or none for the first of an effect, and its
     parameter id in the first layer. Copies have a number for that, the one in `c0`, which they keep
     when saved, moved, or when others go (`Copies::set` in `params.rs`). Older versions numbered
@@ -67,7 +67,9 @@ Copies that delay the sound add to that without a limit. The name predates all b
   as Reaper should save the whole state for their undo when a parameter moves. Loading a state puts it
   into the copies already playing where it can, so an undo doesn't interrupt the sound. The first
   effects a layer's chain shows while they are switched off are saved as `l1_shown` and so on. A knob's
-  `Setting::modulation` is the range its outer ring shows, and `setting_menu` its right-click menu.
+  outer ring shows how far sources can move it, and the dot on it where it is now. That comes from
+  `EightfoldParams::moves`, once per effect and frame. Removing an effect from the chain also removes
+  what moves its knobs, and a duplicate gets the same.
   The window's size is kept for all projects in `%APPDATA%\Eightfold\zoom`.
   `cargo test draw_pages -- --ignored` draws every page into `target/window`.
 

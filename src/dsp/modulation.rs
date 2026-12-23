@@ -45,6 +45,10 @@ impl Source {
         Source::Macro7,
         Source::Macro8,
     ];
+
+    pub fn goes_both_ways(self) -> bool {
+        matches!(self, Source::Lfo1 | Source::Lfo2)
+    }
 }
 
 /// Where every source is now, by [`Source::ALL`].

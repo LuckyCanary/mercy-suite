@@ -13,6 +13,8 @@ use nice_plug::context::gui::GuiContextInner;
 use nice_plug::prelude::*;
 
 use super::*;
+use crate::dsp::modulation::Source;
+use crate::modulation::{Assignment, KnobMoves};
 use crate::params::{CopyParams, EffectParams};
 use canvas::Canvas;
 
@@ -84,7 +86,6 @@ impl Window {
             layer: 0,
             library: Library::open(None),
             browser: Browser::default(),
-            picker: modulation::Picker::default(),
             notice: String::new(),
             host: None,
         };
@@ -195,6 +196,16 @@ impl Window {
         for pressed in [true, false] {
             self.frame(vec![Event::PointerMoved(at), button(at, pressed)]);
         }
+    }
+
+    fn right_click(&mut self, pos: Pos2) {
+        for pressed in [true, false] {
+            let button = PointerButton::Secondary;
+            let modifiers = Modifiers::default();
+            let event = Event::PointerButton { pos, button, pressed, modifiers };
+            self.frame(vec![Event::PointerMoved(pos), event]);
+        }
+        self.frame(vec![]);
     }
 
     fn show(&mut self, page: Page) {
@@ -828,42 +839,129 @@ fn the_names_of_the_sounds_are_saved_with_the_project() {
     assert_eq!(params.sound_name(0), "");
 }
 
+fn moves(window: &Window, link: &Link, id: &str) -> KnobMoves {
+    let moves = window.editor.params.moves(0, link);
+    moves.into_iter().find(|moves| moves.target.id == id).unwrap()
+}
+
 #[test]
-fn picking_a_source_and_a_knob_lets_one_move_the_other() {
+fn the_menu_of_a_knob_lets_a_source_move_it() {
     let mut window = Window::new();
-    window.show(Page::Motion);
-    // The first of these is the name on the card with its knobs.
-    let source = |window: &mut Window, name: &str| {
-        let texts = window.texts();
-        let last = texts.iter().rfind(|(text, _)| text == name).expect(name);
-        last.1.center()
+    window.show(Page::Dynamics);
+    let there = |window: &Window| moves(window, &Link::First(Stage::Filter), "fl_hc").pulls;
+    let marks = |window: &Window| {
+        let requests = window.requests();
+        assert!(requests.iter().all(|(_, name, _)| name == "Chain Edits"), "{requests:?}");
+        requests.len() / 3
     };
-    let lfo = source(&mut window, "LFO 2");
+    let knob = window.centre_of("High cut") - vec2(0.0, 35.0);
+    window.right_click(knob);
+    let lfo = window.centre_of("LFO 2");
     window.click(lfo);
-    let filter = window.centre_of("Filter");
-    window.click(filter);
-    let cut = window.centre_of("High Cut");
-    window.click(cut);
-    let target = crate::modulation::Target { copy: None, id: "fl_hc".to_owned() };
-    let there = |window: &Window| window.editor.params.assignments_of(0, &target);
-    assert_eq!(there(&window).len(), 1);
-    assert_eq!(there(&window)[0].source, crate::dsp::modulation::Source::Lfo2);
-    assert_eq!(there(&window)[0].amount, 0.5);
-    assert!(window.texts().iter().any(|(text, _)| text == "LFO 2: Filter High Cut"));
+    assert_eq!(there(&window), [(Source::Lfo2, 0.5)]);
+    assert_eq!(marks(&window), 1, "one step to undo, and the knob stays where it was set");
 
+    // The menu stays open to set how far.
     let amount = window.centre_of("+50%");
-    window.frame(vec![Event::PointerMoved(amount)]);
-    window.frame(vec![button(amount, true)]);
-    for step in 1..=10 {
-        window.frame(vec![Event::PointerMoved(amount - vec2(6.0 * step as f32, 0.0))]);
-    }
-    window.frame(vec![button(amount - vec2(60.0, 0.0), false)]);
-    let now = there(&window)[0].amount;
+    window.drag(amount, amount - vec2(60.0, 0.0));
+    let [(_, now)] = there(&window)[..] else { panic!("it should still move") };
     assert!((-0.35..-0.15).contains(&now), "dragged to {now}");
+    assert_eq!(marks(&window), 1, "a drag is one step");
 
-    window.click(cut);
-    assert!(there(&window).is_empty(), "a second click takes it away");
-    assert!(window.requests().is_empty(), "the knobs stay where they were set");
+    let amount = window.centre_of(&format!("{:+.0}%", 100.0 * now));
+    window.click(pos2(amount.x + 87.0, amount.y));
+    assert!(there(&window).is_empty());
+    assert_eq!(marks(&window), 1);
+}
+
+#[test]
+fn switches_can_be_moved_and_what_all_layers_share_cannot() {
+    let mut window = Window::new();
+    window.show(Page::Dynamics);
+    let has = |window: &mut Window| window.texts().iter().any(|(text, _)| text == "Move with");
+    for (name, up, can) in
+        [("Ceiling", 35.0, false), ("Input", 35.0, false), ("HPF", 0.0, true), ("EQ", 0.0, true)]
+    {
+        let at = window.centre_of(name) - vec2(0.0, up);
+        window.right_click(at);
+        assert_eq!(has(&mut window), can, "{name}");
+        window.click(pos2(5.0, 5.0));
+        window.frame(vec![]);
+        assert!(!has(&mut window), "a click elsewhere closes it");
+    }
+    let level = window.centre_of("Pan C");
+    window.right_click(level);
+    assert!(!has(&mut window));
+}
+
+#[test]
+fn a_duplicate_moves_alike_and_takes_its_moves_along_when_removed() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let tile = window.tile("Delay");
+    window.click(tile);
+    let knob = window.centre_of("Feedback") - vec2(0.0, 35.0);
+    window.right_click(knob);
+    let envelope = window.centre_of("Envelope");
+    window.click(envelope);
+    window.click(pos2(5.0, 5.0));
+    let first = Link::First(Stage::Delay);
+    assert_eq!(moves(&window, &first, "dl_fb").pulls, [(Source::Envelope, 0.5)]);
+
+    let duplicate = window.centre_of("Duplicate");
+    window.click(duplicate);
+    // One of a copy, which has more copies made of it in turn.
+    window.click(duplicate);
+    let copies = params.copies(0);
+    let links: Vec<Link> = copies.iter().map(|copy| Link::Copy(copy.knobs.clone())).collect();
+    assert_eq!(links.len(), 2);
+    for link in &links {
+        assert_eq!(moves(&window, link, "dl_fb").pulls, [(Source::Envelope, 0.5)]);
+    }
+    let saved = params.serialize_fields();
+
+    params
+        .assign(0, Assignment::new(Source::Pitch, moves(&window, &links[0], "dl_tn").target, 0.2));
+    let tile = window.tile("Delay 2");
+    window.frame(vec![Event::PointerMoved(tile)]);
+    window.click(tile + vec2(43.0, -25.0));
+    assert_eq!(params.assignments(0).len(), 2, "only those of the one removed are gone");
+    let removed = &links[0];
+    assert!(params.moves(0, removed).is_empty());
+
+    // An undo brings back the copy, its number and what moves it, and the other plays on.
+    params.deserialize_fields(&saved);
+    assert_eq!(params.serialize_fields(), saved);
+    let numbers = |copies: &[CopyParams]| copies.iter().map(CopyParams::number).collect::<Vec<_>>();
+    assert_eq!(numbers(&params.copies(0)), numbers(&copies));
+    assert!(Arc::ptr_eq(&params.copies(0)[1].knobs, &copies[1].knobs));
+}
+
+#[test]
+fn a_knob_shows_how_far_it_moves_and_where_it_is() {
+    let params = EightfoldParams::default();
+    let mut chain = crate::dsp::chain::Chain::new(48_000.0);
+    params.attach(chain.publisher(48_000.0));
+    let link = Link::First(Stage::Delay);
+    let knob = |params: &EightfoldParams| {
+        params.moves(0, &link).into_iter().find(|moves| moves.target.id == "dl_mx").unwrap()
+    };
+    assert_eq!(knob(&params).now, None);
+    for (source, amount) in [(Source::Macro1, 0.5), (Source::Lfo1, -0.1)] {
+        params.assign(0, Assignment::new(source, knob(&params).target, amount));
+    }
+    let (low, high) = knob(&params).range(0.2);
+    assert!((low - 0.1).abs() < 1e-5 && (high - 0.8).abs() < 1e-5, "{low} to {high}");
+    assert_eq!(knob(&params).range(0.9).1, 1.0);
+
+    params.unassign(0, Source::Lfo1, &knob(&params).target);
+    // SAFETY: the parameters are alive and used on one thread.
+    unsafe { params.macros.all()[0].as_ptr()._internal_set_normalized_value(1.0) };
+    let (mut left, mut right) = (vec![0.0; 4_800], vec![0.0; 4_800]);
+    chain.process(&params.settings(120.0), &mut left, &mut right, None);
+    let now = knob(&params).now.unwrap();
+    assert!((now - 0.7).abs() < 0.01, "at {now}");
+    assert!((params.layers[0].delay.mix.value() - 0.2).abs() < 1e-5, "the knob itself stays");
 }
 
 #[test]
@@ -883,7 +981,7 @@ fn many_assignments_stay_inside_the_window() {
     window.editor.page = Page::Motion;
     let bounds = Rect::from_min_size(Pos2::ZERO, vec2(WINDOW_SIZE.width, WINDOW_SIZE.height));
     let texts = window.texts();
-    assert!(texts.iter().any(|(text, _)| text == "LFO 1: Drive 3 Drive"));
+    assert!(texts.iter().any(|(text, _)| text == "LFO 1: Drive 2 Drive"));
     for (text, rect) in texts {
         assert!(bounds.contains_rect(rect), "{text:?} leaves the window at {rect:?}");
     }
@@ -941,6 +1039,16 @@ fn draw_pages() {
     window.click(kind);
     window.frame(vec![]);
     save(&mut window, "choices");
+    window.click(pos2(5.0, 5.0));
+    let drive = moves(&window, &Link::First(Stage::Saturation), "st_dr").target;
+    params.assign(0, Assignment::new(Source::Envelope, drive.clone(), 0.4));
+    params.assign(0, Assignment::new(Source::Lfo1, drive, -0.1));
+    let knob = window.centre_of("Lows") - vec2(96.0, 35.0);
+    window.right_click(knob);
+    save(&mut window, "menu");
+    window.click(pos2(5.0, 5.0));
+    window.show(Page::Motion);
+    save(&mut window, "motion-list");
     window.editor.browser.is_open = true;
     save(&mut window, "browser");
 }

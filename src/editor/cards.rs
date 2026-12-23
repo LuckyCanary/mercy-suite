@@ -4,11 +4,12 @@ use egui::{Align2, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use nice_plug::prelude::BoolParam;
 
 use super::browser::EffectMenus;
-use super::controls::{Hand, KNOB_SIZE, Panel, chip_width, cut_text};
+use super::controls::{Hand, KNOB_SIZE, Panel, Setting, chip_width, cut_text};
 use super::faces::{self, Face};
 use super::help::{self, Help};
 use super::meters::draw_reduction;
 use super::{Page, theme};
+use crate::modulation::KnobMoves;
 use crate::params::{LimiterParams, Link};
 
 const TITLE_HEIGHT: f32 = 34.0;
@@ -38,6 +39,8 @@ pub struct Card<'a> {
     /// None for what is always on.
     pub power: Option<&'a BoolParam>,
     pub face: Face<'a>,
+    /// What moves its knobs. Empty if they can't be moved.
+    pub moves: Vec<KnobMoves>,
     pub reduction_db: Option<f32>,
     /// What its presets are for, if it has any.
     pub menu: Option<(&'a EffectMenus<'a>, Link)>,
@@ -51,6 +54,7 @@ impl<'a> Card<'a> {
             help: &help::LIMITER,
             power: Some(&params.on),
             face: faces::limiter(params),
+            moves: Vec::new(),
             reduction_db: Some(reduction_db),
             menu: None,
         }
@@ -61,6 +65,10 @@ impl<'a> Card<'a> {
     pub fn places(&self) -> usize {
         let title = 2 + self.face.chips.len() + usize::from(self.reduction_db.is_some());
         self.face.knobs.len().max(title)
+    }
+
+    fn moves(&self, setting: Setting) -> Option<&KnobMoves> {
+        self.moves.iter().find(|moves| setting.is(moves.param))
     }
 
     /// Fills the rectangle, with the knobs in as many rows as asked for. Returns how much of the
@@ -80,7 +88,13 @@ impl<'a> Card<'a> {
             pos2(left + name.size().x + 6.0, rect.top() + TITLE_HEIGHT),
         );
         let response = match self.power {
-            Some(power) => panel.light(title.translate(vec2(6.0, 0.0)), power.into()),
+            Some(power) => {
+                let response = panel.light(title.translate(vec2(6.0, 0.0)), power.into());
+                if let Some(moves) = self.moves(power.into()) {
+                    panel.switch_moves(&response, moves);
+                }
+                response
+            }
             None => ui.interact(title, egui::Id::unique(&self.name), Sense::hover()),
         };
         hand.explain(&response, self.help.about);
@@ -105,7 +119,8 @@ impl<'a> Card<'a> {
         }
         for chip in &self.face.chips {
             let size = vec2(chip_width(ui, chip.label), 20.0);
-            panel.chip(extra(size), *chip, self.help.control(chip.label));
+            let hint = self.help.control(chip.label);
+            panel.chip(extra(size), *chip, hint, self.moves(chip.setting));
         }
         if let Some(db) = self.reduction_db {
             draw_reduction(ui, extra(vec2(80.0, 18.0)), db);
@@ -135,6 +150,7 @@ impl<'a> Card<'a> {
                 Rect::from_min_size(first + cell, KNOB_SIZE),
                 *knob,
                 self.help.control(knob.label),
+                self.moves(knob.setting),
             );
         }
         rest

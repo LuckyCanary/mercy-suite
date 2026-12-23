@@ -12,7 +12,7 @@ use nice_plug::prelude::Param;
 use super::browser::EffectMenus;
 use super::cards::{self, Card};
 use super::controls::{
-    Hand, Panel, Setting, chip_width, cut_text, draw_light, menu_entry, text_button,
+    Hand, Panel, Setting, chip_width, cut_text, draw_cross, draw_light, menu_entry, text_button,
 };
 use super::meters::Bars;
 use super::{GAP, PAGE_HEIGHT, Page, ROW_WIDTH, help, theme};
@@ -428,7 +428,7 @@ impl Chain {
             Action::Duplicate(link) => {
                 let copy = link.duplicate(&params.layers[layer]);
                 let at = shown.iter().position(|other| *other == link).map_or(0, |at| at + 1);
-                place(hand, layer, shown, &copy, at);
+                place(hand, layer, shown, &copy, at, Some(&link));
                 self.selected[layer] = Some(Selected::Link(copy));
             }
             Action::Remove(link) => {
@@ -437,30 +437,22 @@ impl Chain {
                 if self.selected[layer] == Some(Selected::Link(link.clone())) {
                     self.selected[layer] = neighbour.cloned().map(Selected::Link);
                 }
-                match &link {
-                    Link::First(stage) => {
-                        params.show(layer, *stage, false);
-                        let switch = params.layers[layer].switch(*stage);
-                        if switch.value() {
-                            self.leaving[layer].push((*stage, self.now));
-                            hand.change(switch.into(), 0.0);
-                        } else {
-                            hand.mark_edit();
-                        }
-                    }
-                    Link::Copy(knobs) => {
-                        let mut copies = params.copies(layer);
-                        copies.retain(|copy| !Arc::ptr_eq(&copy.knobs, knobs));
-                        params.set_copies(layer, copies);
-                        hand.mark_edit();
+                if let Link::First(stage) = &link {
+                    params.show(layer, *stage, false);
+                    let switch = params.layers[layer].switch(*stage);
+                    if switch.value() {
+                        self.leaving[layer].push((*stage, self.now));
+                        hand.change(switch.into(), 0.0);
                     }
                 }
+                params.remove(layer, &link);
+                hand.mark_edit();
             }
-            Action::Move(link, to) => place(hand, layer, shown, &link, to),
+            Action::Move(link, to) => place(hand, layer, shown, &link, to, None),
             Action::Add(stage, to) => {
                 let first = Link::First(stage);
                 let link = if shown.contains(&first) { Link::new_copy(stage) } else { first };
-                place(hand, layer, shown, &link, to);
+                place(hand, layer, shown, &link, to, None);
                 if !link.is_copy() {
                     self.leaving[layer].retain(|(other, _)| *other != stage);
                     params.show(layer, stage, true);
@@ -473,8 +465,9 @@ impl Chain {
 }
 
 /// Puts an effect at a place among those shown, whether it was in the chain before or not. All
-/// others, also those not in use, stay in the order they were in.
-fn place(hand: Hand, layer: usize, shown: &[Link], link: &Link, to: usize) {
+/// others, also those not in use, stay in the order they were in. Whatever moves the one it is a
+/// `twin` of moves it too.
+fn place(hand: Hand, layer: usize, shown: &[Link], link: &Link, to: usize, twin: Option<&Link>) {
     let params = hand.params;
     let mut links = params.links(layer);
     links.retain(|other| other != link);
@@ -511,7 +504,7 @@ fn place(hand: Hand, layer: usize, shown: &[Link], link: &Link, to: usize) {
     let same =
         |(a, b): (&CopyParams, &CopyParams)| Arc::ptr_eq(&a.knobs, &b.knobs) && a.after == b.after;
     if before.len() != copies.len() || !before.iter().zip(&copies).all(same) {
-        params.set_copies(layer, copies);
+        params.set_copies_with_twin(layer, copies, twin.map(|twin| (twin, link)));
         hand.mark_edit();
     }
 }
@@ -519,6 +512,17 @@ fn place(hand: Hand, layer: usize, shown: &[Link], link: &Link, to: usize) {
 fn color_of(stage: Stage) -> Color32 {
     let page = Page::ALL.into_iter().find(|page| page.stages().any(|other| other == stage));
     page.map_or(theme::ACCENT, Page::color)
+}
+
+/// Every effect of a layer by the name it has in the chain.
+pub fn all_names(params: &EightfoldParams, layer: usize) -> Vec<(Link, String)> {
+    let shown = Chain::shown(params, layer);
+    let names = names(&shown);
+    let name = |link: &Link| match shown.iter().position(|other| other == link) {
+        Some(index) => names[index].clone(),
+        None => stage_name(link.stage()).to_owned(),
+    };
+    params.links(layer).into_iter().map(|link| (link.clone(), name(&link))).collect()
 }
 
 fn link_id(link: &Link) -> Id {
@@ -565,13 +569,6 @@ fn draw_arrow(ui: &Ui, origin: Pos2, index: usize) {
     let tip = tile(origin, index).left_center() - vec2(5.0, 0.0);
     let points = vec![tip - vec2(5.0, 5.0), tip, tip - vec2(5.0, -5.0)];
     ui.painter().add(Shape::line(points, Stroke::new(2.0, theme::TRACK)));
-}
-
-fn draw_cross(ui: &Ui, centre: Pos2, hovered: bool) {
-    let stroke = Stroke::new(1.5, if hovered { theme::WARNING } else { theme::TEXT_WEAK });
-    for side in [vec2(3.5, 3.5), vec2(3.5, -3.5)] {
-        ui.painter().line_segment([centre - side, centre + side], stroke);
-    }
 }
 
 struct Look<'a> {
@@ -674,6 +671,7 @@ fn draw_detail(
         help: help::of(link.stage()),
         power: Some(link.switch(settings)),
         face: link.face(settings),
+        moves: params.moves(layer, link),
         reduction_db: bars.reduction(layer, link),
         menu: Some((menus, link.clone())),
     };
