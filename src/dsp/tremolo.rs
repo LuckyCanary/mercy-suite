@@ -32,6 +32,10 @@ impl Tremolo {
             pan: Fader::new(sample_rate),
         }
     }
+
+    pub fn align(&mut self, phase: f32) {
+        self.phase = phase;
+    }
 }
 
 /// A sine squeezed towards a square. Its edges stay rounded, since a true square would click.

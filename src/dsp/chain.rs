@@ -114,6 +114,11 @@ impl Chain {
         self.limiter.latency()
     }
 
+    /// Puts the tremolo's wave at `phase`, from 0 to 1, for the next sample.
+    pub fn align_tremolo(&mut self, phase: f32) {
+        self.tremolo.effect.align(phase);
+    }
+
     /// Takes any number of samples, the same for both channels.
     pub fn process(&mut self, settings: &Settings, left: &mut [f32], right: &mut [f32]) -> Levels {
         let mut levels = Levels::default();

@@ -616,3 +616,131 @@ fn drives_follow_dying_notes_behind_a_wah() {
         assert_eq!(silenced, 0, "{}: notes cut off", kind as u8);
     }
 }
+
+/// Every effect on, at settings that make each one work.
+fn everything_on() -> Settings {
+    let mut s = EightfoldParams::default().settings(120.0);
+    s.gate.0 = true;
+    s.filter.0 = true;
+    s.eq.0 = true;
+    s.compressor.0 = true;
+    s.wah.0 = true;
+    s.drive.0 = true;
+    s.saturation.0 = true;
+    s.crusher.0 = true;
+    s.pitch.0 = true;
+    s.chorus.0 = true;
+    s.flanger.0 = true;
+    s.phaser.0 = true;
+    s.tremolo.0 = true;
+    s.delay.0 = true;
+    s.reverb.0 = true;
+    s.width.0 = true;
+    s.limiter.0 = true;
+    s
+}
+
+/// What each effect costs, in percent of one processor core. Run it with
+/// `cargo test --release -- --ignored --nocapture cpu_cost`.
+#[test]
+#[ignore]
+fn cpu_cost() {
+    let input = noise(9, 10 * RATE as usize);
+    let percent = |settings: &Settings| {
+        let mut chain = Chain::new(RATE);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        let start = std::time::Instant::now();
+        for (left, right) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+            chain.process(settings, left, right);
+        }
+        start.elapsed().as_secs_f64() * 10.0
+    };
+    println!("everything off: {:.2}%", percent(&all_off()));
+    println!("everything on: {:.2}%", percent(&everything_on()));
+}
+
+/// A bass note is slower than a quick release. The gain must not follow its single waves.
+#[test]
+fn compressor_leaves_bass_undistorted() {
+    let mut settings = all_off();
+    settings.compressor = (
+        true,
+        CompressorSettings {
+            threshold_db: -30.0,
+            ratio: 8.0,
+            attack_ms: 1.0,
+            release_ms: 30.0,
+            makeup_db: 0.0,
+            mix: 1.0,
+            sidechain_filter: false,
+        },
+    );
+    let output = run(&settings, sine(50.0, 2.0).iter().map(|x| x * 0.5).collect());
+    let third = tone_db(&output, 150.0) - tone_db(&output, 50.0);
+    assert!(third < -60.0, "third harmonic at {third} dB");
+}
+
+/// Drive should change the sound, not mainly its loudness.
+#[test]
+fn drive_keeps_its_loudness() {
+    let input = plucks(2.0);
+    for kind in [DriveKind::Overdrive, DriveKind::Distortion, DriveKind::Fuzz] {
+        for drive_db in [0.0, 20.0, 40.0] {
+            let mut settings = all_off();
+            settings.drive =
+                (true, DriveSettings { kind, drive_db, tone_hz: 4_000.0, level_db: 0.0, mix: 1.0 });
+            let change = power_db(&run(&settings, input.clone())) - power_db(&input);
+            assert_near(change, 0.0, 4.5, &format!("{} at {drive_db} dB", kind as u8));
+        }
+    }
+}
+
+/// Counts the allocations of threads that ask for it. Allocating on the audio thread can wait on
+/// a lock, which shows as rare dropouts, so processing must never do it.
+struct CountingAllocator;
+
+thread_local! {
+    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// SAFETY: hands everything on to the system allocator unchanged.
+unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        if COUNTING.try_with(std::cell::Cell::get).unwrap_or(false) {
+            ALLOCATIONS.with(|count| count.set(count.get() + 1));
+        }
+        // SAFETY: the caller's promises about `layout` pass through.
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: as in `alloc`.
+        unsafe { std::alloc::System.dealloc(pointer, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+#[test]
+fn processing_never_allocates() {
+    // Building parameters allocates their names, which happens once, outside processing.
+    let params = EightfoldParams::default();
+    let mut bypassed = all_off();
+    bypassed.bypass = true;
+    let choices = [everything_on(), all_off(), bypassed];
+    let mut chain = Chain::new(RATE);
+    let mut left = noise(4, 4_096);
+    let mut right = noise(5, 4_096);
+    COUNTING.with(|on| on.set(true));
+    for (round, size) in [1, 7, 32, 33, 512, 4_096].into_iter().cycle().take(60).enumerate() {
+        // As the plugin does for every buffer.
+        let from_knobs = params.settings(90.0);
+        let settings = if round % 4 == 3 { &from_knobs } else { &choices[round % 3] };
+        chain.process(settings, &mut left[..size], &mut right[..size]);
+        chain.align_tremolo(0.25);
+    }
+    COUNTING.with(|on| on.set(false));
+    assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);
+}

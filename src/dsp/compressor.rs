@@ -6,6 +6,40 @@ use super::{Frame, db_to_gain, gain_to_db, keep, lerp};
 const KNEE_DB: f32 = 6.0;
 /// The sidechain filter keeps bass from pumping the whole mix.
 const SIDECHAIN_HZ: f32 = 120.0;
+/// The level is the loudest sample of the last one to two of these. Longer than half a wave of
+/// 42 Hz, so the gain stops following the single waves of bass notes, which distorts them.
+const HOLD_SECONDS: f32 = 0.012;
+
+/// The loudest value of the last one to two stretches of a fixed length. Two running maxima
+/// give that without remembering every sample.
+struct PeakHold {
+    length: usize,
+    filled: usize,
+    current: f32,
+    previous: f32,
+}
+
+impl PeakHold {
+    fn new(length: usize) -> Self {
+        Self { length: length.max(1), filled: 0, current: 0.0, previous: 0.0 }
+    }
+
+    fn next(&mut self, value: f32) -> f32 {
+        self.current = self.current.max(value);
+        let peak = self.current.max(self.previous);
+        self.filled += 1;
+        if self.filled == self.length {
+            self.previous = self.current;
+            self.current = 0.0;
+            self.filled = 0;
+        }
+        peak
+    }
+
+    fn reset(&mut self) {
+        (self.filled, self.current, self.previous) = (0, 0.0, 0.0);
+    }
+}
 
 pub struct CompressorSettings {
     pub threshold_db: f32,
@@ -26,6 +60,7 @@ pub struct Compressor {
     mix: Smooth,
     sidechain: Coefficients,
     sidechain_filters: [Svf; 2],
+    peak: PeakHold,
     /// Deepest gain reduction in the last run of frames, for the meter.
     pub peak_reduction_db: f32,
 }
@@ -34,6 +69,7 @@ impl Compressor {
     pub fn new(sample_rate: f32) -> Self {
         Self {
             sample_rate,
+            peak: PeakHold::new((HOLD_SECONDS * sample_rate) as usize),
             reduction_db: 0.0,
             makeup: Smooth::new(sample_rate, 20.0),
             mix: Smooth::new(sample_rate, 20.0),
@@ -76,7 +112,7 @@ impl Effect for Compressor {
                 *filtered = filter.process(&self.sidechain, sample);
             }
             let heard = if settings.sidechain_filter { filtered } else { *frame };
-            let level = gain_to_db(heard[0].abs().max(heard[1].abs()));
+            let level = gain_to_db(self.peak.next(heard[0].abs().max(heard[1].abs())));
             let wanted = wanted_reduction(settings, level);
             let keep = if wanted > self.reduction_db { attack } else { release };
             self.reduction_db = wanted + (self.reduction_db - wanted) * keep;
@@ -92,6 +128,7 @@ impl Effect for Compressor {
 
     fn reset(&mut self) {
         self.reduction_db = 0.0;
+        self.peak.reset();
         self.peak_reduction_db = 0.0;
         self.makeup.reset();
         self.mix.reset();

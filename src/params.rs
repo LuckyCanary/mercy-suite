@@ -414,6 +414,13 @@ impl Division {
 }
 
 impl EightfoldParams {
+    /// How many beats one tremolo wave lasts, while it follows the tempo.
+    pub fn tremolo_cycle_beats(&self, tempo: f32) -> Option<f64> {
+        let tremolo = &self.tremolo;
+        let seconds = tremolo.division.value().seconds(tempo);
+        tremolo.sync.value().then(|| f64::from(seconds * tempo / 60.0))
+    }
+
     pub fn settings(&self, tempo: f32) -> Settings {
         let Self {
             trim,

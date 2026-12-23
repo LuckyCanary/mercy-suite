@@ -5,8 +5,9 @@ use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
 use super::{Frame, db_to_gain, keep, lerp};
 
-/// The level at which Drive leaves the loudness alone, about -9 dB.
-const REFERENCE: f32 = 0.35;
+/// The level at which Drive leaves the loudness alone, about -16 dB. That is near the average
+/// level of playing, so turning Drive up changes the sound more than its loudness.
+const REFERENCE: f32 = 0.15;
 /// Gain into the second clipping stage of Distortion and Fuzz.
 const SECOND_STAGE: f32 = 3.0;
 /// Lopsided clipping leaves an offset that would eat headroom further on.
@@ -50,7 +51,7 @@ impl DriveKind {
     fn voicing(self) -> Voicing {
         match self {
             Self::Overdrive => {
-                Voicing { gain: 1.0, lopsided: 0.6, bias: 0.3, low_cut_hz: 150.0, stages: 1 }
+                Voicing { gain: 1.0, lopsided: 0.6, bias: 0.3, low_cut_hz: 100.0, stages: 1 }
             }
             Self::Distortion => {
                 Voicing { gain: 4.0, lopsided: 1.0, bias: 0.0, low_cut_hz: 90.0, stages: 2 }

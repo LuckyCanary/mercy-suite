@@ -9,7 +9,9 @@ limiter and output trim, always in that order. The name predates all but eight o
   test in `dsp/tests.rs` that measures what its knobs promise. New settings must default to the
   sound without them, so existing projects keep sounding the same.
 
-- Test: `cargo test`. The tests measure the sound and run the window without a display.
+- Test: `cargo test`. The tests measure the sound, run the window without a display, and fail if
+  processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints
+  the processor load.
 - Build for Windows from Linux: `cargo xwin build --release --target x86_64-pc-windows-msvc`
   (on Windows itself, `cargo build --release`). Then copy `eightfold.dll` from
   `target/x86_64-pc-windows-msvc/release` (`target/release` on Windows) to

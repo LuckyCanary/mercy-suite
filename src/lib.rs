@@ -23,6 +23,7 @@ struct Eightfold {
     editor_state: Arc<EguiEditorState>,
     repaint: RepaintNotifier,
     chain: Chain,
+    mono_input: bool,
 }
 
 impl Default for Eightfold {
@@ -34,6 +35,7 @@ impl Default for Eightfold {
             repaint: RepaintNotifier::new(),
             // The host's sample rate replaces this one in `activate`.
             chain: Chain::new(48_000.0),
+            mono_input: false,
         }
     }
 }
@@ -45,11 +47,20 @@ impl Plugin for Eightfold {
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
-        main_input_channels: NonZeroU32::new(2),
-        main_output_channels: NonZeroU32::new(2),
-        ..AudioIOLayout::const_default()
-    }];
+    // Mono in, stereo out suits guitar tracks in hosts that keep them mono, and the stereo effects
+    // still spread the sound.
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(2),
+            main_output_channels: NonZeroU32::new(2),
+            ..AudioIOLayout::const_default()
+        },
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(1),
+            main_output_channels: NonZeroU32::new(2),
+            ..AudioIOLayout::const_default()
+        },
+    ];
 
     const SAMPLE_ACCURATE_AUTOMATION: bool = true;
 
@@ -72,10 +83,11 @@ impl Plugin for Eightfold {
 
     fn activate(
         &mut self,
-        _audio_io_layout: &AudioIOLayout,
+        audio_io_layout: &AudioIOLayout,
         buffer_config: &BufferConfig,
         context: &mut impl ActivateContext<Self>,
     ) -> bool {
+        self.mono_input = audio_io_layout.main_input_channels == NonZeroU32::new(1);
         self.chain = Chain::new(buffer_config.sample_rate);
         context.set_latency_samples(self.chain.latency() as u32);
         true
@@ -91,13 +103,25 @@ impl Plugin for Eightfold {
         _aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        let transport = context.transport();
         // Some hosts report a tempo of zero while stopped.
-        let tempo = context.transport().tempo.filter(|tempo| *tempo > 0.0);
-        let settings = self.params.settings(tempo.unwrap_or(DEFAULT_TEMPO) as f32);
+        let tempo = transport.tempo.filter(|tempo| *tempo > 0.0).unwrap_or(DEFAULT_TEMPO);
+        let settings = self.params.settings(tempo as f32);
+        // While the song plays, a synced tremolo follows its beats instead of only their speed.
+        let tremolo_cycle = self.params.tremolo_cycle_beats(tempo as f32);
+        if let (Some(cycle), true, Some(beats)) =
+            (tremolo_cycle, transport.playing, transport.pos_beats())
+        {
+            self.chain.align_tremolo((beats / cycle).rem_euclid(1.0) as f32);
+        }
 
         let [left, right] = buffer.as_slice() else {
-            return ProcessStatus::Error("Eightfold needs a stereo track");
+            return ProcessStatus::Error("Eightfold needs a stereo output");
         };
+        // The host only fills the first channel.
+        if self.mono_input {
+            right.copy_from_slice(left);
+        }
         let levels = self.chain.process(&settings, left, right);
 
         if self.editor_state.is_open() {
