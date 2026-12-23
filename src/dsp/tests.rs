@@ -797,6 +797,7 @@ fn amp(kind: AmpKind, gain_db: f32, master_db: f32) -> (bool, AmpSettings) {
         bass_db: 0.0,
         mid_db: 0.0,
         treble_db: 0.0,
+        presence_db: 0.0,
         master_db,
         sag: 1.0,
         level_db: 0.0,
@@ -888,6 +889,30 @@ fn amp_adds_no_aliasing() {
         let alias = tone_db(&output, hz) - tone_db(&output, 5_000.0);
         assert!(alias < -50.0, "{alias} dB at {hz} Hz");
     }
+}
+
+#[test]
+fn microphone_and_presence_move_the_highs() {
+    let level = |hz: f32, settings: &Settings| {
+        tone_db(&run(settings, sine(hz, 1.0).iter().map(|x| x * 0.01).collect()), hz)
+    };
+    // Against the body, how bright the cabinet is with the microphone there.
+    let bright = |mic: f32| {
+        let mut settings = all_off();
+        settings.layers[0].cabinet.0 = true;
+        settings.layers[0].cabinet.1.mic = mic;
+        level(4_000.0, &settings) - level(300.0, &settings)
+    };
+    let [middle, halfway, edge] = [0.0, 0.5, 1.0].map(bright);
+    assert!(middle > halfway + 3.0 && halfway > edge + 3.0, "{middle}, {halfway}, {edge} dB");
+
+    let top = |presence_db: f32| {
+        let mut settings = all_off();
+        settings.layers[0].amp = amp(AmpKind::Clean, 0.0, 0.0);
+        settings.layers[0].amp.1.presence_db = presence_db;
+        level(9_000.0, &settings)
+    };
+    assert_near(top(6.0) - top(0.0), 6.0, 0.5, "presence");
 }
 
 #[test]

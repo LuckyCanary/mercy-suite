@@ -267,13 +267,14 @@ fn amp(p: &AmpParams) -> Face<'_> {
         .centred_knob("Bass", &p.bass)
         .centred_knob("Mid", &p.mid)
         .centred_knob("Treble", &p.treble)
+        .centred_knob("Presence", &p.presence)
         .knob("Master", &p.master)
         .knob("Sag", &p.sag)
         .centred_knob("Level", &p.level)
         .knob("Mix", &p.mix);
     // A capture has the rest of the real amp built in.
     let idle = if p.capture.file.is_ready() {
-        vec!["Type", "Low cut", "Bias", "Master", "Sag"]
+        vec!["Type", "Low cut", "Bias", "Presence", "Master", "Sag"]
     } else {
         Vec::new()
     };
@@ -283,6 +284,7 @@ fn amp(p: &AmpParams) -> Face<'_> {
 fn cabinet(p: &CabinetParams) -> Face<'_> {
     let face = Face::default()
         .knob("Type", &p.kind)
+        .knob("Mic", &p.mic)
         .centred_knob("Presence", &p.presence)
         .knob("Low cut", &p.low_cut)
         .knob("High cut", &p.high_cut)
@@ -292,11 +294,11 @@ fn cabinet(p: &CabinetParams) -> Face<'_> {
         .knob("Mix", &p.mix);
     let [first, second] = p.responses.each_ref().map(|response| &response.file);
     let idle = match (first.is_ready(), second.is_ready()) {
-        (true, true) => vec!["Type"],
+        (true, true) => vec!["Type", "Mic"],
         (false, false) => vec!["Blend 1-2", "Level 2", "Align 2"],
         // The first alone takes no notice of the second's level.
-        (true, false) => vec!["Type", "Blend 1-2", "Level 2", "Align 2"],
-        (false, true) => vec!["Type", "Blend 1-2", "Align 2"],
+        (true, false) => vec!["Type", "Mic", "Blend 1-2", "Level 2", "Align 2"],
+        (false, true) => vec!["Type", "Mic", "Blend 1-2", "Align 2"],
     };
     Face { files: vec![("Speaker 1", first), ("Speaker 2", second)], idle, ..face }
 }

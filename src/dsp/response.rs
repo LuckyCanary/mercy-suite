@@ -142,11 +142,14 @@ mod tests {
             let loudness = measure(&response, 48_000.0).0;
             assert!((loudness / LOUDNESS - 1.0).abs() < 0.01, "{loudness} at {hz} Hz");
         }
-        let mut built_in = vec![[0.0; 2]; 8_192];
-        built_in[0] = [1.0; 2];
-        Cabinet::new(48_000.0).shape_built_in(CabinetKind::British, 0.0, &mut built_in);
-        let loudness = measure(&built_in, 48_000.0).0;
-        assert!((loudness / LOUDNESS - 1.0).abs() < 0.02, "the cabinet's is {loudness}");
+        use CabinetKind::{American, Bass, British, Combo};
+        let loudness = [Combo, British, American, Bass].map(|kind| {
+            let mut built_in = vec![[0.0; 2]; 8_192];
+            built_in[0] = [1.0; 2];
+            Cabinet::new(48_000.0).shape_built_in(kind, 0.0, 0.5, &mut built_in);
+            measure(&built_in, 48_000.0).0 / LOUDNESS
+        });
+        assert!(loudness.iter().all(|share| (share - 1.0).abs() < 0.02), "{loudness:?}");
     }
 
     #[test]

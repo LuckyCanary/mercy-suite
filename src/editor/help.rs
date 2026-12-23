@@ -253,6 +253,7 @@ pub fn of(stage: Stage) -> &'static Help {
                 ("Bass", "Lifts or cuts the lows after the preamp."),
                 ("Mid", "Lifts or cuts the mids after the preamp."),
                 ("Treble", "Lifts or cuts the highs after the preamp."),
+                ("Presence", "Lifts or cuts the top of the power stage, after all distortion."),
                 ("Master", "Drives the power stage, for thickness and squash."),
                 (
                     "Sag",
@@ -269,6 +270,10 @@ pub fn of(stage: Stage) -> &'static Help {
             about: "The speaker cabinet and microphone after an amp or drive.",
             controls: &[
                 ("Type", "The speakers in the cabinet."),
+                (
+                    "Mic",
+                    "Where the microphone stands: the bright middle of the speaker to the left, its dark edge to the right.",
+                ),
                 ("Presence", "Lifts or cuts the bite of the pick."),
                 ("Low cut", "Takes out rumble and boom below it."),
                 ("High cut", "Takes out fizz above it."),

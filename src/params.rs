@@ -1320,6 +1320,8 @@ pub struct AmpParams {
     pub mid: FloatParam,
     #[id = "am_tr"]
     pub treble: FloatParam,
+    #[id = "am_pr"]
+    pub presence: FloatParam,
     #[id = "am_ms"]
     pub master: FloatParam,
     #[id = "am_lv"]
@@ -1343,6 +1345,8 @@ pub struct CabinetParams {
     pub kind: EnumParam<CabinetType>,
     #[id = "cb_pr"]
     pub presence: FloatParam,
+    #[id = "cb_mc"]
+    pub mic: FloatParam,
     #[id = "cb_mx"]
     pub mix: FloatParam,
     #[id = "cb_lc"]
@@ -2856,6 +2860,7 @@ impl EffectKnobs for AmpParams {
             bass: decibels(&name("Amp Bass"), 0.0, -12.0, 12.0),
             mid: decibels(&name("Amp Mid"), 0.0, -12.0, 12.0),
             treble: decibels(&name("Amp Treble"), 0.0, -12.0, 12.0),
+            presence: decibels(&name("Amp Presence"), 0.0, -6.0, 6.0),
             master: decibels(&name("Amp Master"), 6.0, 0.0, 24.0),
             level: decibels(&name("Amp Level"), 0.0, -24.0, 12.0),
             low_cut: octaves(&name("Amp Low Cut")),
@@ -2877,6 +2882,7 @@ impl EffectKnobs for AmpParams {
                 bass_db: self.bass.value(),
                 mid_db: self.mid.value(),
                 treble_db: self.treble.value(),
+                presence_db: self.presence.value(),
                 master_db: self.master.value(),
                 sag: self.sag.value(),
                 level_db: self.level.value(),
@@ -2904,6 +2910,7 @@ impl EffectKnobs for CabinetParams {
             on: switch(&name("Cabinet"), false),
             kind: EnumParam::new(name("Cabinet Type"), CabinetType::British),
             presence: decibels(&name("Cabinet Presence"), 0.0, -6.0, 6.0),
+            mic: percent(&name("Cabinet Mic"), 0.5),
             mix: percent(&name("Cabinet Mix"), 1.0),
             low_cut: cut(&name("Cabinet Low Cut"), LOWEST_CUT, 800.0, LOWEST_CUT),
             high_cut: cut(&name("Cabinet High Cut"), 1_000.0, HIGHEST_CUT, HIGHEST_CUT),
@@ -2930,6 +2937,7 @@ impl EffectKnobs for CabinetParams {
             CabinetSettings {
                 kind: self.kind.value().kind(),
                 presence_db: self.presence.value(),
+                mic: self.mic.value(),
                 mix: self.mix.value(),
                 low_cut: self.low_cut.value(),
                 high_cut: self.high_cut.value(),
@@ -4048,7 +4056,7 @@ mod tests {
                 idle.push(knob.target.clone());
             }
         }
-        assert_eq!(idle.len(), 12, "five of each amp, one of each cabinet with both files");
+        assert_eq!(idle.len(), 16, "six of each amp, two of each cabinet with both files");
         let saved = params.serialize_fields();
         let assign = |amount: f32| {
             for target in &idle {

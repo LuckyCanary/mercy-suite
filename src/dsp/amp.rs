@@ -12,9 +12,14 @@ use super::{BLOCK, Frame, db_to_gain, keep, lerp};
 
 /// The level at which Gain and Master leave the loudness alone, as in the drive.
 const REFERENCE: f32 = 0.15;
-/// Between two stages, takes out the offset that lopsided clipping leaves, so the next stage
-/// clips around the middle again.
-const COUPLING_HZ: f32 = 20.0;
+/// How far the wave shifts before the first stage, as a share of its own level, for how lopsided
+/// the stage is. A fully clipped note is a square, which only gets the even harmonics of tubes
+/// when its halves differ in length. See `Voicing` in the drive.
+const SHIFT: f32 = 0.8;
+/// Long enough that the shift follows the notes, not the single waves.
+const SHIFT_MS: f32 = 15.0;
+/// Above this the power stage and the speaker's coil lift the highs, where Presence works too.
+const PRESENCE_HZ: f32 = 3_000.0;
 const BASS_HZ: f32 = 120.0;
 const TREBLE_HZ: f32 = 2_500.0;
 /// How long the power supply takes to give way and to recover.
@@ -53,6 +58,8 @@ pub struct AmpSettings {
     pub bass_db: f32,
     pub mid_db: f32,
     pub treble_db: f32,
+    /// The highs after the power stage.
+    pub presence_db: f32,
     /// How hard the preamp pushes the power stage.
     pub master_db: f32,
     /// How far the power stage gives way: 1 as the kind does, 0 not at all.
@@ -81,6 +88,15 @@ struct Voicing {
     mid_db: f32,
     /// How far the power stage's ceiling drops under a full load.
     sag: f32,
+    /// The bass cut between two stages. It also takes out the offset that lopsided clipping
+    /// leaves, so the next stage clips around the middle again.
+    coupling_hz: f32,
+    /// The highs each stage loses to the next, which keeps later stages from clipping fizz.
+    stage_top_hz: f32,
+    /// What the speaker makes of the power stage: a boost where its cone resonates and one
+    /// towards the highs, in dB. An amp that corrects itself less has more of both.
+    resonance: [f32; 2],
+    lift_db: f32,
 }
 
 impl AmpKind {
@@ -95,9 +111,13 @@ impl AmpKind {
                 mid_hz: 500.0,
                 mid_db: -4.0,
                 sag: 0.2,
+                coupling_hz: 20.0,
+                stage_top_hz: 14_000.0,
+                resonance: [95.0, 2.0],
+                lift_db: 2.0,
             },
             Self::Crunch => Voicing {
-                gain: 1.0,
+                gain: 0.7,
                 stage_gains: &[2.0],
                 lopsided: 0.6,
                 low_cut_hz: 110.0,
@@ -105,16 +125,24 @@ impl AmpKind {
                 mid_hz: 700.0,
                 mid_db: 2.0,
                 sag: 0.35,
+                coupling_hz: 35.0,
+                stage_top_hz: 10_000.0,
+                resonance: [105.0, 3.5],
+                lift_db: 3.0,
             },
             Self::HighGain => Voicing {
                 gain: 3.0,
-                stage_gains: &[3.0, 3.0],
+                stage_gains: &[4.0, 4.0],
                 lopsided: 0.6,
                 low_cut_hz: 150.0,
                 high_cut_hz: 6_500.0,
                 mid_hz: 600.0,
                 mid_db: -1.0,
                 sag: 0.15,
+                coupling_hz: 70.0,
+                stage_top_hz: 8_000.0,
+                resonance: [110.0, 4.0],
+                lift_db: 3.0,
             },
             Self::Bass => Voicing {
                 gain: 0.5,
@@ -125,6 +153,10 @@ impl AmpKind {
                 mid_hz: 800.0,
                 mid_db: 1.0,
                 sag: 0.25,
+                coupling_hz: 20.0,
+                stage_top_hz: 9_000.0,
+                resonance: [60.0, 2.0],
+                lift_db: 1.0,
             },
         }
     }
@@ -323,9 +355,14 @@ struct TubeAmp {
     mix: Smooth,
     /// Bass, mid and treble, in dB.
     tone: [Smooth; 3],
-    /// Low cut, high cut, bass, mid and treble.
-    filters: [Glide; 5],
-    coupling: Coefficients,
+    /// The speaker's resonance and the highs after the power stage, in dB.
+    speaker: [Smooth; 2],
+    /// Low cut, high cut, bass, mid, treble, resonance and presence.
+    filters: [Glide; 7],
+    /// Between stages: the bass cut and the loss of highs.
+    between: [Glide; 2],
+    shift: Smooth,
+    shift_keep: f32,
     sag_keep: f32,
     channels: [Channel; 2],
 }
@@ -333,9 +370,11 @@ struct TubeAmp {
 #[derive(Clone)]
 struct Channel {
     oversampled: Times4,
-    filters: [Svf; 5],
+    /// The average size of what goes into the first stage, which sets its shift.
+    size: f32,
+    filters: [Svf; 7],
     stages: [Curve; MOST_STAGES],
-    couplings: [Svf; MOST_STAGES],
+    between: [[Svf; 2]; MOST_STAGES],
     power: Curve,
     /// The average size of what the power stage puts out.
     load: f32,
@@ -345,9 +384,10 @@ impl Channel {
     fn new(sample_rate: f32) -> Self {
         Self {
             oversampled: Times4::new(sample_rate),
+            size: 0.0,
             filters: Default::default(),
             stages: Default::default(),
-            couplings: Default::default(),
+            between: Default::default(),
             power: Curve::default(),
             load: 0.0,
         }
@@ -367,7 +407,10 @@ impl TubeAmp {
             mix: Smooth::new(sample_rate, 20.0),
             tone: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
             filters: Default::default(),
-            coupling: Coefficients::high_pass(rate, COUPLING_HZ, BUTTERWORTH_Q),
+            speaker: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
+            between: Default::default(),
+            shift: Smooth::new(sample_rate, 20.0),
+            shift_keep: keep(rate, SHIFT_MS),
             sag_keep: keep(rate, SAG_MS),
             channels: std::array::from_fn(|_| Channel::new(sample_rate)),
         }
@@ -381,6 +424,7 @@ impl TubeAmp {
         voicing.lopsided = lerp(voicing.lopsided, most, settings.bias.abs());
         self.lopsided.set(voicing.lopsided);
         self.sag.set(voicing.sag * settings.sag);
+        self.shift.set(SHIFT * (1.0 - voicing.lopsided));
         self.mix.set(settings.mix);
         // The kind's own gain and mids glide along with the knobs, as in the drive.
         let gain = voicing.gain * db_to_gain(settings.gain_db);
@@ -393,6 +437,12 @@ impl TubeAmp {
             smooth.set(db);
         }
         let [bass, mid, treble] = self.tone.each_mut().map(|smooth| smooth.advance(frames.len()));
+        let [resonance_hz, resonance_db] = voicing.resonance;
+        let speaker = [resonance_db, voicing.lift_db + settings.presence_db];
+        for (smooth, db) in self.speaker.iter_mut().zip(speaker) {
+            smooth.set(db);
+        }
+        let [resonance, lift] = self.speaker.each_mut().map(|smooth| smooth.advance(frames.len()));
         let rate = 4.0 * self.sample_rate;
         let targets = [
             Coefficients::high_pass(
@@ -404,14 +454,26 @@ impl TubeAmp {
             Coefficients::low_shelf(rate, BASS_HZ, BUTTERWORTH_Q, bass),
             Coefficients::bell(rate, voicing.mid_hz, 0.7, mid),
             Coefficients::high_shelf(rate, TREBLE_HZ, BUTTERWORTH_Q, treble),
+            Coefficients::bell(rate, resonance_hz, 1.2, resonance),
+            Coefficients::high_shelf(rate, PRESENCE_HZ, BUTTERWORTH_Q, lift),
         ];
         for (glide, target) in self.filters.iter_mut().zip(targets) {
             glide.aim(target, frames.len());
         }
-        let coupling = self.coupling;
+        let between = [
+            Coefficients::high_pass(rate, voicing.coupling_hz, BUTTERWORTH_Q),
+            Coefficients::low_pass(rate, voicing.stage_top_hz, BUTTERWORTH_Q),
+        ];
+        for (glide, target) in self.between.iter_mut().zip(between) {
+            glide.aim(target, frames.len());
+        }
+        let (shift_keep, sag_keep) = (self.shift_keep, self.sag_keep);
 
         for frame in frames {
-            let [low_cut, high_cut, bass, mid, treble] = self.filters.each_mut().map(Glide::next);
+            let [low_cut, high_cut, bass, mid, treble, resonance, lift] =
+                self.filters.each_mut().map(Glide::next);
+            let between = self.between.each_mut().map(Glide::next);
+            let shift = self.shift.next();
             let gain = self.gain.next();
             let master = self.master.next();
             let level = self.level.next();
@@ -419,25 +481,32 @@ impl TubeAmp {
             let sag = self.sag.next();
             let mix = self.mix.next();
             for (sample, channel) in frame.iter_mut().zip(&mut self.channels) {
-                let Channel { oversampled, filters, stages, couplings, power, load } = channel;
+                let Channel { size, oversampled, filters, stages, between: gaps, power, load } =
+                    channel;
                 *sample = oversampled.process(*sample, |dry| {
                     let input = gain * filters[0].process(&low_cut, dry);
-                    let mut sound = couplings[0].process(
-                        &coupling,
-                        stages[0].process_lopsided(Shape::Soft, input, lopsided),
-                    );
-                    let later = stages[1..].iter_mut().zip(&mut couplings[1..]);
-                    for ((stage, filter), gain) in later.zip(voicing.stage_gains) {
+                    *size = input.abs() + (*size - input.abs()) * shift_keep;
+                    let pass = |gap: &mut [Svf; 2], sound: f32| {
+                        let tight = gap[0].process(&between[0], sound);
+                        gap[1].process(&between[1], tight)
+                    };
+                    let first =
+                        stages[0].process_lopsided(Shape::Soft, input + shift * *size, lopsided);
+                    let mut sound = pass(&mut gaps[0], first);
+                    let later = stages[1..].iter_mut().zip(&mut gaps[1..]);
+                    for ((stage, gap), gain) in later.zip(voicing.stage_gains) {
                         let turned = -stage.process_lopsided(Shape::Soft, -gain * sound, lopsided);
-                        sound = filter.process(&coupling, turned);
+                        sound = pass(gap, turned);
                     }
                     let toned = [&high_cut, &bass, &mid, &treble]
                         .into_iter()
-                        .zip(&mut filters[1..])
+                        .zip(&mut filters[1..5])
                         .fold(sound, |sound, (c, filter)| filter.process(c, sound));
                     let ceiling = 1.0 - sag * *load;
                     let output = ceiling * power.process(master * toned / ceiling);
-                    *load = output.abs() + (*load - output.abs()) * self.sag_keep;
+                    *load = output.abs() + (*load - output.abs()) * sag_keep;
+                    let output = filters[5].process(&resonance, output);
+                    let output = filters[6].process(&lift, output);
                     // This way round, all the way up is exactly the amp.
                     lerp(level * output, dry, 1.0 - mix)
                 });
@@ -452,17 +521,19 @@ impl TubeAmp {
             &mut self.level,
             &mut self.lopsided,
             &mut self.sag,
+            &mut self.shift,
             &mut self.mix,
         ] {
             smooth.reset();
         }
-        self.tone.iter_mut().for_each(Smooth::reset);
-        self.filters.iter_mut().for_each(Glide::reset);
+        self.tone.iter_mut().chain(&mut self.speaker).for_each(Smooth::reset);
+        self.filters.iter_mut().chain(&mut self.between).for_each(Glide::reset);
         for channel in &mut self.channels {
             channel.oversampled.reset();
             channel.filters = Default::default();
             channel.stages = Default::default();
-            channel.couplings = Default::default();
+            channel.between = Default::default();
+            channel.size = 0.0;
             channel.power = Curve::default();
             channel.load = 0.0;
         }

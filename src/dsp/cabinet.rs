@@ -31,6 +31,8 @@ pub struct CabinetSettings {
     pub kind: CabinetKind,
     /// The upper mids where pick attack lives, in dB either way.
     pub presence_db: f32,
+    /// Where the microphone stands, from 0, the bright middle of the cone, to 1, its dark edge.
+    pub mic: f32,
     pub mix: f32,
     /// In hertz, off at [`LOWEST_CUT`] and [`HIGHEST_CUT`].
     pub low_cut: f32,
@@ -46,57 +48,84 @@ pub struct CabinetSettings {
 }
 
 /// How a cabinet shapes the sound, as filters: the speaker's resonance where the lows give out,
-/// a dip in the low mids, the peaks of the cone, and the steep fall above the speaker's range,
+/// what the box and the cone add and take away, and the steep fall above the speaker's range,
 /// which takes away the fizz of drive played straight into an interface.
 struct Voicing {
     low_hz: f32,
     /// How much the resonance stands out where the lows give out.
     low_q: f32,
-    dip_hz: f32,
-    dip_db: f32,
-    peak_hz: f32,
-    peak_db: f32,
+    /// Each a frequency, a Q and a gain in dB: the thump of the box, the hollow above it, the
+    /// body, the bite of the cone, and the notch where its rim moves against its middle.
+    bells: [[f32; 3]; BELLS],
     top_hz: f32,
+    /// Makes all cabinets about as loud as each other and as recorded ones.
+    level: f32,
 }
+
+const BELLS: usize = 5;
+const FILTERS: usize = 3 + BELLS + TOP_QS.len();
+/// A sixth-order Butterworth low-pass in three parts.
+const TOP_QS: [f32; 3] = [0.518, 0.707, 1.932];
+/// What the microphone changes from the middle of the cone to its edge, either way from halfway:
+/// the highs in dB, and how far the speaker's range reaches in octaves.
+const MIC_HIGHS_DB: f32 = 7.0;
+const MIC_HIGHS_HZ: f32 = 2_200.0;
+const MIC_TOP_OCTAVES: f32 = 0.35;
 
 impl CabinetKind {
     fn voicing(self) -> Voicing {
         match self {
             Self::Combo => Voicing {
-                low_hz: 90.0,
-                low_q: 1.2,
-                dip_hz: 500.0,
-                dip_db: -2.0,
-                peak_hz: 2_500.0,
-                peak_db: 3.0,
-                top_hz: 5_500.0,
+                low_hz: 85.0,
+                low_q: 1.1,
+                bells: [
+                    [130.0, 1.2, 2.5],
+                    [420.0, 0.9, -3.5],
+                    [1_200.0, 1.0, 1.5],
+                    [2_700.0, 1.3, 5.0],
+                    [4_300.0, 3.5, -5.0],
+                ],
+                top_hz: 5_600.0,
+                level: 0.973,
             },
             Self::British => Voicing {
-                low_hz: 80.0,
-                low_q: 1.6,
-                dip_hz: 450.0,
-                dip_db: -3.0,
-                peak_hz: 3_200.0,
-                peak_db: 5.0,
-                top_hz: 5_000.0,
+                low_hz: 75.0,
+                low_q: 1.3,
+                bells: [
+                    [115.0, 1.4, 4.0],
+                    [430.0, 0.8, -5.0],
+                    [1_500.0, 1.0, 2.0],
+                    [3_000.0, 1.4, 6.5],
+                    [4_400.0, 4.0, -7.0],
+                ],
+                top_hz: 5_200.0,
+                level: 0.904,
             },
             Self::American => Voicing {
                 low_hz: 70.0,
                 low_q: 1.0,
-                dip_hz: 400.0,
-                dip_db: -5.0,
-                peak_hz: 2_200.0,
-                peak_db: 2.0,
-                top_hz: 6_500.0,
+                bells: [
+                    [110.0, 1.2, 3.0],
+                    [480.0, 0.7, -6.0],
+                    [1_800.0, 1.0, 1.0],
+                    [3_300.0, 1.2, 4.5],
+                    [5_200.0, 3.0, -4.0],
+                ],
+                top_hz: 6_300.0,
+                level: 1.081,
             },
             Self::Bass => Voicing {
-                low_hz: 45.0,
-                low_q: 1.2,
-                dip_hz: 300.0,
-                dip_db: -2.0,
-                peak_hz: 800.0,
-                peak_db: 2.0,
-                top_hz: 4_000.0,
+                low_hz: 42.0,
+                low_q: 1.1,
+                bells: [
+                    [75.0, 1.0, 3.0],
+                    [350.0, 0.8, -3.5],
+                    [900.0, 1.0, 2.5],
+                    [2_200.0, 1.3, 3.0],
+                    [3_300.0, 3.0, -5.0],
+                ],
+                top_hz: 4_200.0,
+                level: 1.094,
             },
         }
     }
@@ -204,12 +233,14 @@ impl Cut {
 pub struct Cabinet {
     sample_rate: f32,
     kind: Option<CabinetKind>,
-    /// The presence the filters were last set for, and where it is heading.
-    presence_db: f32,
+    /// The presence and microphone the filters were last set for, and where they are heading.
+    shaped_for: [f32; 2],
     presence: Smooth,
-    /// Low cut, dip, peak, presence, then two low-pass stages for 24 dB an octave.
-    coefficients: [Coefficients; 6],
-    filters: [[Svf; 6]; 2],
+    mic: Smooth,
+    level: f32,
+    /// Presence, low cut, bells, microphone, then three low-pass stages for 36 dB an octave.
+    coefficients: [Coefficients; FILTERS],
+    filters: [[Svf; FILTERS]; 2],
     /// How much of the built-in cabinet is heard.
     built_in: Smooth,
     speakers: [Speaker; 2],
@@ -225,9 +256,11 @@ impl Cabinet {
         Self {
             sample_rate,
             kind: None,
-            presence_db: 0.0,
+            shaped_for: [0.0; 2],
             presence: Smooth::new(sample_rate, 30.0),
-            coefficients: [Coefficients::default(); 6],
+            mic: Smooth::new(sample_rate, 30.0),
+            level: 1.0,
+            coefficients: [Coefficients::default(); FILTERS],
             filters: Default::default(),
             built_in: Smooth::new(sample_rate, 20.0),
             speakers: std::array::from_fn(|_| Speaker::new(sample_rate)),
@@ -238,32 +271,49 @@ impl Cabinet {
         }
     }
 
-    fn aim(&mut self, kind: CabinetKind, presence_db: f32) {
+    fn aim(&mut self, kind: CabinetKind, presence_db: f32, mic: f32) {
         let rate = self.sample_rate;
         let v = kind.voicing();
-        self.coefficients = [
-            Coefficients::high_pass(rate, v.low_hz, v.low_q),
-            Coefficients::bell(rate, v.dip_hz, 0.8, v.dip_db),
-            Coefficients::bell(rate, v.peak_hz, 1.2, v.peak_db),
+        let off_centre = 2.0 * mic - 1.0;
+        let top_hz = v.top_hz * (-off_centre * MIC_TOP_OCTAVES).exp2();
+        let highs_db = -off_centre * MIC_HIGHS_DB;
+        let shapes = [
             Coefficients::bell(rate, 4_000.0, 0.7, presence_db),
-            Coefficients::low_pass(rate, v.top_hz, 0.54),
-            Coefficients::low_pass(rate, v.top_hz, 1.31),
+            Coefficients::high_pass(rate, v.low_hz, v.low_q),
         ];
+        let bells = v.bells.map(|[hz, q, db]| Coefficients::bell(rate, hz, q, db));
+        let mic = [Coefficients::high_shelf(rate, MIC_HIGHS_HZ, BUTTERWORTH_Q, highs_db)];
+        let top = TOP_QS.map(|q| Coefficients::low_pass(rate, top_hz, q));
+        let all = shapes.into_iter().chain(bells).chain(mic).chain(top);
+        for (coefficients, shape) in self.coefficients.iter_mut().zip(all) {
+            *coefficients = shape;
+        }
+        self.level = v.level;
         self.kind = Some(kind);
-        self.presence_db = presence_db;
+        self.shaped_for = [presence_db, 0.5 * (off_centre + 1.0)];
     }
 
-    pub fn shape_built_in(&mut self, kind: CabinetKind, presence_db: f32, frames: &mut [Frame]) {
+    pub fn shape_built_in(
+        &mut self,
+        kind: CabinetKind,
+        presence_db: f32,
+        mic: f32,
+        frames: &mut [Frame],
+    ) {
         // A different cabinet is a different box: it changes at once, as switching one would.
-        if self.kind != Some(kind) || (presence_db - self.presence_db).abs() > 0.05 {
-            self.aim(kind, presence_db);
+        let [presence_before, mic_before] = self.shaped_for;
+        if self.kind != Some(kind)
+            || (presence_db - presence_before).abs() > 0.05
+            || (mic - mic_before).abs() > 0.005
+        {
+            self.aim(kind, presence_db, mic);
         }
         for frame in frames {
             for (sample, filters) in frame.iter_mut().zip(&mut self.filters) {
                 *sample = filters
                     .iter_mut()
                     .zip(&self.coefficients)
-                    .fold(*sample, |sound, (filter, c)| filter.process(c, sound));
+                    .fold(self.level * *sample, |sound, (filter, c)| filter.process(c, sound));
             }
         }
     }
@@ -287,7 +337,7 @@ impl Cabinet {
             }
         }
         if any {
-            let presence = &self.coefficients[3];
+            let presence = &self.coefficients[0];
             for frame in &mut sound[..input.len()] {
                 for (sample, filter) in frame.iter_mut().zip(&mut self.presences) {
                     *sample = filter.process(presence, *sample);
@@ -311,6 +361,8 @@ impl Effect for Cabinet {
         dry.copy_from_slice(frames);
         self.presence.set(settings.presence_db);
         let presence = self.presence.advance(frames.len());
+        self.mic.set(settings.mic);
+        let mic = self.mic.advance(frames.len());
         for (speaker, response) in self.speakers.iter_mut().zip(&settings.responses) {
             speaker.response.update(response);
         }
@@ -318,7 +370,7 @@ impl Effect for Cabinet {
         self.built_in.set(if recorded { 0.0 } else { 1.0 });
         // The filters also run while they can't be heard: they cost next to nothing, and are
         // ready when a file is taken away.
-        self.shape_built_in(settings.kind, presence, frames);
+        self.shape_built_in(settings.kind, presence, mic, frames);
         let responses = self.play_responses(settings, dry);
         for (frame, played) in frames.iter_mut().zip(&responses) {
             let built_in = self.built_in.next();
@@ -351,6 +403,7 @@ impl Effect for Cabinet {
         self.high_cut.reset();
         self.mix.reset();
         self.presence.reset();
+        self.mic.reset();
         self.kind = None;
     }
 }
