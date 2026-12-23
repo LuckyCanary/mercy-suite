@@ -404,6 +404,12 @@ pub struct DriveParams {
     pub level: FloatParam,
     #[id = "dr_mx"]
     pub mix: FloatParam,
+    #[id = "dr_lc"]
+    pub low_cut: FloatParam,
+    #[id = "dr_bi"]
+    pub bias: FloatParam,
+    #[id = "dr_md"]
+    pub mid: FloatParam,
 }
 
 #[derive(Params)]
@@ -416,6 +422,10 @@ pub struct SaturationParams {
     pub tone: FloatParam,
     #[id = "st_mx"]
     pub mix: FloatParam,
+    #[id = "st_lo"]
+    pub lows: FloatParam,
+    #[id = "st_ev"]
+    pub even: FloatParam,
 }
 
 #[derive(Params)]
@@ -428,6 +438,10 @@ pub struct CrusherParams {
     pub downsample: FloatParam,
     #[id = "cr_mx"]
     pub mix: FloatParam,
+    #[id = "cr_fo"]
+    pub follow: FloatParam,
+    #[id = "cr_tn"]
+    pub tone: FloatParam,
 }
 
 #[derive(Params)]
@@ -448,6 +462,14 @@ pub struct AmpParams {
     pub master: FloatParam,
     #[id = "am_lv"]
     pub level: FloatParam,
+    #[id = "am_lc"]
+    pub low_cut: FloatParam,
+    #[id = "am_bi"]
+    pub bias: FloatParam,
+    #[id = "am_sg"]
+    pub sag: FloatParam,
+    #[id = "am_mx"]
+    pub mix: FloatParam,
 }
 
 #[derive(Params)]
@@ -776,6 +798,7 @@ pub struct LimiterParams {
     pub release: FloatParam,
 }
 
+/// Presets hold a type by its place here, so new ones go last.
 #[derive(Enum, Clone, Copy, PartialEq)]
 pub enum DriveType {
     #[id = "od"]
@@ -784,6 +807,19 @@ pub enum DriveType {
     Distortion,
     #[id = "fz"]
     Fuzz,
+    #[id = "scr"]
+    Screamer,
+    #[id = "hrd"]
+    #[name = "Hard clip"]
+    Hard,
+    #[id = "bfz"]
+    #[name = "Big fuzz"]
+    BigFuzz,
+    #[id = "ofz"]
+    #[name = "Octave fuzz"]
+    Octave,
+    #[id = "fld"]
+    Folder,
 }
 
 impl DriveType {
@@ -792,6 +828,11 @@ impl DriveType {
             Self::Overdrive => DriveKind::Overdrive,
             Self::Distortion => DriveKind::Distortion,
             Self::Fuzz => DriveKind::Fuzz,
+            Self::Screamer => DriveKind::Screamer,
+            Self::Hard => DriveKind::Hard,
+            Self::BigFuzz => DriveKind::BigFuzz,
+            Self::Octave => DriveKind::Octave,
+            Self::Folder => DriveKind::Folder,
         }
     }
 }
@@ -1412,6 +1453,9 @@ impl LayerParams {
                 DriveSettings {
                     kind: drive.kind.value().kind(),
                     drive_db: drive.drive.value(),
+                    low_cut_octaves: drive.low_cut.value(),
+                    bias: drive.bias.value(),
+                    mid_db: drive.mid.value(),
                     tone_hz: drive.tone.value(),
                     level_db: drive.level.value(),
                     mix: drive.mix.value(),
@@ -1421,6 +1465,8 @@ impl LayerParams {
                 saturation.on.value(),
                 SaturationSettings {
                     drive_db: saturation.drive.value(),
+                    lows_db: saturation.lows.value(),
+                    even: saturation.even.value(),
                     tone_hz: saturation.tone.value(),
                     mix: saturation.mix.value(),
                 },
@@ -1430,6 +1476,8 @@ impl LayerParams {
                 CrusherSettings {
                     bits: crusher.bits.value(),
                     downsample: crusher.downsample.value(),
+                    follow: crusher.follow.value(),
+                    tone_hz: crusher.tone.value(),
                     mix: crusher.mix.value(),
                 },
             ),
@@ -1438,11 +1486,15 @@ impl LayerParams {
                 AmpSettings {
                     kind: amp.kind.value().kind(),
                     gain_db: amp.gain.value(),
+                    low_cut_octaves: amp.low_cut.value(),
+                    bias: amp.bias.value(),
                     bass_db: amp.bass.value(),
                     mid_db: amp.mid.value(),
                     treble_db: amp.treble.value(),
                     master_db: amp.master.value(),
+                    sag: amp.sag.value(),
                     level_db: amp.level.value(),
+                    mix: amp.mix.value(),
                 },
             ),
             cabinet: (
@@ -1768,12 +1820,17 @@ impl LayerParams {
                 tone: hertz(&name("Drive Tone"), 4_000.0, 500.0, 12_000.0),
                 level: decibels(&name("Drive Level"), 0.0, -24.0, 12.0),
                 mix: percent(&name("Drive Mix"), 1.0),
+                low_cut: octaves(&name("Drive Low Cut")),
+                bias: percent_between(&name("Drive Bias"), 0.0, -1.0, 1.0),
+                mid: decibels(&name("Drive Mid"), 0.0, -12.0, 12.0),
             },
             saturation: SaturationParams {
                 on: switch(&name("Saturation"), false),
                 drive: decibels(&name("Saturation Drive"), 9.0, 0.0, 36.0),
                 tone: hertz(&name("Saturation Tone"), 20_000.0, 1_000.0, 20_000.0),
                 mix: percent(&name("Saturation Mix"), 1.0),
+                lows: decibels(&name("Saturation Lows"), 0.0, -18.0, 18.0),
+                even: percent(&name("Saturation Even"), 0.0),
             },
             crusher: CrusherParams {
                 on: switch(&name("Crusher"), false),
@@ -1791,6 +1848,8 @@ impl LayerParams {
                 .with_unit("x")
                 .with_value_to_string(formatters::v2s_f32_rounded(1)),
                 mix: percent(&name("Crusher Mix"), 1.0),
+                follow: percent(&name("Crusher Follow"), 0.0),
+                tone: hertz(&name("Crusher Tone"), 20_000.0, 500.0, 20_000.0),
             },
             amp: AmpParams {
                 on: switch(&name("Amp"), false),
@@ -1801,6 +1860,10 @@ impl LayerParams {
                 treble: decibels(&name("Amp Treble"), 0.0, -12.0, 12.0),
                 master: decibels(&name("Amp Master"), 6.0, 0.0, 24.0),
                 level: decibels(&name("Amp Level"), 0.0, -24.0, 12.0),
+                low_cut: octaves(&name("Amp Low Cut")),
+                bias: percent_between(&name("Amp Bias"), 0.0, -1.0, 1.0),
+                sag: percent_between(&name("Amp Sag"), 1.0, 0.0, 2.0),
+                mix: percent(&name("Amp Mix"), 1.0),
             },
             cabinet: CabinetParams {
                 on: switch(&name("Cabinet"), false),
@@ -2043,6 +2106,13 @@ fn semitones(name: &str, default: f32) -> FloatParam {
         .with_step_size(1.0)
         .with_unit(" st")
         .with_value_to_string(formatters::v2s_f32_rounded(0))
+}
+
+/// Moves a filter away from where the effect's type has it.
+fn octaves(name: &str) -> FloatParam {
+    FloatParam::new(name, 0.0, FloatRange::Linear { min: -2.0, max: 2.0 })
+        .with_unit(" oct")
+        .with_value_to_string(formatters::v2s_f32_rounded(1))
 }
 
 fn skewed(min: f32, max: f32, factor: f32) -> FloatRange {

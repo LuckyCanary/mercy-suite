@@ -235,14 +235,42 @@ fn wah_passes_its_band_and_follows_the_playing() {
     assert!(level_at_high(0.5) - level_at_high(0.003) > 12.0, "doesn't open when played harder");
 }
 
+const DRIVES: [DriveKind; 8] = [
+    DriveKind::Overdrive,
+    DriveKind::Distortion,
+    DriveKind::Fuzz,
+    DriveKind::Screamer,
+    DriveKind::Hard,
+    DriveKind::BigFuzz,
+    DriveKind::Octave,
+    DriveKind::Folder,
+];
+
+/// A drive with its other knobs in the middle.
+fn drive(kind: DriveKind, drive_db: f32) -> DriveSettings {
+    DriveSettings {
+        kind,
+        drive_db,
+        low_cut_octaves: 0.0,
+        bias: 0.0,
+        mid_db: 0.0,
+        tone_hz: 4_000.0,
+        level_db: 0.0,
+        mix: 1.0,
+    }
+}
+
+const SATURATION: SaturationSettings =
+    SaturationSettings { drive_db: 9.0, lows_db: 0.0, even: 0.0, tone_hz: 20_000.0, mix: 1.0 };
+
+const CRUSHER: CrusherSettings =
+    CrusherSettings { bits: 8.0, downsample: 1.0, follow: 0.0, tone_hz: 20_000.0, mix: 1.0 };
+
 #[test]
 fn drive_kinds_add_harmonics_and_keep_the_loudness() {
     for kind in [DriveKind::Overdrive, DriveKind::Distortion, DriveKind::Fuzz] {
         let mut settings = all_off();
-        settings.layers[0].drive = (
-            true,
-            DriveSettings { kind, drive_db: 24.0, tone_hz: 12_000.0, level_db: 0.0, mix: 1.0 },
-        );
+        settings.layers[0].drive = (true, DriveSettings { tone_hz: 12_000.0, ..drive(kind, 24.0) });
         let input: Vec<f32> = sine(220.0, 1.0).iter().map(|x| x * 0.35).collect();
         let output = run(&settings, input);
         let fundamental = tone_db(&output, 220.0);
@@ -267,7 +295,7 @@ fn drive_kinds_add_harmonics_and_keep_the_loudness() {
 #[test]
 fn crusher_holds_and_rounds_samples() {
     let mut settings = all_off();
-    settings.layers[0].crusher = (true, CrusherSettings { bits: 3.0, downsample: 4.0, mix: 1.0 });
+    settings.layers[0].crusher = (true, CrusherSettings { bits: 3.0, downsample: 4.0, ..CRUSHER });
     let output = run(&settings, noise(3, 4_800));
     // Past the switch-on fade, which blends in the dry sound.
     let output = &output[latency() + (0.03 * RATE) as usize..];
@@ -773,11 +801,15 @@ fn amp(kind: AmpKind, gain_db: f32, master_db: f32) -> (bool, AmpSettings) {
     let settings = AmpSettings {
         kind,
         gain_db,
+        low_cut_octaves: 0.0,
+        bias: 0.0,
         bass_db: 0.0,
         mid_db: 0.0,
         treble_db: 0.0,
         master_db,
+        sag: 1.0,
         level_db: 0.0,
+        mix: 1.0,
     };
     (true, settings)
 }
@@ -1181,8 +1213,7 @@ fn trims_change_the_level_in_and_out() {
 #[test]
 fn saturation_adds_harmonics_but_no_aliasing() {
     let mut settings = all_off();
-    settings.layers[0].saturation =
-        (true, SaturationSettings { drive_db: 30.0, tone_hz: 20_000.0, mix: 1.0 });
+    settings.layers[0].saturation = (true, SaturationSettings { drive_db: 30.0, ..SATURATION });
     let output = run(&settings, sine(7_000.0, 1.0));
     let fundamental = tone_db(&output, 7_000.0);
     // The fifth harmonic, 35 kHz, would fold back to 13 kHz. The seventh, 49 kHz, to 1 kHz.
@@ -1435,7 +1466,7 @@ fn plucks(seconds: f32) -> Vec<f32> {
 #[test]
 fn drives_follow_dying_notes_behind_a_wah() {
     let input = plucks(3.0);
-    for kind in [DriveKind::Overdrive, DriveKind::Distortion, DriveKind::Fuzz] {
+    for kind in DRIVES {
         let mut settings = all_off();
         settings.layers[0].wah = (
             true,
@@ -1449,10 +1480,7 @@ fn drives_follow_dying_notes_behind_a_wah() {
                 mix: 1.0,
             },
         );
-        settings.layers[0].drive = (
-            true,
-            DriveSettings { kind, drive_db: 40.0, tone_hz: 3_000.0, level_db: 0.0, mix: 1.0 },
-        );
+        settings.layers[0].drive = (true, DriveSettings { tone_hz: 3_000.0, ..drive(kind, 40.0) });
         let output = run(&settings, input.clone());
         let peak = output.iter().map(|x| x.abs()).fold(0.0, f32::max);
         assert!(peak < db_to_gain(-1.0), "{}: peak at {} dB", kind as u8, gain_to_db(peak));
@@ -1550,11 +1578,10 @@ fn compressor_leaves_bass_undistorted() {
 #[test]
 fn drive_keeps_its_loudness() {
     let input = plucks(2.0);
-    for kind in [DriveKind::Overdrive, DriveKind::Distortion, DriveKind::Fuzz] {
+    for kind in DRIVES {
         for drive_db in [0.0, 20.0, 40.0] {
             let mut settings = all_off();
-            settings.layers[0].drive =
-                (true, DriveSettings { kind, drive_db, tone_hz: 4_000.0, level_db: 0.0, mix: 1.0 });
+            settings.layers[0].drive = (true, drive(kind, drive_db));
             let change = power_db(&run(&settings, input.clone())) - power_db(&input);
             assert_near(change, 0.0, 4.5, &format!("{} at {drive_db} dB", kind as u8));
         }
@@ -2000,4 +2027,152 @@ fn tine_sounds_the_same_whatever_played_before() {
         let offset = tail.iter().sum::<f32>() / tail.len() as f32;
         assert!(offset.abs() < 0.002, "off centre by {offset}");
     }
+}
+
+/// How far each harmonic of a 220 Hz note, from the second on, stands from the note, in dB.
+fn harmonics(settings: &Settings, level: f32) -> [f32; 5] {
+    let output = run(settings, sine(220.0, 1.0).iter().map(|x| x * level).collect());
+    std::array::from_fn(|i| tone_db(&output, 220.0 * (i + 2) as f32) - tone_db(&output, 220.0))
+}
+
+fn with_drive(settings: DriveSettings) -> Settings {
+    let mut all = all_off();
+    all.layers[0].drive = (true, settings);
+    all
+}
+
+fn with_saturation(settings: SaturationSettings) -> Settings {
+    let mut all = all_off();
+    all.layers[0].saturation = (true, settings);
+    all
+}
+
+#[test]
+fn drive_types_differ_as_promised() {
+    let [octave, ..] = harmonics(&with_drive(drive(DriveKind::Octave, 24.0)), 0.15);
+    assert!(octave > 6.0, "octave at {octave} dB");
+    // One stage each, driven equally far past its bend: rounding makes fewer high harmonics than a hard edge.
+    let [.., soft, _] = harmonics(&with_drive(drive(DriveKind::Screamer, 13.5)), 0.15);
+    let [.., hard, _] = harmonics(&with_drive(drive(DriveKind::Hard, 10.0)), 0.15);
+    assert!(hard > soft, "fifth harmonic at {hard} dB hard, {soft} dB soft");
+    // Folding keeps changing with the level, where clipping has long settled.
+    let folded = |level| harmonics(&with_drive(drive(DriveKind::Folder, 34.0)), level)[1];
+    assert!((folded(0.05) - folded(0.1)).abs() > 3.0, "{} and {}", folded(0.05), folded(0.1));
+}
+
+#[test]
+fn drive_types_stay_clear_of_aliasing() {
+    for kind in DRIVES {
+        let input = sine(5_000.0, 1.0).iter().map(|x| x * 0.15).collect();
+        let settings = DriveSettings { tone_hz: 12_000.0, ..drive(kind, 24.0) };
+        let output = run(&with_drive(settings), input);
+        let loudest = tone_db(&output, 5_000.0).max(tone_db(&output, 10_000.0));
+        for hz in [1_000.0, 2_000.0, 3_000.0, 4_000.0, 7_000.0, 8_000.0] {
+            let alias = tone_db(&output, hz) - loudest;
+            assert!(alias < -40.0, "{}: {alias} dB at {hz} Hz", kind as u8);
+        }
+    }
+}
+
+#[test]
+fn drive_knobs_shape_the_clipping() {
+    for kind in [DriveKind::Overdrive, DriveKind::Distortion, DriveKind::Hard] {
+        let second =
+            |bias| harmonics(&with_drive(DriveSettings { bias, ..drive(kind, 24.0) }), 0.15)[0];
+        assert!(second(-1.0) < -40.0, "{}: {} dB when even", kind as u8, second(-1.0));
+        assert!(second(1.0) > -20.0, "{}: {} dB when lopsided", kind as u8, second(1.0));
+    }
+    // Too quiet to clip.
+    let level = |hz: f32, change: fn(&mut DriveSettings)| {
+        let mut settings = drive(DriveKind::Overdrive, 0.0);
+        change(&mut settings);
+        let input = sine(hz, 1.0).iter().map(|x| x * 0.005).collect();
+        tone_db(&run(&with_drive(settings), input), hz)
+    };
+    let gained = |hz, change| level(hz, change) - level(hz, |_| ());
+    assert_near(gained(700.0, |drive| drive.mid_db = 6.0), 6.0, 0.3, "mid");
+    // From 100 to 400 Hz: a twelve dB per octave slope starts four times higher.
+    assert!(gained(60.0, |drive| drive.low_cut_octaves = 2.0) < -20.0, "low cut up");
+    assert!(gained(60.0, |drive| drive.low_cut_octaves = -2.0) > 6.0, "low cut down");
+}
+
+#[test]
+fn saturation_knobs_add_even_harmonics_and_drive_the_lows() {
+    let base = SaturationSettings { drive_db: 18.0, ..SATURATION };
+    let even = |even| harmonics(&with_saturation(SaturationSettings { even, ..base }), 0.3)[0];
+    assert!(even(0.0) < -60.0 && even(1.0) > -20.0, "{} and {} dB", even(0.0), even(1.0));
+
+    let measure = |lows_db, level: f32| {
+        let settings = with_saturation(SaturationSettings { lows_db, ..base });
+        let output = run(&settings, sine(60.0, 1.0).iter().map(|x| x * level).collect());
+        [tone_db(&output, 60.0), tone_db(&output, 180.0)]
+    };
+    let [quiet, harder] = [measure(0.0, 0.001), measure(18.0, 0.001)];
+    assert_near(harder[0], quiet[0], 0.5, "level of the lows");
+    let third = |lows_db| {
+        let [note, third] = measure(lows_db, 0.05);
+        third - note
+    };
+    assert!(third(-18.0) < third(0.0) - 15.0, "lows still driven");
+    assert!(third(18.0) > third(0.0) + 5.0, "lows not driven harder");
+}
+
+#[test]
+fn crusher_follows_quiet_playing_and_softens_its_top() {
+    let crushed = |settings: CrusherSettings, input: Vec<f32>| {
+        let mut all = all_off();
+        all.layers[0].crusher = (true, settings);
+        run(&all, input)
+    };
+    let quiet: Vec<f32> = sine(220.0, 1.0).iter().map(|x| x * 0.02).collect();
+    let coarse = |follow| CrusherSettings { bits: 2.0, follow, ..CRUSHER };
+    let fixed = crushed(coarse(0.0), quiet.clone());
+    assert!(power_db(&fixed[RATE as usize / 2..]) < -80.0, "fixed steps swallow it");
+    let followed = crushed(coarse(1.0), quiet.clone());
+    assert_near(power_db(&followed) - power_db(&quiet), 0.0, 3.0, "loudness");
+    // Below the quietest playing it follows, noise is still swallowed.
+    let hiss = noise(5, RATE as usize).iter().map(|x| x * 1e-4).collect();
+    let hiss = crushed(coarse(1.0), hiss);
+    assert!(power_db(&hiss[RATE as usize / 2..]) < -100.0, "crushes the noise loud");
+
+    let top = |tone_hz| {
+        let settings = CrusherSettings { bits: 16.0, tone_hz, ..CRUSHER };
+        tone_db(&crushed(settings, sine(8_000.0, 1.0)), 8_000.0)
+    };
+    assert_near(top(20_000.0), 0.0, 0.1, "open");
+    assert_near(top(4_000.0), -12.0, 3.0, "tone");
+}
+
+#[test]
+fn amp_knobs_shape_its_clipping_and_blend_in_the_dry_sound() {
+    let with = |settings: AmpSettings| {
+        let mut all = all_off();
+        all.layers[0].amp = (true, settings);
+        all
+    };
+    let (_, crunch) = amp(AmpKind::Crunch, 24.0, 0.0);
+    let second = |bias| harmonics(&with(AmpSettings { bias, ..crunch }), 0.15)[0];
+    assert!(second(-1.0) < -50.0, "{} dB when even", second(-1.0));
+    assert!(second(1.0) > second(0.0), "{} dB, {} dB as it was", second(1.0), second(0.0));
+
+    let (_, clean) = amp(AmpKind::Clean, 0.0, 0.0);
+    let low = |low_cut_octaves| {
+        let settings = with(AmpSettings { low_cut_octaves, ..clean });
+        tone_db(&run(&settings, sine(60.0, 1.0).iter().map(|x| x * 0.01).collect()), 60.0)
+    };
+    assert!(low(2.0) < low(0.0) - 12.0 && low(-2.0) > low(0.0) + 2.0, "low cut");
+
+    let (_, pushed) = amp(AmpKind::Crunch, 30.0, 18.0);
+    let dip = |sag| {
+        let mut input = vec![0.0; (0.2 * RATE) as usize];
+        input.extend(sine(220.0, 1.0).iter().map(|x| x * 0.3));
+        let output = run(&with(AmpSettings { sag, ..pushed }), input);
+        let level =
+            |from: f32, to: f32| power_db(&output[(from * RATE) as usize..(to * RATE) as usize]);
+        level(0.21, 0.23) - level(0.8, 1.0)
+    };
+    assert!(dip(0.0) < 0.5 && dip(2.0) > dip(1.0) + 1.0, "{} {} {}", dip(0.0), dip(1.0), dip(2.0));
+
+    let dry = run(&with(AmpSettings { mix: 0.0, ..pushed }), sine(1_000.0, 1.0));
+    assert_near(tone_db(&dry, 1_000.0), 0.0, 0.1, "dry path");
 }

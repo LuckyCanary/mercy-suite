@@ -1,5 +1,7 @@
+use std::f32::consts::{FRAC_2_PI, FRAC_PI_2};
+
 use super::oversample::Times4;
-use super::shaper::Curve;
+use super::shaper::{Curve, Shape};
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
@@ -14,17 +16,44 @@ const SECOND_STAGE: f32 = 3.0;
 const DC_HZ: f32 = 10.0;
 /// Long enough that the shift follows the notes, not the single waves.
 const LEVEL_MS: f32 = 15.0;
+/// Where the Mid knob works.
+const MID_HZ: f32 = 700.0;
+/// How far the Bias knob goes: how much lower the negative half clips, and how far the wave is
+/// shifted. Any more shift and quiet notes behind loud ones start to choke.
+const MOST_LOPSIDED: f32 = 0.25;
+const MOST_BIAS: f32 = 0.7;
+/// Turned up to its octave, a note is a wave that only touches zero, so its middle has to be
+/// found before it can clip on both sides.
+const OCTAVE_LOW_CUT_HZ: f32 = 60.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum DriveKind {
     Overdrive,
     Distortion,
     Fuzz,
+    /// Little bass, much mid and even clipping, made to push an amp.
+    Screamer,
+    /// Hard-edged and buzzy.
+    Hard,
+    /// Smooth and endless, with a hollow in the mids.
+    BigFuzz,
+    /// Folds the wave over so that it sounds an octave up. Clearest on single high notes.
+    Octave,
+    /// Peaks turn back down instead of flattening, which rings like metal and moves with the
+    /// playing.
+    Folder,
 }
 
 pub struct DriveSettings {
     pub kind: DriveKind,
     pub drive_db: f32,
+    /// Moves the bass cut before the clipping, in octaves from where the kind has it.
+    pub low_cut_octaves: f32,
+    /// From -1, both halves of the wave clipped alike, over 0, as the kind has it, to 1, as
+    /// lopsided as it gets.
+    pub bias: f32,
+    /// After the clipping.
+    pub mid_db: f32,
     pub tone_hz: f32,
     pub level_db: f32,
     pub mix: f32,
@@ -45,39 +74,77 @@ struct Voicing {
     bias: f32,
     low_cut_hz: f32,
     stages: usize,
+    /// Of the first stage. The second always rounds.
+    shape: Shape,
+    /// The share of the wave folded up to its octave before it clips.
+    octave: f32,
+    mid_db: f32,
 }
 
 impl DriveKind {
     fn voicing(self) -> Voicing {
+        let plain = Voicing {
+            gain: 1.0,
+            lopsided: 1.0,
+            bias: 0.0,
+            low_cut_hz: 100.0,
+            stages: 1,
+            shape: Shape::Soft,
+            octave: 0.0,
+            mid_db: 0.0,
+        };
         match self {
-            Self::Overdrive => {
-                Voicing { gain: 1.0, lopsided: 0.6, bias: 0.3, low_cut_hz: 100.0, stages: 1 }
+            Self::Overdrive => Voicing { lopsided: 0.6, bias: 0.3, ..plain },
+            Self::Distortion => Voicing { gain: 4.0, low_cut_hz: 90.0, stages: 2, ..plain },
+            Self::Fuzz => Voicing {
+                gain: 12.0,
+                lopsided: 0.35,
+                bias: 0.5,
+                low_cut_hz: 40.0,
+                stages: 2,
+                ..plain
+            },
+            Self::Screamer => Voicing { gain: 2.0, low_cut_hz: 220.0, mid_db: 4.0, ..plain },
+            Self::Hard => Voicing { gain: 3.0, low_cut_hz: 120.0, shape: Shape::Hard, ..plain },
+            Self::BigFuzz => {
+                Voicing { gain: 10.0, low_cut_hz: 50.0, stages: 2, mid_db: -7.0, ..plain }
             }
-            Self::Distortion => {
-                Voicing { gain: 4.0, lopsided: 1.0, bias: 0.0, low_cut_hz: 90.0, stages: 2 }
-            }
-            Self::Fuzz => {
-                Voicing { gain: 12.0, lopsided: 0.35, bias: 0.5, low_cut_hz: 40.0, stages: 2 }
-            }
+            Self::Octave => Voicing { gain: 8.0, stages: 2, octave: 0.85, ..plain },
+            Self::Folder => Voicing { shape: Shape::Fold, low_cut_hz: 60.0, ..plain },
         }
     }
 }
 
 impl Voicing {
+    /// With the Bias knob turned.
+    fn biased(self, amount: f32) -> Self {
+        let (lopsided, bias) = if amount >= 0.0 { (MOST_LOPSIDED, MOST_BIAS) } else { (1.0, 0.0) };
+        Self {
+            lopsided: lerp(self.lopsided, lopsided, amount.abs()),
+            bias: lerp(self.bias, bias, amount.abs()),
+            ..self
+        }
+    }
+
     /// The clipping stages without the averaging, to work out levels.
-    fn shape(&self, driven: f32) -> f32 {
-        let first = if driven >= 0.0 {
-            driven.tanh()
-        } else {
-            self.lopsided * (driven / self.lopsided).tanh()
+    fn shape(&self, driven: f32, lopsided: f32) -> f32 {
+        let bend = |x: f32| match self.shape {
+            Shape::Soft => x.tanh(),
+            Shape::Hard => x.clamp(-1.0, 1.0),
+            // The furthest it swings on the way there, not where it ends up, which may be zero.
+            Shape::Fold => x.clamp(-FRAC_PI_2, FRAC_PI_2).sin(),
         };
+        let first = if driven >= 0.0 { bend(driven) } else { lopsided * bend(driven / lopsided) };
         if self.stages == 2 { (SECOND_STAGE * first).tanh() } else { first }
     }
 
     /// Half the swing of a sine at the reference level, shifted as its level would shift it.
-    fn size(&self, drive: f32) -> f32 {
-        let shift = self.bias * std::f32::consts::FRAC_2_PI * REFERENCE;
-        0.5 * (self.shape(drive * (shift + REFERENCE)) - self.shape(drive * (shift - REFERENCE)))
+    fn size(&self, drive: f32, lopsided: f32, bias: f32) -> f32 {
+        let shift = bias * FRAC_2_PI * REFERENCE;
+        // Folded up to its octave, a wave swings half as far.
+        let swing = (1.0 - 0.5 * self.octave) * REFERENCE;
+        0.5 * (self.shape(drive * (shift + swing), lopsided)
+            - self.shape(drive * (shift - swing), lopsided))
     }
 }
 
@@ -90,8 +157,13 @@ pub struct Drive {
     /// In octaves.
     tone: Smooth,
     mix: Smooth,
+    lopsided: Smooth,
+    bias: Smooth,
+    mid_db: Smooth,
     low_cut: Glide,
+    mid_filter: Glide,
     tone_filter: Glide,
+    octave_low_cut: Coefficients,
     dc: Coefficients,
     level_keep: f32,
     channels: [Channel; 2],
@@ -103,7 +175,9 @@ struct Channel {
     level: f32,
     oversampled: Times4,
     low_cut: Svf,
+    octave: Svf,
     curves: [Curve; 2],
+    mid: Svf,
     tone: Svf,
     dc: Svf,
 }
@@ -114,7 +188,9 @@ impl Drive {
             level: 0.0,
             oversampled: Times4::new(sample_rate),
             low_cut: Svf::default(),
+            octave: Svf::default(),
             curves: Default::default(),
+            mid: Svf::default(),
             tone: Svf::default(),
             dc: Svf::default(),
         };
@@ -124,8 +200,17 @@ impl Drive {
             level: Smooth::new(sample_rate, 20.0),
             tone: Smooth::new(sample_rate, 20.0),
             mix: Smooth::new(sample_rate, 20.0),
+            lopsided: Smooth::new(sample_rate, 20.0),
+            bias: Smooth::new(sample_rate, 20.0),
+            mid_db: Smooth::new(sample_rate, 20.0),
             low_cut: Glide::default(),
+            mid_filter: Glide::default(),
             tone_filter: Glide::default(),
+            octave_low_cut: Coefficients::high_pass(
+                4.0 * sample_rate,
+                OCTAVE_LOW_CUT_HZ,
+                BUTTERWORTH_Q,
+            ),
             dc: Coefficients::high_pass(4.0 * sample_rate, DC_HZ, BUTTERWORTH_Q),
             level_keep: keep(sample_rate, LEVEL_MS),
             channels: [channel.clone(), channel],
@@ -137,43 +222,58 @@ impl Effect for Drive {
     type Settings = DriveSettings;
 
     fn process(&mut self, settings: &DriveSettings, frames: &mut [Frame]) {
-        let voicing = settings.kind.voicing();
+        let voicing = settings.kind.voicing().biased(settings.bias);
         // The kind's own gain glides along with the knob, so switching kinds doesn't jump as much.
         self.drive.set(voicing.gain * db_to_gain(settings.drive_db));
         self.level.set(db_to_gain(settings.level_db));
         self.tone.set(settings.tone_hz.log2());
         self.mix.set(settings.mix);
+        self.lopsided.set(voicing.lopsided);
+        self.bias.set(voicing.bias);
+        self.mid_db.set(voicing.mid_db + settings.mid_db);
         let rate = 4.0 * self.sample_rate;
         let tone_hz = self.tone.advance(frames.len()).exp2();
-        self.low_cut
-            .aim(Coefficients::high_pass(rate, voicing.low_cut_hz, BUTTERWORTH_Q), frames.len());
+        let low_cut_hz = voicing.low_cut_hz * settings.low_cut_octaves.exp2();
+        self.low_cut.aim(Coefficients::high_pass(rate, low_cut_hz, BUTTERWORTH_Q), frames.len());
+        let mid_db = self.mid_db.advance(frames.len());
+        self.mid_filter.aim(Coefficients::bell(rate, MID_HZ, 0.7, mid_db), frames.len());
         self.tone_filter.aim(Coefficients::low_pass(rate, tone_hz, BUTTERWORTH_Q), frames.len());
-        let dc = self.dc;
+        let (octave_low_cut, dc) = (self.octave_low_cut, self.dc);
 
         for frame in frames {
             let low_cut = self.low_cut.next();
+            let mid = self.mid_filter.next();
             let tone = self.tone_filter.next();
             let drive = self.drive.next();
             let mix = self.mix.next();
-            let level = self.level.next() * REFERENCE / voicing.size(drive);
+            let lopsided = self.lopsided.next();
+            let bias = self.bias.next();
+            let level = self.level.next() * REFERENCE / voicing.size(drive, lopsided, bias);
             for (sample, channel) in frame.iter_mut().zip(&mut self.channels) {
                 let Channel {
                     level: size,
                     oversampled,
                     low_cut: bass,
+                    octave,
                     curves,
+                    mid: middle,
                     tone: treble,
                     dc: offsets,
                 } = channel;
                 *size = sample.abs() + (*size - sample.abs()) * self.level_keep;
-                let shift = voicing.bias * *size;
+                let shift = bias * *size;
                 *sample = oversampled.process(*sample, |dry| {
-                    let input = drive * (bass.process(&low_cut, dry) + shift);
-                    let mut wet = curves[0].process_lopsided(input, voicing.lopsided);
+                    let mut played = bass.process(&low_cut, dry);
+                    if voicing.octave > 0.0 {
+                        let folded = octave.process(&octave_low_cut, played.abs());
+                        played = lerp(played, folded, voicing.octave);
+                    }
+                    let input = drive * (played + shift);
+                    let mut wet = curves[0].process_lopsided(voicing.shape, input, lopsided);
                     if voicing.stages == 2 {
                         wet = curves[1].process(SECOND_STAGE * wet);
                     }
-                    let wet = treble.process(&tone, level * wet);
+                    let wet = treble.process(&tone, middle.process(&mid, level * wet));
                     lerp(dry, offsets.process(&dc, wet), mix)
                 });
             }
@@ -181,16 +281,27 @@ impl Effect for Drive {
     }
 
     fn reset(&mut self) {
-        for smooth in [&mut self.drive, &mut self.level, &mut self.tone, &mut self.mix] {
+        for smooth in [
+            &mut self.drive,
+            &mut self.level,
+            &mut self.tone,
+            &mut self.mix,
+            &mut self.lopsided,
+            &mut self.bias,
+            &mut self.mid_db,
+        ] {
             smooth.reset();
         }
         self.low_cut.reset();
+        self.mid_filter.reset();
         self.tone_filter.reset();
         for channel in &mut self.channels {
             channel.level = 0.0;
             channel.oversampled.reset();
             channel.low_cut = Svf::default();
+            channel.octave = Svf::default();
             channel.curves = Default::default();
+            channel.mid = Svf::default();
             channel.tone = Svf::default();
             channel.dc = Svf::default();
         }

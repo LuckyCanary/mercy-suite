@@ -1,9 +1,9 @@
 use super::oversample::Times4;
-use super::shaper::Curve;
+use super::shaper::{Curve, Shape};
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
-use super::{Frame, db_to_gain, keep};
+use super::{Frame, db_to_gain, keep, lerp};
 
 /// The level at which Gain and Master leave the loudness alone, as in the drive.
 const REFERENCE: f32 = 0.15;
@@ -15,6 +15,8 @@ const TREBLE_HZ: f32 = 2_500.0;
 /// How long the power supply takes to give way and to recover.
 const SAG_MS: f32 = 60.0;
 const MOST_STAGES: usize = 3;
+/// How low one half clips with Bias all the way up.
+const MOST_LOPSIDED: f32 = 0.25;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum AmpKind {
@@ -31,12 +33,20 @@ pub enum AmpKind {
 pub struct AmpSettings {
     pub kind: AmpKind,
     pub gain_db: f32,
+    /// Moves the bass cut before the first stage, in octaves from where the kind has it.
+    pub low_cut_octaves: f32,
+    /// From -1, both halves of the wave clipped alike, over 0, as the kind has it, to 1, as
+    /// lopsided as it gets.
+    pub bias: f32,
     pub bass_db: f32,
     pub mid_db: f32,
     pub treble_db: f32,
     /// How hard the preamp pushes the power stage.
     pub master_db: f32,
+    /// How far the power stage gives way: 1 as the kind does, 0 not at all.
+    pub sag: f32,
     pub level_db: f32,
+    pub mix: f32,
 }
 
 /// How each kind is built.
@@ -128,6 +138,9 @@ pub struct Amp {
     gain: Smooth,
     master: Smooth,
     level: Smooth,
+    lopsided: Smooth,
+    sag: Smooth,
+    mix: Smooth,
     /// Bass, mid and treble, in dB.
     tone: [Smooth; 3],
     /// Low cut, high cut, bass, mid and treble.
@@ -169,6 +182,9 @@ impl Amp {
             gain: Smooth::new(sample_rate, 20.0),
             master: Smooth::new(sample_rate, 20.0),
             level: Smooth::new(sample_rate, 20.0),
+            lopsided: Smooth::new(sample_rate, 20.0),
+            sag: Smooth::new(sample_rate, 20.0),
+            mix: Smooth::new(sample_rate, 20.0),
             tone: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
             filters: Default::default(),
             coupling: Coefficients::high_pass(rate, COUPLING_HZ, BUTTERWORTH_Q),
@@ -182,7 +198,12 @@ impl Effect for Amp {
     type Settings = AmpSettings;
 
     fn process(&mut self, settings: &AmpSettings, frames: &mut [Frame]) {
-        let voicing = settings.kind.voicing();
+        let mut voicing = settings.kind.voicing();
+        let most = if settings.bias >= 0.0 { MOST_LOPSIDED } else { 1.0 };
+        voicing.lopsided = lerp(voicing.lopsided, most, settings.bias.abs());
+        self.lopsided.set(voicing.lopsided);
+        self.sag.set(voicing.sag * settings.sag);
+        self.mix.set(settings.mix);
         // The kind's own gain and mids glide along with the knobs, as in the drive.
         let gain = voicing.gain * db_to_gain(settings.gain_db);
         let master = db_to_gain(settings.master_db);
@@ -196,7 +217,11 @@ impl Effect for Amp {
         let [bass, mid, treble] = self.tone.each_mut().map(|smooth| smooth.advance(frames.len()));
         let rate = 4.0 * self.sample_rate;
         let targets = [
-            Coefficients::high_pass(rate, voicing.low_cut_hz, BUTTERWORTH_Q),
+            Coefficients::high_pass(
+                rate,
+                voicing.low_cut_hz * settings.low_cut_octaves.exp2(),
+                BUTTERWORTH_Q,
+            ),
             Coefficients::low_pass(rate, voicing.high_cut_hz, BUTTERWORTH_Q),
             Coefficients::low_shelf(rate, BASS_HZ, BUTTERWORTH_Q, bass),
             Coefficients::bell(rate, voicing.mid_hz, 0.7, mid),
@@ -212,32 +237,45 @@ impl Effect for Amp {
             let gain = self.gain.next();
             let master = self.master.next();
             let level = self.level.next();
+            let lopsided = self.lopsided.next();
+            let sag = self.sag.next();
+            let mix = self.mix.next();
             for (sample, channel) in frame.iter_mut().zip(&mut self.channels) {
                 let Channel { oversampled, filters, stages, couplings, power, load } = channel;
                 *sample = oversampled.process(*sample, |dry| {
                     let input = gain * filters[0].process(&low_cut, dry);
-                    let mut sound = couplings[0]
-                        .process(&coupling, stages[0].process_lopsided(input, voicing.lopsided));
+                    let mut sound = couplings[0].process(
+                        &coupling,
+                        stages[0].process_lopsided(Shape::Soft, input, lopsided),
+                    );
                     let later = stages[1..].iter_mut().zip(&mut couplings[1..]);
                     for ((stage, filter), gain) in later.zip(voicing.stage_gains) {
-                        let turned = -stage.process_lopsided(-gain * sound, voicing.lopsided);
+                        let turned = -stage.process_lopsided(Shape::Soft, -gain * sound, lopsided);
                         sound = filter.process(&coupling, turned);
                     }
                     let toned = [&high_cut, &bass, &mid, &treble]
                         .into_iter()
                         .zip(&mut filters[1..])
                         .fold(sound, |sound, (c, filter)| filter.process(c, sound));
-                    let ceiling = 1.0 - voicing.sag * *load;
+                    let ceiling = 1.0 - sag * *load;
                     let output = ceiling * power.process(master * toned / ceiling);
                     *load = output.abs() + (*load - output.abs()) * self.sag_keep;
-                    level * output
+                    // This way round, all the way up is exactly the amp.
+                    lerp(level * output, dry, 1.0 - mix)
                 });
             }
         }
     }
 
     fn reset(&mut self) {
-        for smooth in [&mut self.gain, &mut self.master, &mut self.level] {
+        for smooth in [
+            &mut self.gain,
+            &mut self.master,
+            &mut self.level,
+            &mut self.lopsided,
+            &mut self.sag,
+            &mut self.mix,
+        ] {
             smooth.reset();
         }
         self.tone.iter_mut().for_each(Smooth::reset);

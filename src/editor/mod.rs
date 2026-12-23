@@ -91,7 +91,7 @@ impl Page {
     fn layout(self) -> &'static [&'static [usize]] {
         match self {
             Page::Dynamics => &[&[2, 5, 3, 7], &[6, 5, 4]],
-            Page::Drive => &[&[4, 5, 3], &[3, 7, 3]],
+            Page::Drive => &[&[4, 8], &[5, 5], &[11, 3]],
             Page::Modulation => &[&[5, 3, 3, 4], &[5, 4, 2]],
             Page::Rhythm => &[&[4, 5, 3, 4]],
             Page::Space => &[&[5, 6, 3]],
@@ -459,6 +459,9 @@ impl EightfoldEditor {
             .card("Drive", &drive.on)
             .knob("Type", &drive.kind)
             .knob("Drive", &drive.drive)
+            .centred_knob("Low cut", &drive.low_cut)
+            .centred_knob("Bias", &drive.bias)
+            .centred_knob("Mid", &drive.mid)
             .knob("Tone", &drive.tone)
             .centred_knob("Level", &drive.level)
             .knob("Mix", &drive.mix);
@@ -467,6 +470,8 @@ impl EightfoldEditor {
         board
             .card("Saturation", &saturation.on)
             .knob("Drive", &saturation.drive)
+            .centred_knob("Lows", &saturation.lows)
+            .knob("Even", &saturation.even)
             .knob("Tone", &saturation.tone)
             .knob("Mix", &saturation.mix);
 
@@ -475,6 +480,8 @@ impl EightfoldEditor {
             .card("Crusher", &crusher.on)
             .knob("Bits", &crusher.bits)
             .knob("Downsample", &crusher.downsample)
+            .knob("Follow", &crusher.follow)
+            .knob("Tone", &crusher.tone)
             .knob("Mix", &crusher.mix);
 
         let amp = &params.amp;
@@ -482,11 +489,15 @@ impl EightfoldEditor {
             .card("Amp", &amp.on)
             .knob("Type", &amp.kind)
             .knob("Gain", &amp.gain)
+            .centred_knob("Low cut", &amp.low_cut)
+            .centred_knob("Bias", &amp.bias)
             .centred_knob("Bass", &amp.bass)
             .centred_knob("Mid", &amp.mid)
             .centred_knob("Treble", &amp.treble)
             .knob("Master", &amp.master)
-            .centred_knob("Level", &amp.level);
+            .knob("Sag", &amp.sag)
+            .centred_knob("Level", &amp.level)
+            .knob("Mix", &amp.mix);
 
         // After the amp, as a speaker would be.
         let cabinet = &params.cabinet;
