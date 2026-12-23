@@ -73,7 +73,6 @@ Copies that delay the sound add to that without a limit. The name predates all b
   The window's size is kept for all projects in `%APPDATA%\Eightfold\zoom`.
   `cargo test draw_pages -- --ignored` draws every page into `target/window`.
 
-- The trims, the limiter, the macros and the bypass are shared by all layers (`EightfoldParams`), the rest
 - Files: an effect can play what is in a file: the cabinet recorded speaker responses (WAV), and the
   amp captures of real amps made with Neural Amp Modeler (`.nam`). A `FileSlot` (`files.rs`) beside
   the effect's knobs keeps the path, which goes into the saved state (`l1_files`) and into presets
@@ -87,7 +86,6 @@ Copies that delay the sound add to that without a limit. The name predates all b
 - Speaker responses play without latency. The long part of a response is worked on in blocks whose
   work is spread over the time they last (`dsp/convolver.rs`); `speaker_spikes` (run like
   `cpu_cost`) prints the worst 32 samples beside the average.
-
 - Captures run in the `nam-rs` crate, one for each side, but only one while both sides are the same.
   `dsp/capture.rs` measures how loud a capture gets at each gain when it is loaded, so Gain drives
   it without changing the loudness; at the knob's default it plays as it was made. If the project
@@ -96,8 +94,7 @@ Copies that delay the sound add to that without a limit. The name predates all b
   nothing about. `capture_cost` (run like `cpu_cost`) prints the load and loudness of the captures
   listed in `EIGHTFOLD_CAPTURES`. The example models of
   [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore) are free to try.
-
-- The trims, the limiter and the bypass are shared by all layers (`EightfoldParams`), the rest
+- The trims, the limiter, the macros and the bypass are shared by all layers (`EightfoldParams`), the rest
   belongs to each (`LayerParams`). The first layer has the ids from before there were others; the
   others prefix them with `l2_`, `l3_`. A preset fills the layer shown, and sets what is shared only
   while no other layer is on, so its loudness belongs in `ly_lv` rather than the output trim. The
