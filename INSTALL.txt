@@ -40,6 +40,10 @@ USE
 - Sequencer (Rhythm page): steps a held note through a pattern in time
   with the song, such as an arpeggio, octaves or a trill. Rate is the
   length of each step, Glide slides between them. Single notes only.
+- Glitch (Rhythm page): while Hold is on, Stutter repeats the last Slice
+  (in time with the song), Reverse plays it backwards, and Tape stop winds
+  the sound down to a halt over Stop time, spinning back up when you let
+  go. Map Hold to a footswitch or automate it.
 - Swell: fades every note in, like rolling up a volume pedal after each
   pick, and shuts out noise between notes. Attack is how long the fade
   takes. Raise Threshold if string or pick noise still gets through or

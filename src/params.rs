@@ -3,11 +3,12 @@ use nice_plug::prelude::*;
 use crate::dsp::chain::{Cycles, Settings};
 use crate::dsp::{
     ChorusSettings, CompressorSettings, CrusherSettings, DelaySettings, DriveKind, DriveSettings,
-    EqSettings, FilterKind, FilterSettings, FlangerSettings, GateSettings, Harmonic,
-    LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, PhaserSettings, PitchSettings,
-    PumpSettings, ReverbSettings, RingModSettings, RingMode, STEPS, SaturationSettings,
-    SequencerSettings, SustainerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings,
-    TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
+    EqSettings, FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode,
+    GlitchSettings, Harmonic, LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, PhaserSettings,
+    PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode, STEPS,
+    SaturationSettings, SequencerSettings, SustainerSettings, SwellSettings, SynthFilterSettings,
+    SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings,
+    Wave, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -62,6 +63,8 @@ pub struct EightfoldParams {
     pub tremolo: TremoloParams,
     #[nested(group = "Trance Gate")]
     pub trance_gate: TranceGateParams,
+    #[nested(group = "Glitch")]
+    pub glitch: GlitchParams,
     #[nested(group = "Delay")]
     pub delay: DelayParams,
     #[nested(group = "Reverb")]
@@ -441,6 +444,20 @@ pub struct TranceGateParams {
 }
 
 #[derive(Params)]
+pub struct GlitchParams {
+    #[id = "gl_on"]
+    pub on: BoolParam,
+    #[id = "gl_md"]
+    pub mode: EnumParam<GlitchModeParam>,
+    #[id = "gl_hd"]
+    pub hold: BoolParam,
+    #[id = "gl_dv"]
+    pub division: EnumParam<Division>,
+    #[id = "gl_st"]
+    pub stop: FloatParam,
+}
+
+#[derive(Params)]
 pub struct DelayParams {
     #[id = "dl_on"]
     pub on: BoolParam,
@@ -617,6 +634,27 @@ impl RingModeParam {
             Self::Ring => RingMode::Ring,
             Self::ShiftUp => RingMode::ShiftUp,
             Self::ShiftDown => RingMode::ShiftDown,
+        }
+    }
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum GlitchModeParam {
+    #[id = "stt"]
+    Stutter,
+    #[id = "rev"]
+    Reverse,
+    #[id = "tps"]
+    #[name = "Tape stop"]
+    TapeStop,
+}
+
+impl GlitchModeParam {
+    fn mode(self) -> GlitchMode {
+        match self {
+            Self::Stutter => GlitchMode::Stutter,
+            Self::Reverse => GlitchMode::Reverse,
+            Self::TapeStop => GlitchMode::TapeStop,
         }
     }
 }
@@ -836,6 +874,7 @@ impl EightfoldParams {
             phaser,
             tremolo,
             trance_gate,
+            glitch,
             delay,
             reverb,
             pump,
@@ -1078,6 +1117,15 @@ impl EightfoldParams {
                     depth: trance_gate.depth.value(),
                     length: trance_gate.length.value(),
                     smooth_ms: trance_gate.smooth.value(),
+                },
+            ),
+            glitch: (
+                glitch.on.value(),
+                GlitchSettings {
+                    mode: glitch.mode.value().mode(),
+                    hold: glitch.hold.value(),
+                    slice_seconds: glitch.division.value().seconds(tempo),
+                    stop_seconds: glitch.stop.value() / 1000.0,
                 },
             ),
             delay: (
@@ -1363,6 +1411,13 @@ impl Default for EightfoldParams {
                 depth: percent("Trance Gate Depth", 1.0),
                 length: percent_between("Trance Gate Length", 0.75, 0.05, 1.0),
                 smooth: milliseconds("Trance Gate Smooth", 3.0, 0.5, 50.0),
+            },
+            glitch: GlitchParams {
+                on: switch("Glitch", false),
+                mode: EnumParam::new("Glitch Mode", GlitchModeParam::Stutter),
+                hold: BoolParam::new("Glitch Hold", false),
+                division: EnumParam::new("Glitch Slice", Division::Sixteenth),
+                stop: milliseconds("Glitch Stop Time", 600.0, 50.0, 2_000.0),
             },
             delay: DelayParams {
                 on: switch("Delay", true),

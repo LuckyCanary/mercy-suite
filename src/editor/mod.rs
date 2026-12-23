@@ -74,7 +74,7 @@ impl Page {
             Page::Dynamics => &[&[2, 5, 3, 7], &[6, 5, 4]],
             Page::Drive => &[&[4, 5, 3, 3]],
             Page::Modulation => &[&[5, 3, 3, 4], &[5, 4]],
-            Page::Rhythm => &[&[4, 5, 4]],
+            Page::Rhythm => &[&[4, 5, 3, 4]],
             Page::Space => &[&[5, 6, 3]],
             Page::Synth => &[&[7, 10], &[2, 4, 8]],
         }
@@ -100,7 +100,7 @@ impl Page {
                 &p.phaser.on,
                 &p.tremolo.on,
             ],
-            Page::Rhythm => &[&p.sequencer.on, &p.trance_gate.on, &p.pump.on],
+            Page::Rhythm => &[&p.sequencer.on, &p.trance_gate.on, &p.glitch.on, &p.pump.on],
             Page::Space => &[&p.delay.on, &p.reverb.on, &p.width.on],
             Page::Synth => {
                 &[&p.pitch.on, &p.synth_voice.on, &p.swell.on, &p.vocoder.on, &p.synth_filter.on]
@@ -383,6 +383,15 @@ impl EightfoldEditor {
             .knob("Depth", &trance_gate.depth)
             .knob("Length", &trance_gate.length)
             .knob("Smooth", &trance_gate.smooth);
+
+        // Hold plays it: map the switch to a footswitch or automate it.
+        let glitch = &params.glitch;
+        board
+            .card("Glitch", &glitch.on)
+            .chip("Hold", 40.0, &glitch.hold)
+            .knob("Mode", &glitch.mode)
+            .knob("Slice", &glitch.division)
+            .knob("Stop time", &glitch.stop);
 
         let pump = &params.pump;
         board

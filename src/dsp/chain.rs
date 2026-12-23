@@ -8,6 +8,7 @@ use super::eq::{Eq, EqSettings};
 use super::filter::{Filter, FilterSettings};
 use super::flanger::{Flanger, FlangerSettings};
 use super::gate::{Gate, GateSettings};
+use super::glitch::{Glitch, GlitchSettings};
 use super::limiter::{Limiter, LimiterSettings};
 use super::octaver::{Octaver, OctaverSettings};
 use super::phaser::{Phaser, PhaserSettings};
@@ -60,6 +61,7 @@ pub struct Settings {
     pub phaser: (bool, PhaserSettings),
     pub tremolo: (bool, TremoloSettings),
     pub trance_gate: (bool, TranceGateSettings),
+    pub glitch: (bool, GlitchSettings),
     pub delay: (bool, DelaySettings),
     pub reverb: (bool, ReverbSettings),
     pub pump: (bool, PumpSettings),
@@ -92,6 +94,7 @@ pub struct Chain {
     phaser: Slot<Phaser>,
     tremolo: Slot<Tremolo>,
     trance_gate: Slot<TranceGate>,
+    glitch: Slot<Glitch>,
     delay: Slot<Delay>,
     reverb: Slot<Reverb>,
     pump: Slot<Pump>,
@@ -169,6 +172,7 @@ impl Chain {
             phaser: Slot::new(sample_rate, Phaser::new(sample_rate)),
             tremolo: Slot::new(sample_rate, Tremolo::new(sample_rate)),
             trance_gate: Slot::new(sample_rate, TranceGate::new(sample_rate)),
+            glitch: Slot::new(sample_rate, Glitch::new(sample_rate)),
             delay: Slot::new(sample_rate, Delay::new(sample_rate)),
             reverb: Slot::new(sample_rate, Reverb::new(sample_rate)),
             pump: Slot::new(sample_rate, Pump::new(sample_rate)),
@@ -295,6 +299,7 @@ impl Chain {
             self.phaser.switch_off();
             self.tremolo.switch_off();
             self.trance_gate.switch_off();
+            self.glitch.switch_off();
             self.delay.switch_off();
             self.reverb.switch_off();
             self.pump.switch_off();
@@ -350,6 +355,7 @@ impl Chain {
         self.phaser.process(settings.phaser.0, &settings.phaser.1, frames);
         self.tremolo.process(settings.tremolo.0, &settings.tremolo.1, frames);
         self.trance_gate.process(settings.trance_gate.0, &settings.trance_gate.1, frames);
+        self.glitch.process(settings.glitch.0, &settings.glitch.1, frames);
         self.delay.process(settings.delay.0, &settings.delay.1, frames);
         self.reverb.process(settings.reverb.0, &settings.reverb.1, frames);
         self.pump.process(settings.pump.0, &settings.pump.1, frames);
@@ -390,6 +396,7 @@ impl Chain {
         self.phaser.reset();
         self.tremolo.reset();
         self.trance_gate.reset();
+        self.glitch.reset();
         self.delay.reset();
         self.reverb.reset();
         self.pump.reset();

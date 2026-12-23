@@ -558,6 +558,65 @@ fn reverb_freeze_holds_the_tail_and_shimmer_raises_it_an_octave() {
 }
 
 #[test]
+fn glitch_repeats_reverses_or_stops_the_last_slice_while_held() {
+    let slice = 4_800; // 0.1 s
+    let mut settings = all_off();
+    settings.glitch = (
+        true,
+        GlitchSettings {
+            mode: GlitchMode::Stutter,
+            hold: false,
+            slice_seconds: slice as f32 / RATE,
+            stop_seconds: 0.4,
+        },
+    );
+    // Held half a second in, while the input goes on to other sound.
+    let input = noise(7, RATE as usize);
+    let held_from = RATE as usize / 2;
+    let play = |settings: &mut Settings| {
+        let mut chain = Chain::new(RATE);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        settings.glitch.1.hold = false;
+        let (before_left, after_left) = left.split_at_mut(held_from);
+        let (before_right, after_right) = right.split_at_mut(held_from);
+        chain.process(settings, before_left, before_right, None);
+        settings.glitch.1.hold = true;
+        chain.process(settings, after_left, after_right, None);
+        left
+    };
+    let caught = &input[held_from - slice..held_from];
+    let middle = slice / 2;
+
+    // Away from the faded edges, each repeat is the slice, and so is the next one.
+    let output = play(&mut settings);
+    for repeat in 1..3 {
+        let at = latency() + held_from + repeat * slice + middle;
+        assert_near(output[at], caught[middle], 1e-4, &format!("stutter repeat {repeat}"));
+    }
+
+    settings.glitch.1.mode = GlitchMode::Reverse;
+    let output = play(&mut settings);
+    let at = latency() + held_from + slice + middle;
+    assert_near(output[at], caught[slice - 1 - middle], 1e-4, "reversed");
+
+    // A stopped tape goes quiet: its last sample, held, has no sound left in it.
+    settings.glitch.1.mode = GlitchMode::TapeStop;
+    let tone: Vec<f32> = sine(440.0, 1.0).iter().map(|x| 0.5 * x).collect();
+    let mut chain = Chain::new(RATE);
+    let (mut left, mut right) = (tone.clone(), tone.clone());
+    settings.glitch.1.hold = true;
+    chain.process(&settings, &mut left, &mut right, None);
+    let stopped = &left[(0.6 * RATE) as usize..];
+    let wobble = stopped.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    assert!(wobble < 1e-3, "still moving by {wobble} once stopped");
+    // Halfway through stopping it plays about half as fast, so it crosses zero half as often.
+    let crossings = |part: &[f32]| part.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count();
+    let halfway = crossings(&left[(0.18 * RATE) as usize..(0.22 * RATE) as usize]) as f32;
+    let played = crossings(&tone[..(0.04 * RATE) as usize]) as f32;
+    assert_near(halfway / played, 0.5, 0.15, "speed halfway through stopping");
+}
+
+#[test]
 fn sequencer_steps_the_pitch_in_time() {
     let mut settings = all_off();
     settings.sequencer.0 = true;
@@ -1138,6 +1197,7 @@ fn everything_on() -> Settings {
     s.sustainer.0 = true;
     s.octaver.0 = true;
     s.ring_mod.0 = true;
+    s.glitch.0 = true;
     s.swell.0 = true;
     s.vocoder.0 = true;
     s.chorus.0 = true;
