@@ -9,6 +9,7 @@ use egui::{
 use nice_plug::context::gui::GuiContextInner;
 
 use super::*;
+use crate::dsp::Stage;
 
 /// Records what the window asks of the host and applies nothing.
 #[derive(Default)]
@@ -278,4 +279,32 @@ fn tuner_shows_the_note_heard_and_lets_it_go_after_a_while() {
         window.frame(vec![]);
     }
     assert!(!window.editor.needle.is_showing());
+}
+
+#[test]
+fn dragging_a_tile_moves_the_effect_and_clicking_switches_it() {
+    let mut window = Window::new();
+    window.show(Page::Order);
+    let gate = window.centre_of("Gate");
+    let eq = window.centre_of("EQ");
+    window.click(gate);
+    assert_eq!(window.requests()[1], ("set", "Gate On".to_owned(), 1.0));
+
+    window.frame(vec![Event::PointerMoved(gate)]);
+    window.frame(vec![button(gate, true)]);
+    window.frame(vec![Event::PointerMoved(gate + vec2(40.0, 0.0))]);
+    window.frame(vec![Event::PointerMoved(eq)]);
+    assert!(window.requests().is_empty(), "nothing changes before the tile is dropped");
+    window.frame(vec![button(eq, false)]);
+    let last = Stage::ALL.len() as f32 - 1.0;
+    let set: Vec<_> =
+        window.requests().into_iter().filter(|(action, ..)| *action == "set").collect();
+    assert_eq!(
+        set,
+        [("Filter Place", 0.0), ("EQ Place", 1.0), ("Gate Place", 2.0)].map(|(name, place)| (
+            "set",
+            name.to_owned(),
+            place / last
+        ))
+    );
 }

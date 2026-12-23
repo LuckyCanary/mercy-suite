@@ -1,5 +1,6 @@
 mod controls;
 mod meters;
+mod order;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -36,7 +37,7 @@ const ROW_WIDTH: f32 = 1120.0;
 const ROWS: usize = 5;
 /// Keeps the knobs of a sparse page from drifting apart.
 const MAX_PLACE: f32 = 96.0;
-const TAB_WIDTH: f32 = 96.0;
+const TAB_WIDTH: f32 = 86.0;
 
 pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(
     2.0 * MARGIN + ROW_WIDTH,
@@ -52,11 +53,19 @@ enum Page {
     Rhythm,
     Space,
     Synth,
+    Order,
 }
 
 impl Page {
-    const ALL: [Page; 6] =
-        [Page::Dynamics, Page::Drive, Page::Modulation, Page::Rhythm, Page::Space, Page::Synth];
+    const ALL: [Page; 7] = [
+        Page::Dynamics,
+        Page::Drive,
+        Page::Modulation,
+        Page::Rhythm,
+        Page::Space,
+        Page::Synth,
+        Page::Order,
+    ];
 
     fn name(self) -> &'static str {
         match self {
@@ -66,11 +75,13 @@ impl Page {
             Page::Rhythm => "Rhythm",
             Page::Space => "Space",
             Page::Synth => "Synth",
+            Page::Order => "Order",
         }
     }
 
     /// Every card in the order the page draws them, row by row, as the number of knob places it
-    /// takes. All rows of a page share one place width. Reading order is the order of the sound.
+    /// takes. All rows of a page share one place width. Reading order is the default order of
+    /// the sound.
     fn layout(self) -> &'static [&'static [usize]] {
         match self {
             Page::Dynamics => &[&[2, 5, 3, 7], &[6, 5, 4]],
@@ -79,6 +90,8 @@ impl Page {
             Page::Rhythm => &[&[4, 5, 3, 4]],
             Page::Space => &[&[5, 6, 3]],
             Page::Synth => &[&[9], &[14, 2], &[4, 8]],
+            // Tiles of its own instead of cards.
+            Page::Order => &[],
         }
     }
 
@@ -115,6 +128,7 @@ impl Page {
             Page::Synth => {
                 &[&p.pitch.on, &p.synth_voice.on, &p.swell.on, &p.vocoder.on, &p.synth_filter.on]
             }
+            Page::Order => &[],
         };
         switches.iter().any(|switch| switch.value())
     }
@@ -216,6 +230,7 @@ impl EightfoldEditor {
             Page::Rhythm => self.draw_rhythm(&mut board),
             Page::Space => self.draw_space(&mut board),
             Page::Synth => self.draw_synth(&mut board),
+            Page::Order => order::draw(board.ui, board.setter, &self.params, top_left),
         }
         debug_assert!(board.cells.next().is_none(), "a card for every place in the layout");
     }
@@ -553,7 +568,7 @@ impl EightfoldEditor {
         );
 
         for (index, page) in Page::ALL.into_iter().enumerate() {
-            let left = header.left() + 110.0 + index as f32 * (TAB_WIDTH + 4.0);
+            let left = header.left() + 96.0 + index as f32 * (TAB_WIDTH + 2.0);
             let tab = Rect::from_min_size(pos2(left, header.top() + 4.0), vec2(TAB_WIDTH, 28.0));
             let response = ui.interact(tab, egui::Id::unique(("page", index)), Sense::click());
             if response.clicked() {
@@ -572,7 +587,7 @@ impl EightfoldEditor {
             }
             if page.any_on(&self.params) {
                 ui.painter().circle_filled(
-                    pos2(tab.left() + 10.0, tab.center().y),
+                    pos2(tab.left() + 6.0, tab.center().y),
                     3.0,
                     theme::ACCENT,
                 );

@@ -1584,7 +1584,9 @@ fn processing_never_allocates() {
     let params = EightfoldParams::default();
     let mut bypassed = all_off();
     bypassed.bypass = true;
-    let choices = [everything_on(), all_off(), bypassed];
+    let mut reordered = everything_on();
+    reordered.order.reverse();
+    let choices = [everything_on(), reordered, all_off(), bypassed];
     let mut chain = Chain::new(RATE);
     let mut left = noise(4, 4_096);
     let mut right = noise(5, 4_096);
@@ -1593,7 +1595,7 @@ fn processing_never_allocates() {
     for (round, size) in [1, 7, 32, 33, 512, 4_096].into_iter().cycle().take(60).enumerate() {
         // As the plugin does for every buffer.
         let from_knobs = params.settings(90.0);
-        let settings = if round % 4 == 3 { &from_knobs } else { &choices[round % 3] };
+        let settings = if round % 5 == 4 { &from_knobs } else { &choices[round % 5] };
         let voice = &left_voice[..size];
         chain.process(settings, &mut left[..size], &mut right[..size], Some([voice, voice]));
         chain.align(&params.cycles(90.0), 7.25);
@@ -1716,4 +1718,117 @@ fn tracker_keeps_a_note_through_a_moment_of_doubt_and_still_follows_an_octave_ju
     }
     let settled = hz(*periods.last().unwrap()).expect("the new note");
     assert!((settled - 220.0).abs() < 2.0, "moved to {settled} Hz");
+}
+
+/// The default order with one effect moved to another place.
+fn order_with(stage: Stage, place: usize) -> Order {
+    let mut order: Vec<Stage> = Stage::ALL.into_iter().filter(|other| *other != stage).collect();
+    order.insert(place, stage);
+    order.try_into().unwrap()
+}
+
+#[test]
+fn effects_run_in_the_chosen_order() {
+    let mut settings = all_off();
+    settings.filter.0 = true;
+    settings.filter.1.high_cut = 500.0;
+    settings.drive.0 = true;
+    let input: Vec<f32> = sine(440.0, 1.0).iter().map(|x| 0.5 * x).collect();
+    let third = |settings: &Settings| {
+        let output = run(settings, input.clone());
+        tone_db(&output, 1_320.0) - tone_db(&output, 440.0)
+    };
+    let filter_first = third(&settings);
+    settings.order = order_with(Stage::Filter, Stage::ALL.len() - 1);
+    let filter_last = third(&settings);
+    assert!(filter_last < filter_first - 10.0, "{filter_last} dB after, {filter_first} dB before");
+}
+
+/// Poly pitch and the swell both delay the sound. What listens to the playing must hear it as
+/// late as the sound that reaches it, on either side of them.
+#[test]
+fn listeners_stay_in_time_wherever_they_sit() {
+    let input = plucks(2.0);
+    let places = [order_with(Stage::Pitch, 0), order_with(Stage::Pitch, Stage::ALL.len() - 1)];
+    for order in places {
+        let mut settings = all_off();
+        settings.order = order;
+        settings.pitch = (true, shifter(true, &[(0.0, 1.0)], 1.0));
+        settings.swell = (true, SwellSettings { threshold_db: -50.0, attack_ms: 150.0 });
+        let mut chain = Chain::new(RATE);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        chain.process(&settings, &mut left, &mut right, None);
+        for note in 1..3 {
+            let pick = note * RATE as usize / 2 + chain.latency();
+            let ms = RATE as usize / 1_000;
+            let pluck = power_db(&left[pick + 3 * ms..pick + 20 * ms]);
+            let held = power_db(&left[pick + 200 * ms..pick + 300 * ms]);
+            assert!(held - pluck > 15.0, "note {note} swells only {} dB", held - pluck);
+        }
+
+        // The synth voice alone, starting with the note rather than a frame early or late.
+        settings.swell.0 = false;
+        settings.synth_voice.0 = true;
+        settings.synth_voice.1.mix = 1.0;
+        let mut chain = Chain::new(RATE);
+        let mut left = vec![0.0; RATE as usize / 2];
+        left.extend(sine(220.0, 0.5).iter().map(|x| 0.3 * x));
+        let mut right = left.clone();
+        chain.process(&settings, &mut left, &mut right, None);
+        let start = left.iter().position(|x| x.abs() > 0.02).expect("the voice plays");
+        let late = (start as f32 - (RATE / 2.0 + chain.latency() as f32)) / RATE;
+        assert!((-0.045..0.06).contains(&late), "the voice starts {late} s after the note");
+    }
+}
+
+#[test]
+fn reordering_while_playing_does_not_click() {
+    let mut settings = all_off();
+    settings.eq.0 = true;
+    settings.swell = (true, SwellSettings { threshold_db: -60.0, attack_ms: 20.0 });
+    settings.chorus.0 = true;
+    settings.delay.0 = true;
+    settings.width.0 = true;
+    let last = Stage::ALL.len() - 1;
+    let mut reversed = Stage::ALL;
+    reversed.reverse();
+    for order in [
+        order_with(Stage::Swell, 0),
+        order_with(Stage::Eq, last),
+        order_with(Stage::Delay, 0),
+        order_with(Stage::Chorus, last),
+        reversed,
+    ] {
+        let input: Vec<f32> = sine(220.0, 3.0).iter().map(|x| 0.3 * x).collect();
+        let mut chain = Chain::new(RATE);
+        let (mut left, mut right) = (input.clone(), input);
+        let second = RATE as usize;
+        settings.order = Stage::ALL;
+        chain.process(&settings, &mut left[..second], &mut right[..second], None);
+        settings.order = order;
+        chain.process(&settings, &mut left[second..], &mut right[second..], None);
+        // A click bends the wave far more sharply than anything in the steady sound.
+        let bend = |part: &[f32]| {
+            part.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0f32, f32::max)
+        };
+        let steady = bend(&left[second / 2..second]);
+        let changed = bend(&left[second..]);
+        assert!(changed < 3.0 * steady, "{order:?} bends by {changed}, steady {steady}");
+    }
+}
+
+#[test]
+fn reordering_only_interrupts_what_has_to_move() {
+    let mut settings = all_off();
+    settings.drive.0 = true;
+    let moved = |to: &Order, settings: &Settings| -> Vec<Stage> {
+        let moving = stages::moving(&Stage::ALL, to, settings);
+        Stage::ALL.into_iter().filter(|stage| moving[*stage as usize]).collect()
+    };
+    assert_eq!(moved(&Stage::ALL, &settings), []);
+    assert_eq!(moved(&order_with(Stage::Reverb, 0), &settings), [Stage::Reverb]);
+    // The drive plays, so whatever it changes places with moves around it instead.
+    let mut swapped = Stage::ALL;
+    swapped.swap(Stage::Drive as usize, Stage::Saturation as usize);
+    assert_eq!(moved(&swapped, &settings), [Stage::Saturation]);
 }

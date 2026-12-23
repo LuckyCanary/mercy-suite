@@ -84,6 +84,10 @@ impl Plugin for Eightfold {
         self.params.clone()
     }
 
+    fn filter_state(state: &mut PluginState) {
+        params::add_missing_places(&mut state.params);
+    }
+
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
         editor::create(
             self.params.clone(),

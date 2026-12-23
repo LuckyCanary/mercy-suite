@@ -19,8 +19,11 @@ then unzip and copy again.
 
 USE
 - The tabs at the top group the effects. A light on a tab means an effect on
-  it is switched on. Whatever the tab, sound runs through the effects in the
-  order listed at the top of this file. Delay and Reverb start switched on.
+  it is switched on. Delay and Reverb start switched on.
+- The Order tab shows the effects in the order the sound runs through them.
+  Drag one to move it, click it to switch it on or off. The limiter always
+  comes last. The order is saved with your project, and choosing a preset
+  sets it back to the default.
 - Click an effect's name to switch it on or off.
 - Drag a knob up or down. Hold Shift for fine steps, double-click to reset,
   or use the mouse wheel.

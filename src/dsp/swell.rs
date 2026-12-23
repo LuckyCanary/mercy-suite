@@ -1,3 +1,4 @@
+use super::delay_line::DelayLine;
 use super::slot::Effect;
 use super::{BLOCK, Frame, db_to_gain, keep};
 
@@ -42,10 +43,14 @@ pub struct Swell {
     /// The level of the sound as played, for the frames about to be processed, `lookahead`
     /// samples ahead of them.
     played: [f32; BLOCK],
+    lookahead: usize,
+    /// The sound waiting for its lookahead to pass.
+    waiting: [DelayLine; 2],
 }
 
 impl Swell {
     pub fn new(sample_rate: f32) -> Self {
+        let lookahead = lookahead(sample_rate);
         Self {
             sample_rate,
             fast: 0.0,
@@ -57,6 +62,8 @@ impl Swell {
             dropping: false,
             hold: 0,
             played: [0.0; BLOCK],
+            lookahead,
+            waiting: std::array::from_fn(|_| DelayLine::new(lookahead)),
         }
     }
 
@@ -68,6 +75,7 @@ impl Swell {
 
 impl Effect for Swell {
     type Settings = SwellSettings;
+    const REPEATS: bool = true;
 
     fn process(&mut self, settings: &SwellSettings, frames: &mut [Frame]) {
         let threshold = db_to_gain(settings.threshold_db);
@@ -98,7 +106,10 @@ impl Effect for Swell {
             }
             // Squared, the swell starts gently, as a pedal sounds.
             let gain = self.progress * self.progress;
-            *frame = frame.map(|sample| sample * gain);
+            for (sample, line) in frame.iter_mut().zip(&mut self.waiting) {
+                line.push(*sample);
+                *sample = line.read(self.lookahead) * gain;
+            }
         }
     }
 
@@ -108,5 +119,8 @@ impl Effect for Swell {
         self.progress = 0.0;
         self.dropping = false;
         self.hold = 0;
+        for line in &mut self.waiting {
+            line.clear();
+        }
     }
 }

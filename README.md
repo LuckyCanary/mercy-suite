@@ -3,18 +3,23 @@
 A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver,
 wah, drive, saturation, bitcrusher, amp, cabinet, pitch shifter with harmony voices, pitch sequencer,
 synth voice, swell, vocoder, synth filter, ring mod, chorus, flanger, phaser, tremolo, rotary,
-trance gate, delay, reverb, pump, width, limiter and output trim, always in that order. The
+trance gate, delay, reverb, pump, width, limiter and output trim. That is the default order: the
 trance gate comes before the delay so its echoes fill the gaps, and the pump after the reverb
-so the tail ducks with the beat. The vocoder talks with the voice on the sidechain input. The
+so the tail ducks with the beat. Everything between the trims except the limiter can be moved on
+the Order page. The vocoder talks with the voice on the sidechain input. The
 pitch shifter's Poly mode delays the whole plugin by its 85 ms frame, and the swell by its 5 ms
-lookahead, and tells the host; the bypass path and what the swell and vocoder listen to are delayed
-to match (`pitch_latency`, `swell_latency` in `chain.rs`). The name predates all but eight of them.
+lookahead, and tells the host; the bypass path is delayed to match, and the swell, synth voice and
+vocoder listen as late as the sound that reaches them (`run_effects` in `chain.rs`). The name predates all but eight of them.
 
-- Adding an effect: a `dsp` module implementing `Effect`, its entry in `chain.rs`, a params
-  struct with new ids in `params.rs`, a card on one of the pages in `editor/mod.rs` (with a place
+- Adding an effect: a `dsp` module implementing `Effect`, its settings in `chain.rs`, its line in
+  `stages.rs` (which sets its default place), a params struct with new ids and an entry in
+  `PLACES` in `params.rs`, a card on one of the pages in `editor/mod.rs` (with a place
   in that page's `layout` and its switch in `any_on`) and a test in `dsp/tests.rs` that measures
   what its knobs promise. New settings must default to the sound without them, so existing
   projects keep sounding the same.
+
+- The order is one parameter per effect, its place. When it changes, only the effects that have to
+  move fade out and in again; the others play on (`moving` in `stages.rs`).
 
 - Test: `cargo test`. The tests measure the sound, run the window without a display, and fail if
   processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints

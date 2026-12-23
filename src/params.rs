@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+
+use nice_plug::plugin::ParamValue;
 use nice_plug::prelude::*;
 
 use crate::dsp::chain::{Cycles, Settings};
@@ -5,9 +8,9 @@ use crate::dsp::{
     AmpKind, AmpSettings, CabinetKind, CabinetSettings, ChorusSettings, CompressorSettings,
     CrusherSettings, DelaySettings, DriveKind, DriveSettings, EqSettings, FilterKind,
     FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings, Harmonic,
-    LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, PhaserSettings, PitchSettings,
+    LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, Order, PhaserSettings, PitchSettings,
     PumpSettings, ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS,
-    SaturationSettings, Scale, SequencerSettings, SustainerSettings, SwellSettings,
+    SaturationSettings, Scale, SequencerSettings, Stage, SustainerSettings, SwellSettings,
     SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings,
     Voice, WahSettings, Wave, WidthSettings,
 };
@@ -82,6 +85,87 @@ pub struct EightfoldParams {
     pub width: WidthParams,
     #[nested(group = "Limiter")]
     pub limiter: LimiterParams,
+    #[nested(group = "Order")]
+    pub places: PlaceParams,
+}
+
+/// The id of each effect's place in the order, and the effect's name, in the default order.
+const PLACES: [(&str, &str); Stage::ALL.len()] = [
+    ("gt_pl", "Gate"),
+    ("fl_pl", "Filter"),
+    ("eq_pl", "EQ"),
+    ("cp_pl", "Compressor"),
+    ("su_pl", "Sustainer"),
+    ("oc_pl", "Octaver"),
+    ("wh_pl", "Wah"),
+    ("dr_pl", "Drive"),
+    ("st_pl", "Saturation"),
+    ("cr_pl", "Crusher"),
+    ("am_pl", "Amp"),
+    ("cb_pl", "Cabinet"),
+    ("ps_pl", "Pitch"),
+    ("sq_pl", "Sequencer"),
+    ("sv_pl", "Synth Voice"),
+    ("sw_pl", "Swell"),
+    ("vc_pl", "Vocoder"),
+    ("sf_pl", "Synth Filter"),
+    ("rm_pl", "Ring Mod"),
+    ("ch_pl", "Chorus"),
+    ("fg_pl", "Flanger"),
+    ("ph_pl", "Phaser"),
+    ("tr_pl", "Tremolo"),
+    ("ro_pl", "Rotary"),
+    ("tg_pl", "Trance Gate"),
+    ("gl_pl", "Glitch"),
+    ("dl_pl", "Delay"),
+    ("rv_pl", "Reverb"),
+    ("pu_pl", "Pump"),
+    ("wd_pl", "Width"),
+];
+
+pub fn stage_name(stage: Stage) -> &'static str {
+    PLACES[stage as usize].1
+}
+
+/// Where each effect sits in the chain, counted from 0. Effects with the same place keep their
+/// default order, so any values make a valid order, and an effect added to a later version lands
+/// beside its default neighbours in older projects.
+///
+/// Hiding these from the host would also make them read-only to it, and then it need not pass on
+/// what the window sets.
+pub struct PlaceParams([IntParam; Stage::ALL.len()]);
+
+impl PlaceParams {
+    pub fn of(&self, stage: Stage) -> &IntParam {
+        &self.0[stage as usize]
+    }
+}
+
+impl Default for PlaceParams {
+    fn default() -> Self {
+        let last = PLACES.len() as i32 - 1;
+        Self(std::array::from_fn(|index| {
+            let name = format!("{} Place", PLACES[index].1);
+            IntParam::new(name, index as i32, IntRange::Linear { min: 0, max: last })
+                .non_automatable()
+        }))
+    }
+}
+
+// SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
+unsafe impl Params for PlaceParams {
+    fn param_map(&self) -> Vec<(String, ParamPtr, String)> {
+        let ids = PLACES.iter().map(|(id, _)| (*id).to_owned());
+        ids.zip(&self.0).map(|(id, param)| (id, param.as_ptr(), String::new())).collect()
+    }
+}
+
+/// Gives a saved state from before the order could change the default one. The framework leaves
+/// settings a state lacks as they are.
+pub fn add_missing_places(saved: &mut BTreeMap<String, ParamValue>) {
+    for (index, (id, _)) in PLACES.iter().enumerate() {
+        saved.entry((*id).to_owned()).or_insert(ParamValue::I32(index as i32));
+    }
 }
 
 #[derive(Params)]
@@ -1034,6 +1118,47 @@ impl Division {
 }
 
 impl EightfoldParams {
+    pub fn order(&self) -> Order {
+        let mut order = Stage::ALL;
+        order.sort_unstable_by_key(|stage| (self.places.of(*stage).value(), *stage as usize));
+        order
+    }
+
+    pub fn switch(&self, stage: Stage) -> &BoolParam {
+        match stage {
+            Stage::Gate => &self.gate.on,
+            Stage::Filter => &self.filter.on,
+            Stage::Eq => &self.eq.on,
+            Stage::Compressor => &self.compressor.on,
+            Stage::Sustainer => &self.sustainer.on,
+            Stage::Octaver => &self.octaver.on,
+            Stage::Wah => &self.wah.on,
+            Stage::Drive => &self.drive.on,
+            Stage::Saturation => &self.saturation.on,
+            Stage::Crusher => &self.crusher.on,
+            Stage::Amp => &self.amp.on,
+            Stage::Cabinet => &self.cabinet.on,
+            Stage::Pitch => &self.pitch.on,
+            Stage::Sequencer => &self.sequencer.on,
+            Stage::SynthVoice => &self.synth_voice.on,
+            Stage::Swell => &self.swell.on,
+            Stage::Vocoder => &self.vocoder.on,
+            Stage::SynthFilter => &self.synth_filter.on,
+            Stage::RingMod => &self.ring_mod.on,
+            Stage::Chorus => &self.chorus.on,
+            Stage::Flanger => &self.flanger.on,
+            Stage::Phaser => &self.phaser.on,
+            Stage::Tremolo => &self.tremolo.on,
+            Stage::Rotary => &self.rotary.on,
+            Stage::TranceGate => &self.trance_gate.on,
+            Stage::Glitch => &self.glitch.on,
+            Stage::Delay => &self.delay.on,
+            Stage::Reverb => &self.reverb.on,
+            Stage::Pump => &self.pump.on,
+            Stage::Width => &self.width.on,
+        }
+    }
+
     pub fn cycles(&self, tempo: f32) -> Cycles {
         let beats = |division: &EnumParam<Division>| {
             f64::from(division.value().seconds(tempo) * tempo / 60.0)
@@ -1088,6 +1213,7 @@ impl EightfoldParams {
             bypass: self.bypass.value(),
             input_db: trim.input.value(),
             output_db: trim.output.value(),
+            order: self.order(),
             gate: (
                 gate.on.value(),
                 GateSettings {
@@ -1749,6 +1875,7 @@ impl Default for EightfoldParams {
                 ceiling: decibels("Limiter Ceiling", -0.3, -12.0, 0.0),
                 release: milliseconds("Limiter Release", 100.0, 10.0, 1_000.0),
             },
+            places: PlaceParams::default(),
         }
     }
 }
@@ -1823,4 +1950,39 @@ fn percent_between(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
         .with_unit("%")
         .with_value_to_string(formatters::v2s_f32_percentage(0))
         .with_string_to_value(formatters::s2v_f32_percentage())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_belong_to_their_effects_and_always_make_a_whole_order() {
+        let params = EightfoldParams::default();
+        assert_eq!(params.order(), Stage::ALL);
+        let map = params.param_map();
+        for stage in Stage::ALL {
+            let (id, name) = PLACES[stage as usize];
+            assert_eq!(params.switch(stage).name(), format!("{name} On"));
+            let switch_id = id.replace("_pl", "_on");
+            let (_, switch, _) = map.iter().find(|(id, ..)| *id == switch_id).expect(id);
+            assert_eq!(*switch, params.switch(stage).as_ptr());
+        }
+
+        // The reverb first, sharing its place with the gate, which goes before it by default.
+        // SAFETY: `params` is alive and nothing else uses it.
+        unsafe { params.places.of(Stage::Reverb).as_ptr()._internal_set_normalized_value(0.0) };
+        let order = params.order();
+        assert_eq!(order[..3], [Stage::Gate, Stage::Reverb, Stage::Filter]);
+        assert!(Stage::ALL.iter().all(|stage| order.contains(stage)));
+    }
+
+    #[test]
+    fn states_saved_without_an_order_get_the_default_one() {
+        let mut saved = BTreeMap::from([("dl_pl".to_owned(), ParamValue::I32(0))]);
+        add_missing_places(&mut saved);
+        assert_eq!(saved.len(), PLACES.len());
+        assert!(matches!(saved["dl_pl"], ParamValue::I32(0)), "a saved place stays");
+        assert!(matches!(saved["fl_pl"], ParamValue::I32(1)));
+    }
 }

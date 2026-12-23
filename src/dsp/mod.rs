@@ -29,6 +29,7 @@ mod sequencer;
 mod shaper;
 mod slot;
 mod smooth;
+mod stages;
 mod sustainer;
 mod svf;
 mod swell;
@@ -65,6 +66,7 @@ pub use ring_mod::{RingModSettings, RingMode};
 pub use rotary::RotarySettings;
 pub use saturation::SaturationSettings;
 pub use sequencer::SequencerSettings;
+pub use stages::Stage;
 pub use sustainer::{Harmonic, SustainerSettings};
 pub use swell::SwellSettings;
 pub use synth_filter::{FilterKind, SynthFilterSettings};
@@ -74,6 +76,9 @@ pub use tremolo::TremoloSettings;
 pub use vocoder::VocoderSettings;
 pub use wah::WahSettings;
 pub use width::WidthSettings;
+
+/// The effects in the order the sound runs through them, each exactly once.
+pub type Order = [Stage; Stage::ALL.len()];
 
 /// One stereo sample.
 pub type Frame = [f32; 2];
