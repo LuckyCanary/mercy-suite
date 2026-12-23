@@ -23,8 +23,9 @@ windows-sys = { version = "0.61", features = [
 # Aborts a debug build when the audio thread allocates.
 check-allocs = ["nice-plug/assert_process_allocs"]
 
-# The tests push minutes of sound through the effects.
-[profile.test.package.eightfold]
+# The tests push minutes of sound through the effects, and unoptimised, building the parameters
+# overflows a host's 1 MB stack, so a `check-allocs` build wouldn't load. Tests inherit this.
+[profile.dev.package.eightfold]
 opt-level = 2
 
 [profile.release]
