@@ -10,6 +10,7 @@ use crate::dsp::modulation::Source;
 use crate::files::FileSlot;
 use crate::modulation::{FollowerParams, LfoParams, MacroParams, NoteParams, source_name};
 use crate::params::*;
+use crate::triggers::{Action, Condition, TriggerParams};
 
 /// The controls on one effect's card.
 #[derive(Default)]
@@ -129,6 +130,33 @@ pub fn macros(p: &MacroParams) -> Face<'_> {
     let sources = Source::ALL.into_iter().skip(Source::Macro1 as usize);
     let knobs = sources.zip(p.all());
     knobs.fold(Face::default(), |face, (source, knob)| face.knob(source_name(source), knob))
+}
+
+pub fn trigger(p: &TriggerParams) -> Face<'_> {
+    let when = p.when.value();
+    let face = Face::default().knob("When", &p.when);
+    let face = match when {
+        Condition::Louder | Condition::Softer => face.knob("Level", &p.level).knob("Gap", &p.gap),
+        Condition::Harder => face.knob("Harder by", &p.harder),
+        Condition::Above => face.knob("Lowest", &p.low),
+        Condition::Below => face.knob("Highest", &p.high),
+        Condition::Between => face.knob("Lowest", &p.low).knob("Highest", &p.high),
+        Condition::Faster | Condition::Slower => face.knob("Speed", &p.speed),
+        Condition::Held | Condition::Silence => face.knob("After", &p.seconds),
+        Condition::Song => face.knob("Last", &p.length).knob("Of every", &p.every),
+    };
+    let face = if when == Condition::Song {
+        face
+    } else {
+        let face = face.knob("Stays on", &p.act);
+        let face = match p.act.value() {
+            Action::Time => face.knob("Time", &p.time),
+            Action::Beats => face.knob("Length", &p.length),
+            Action::While | Action::Toggle => face,
+        };
+        face.knob("Starts", &p.start).knob("Shortest", &p.shortest)
+    };
+    Face { aside: 3, ..face.knob("Fade", &p.fade).knob("Layer", &p.layer) }
 }
 
 fn gate(p: &GateParams) -> Face<'_> {

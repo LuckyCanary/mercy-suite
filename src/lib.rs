@@ -7,6 +7,7 @@ mod library;
 mod modulation;
 mod params;
 mod presets;
+mod triggers;
 mod wav;
 
 use std::sync::Arc;
@@ -140,6 +141,7 @@ impl Plugin for Eightfold {
         let tempo = transport.tempo.filter(|tempo| *tempo > 0.0).unwrap_or(DEFAULT_TEMPO);
         let mut settings = self.params.settings(tempo as f32);
         settings.bypass |= self.guard.holds(&self.meters.stopped);
+        settings.watched = self.meters.watched().filter(|_| self.editor_state.is_open());
         // While the song plays, synced effects follow its beats instead of only their speed.
         if let (true, Some(beats)) = (transport.playing, transport.pos_beats()) {
             self.chain.align(&self.params.cycles(tempo as f32), tempo as f32, beats);

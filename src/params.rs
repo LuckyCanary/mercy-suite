@@ -26,6 +26,7 @@ use crate::modulation::{
     Assignment, KnobMoves, MacroParams, MovedEffect, SourceParams, Target, copy_number,
     read_assignments, write_assignments,
 };
+use crate::triggers::TriggersParams;
 use crate::wav;
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -699,7 +700,7 @@ unsafe impl Params for EightfoldParams {
         };
         let mut map = vec![("bypass".to_owned(), self.bypass.as_ptr(), String::new())];
         map.extend(group("Trim", &self.trim));
-        let mut sources = Vec::new();
+        let (mut sources, mut triggers) = (Vec::new(), Vec::new());
         for (index, layer) in self.layers.iter().enumerate() {
             let mut params = layer.param_map();
             if index == 0 {
@@ -714,12 +715,14 @@ unsafe impl Params for EightfoldParams {
                     *group = format!("Layer {number}/{group}").trim_end_matches('/').to_owned();
                 }
             }
-            // The sources came after there were layers, so they follow all of them.
+            // These came after there were layers, one after the other, so they follow all of them.
+            triggers.extend(params.split_off(params.len() - layer.triggers.param_map().len()));
             sources.extend(params.split_off(params.len() - layer.sources.param_map().len()));
             map.extend(params);
         }
         map.extend(sources);
         map.extend(group("Macros", &self.macros));
+        map.extend(triggers);
         map.push(("edits".to_owned(), self.edits.as_ptr(), String::new()));
         map
     }
@@ -844,9 +847,11 @@ pub struct LayerParams {
     pub places: PlaceParams,
     #[nested(group = "Mix")]
     pub mix: MixParams,
-    /// Must stay the last: see [`EightfoldParams::param_map`].
+    /// These must stay the last: see [`EightfoldParams::param_map`].
     #[nested]
     pub sources: SourceParams,
+    #[nested]
+    pub triggers: TriggersParams,
 }
 
 /// How a layer sits beside the others.
@@ -2055,6 +2060,7 @@ impl EightfoldParams {
                 },
             ),
             macros: self.macros.all().map(FloatParam::value),
+            watched: None,
             layers: std::array::from_fn(|index| self.layers[index].settings(tempo)),
         }
     }
@@ -2145,7 +2151,7 @@ macro_rules! effects {
             }
 
             pub fn settings(&self, tempo: f32) -> LayerSettings {
-                let Self { mix, sources, .. } = self;
+                let Self { mix, sources, triggers, .. } = self;
                 LayerSettings {
                     on: mix.on.value(),
                     level_db: mix.level.value(),
@@ -2153,7 +2159,8 @@ macro_rules! effects {
                     mute: mix.mute.value(),
                     solo: mix.solo.value(),
                     order: self.order(),
-                    sources: sources.settings(),
+                    sources: sources.settings(triggers),
+                    presence: 1.0,
                     $($effect: self.$effect.settings(tempo),)*
                 }
             }
@@ -2355,6 +2362,7 @@ impl LayerParams {
                 solo: BoolParam::new(layer("Solo"), false),
             },
             sources: SourceParams::new(prefix),
+            triggers: TriggersParams::new(prefix),
         }
     }
 }

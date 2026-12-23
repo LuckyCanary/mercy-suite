@@ -243,6 +243,7 @@ fn every_text_fits_the_window_and_touches_no_other() {
         output_peak: [1.5; 2],
         limiter_db: 40.0,
         layers: [crate::dsp::Reduction { gate_db: 40.0, compressor_db: 40.0 }; LAYERS],
+        ..Default::default()
     };
     window.editor.meters.raise(&loud);
     let bounds = Rect::from_min_size(Pos2::ZERO, vec2(WINDOW_SIZE.width, WINDOW_SIZE.height));
@@ -710,6 +711,17 @@ fn every_control_is_explained() {
     }
     explained(&help::ENVELOPE, faces::follower(&layer.sources.follower), "Envelope");
     explained(&help::NOTE, faces::note(&layer.sources.note), "Note");
+    let trigger = layer.triggers.all()[0];
+    for when in 0..=10 {
+        for act in 0..=3 {
+            // SAFETY: as above.
+            unsafe {
+                trigger.when.as_ptr()._internal_set_normalized_value(when as f32 / 10.0);
+                trigger.act.as_ptr()._internal_set_normalized_value(act as f32 / 3.0);
+            }
+            explained(&help::TRIGGER, faces::trigger(trigger), "Trigger");
+        }
+    }
     explained(&help::MACROS, faces::macros(&params.macros), "Macros");
     explained(&help::TRIM, faces::trim(&params.trim), "Trim");
     explained(&help::LIMITER, faces::limiter(&params.limiter), "Limiter");
@@ -1222,6 +1234,52 @@ fn many_assignments_stay_inside_the_window() {
     }
 }
 
+#[test]
+fn triggers_take_over_what_was_played_and_turn_switches_over() {
+    use crate::dsp::triggers::Sight;
+
+    let mut window = Window::with_host();
+    window.show(Page::Triggers);
+    window.frame(vec![]);
+    assert_eq!(window.editor.meters.watched(), Some(0));
+    let sight = Sight { now: Some(-40.0), last: Some(-12.0), on: false };
+    let levels = crate::dsp::chain::Levels { triggers: Some([sight; 3]), ..Default::default() };
+    window.editor.meters.raise(&levels);
+    let button = window.centre_of("Set to last pick");
+    window.click(button);
+    let level = window.editor.params.layers[0].triggers.all()[0].level.value();
+    assert!((level + 14.0).abs() < 0.01, "set to {level}");
+
+    // Every condition fits beside its knobs, whatever it hears.
+    let trigger = window.editor.params.clone();
+    let trigger = trigger.layers[0].triggers.all()[0];
+    for when in 0..=10 {
+        // SAFETY: the parameters are alive and used on one thread.
+        unsafe { trigger.when.as_ptr()._internal_set_normalized_value(when as f32 / 10.0) };
+        window.editor.meters.raise(&levels);
+        let texts = window.texts();
+        for (index, (text, rect)) in texts.iter().enumerate() {
+            for (other, other_rect) in &texts[index + 1..] {
+                let touch = rect.shrink(0.1).intersects(*other_rect);
+                assert!(!touch, "{text:?} overlaps {other:?} waiting for {when}");
+            }
+        }
+    }
+
+    window.show(Page::Dynamics);
+    window.frame(vec![]);
+    assert_eq!(window.editor.meters.watched(), None);
+    for (name, stage, amount) in [("Gate", Stage::Gate, 1.0), ("EQ", Stage::Eq, 1.0)] {
+        let title = window.centre_of(name);
+        window.right_click(title);
+        let entry = window.centre_of("Trigger 2");
+        window.click(entry);
+        window.click(pos2(5.0, 5.0));
+        let id = format!("{}on", crate::params::stage_prefix(stage));
+        assert_eq!(moves(&window, &Link::First(stage), &id).pulls, [(Source::Trigger2, amount)]);
+    }
+}
+
 /// Draws every page into `target/window` for looking at, as PPM files.
 #[test]
 #[ignore = "writes files"]
@@ -1246,6 +1304,7 @@ fn draw_pages() {
             output_peak: [0.5, 0.4],
             limiter_db: 3.0,
             layers: [crate::dsp::Reduction { gate_db: 12.0, compressor_db: 5.0 }; LAYERS],
+            ..Default::default()
         });
         let output = window.frame(vec![]);
         let shapes = window.context.tessellate(output.shapes, output.pixels_per_point);

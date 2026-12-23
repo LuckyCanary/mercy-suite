@@ -7,6 +7,7 @@ use super::onsets::Onsets;
 use super::pitch::tracker::Tracker;
 use super::smooth::Smooth;
 use super::stages::EffectSettings;
+use super::triggers::{OnLayer, Sight, TRIGGERS, TriggerSettings, Triggers, presence};
 use super::{db_to_gain, keep, lerp};
 
 pub const MACROS: usize = 8;
@@ -27,10 +28,13 @@ pub enum Source {
     Macro6,
     Macro7,
     Macro8,
+    Trigger1,
+    Trigger2,
+    Trigger3,
 }
 
 impl Source {
-    pub const ALL: [Source; 5 + MACROS] = [
+    pub const ALL: [Source; 5 + MACROS + TRIGGERS] = [
         Source::Lfo1,
         Source::Lfo2,
         Source::Envelope,
@@ -44,10 +48,17 @@ impl Source {
         Source::Macro6,
         Source::Macro7,
         Source::Macro8,
+        Source::Trigger1,
+        Source::Trigger2,
+        Source::Trigger3,
     ];
 
     pub fn goes_both_ways(self) -> bool {
         matches!(self, Source::Lfo1 | Source::Lfo2)
+    }
+
+    pub fn is_trigger(self) -> bool {
+        matches!(self, Source::Trigger1 | Source::Trigger2 | Source::Trigger3)
     }
 }
 
@@ -112,6 +123,14 @@ pub struct SourceSettings {
     pub lfos: [LfoSettings; 2],
     pub follower: FollowerSettings,
     pub note: NoteSettings,
+    pub triggers: [TriggerSettings; TRIGGERS],
+}
+
+impl SourceSettings {
+    /// Whether a trigger decides when the layer is heard.
+    pub fn switch_the_layer(&self) -> bool {
+        self.triggers.iter().any(|trigger| trigger.layer != OnLayer::Nothing)
+    }
 }
 
 /// Rounds the corners off jumps, so that a knob crosses its way in several blocks.
@@ -185,7 +204,7 @@ const PEAK_SECONDS: f32 = 0.005;
 const PEAKS: usize = 4;
 
 /// How loud the playing is.
-struct Follower {
+pub(super) struct Follower {
     sample_rate: f32,
     chunk: usize,
     left: usize,
@@ -195,12 +214,12 @@ struct Follower {
 }
 
 impl Follower {
-    fn new(sample_rate: f32) -> Self {
+    pub fn new(sample_rate: f32) -> Self {
         let chunk = (PEAK_SECONDS * sample_rate) as usize;
         Self { sample_rate, chunk, left: chunk, peaks: [0.0; PEAKS], level: 0.0 }
     }
 
-    fn advance(&mut self, settings: &FollowerSettings, input: &[f32]) -> f32 {
+    pub fn advance(&mut self, settings: &FollowerSettings, input: &[f32]) -> f32 {
         let attack = keep(self.sample_rate, settings.attack_ms);
         let release = keep(self.sample_rate, settings.release_ms);
         for sample in input {
@@ -218,7 +237,7 @@ impl Follower {
         (self.level * 100f32.powf(settings.sensitivity)).min(1.0)
     }
 
-    fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.peaks = [0.0; PEAKS];
         self.level = 0.0;
     }
@@ -303,6 +322,12 @@ impl Pitch {
     }
 }
 
+/// How much of a layer its triggers let through, from 0 to 1.
+pub fn layer_presence(settings: &SourceSettings, values: &Values) -> f32 {
+    let first = Source::Trigger1 as usize;
+    presence(&settings.triggers, std::array::from_fn(|index| values[first + index]))
+}
+
 /// One layer's sources. Those that move nothing stand still and cost nothing.
 pub struct Sources {
     sample_rate: f32,
@@ -316,6 +341,7 @@ pub struct Sources {
     note: NoteEnvelope,
     pitch: Pitch,
     macros: [Smooth; MACROS],
+    triggers: Triggers,
 }
 
 impl Sources {
@@ -330,6 +356,7 @@ impl Sources {
             note: NoteEnvelope::new(sample_rate),
             pitch: Pitch::new(sample_rate),
             macros: std::array::from_fn(|_| Smooth::new(sample_rate, 10.0)),
+            triggers: Triggers::new(sample_rate),
         }
     }
 
@@ -342,12 +369,14 @@ impl Sources {
     }
 
     /// Moves on by a block of input, in mono, and returns where the sources are at its end.
+    /// Triggers that are `watched` listen even if they move nothing.
     pub fn advance(
         &mut self,
         settings: &SourceSettings,
         macros: &[f32; MACROS],
         input: &[f32],
         tempo: f32,
+        watched: bool,
     ) -> Values {
         self.is_reset = false;
         let count = input.len();
@@ -368,6 +397,8 @@ impl Sources {
                 Source::Envelope => self.follower.advance(&settings.follower, input),
                 Source::Note => self.note.advance(&settings.note, input),
                 Source::Pitch => self.pitch.advance(input),
+                // They all listen together, below.
+                Source::Trigger1 | Source::Trigger2 | Source::Trigger3 => 0.0,
                 _ => {
                     let index = source as usize - Source::Macro1 as usize;
                     self.macros[index].set(macros[index]);
@@ -375,7 +406,21 @@ impl Sources {
                 }
             };
         }
+        let first = Source::Trigger1 as usize;
+        let used = std::array::from_fn(|index| {
+            let on_layer = settings.triggers[index].layer != OnLayer::Nothing;
+            watched || on_layer || self.used[first + index]
+        });
+        if used.contains(&true) {
+            let threshold = settings.note.threshold_db;
+            let on = self.triggers.advance(&settings.triggers, used, threshold, input, song, tempo);
+            values[first..].copy_from_slice(&on);
+        }
         values
+    }
+
+    pub fn sights(&self, settings: &SourceSettings) -> [Sight; TRIGGERS] {
+        self.triggers.sights(&settings.triggers)
     }
 
     pub fn reset(&mut self) {
@@ -390,6 +435,7 @@ impl Sources {
         self.follower.reset();
         self.note.reset();
         self.pitch.reset();
+        self.triggers.reset();
         for glide in &mut self.macros {
             glide.reset();
         }

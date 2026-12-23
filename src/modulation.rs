@@ -14,6 +14,7 @@ use crate::dsp::modulation::{
 };
 use crate::dsp::{EffectSettings, Stage};
 use crate::params::{EffectParams, decibels, milliseconds, percent, rate, stage_prefix};
+use crate::triggers::TriggersParams;
 
 /// Each source by the name it has in saved states, the one in the window, and what the ids of its
 /// settings start with. The macros have no settings of a layer's own.
@@ -31,6 +32,9 @@ const SOURCES: [(&str, &str, &str); Source::ALL.len()] = [
     ("m6", "Macro 6", ""),
     ("m7", "Macro 7", ""),
     ("m8", "Macro 8", ""),
+    ("t1", "Trigger 1", "ta_"),
+    ("t2", "Trigger 2", "tb_"),
+    ("t3", "Trigger 3", "tc_"),
 ];
 
 pub fn source_name(source: Source) -> &'static str {
@@ -434,7 +438,7 @@ pub enum LfoLength {
 }
 
 impl LfoLength {
-    fn beats(self) -> f64 {
+    pub fn beats(self) -> f64 {
         match self {
             Self::Sixteenth => 0.25,
             Self::EighthTriplet => 1.0 / 3.0,
@@ -494,7 +498,7 @@ impl SourceParams {
         }
     }
 
-    pub fn settings(&self) -> SourceSettings {
+    pub fn settings(&self, triggers: &TriggersParams) -> SourceSettings {
         let Self { lfo1, lfo2, follower, note } = self;
         SourceSettings {
             lfos: [lfo1.settings(), lfo2.settings()],
@@ -508,6 +512,7 @@ impl SourceParams {
                 attack_ms: note.attack.value(),
                 decay_ms: note.decay.value(),
             },
+            triggers: triggers.settings(),
         }
     }
 }
@@ -594,10 +599,12 @@ mod tests {
     fn follow(params: &EightfoldParams, source: Source, input: &[f32]) -> Vec<f32> {
         let mut sources = Sources::new(RATE);
         sources.run_only(|other| other == source);
-        let settings = params.layers[0].sources.settings();
+        let settings = params.settings(120.0).layers[0].sources.clone();
         let macros = params.settings(120.0).macros;
         let blocks = input.chunks(32);
-        blocks.map(|b| sources.advance(&settings, &macros, b, 120.0)[source as usize]).collect()
+        blocks
+            .map(|b| sources.advance(&settings, &macros, b, 120.0, false)[source as usize])
+            .collect()
     }
 
     /// The value of a source `seconds` in.
@@ -650,16 +657,16 @@ mod tests {
     #[test]
     fn a_synced_lfo_follows_the_song() {
         let params = with(&[("la_sy", 1.0), ("la_sh", 2.0), ("la_ln", 9.0)]);
-        let settings = params.layers[0].sources.settings();
+        let settings = params.settings(120.0).layers[0].sources.clone();
         let mut sources = Sources::new(RATE);
         sources.run_only(|source| source == Source::Lfo1);
         // Two bars last eight beats. A sixteenth of the way into the second round.
         for beats in [2.0, 8.5] {
             sources.align(beats);
             for _ in 0..30 {
-                sources.advance(&settings, &[0.0; MACROS], &[0.0; 32], 120.0);
+                sources.advance(&settings, &[0.0; MACROS], &[0.0; 32], 120.0, false);
             }
-            let values = sources.advance(&settings, &[0.0; MACROS], &[0.0; 32], 120.0);
+            let values = sources.advance(&settings, &[0.0; MACROS], &[0.0; 32], 120.0, false);
             let phase = ((beats + 31.0 * 32.0 / 48_000.0 * 2.0) / 8.0).fract() as f32;
             assert_near(values[0], 2.0 * phase - 1.0, 0.01);
         }

@@ -92,6 +92,32 @@ pub const MACROS: Help = Help {
     ],
 };
 
+pub const TRIGGER: Help = Help {
+    about: "Switches effects by how you play. Right-click any effect's name or knob and pick the trigger.",
+    controls: &[
+        ("When", "What it waits for in your playing or in the song."),
+        ("Level", "How loud that is. Play it, then use the button on the right."),
+        ("Gap", "How far the level has to come back before it lets go. More is calmer."),
+        ("Harder by", "How much louder a pick must be than those before it."),
+        ("Lowest", "The lowest note that counts. The last note counts until the next."),
+        ("Highest", "The highest note that counts. The last note counts until the next."),
+        ("Speed", "Notes per second."),
+        ("After", "How long the note is held, or the silence lasts, before it switches."),
+        ("Last", "How long the part at the end is, such as the last bar of every four."),
+        ("Of every", "How often that part comes round in the song."),
+        ("Stays on", "As long as it lasts, for a set time, or until it happens again."),
+        ("Time", "How long it stays on. Happening again starts the time anew."),
+        ("Length", "How long it stays on, in the song's tempo."),
+        ("Starts", "At once, or in time with the song while it plays."),
+        ("Shortest", "How long it stays on or off at least, against nervous switching."),
+        ("Fade", "How long it takes to let go of knobs and layers. Effects switch off on the way."),
+        (
+            "Layer",
+            "Plays: this layer is only heard while the trigger is on. Rests: only while it is off.",
+        ),
+    ],
+};
+
 pub const LEVEL: &str = "How loud the layer is beside the others.";
 pub const PAN: &str = "Where the layer sits between left and right.";
 pub const MUTE: &str = "Mute: silences the layer without switching it off.";

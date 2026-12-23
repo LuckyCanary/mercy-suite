@@ -2109,6 +2109,47 @@ pub const PRESETS: &[Preset] = &[
             ("m1>rv_sh", 0.5),
         ],
     },
+    Preset {
+        // A clean chorus that gives way to a drive for each note picked harder than the others.
+        name: "Accent Drive",
+        bank: Bank::Drive,
+        values: &[
+            ("ch_on", 1.0),
+            ("dr_dr", 18.0),
+            ("dl_on", 0.0),
+            ("rv_mx", 0.15),
+            ("ta_wh", 2.0),
+            ("ta_hd", 4.0),
+            ("t1>dr_on", 1.0),
+            ("t1>ch_on", -1.0),
+        ],
+    },
+    Preset {
+        // Dry while playing. The last note of a phrase, once held, is thrown into the echoes.
+        name: "Last Note Throw",
+        bank: Bank::CleanSpace,
+        values: &[
+            ("dl_mx", 0.0),
+            ("dl_fb", 0.6),
+            ("rv_mx", 0.12),
+            ("ta_wh", 8.0),
+            ("ta_sc", 0.5),
+            ("ta_fd", 1_500.0),
+            ("t1>dl_mx", 0.5),
+        ],
+    },
+    Preset {
+        // An octave below joins in on the two lowest strings only.
+        name: "Low String Octave",
+        bank: Bank::Pitch,
+        values: &[
+            ("dl_on", 0.0),
+            ("rv_mx", 0.12),
+            ("ta_wh", 4.0),
+            ("ta_nh", 49.0),
+            ("t1>oc_on", 1.0),
+        ],
+    },
 ];
 
 /// Settings for a single effect that no whole sound shows off. The menu on its card lists them

@@ -156,8 +156,11 @@ impl Sound {
             .filter(|own| !there.iter().any(|other| other.source == own.source))
             .filter_map(|own| source_prefix(own.source))
             .collect();
-        let settings = params.layers[layer].sources.param_map().into_iter();
+        let layer = &params.layers[layer];
+        let settings = [layer.sources.param_map(), layer.triggers.param_map()];
         let knobs = settings
+            .into_iter()
+            .flatten()
             .filter(|(id, ..)| added.iter().any(|prefix| id.starts_with(prefix)))
             .map(|(id, param, _)| (param, self.target(&id, param)))
             .collect();
