@@ -674,6 +674,20 @@ fn rotary_swirls_the_highs_more_than_the_lows_and_speeds_up() {
 }
 
 #[test]
+fn cabinet_takes_the_fizz_off_drive() {
+    let mut settings = all_off();
+    settings.drive.0 = true;
+    settings.drive.1.drive_db = 30.0;
+    let raw = run(&settings, sawtooth(110.0, 1.5));
+    settings.cabinet =
+        (true, CabinetSettings { kind: CabinetKind::British, presence_db: 0.0, mix: 1.0 });
+    let cabbed = run(&settings, sawtooth(110.0, 1.5));
+    // Relative to the body of the note, the top above the speaker's range drops far.
+    let top = |output: &[f32]| tone_db(output, 9_900.0) - tone_db(output, 330.0);
+    assert!(top(&cabbed) < top(&raw) - 25.0, "{} vs {}", top(&cabbed), top(&raw));
+}
+
+#[test]
 fn sequencer_steps_the_pitch_in_time() {
     let mut settings = all_off();
     settings.sequencer.0 = true;
@@ -1256,6 +1270,7 @@ fn everything_on() -> Settings {
     s.ring_mod.0 = true;
     s.glitch.0 = true;
     s.rotary.0 = true;
+    s.cabinet.0 = true;
     s.swell.0 = true;
     s.vocoder.0 = true;
     s.chorus.0 = true;

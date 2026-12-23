@@ -72,7 +72,7 @@ impl Page {
     fn layout(self) -> &'static [&'static [usize]] {
         match self {
             Page::Dynamics => &[&[2, 5, 3, 7], &[6, 5, 4]],
-            Page::Drive => &[&[4, 5, 3, 3]],
+            Page::Drive => &[&[4, 5], &[3, 3, 3]],
             Page::Modulation => &[&[5, 3, 3, 4], &[5, 4, 2]],
             Page::Rhythm => &[&[4, 5, 3, 4]],
             Page::Space => &[&[5, 6, 3]],
@@ -91,7 +91,9 @@ impl Page {
                 &p.sustainer.on,
                 &p.limiter.on,
             ],
-            Page::Drive => &[&p.octaver.on, &p.drive.on, &p.saturation.on, &p.crusher.on],
+            Page::Drive => {
+                &[&p.octaver.on, &p.drive.on, &p.saturation.on, &p.crusher.on, &p.cabinet.on]
+            }
             Page::Modulation => &[
                 &p.wah.on,
                 &p.ring_mod.on,
@@ -304,6 +306,14 @@ impl EightfoldEditor {
             .knob("Bits", &crusher.bits)
             .knob("Downsample", &crusher.downsample)
             .knob("Mix", &crusher.mix);
+
+        // After the drive, as a speaker would be.
+        let cabinet = &params.cabinet;
+        board
+            .card("Cabinet", &cabinet.on)
+            .knob("Type", &cabinet.kind)
+            .knob("Presence", &cabinet.presence)
+            .knob("Mix", &cabinet.mix);
     }
 
     fn draw_modulation(&self, board: &mut Board<'_, impl Cells>) {

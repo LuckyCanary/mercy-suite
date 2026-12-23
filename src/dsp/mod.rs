@@ -1,5 +1,6 @@
 //! The effects themselves. Nothing here knows about the plugin framework, so it can be tested offline.
 
+mod cabinet;
 pub mod chain;
 mod chorus;
 mod compressor;
@@ -40,6 +41,7 @@ mod vocoder;
 mod wah;
 mod width;
 
+pub use cabinet::{CabinetKind, CabinetSettings};
 pub use chorus::ChorusSettings;
 pub use compressor::CompressorSettings;
 pub use crusher::CrusherSettings;

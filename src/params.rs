@@ -2,13 +2,13 @@ use nice_plug::prelude::*;
 
 use crate::dsp::chain::{Cycles, Settings};
 use crate::dsp::{
-    ChorusSettings, CompressorSettings, CrusherSettings, DelaySettings, DriveKind, DriveSettings,
-    EqSettings, FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode,
-    GlitchSettings, Harmonic, LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, PhaserSettings,
-    PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS,
-    SaturationSettings, Scale, SequencerSettings, SustainerSettings, SwellSettings,
-    SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings,
-    Voice, WahSettings, Wave, WidthSettings,
+    CabinetKind, CabinetSettings, ChorusSettings, CompressorSettings, CrusherSettings,
+    DelaySettings, DriveKind, DriveSettings, EqSettings, FilterKind, FilterSettings,
+    FlangerSettings, GateSettings, GlitchMode, GlitchSettings, Harmonic, LimiterSettings,
+    MAX_DELAY_SECONDS, OctaverSettings, PhaserSettings, PitchSettings, PumpSettings,
+    ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS, SaturationSettings, Scale,
+    SequencerSettings, SustainerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings,
+    TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -39,6 +39,8 @@ pub struct EightfoldParams {
     pub saturation: SaturationParams,
     #[nested(group = "Crusher")]
     pub crusher: CrusherParams,
+    #[nested(group = "Cabinet")]
+    pub cabinet: CabinetParams,
     #[nested(group = "Pitch")]
     pub pitch: PitchParams,
     #[nested(group = "Sequencer")]
@@ -244,6 +246,18 @@ pub struct CrusherParams {
     #[id = "cr_ds"]
     pub downsample: FloatParam,
     #[id = "cr_mx"]
+    pub mix: FloatParam,
+}
+
+#[derive(Params)]
+pub struct CabinetParams {
+    #[id = "cb_on"]
+    pub on: BoolParam,
+    #[id = "cb_ty"]
+    pub kind: EnumParam<CabinetType>,
+    #[id = "cb_pr"]
+    pub presence: FloatParam,
+    #[id = "cb_mx"]
     pub mix: FloatParam,
 }
 
@@ -757,6 +771,33 @@ impl ScaleKind {
 }
 
 #[derive(Enum, Clone, Copy, PartialEq)]
+pub enum CabinetType {
+    #[id = "cmb"]
+    #[name = "1x12 combo"]
+    Combo,
+    #[id = "brt"]
+    #[name = "4x12 British"]
+    British,
+    #[id = "amr"]
+    #[name = "2x12 American"]
+    American,
+    #[id = "bas"]
+    #[name = "8x10 bass"]
+    Bass,
+}
+
+impl CabinetType {
+    fn kind(self) -> CabinetKind {
+        match self {
+            Self::Combo => CabinetKind::Combo,
+            Self::British => CabinetKind::British,
+            Self::American => CabinetKind::American,
+            Self::Bass => CabinetKind::Bass,
+        }
+    }
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
 pub enum WaveShape {
     #[id = "saw"]
     Saw,
@@ -959,6 +1000,7 @@ impl EightfoldParams {
             drive,
             saturation,
             crusher,
+            cabinet,
             pitch,
             sequencer,
             synth_voice,
@@ -1082,6 +1124,14 @@ impl EightfoldParams {
                     bits: crusher.bits.value(),
                     downsample: crusher.downsample.value(),
                     mix: crusher.mix.value(),
+                },
+            ),
+            cabinet: (
+                cabinet.on.value(),
+                CabinetSettings {
+                    kind: cabinet.kind.value().kind(),
+                    presence_db: cabinet.presence.value(),
+                    mix: cabinet.mix.value(),
                 },
             ),
             pitch: (
@@ -1391,6 +1441,12 @@ impl Default for EightfoldParams {
                     .with_unit("x")
                     .with_value_to_string(formatters::v2s_f32_rounded(1)),
                 mix: percent("Crusher Mix", 1.0),
+            },
+            cabinet: CabinetParams {
+                on: switch("Cabinet", false),
+                kind: EnumParam::new("Cabinet Type", CabinetType::British),
+                presence: decibels("Cabinet Presence", 0.0, -6.0, 6.0),
+                mix: percent("Cabinet Mix", 1.0),
             },
             pitch: PitchParams {
                 on: switch("Pitch", false),

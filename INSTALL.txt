@@ -68,6 +68,9 @@ USE
   Frequency for bell and robot sounds; Shift up/down moves every frequency
   by that many hertz. A shift of a few hertz half mixed in gives an
   endlessly rising (or falling) phaser.
+- Cabinet (Drive page): a speaker cabinet after the drive (1x12 combo,
+  4x12 British, 2x12 American, 8x10 bass), so drive played straight into
+  the interface sounds like a miked amp. Presence lifts or cuts the bite.
 - Synth Voice: an oscillator that plays the note you play, as loud as you
   play it. Single notes only; chords leave it silent. Wave picks the tone
   (saw for strings and brass, square for clarinet, pulse for reeds, sine
