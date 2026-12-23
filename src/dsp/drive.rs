@@ -3,7 +3,7 @@ use super::shaper::Curve;
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
-use super::{Frame, db_to_gain, lerp};
+use super::{Frame, db_to_gain, keep, lerp};
 
 /// The level at which Drive leaves the loudness alone, about -9 dB.
 const REFERENCE: f32 = 0.35;
@@ -11,6 +11,8 @@ const REFERENCE: f32 = 0.35;
 const SECOND_STAGE: f32 = 3.0;
 /// Lopsided clipping leaves an offset that would eat headroom further on.
 const DC_HZ: f32 = 10.0;
+/// Long enough that the shift follows the notes, not the single waves.
+const LEVEL_MS: f32 = 15.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum DriveKind {
@@ -28,11 +30,17 @@ pub struct DriveSettings {
 }
 
 /// How each kind is built: its gain, the bass it cuts before clipping so low notes don't turn to
-/// mud, and its number of clipping stages. The bias, in units of the input, shifts where the wave
-/// clips, which makes the clipping lopsided and adds even harmonics. Fuzz's bias also silences
-/// quiet playing, the way the pedal sputters as notes die away.
+/// mud, and its number of clipping stages.
+///
+/// Two things make the clipping lopsided, which adds even harmonics. Below 1, `lopsided` clips the
+/// negative half lower than the positive one, which shows while a note is only partly clipped.
+/// Fully clipped notes become squares, which only gain even harmonics when their two halves differ
+/// in length, so `bias` also shifts the wave up by that share of its own level before clipping.
+/// A fixed shift would do the same for loud notes, but at high gain it pins quiet ones to one
+/// side, which silences them.
 struct Voicing {
     gain: f32,
+    lopsided: f32,
     bias: f32,
     low_cut_hz: f32,
     stages: usize,
@@ -41,9 +49,15 @@ struct Voicing {
 impl DriveKind {
     fn voicing(self) -> Voicing {
         match self {
-            Self::Overdrive => Voicing { gain: 1.0, bias: 0.05, low_cut_hz: 250.0, stages: 1 },
-            Self::Distortion => Voicing { gain: 4.0, bias: 0.0, low_cut_hz: 80.0, stages: 2 },
-            Self::Fuzz => Voicing { gain: 12.0, bias: 0.03, low_cut_hz: 40.0, stages: 2 },
+            Self::Overdrive => {
+                Voicing { gain: 1.0, lopsided: 0.6, bias: 0.3, low_cut_hz: 150.0, stages: 1 }
+            }
+            Self::Distortion => {
+                Voicing { gain: 4.0, lopsided: 1.0, bias: 0.0, low_cut_hz: 90.0, stages: 2 }
+            }
+            Self::Fuzz => {
+                Voicing { gain: 12.0, lopsided: 0.35, bias: 0.5, low_cut_hz: 40.0, stages: 2 }
+            }
         }
     }
 }
@@ -51,19 +65,18 @@ impl DriveKind {
 impl Voicing {
     /// The clipping stages without the averaging, to work out levels.
     fn shape(&self, driven: f32) -> f32 {
-        let first = driven.tanh();
+        let first = if driven >= 0.0 {
+            driven.tanh()
+        } else {
+            self.lopsided * (driven / self.lopsided).tanh()
+        };
         if self.stages == 2 { (SECOND_STAGE * first).tanh() } else { first }
     }
 
-    /// What silence comes out as, which is taken back off.
-    fn offset(&self, drive: f32) -> f32 {
-        self.shape(drive * self.bias)
-    }
-
-    /// Half the swing of a wave at the reference level.
+    /// Half the swing of a sine at the reference level, shifted as its level would shift it.
     fn size(&self, drive: f32) -> f32 {
-        let at = |input: f32| self.shape(drive * (input + self.bias));
-        0.5 * (at(REFERENCE) - at(-REFERENCE))
+        let shift = self.bias * std::f32::consts::FRAC_2_PI * REFERENCE;
+        0.5 * (self.shape(drive * (shift + REFERENCE)) - self.shape(drive * (shift - REFERENCE)))
     }
 }
 
@@ -79,11 +92,14 @@ pub struct Drive {
     low_cut: Glide,
     tone_filter: Glide,
     dc: Coefficients,
+    level_keep: f32,
     channels: [Channel; 2],
 }
 
 #[derive(Clone)]
 struct Channel {
+    /// The average size of the input, which sets its shift.
+    level: f32,
     oversampled: Times4,
     low_cut: Svf,
     curves: [Curve; 2],
@@ -94,6 +110,7 @@ struct Channel {
 impl Drive {
     pub fn new(sample_rate: f32) -> Self {
         let channel = Channel {
+            level: 0.0,
             oversampled: Times4::new(sample_rate),
             low_cut: Svf::default(),
             curves: Default::default(),
@@ -109,6 +126,7 @@ impl Drive {
             low_cut: Glide::default(),
             tone_filter: Glide::default(),
             dc: Coefficients::high_pass(4.0 * sample_rate, DC_HZ, BUTTERWORTH_Q),
+            level_keep: keep(sample_rate, LEVEL_MS),
             channels: [channel.clone(), channel],
         }
     }
@@ -136,18 +154,25 @@ impl Effect for Drive {
             let tone = self.tone_filter.next();
             let drive = self.drive.next();
             let mix = self.mix.next();
-            let offset = voicing.offset(drive);
             let level = self.level.next() * REFERENCE / voicing.size(drive);
             for (sample, channel) in frame.iter_mut().zip(&mut self.channels) {
-                let Channel { oversampled, low_cut: bass, curves, tone: treble, dc: offsets } =
-                    channel;
+                let Channel {
+                    level: size,
+                    oversampled,
+                    low_cut: bass,
+                    curves,
+                    tone: treble,
+                    dc: offsets,
+                } = channel;
+                *size = sample.abs() + (*size - sample.abs()) * self.level_keep;
+                let shift = voicing.bias * *size;
                 *sample = oversampled.process(*sample, |dry| {
-                    let input = bass.process(&low_cut, dry) + voicing.bias;
-                    let mut wet = curves[0].process(drive * input);
+                    let input = drive * (bass.process(&low_cut, dry) + shift);
+                    let mut wet = curves[0].process_lopsided(input, voicing.lopsided);
                     if voicing.stages == 2 {
                         wet = curves[1].process(SECOND_STAGE * wet);
                     }
-                    let wet = treble.process(&tone, level * (wet - offset));
+                    let wet = treble.process(&tone, level * wet);
                     lerp(dry, offsets.process(&dc, wet), mix)
                 });
             }
@@ -161,6 +186,7 @@ impl Effect for Drive {
         self.low_cut.reset();
         self.tone_filter.reset();
         for channel in &mut self.channels {
+            channel.level = 0.0;
             channel.oversampled.reset();
             channel.low_cut = Svf::default();
             channel.curves = Default::default();

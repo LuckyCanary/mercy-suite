@@ -569,3 +569,50 @@ fn nothing_blows_up() {
         assert!(left[11 * rate as usize..].iter().all(|x| x.abs() < 1e-5), "still ringing");
     }
 }
+
+/// Plucked 110 Hz notes, one every half second, peaking near -6 dB.
+fn plucks(seconds: f32) -> Vec<f32> {
+    (0..(seconds * RATE) as usize)
+        .map(|i| {
+            let t = (i % (RATE as usize / 2)) as f32 / RATE;
+            let tone: f32 = (1..8).map(|h| (TAU * 110.0 * h as f32 * t).sin() / h as f32).sum();
+            0.3 * tone * (-3.0 * t).exp()
+        })
+        .collect()
+}
+
+/// A wah in front narrows the sound to one quiet band. Every drive must still follow the notes as
+/// they die away instead of cutting them off, and stay clear of clipping.
+#[test]
+fn drives_follow_dying_notes_behind_a_wah() {
+    let input = plucks(3.0);
+    for kind in [DriveKind::Overdrive, DriveKind::Distortion, DriveKind::Fuzz] {
+        let mut settings = all_off();
+        settings.wah = (
+            true,
+            WahSettings {
+                envelope: true,
+                rate_hz: 1.0,
+                sensitivity: 0.5,
+                low_hz: 400.0,
+                high_hz: 2_500.0,
+                resonance: 10.0,
+                mix: 1.0,
+            },
+        );
+        settings.drive = (
+            true,
+            DriveSettings { kind, drive_db: 40.0, tone_hz: 3_000.0, level_db: 0.0, mix: 1.0 },
+        );
+        let output = run(&settings, input.clone());
+        let peak = output.iter().map(|x| x.abs()).fold(0.0, f32::max);
+        assert!(peak < db_to_gain(-1.0), "{}: peak at {} dB", kind as u8, gain_to_db(peak));
+        let silenced = output
+            .chunks(480)
+            .zip(input.chunks(480))
+            .skip(10)
+            .filter(|(output, input)| power_db(input) > -40.0 && power_db(output) < -40.0)
+            .count();
+        assert_eq!(silenced, 0, "{}: notes cut off", kind as u8);
+    }
+}
