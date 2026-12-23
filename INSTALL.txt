@@ -49,9 +49,9 @@ USE
 - If the knobs seem stuck, the plugin is bypassed in the DAW: Reaper stops
   running a bypassed plugin.
 - "Presets" at the top has starting points. Synth Swell, Organ, Violin,
-  Harpsichord, Bass Guitar and Talking Guitar turn the guitar into other
-  instruments. To save your own in Reaper, use
-  the + button at the top of the FX window.
+  Harpsichord, Muted Trumpet, Bass Guitar and Talking Guitar turn the
+  guitar into other instruments. To save your own in Reaper, use the +
+  button at the top of the FX window.
 
 UNINSTALL
 Delete the "Eightfold.vst3" folder again.
