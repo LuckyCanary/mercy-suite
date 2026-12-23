@@ -507,6 +507,11 @@ fn hadamard(mut lines: [f32; LINES]) -> [f32; LINES] {
 impl Effect for Reverb {
     type Settings = ReverbSettings;
     const REPEATS: bool = true;
+    const EVEN_POWER: bool = true;
+
+    fn mix(settings: &mut ReverbSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
 
     fn process(&mut self, settings: &ReverbSettings, frames: &mut [Frame]) {
         debug_assert!(frames.len() <= BLOCK);

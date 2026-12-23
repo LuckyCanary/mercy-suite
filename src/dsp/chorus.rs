@@ -44,6 +44,11 @@ impl Chorus {
 impl Effect for Chorus {
     type Settings = ChorusSettings;
     const REPEATS: bool = true;
+    const EVEN_POWER: bool = true;
+
+    fn mix(settings: &mut ChorusSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
 
     fn process(&mut self, settings: &ChorusSettings, frames: &mut [Frame]) {
         let swing_seconds = MAX_SWING_SECONDS.min(MAX_DETUNE / (TAU * settings.rate_hz));

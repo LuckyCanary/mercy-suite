@@ -33,6 +33,11 @@ impl Sequencer {
 
 impl Effect for Sequencer {
     type Settings = SequencerSettings;
+    const EVEN_POWER: bool = true;
+
+    fn mix(settings: &mut SequencerSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
 
     fn process(&mut self, settings: &SequencerSettings, frames: &mut [Frame]) {
         let count = settings.steps.len() as f32;

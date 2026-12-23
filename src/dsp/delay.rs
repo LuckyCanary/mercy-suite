@@ -65,6 +65,11 @@ impl Delay {
 impl Effect for Delay {
     type Settings = DelaySettings;
     const REPEATS: bool = true;
+    const EVEN_POWER: bool = true;
+
+    fn mix(settings: &mut DelaySettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
 
     fn process(&mut self, settings: &DelaySettings, frames: &mut [Frame]) {
         self.feedback.set(settings.feedback);

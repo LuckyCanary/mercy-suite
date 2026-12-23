@@ -643,8 +643,8 @@ impl EightfoldEditor {
             let pan = Control { label: "Pan", setting: (&mix.pan).into(), origin: Origin::Centre };
             panel.chip(at(98.0, 22.0, 20.0), mute, help::MUTE, None);
             panel.chip(at(124.0, 22.0, 20.0), solo, help::SOLO, None);
-            panel.slider(at(156.0, 112.0, 22.0), level, help::LEVEL);
-            panel.slider(at(274.0, 86.0, 22.0), pan, help::PAN);
+            panel.slider(level.setting.id(), at(156.0, 112.0, 22.0), level, help::LEVEL);
+            panel.slider(pan.setting.id(), at(274.0, 86.0, 22.0), pan, help::PAN);
         }
     }
 

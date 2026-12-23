@@ -502,6 +502,89 @@ fn a_dragged_copy_keeps_its_place_and_leaves_the_others_theirs() {
 }
 
 #[test]
+fn an_effect_has_a_chain_of_its_own() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let delay = window.tile("Delay");
+    window.click(delay);
+    let open = window.centre_of("Subchain");
+    window.click(open);
+    assert_eq!(window.chain(), ["Delay"], "the holder, and no limiter");
+    for name in ["Drive", "Filter"] {
+        let entry = window.entry(name);
+        window.click(entry);
+    }
+    assert_eq!(window.chain(), ["Delay", "Drive", "Filter"]);
+    let holder = Link::First(Stage::Delay);
+    let stages = |params: &EightfoldParams, holder: &Link| -> Vec<Stage> {
+        params.members(0, holder).iter().map(CopyParams::stage).collect()
+    };
+    assert_eq!(stages(&params, &holder), [Stage::Drive, Stage::Filter]);
+    assert!(!params.layers[0].drive.on.value(), "the layer's own stays out of it");
+
+    // Nothing gets in front of the holder, which can't be dragged.
+    let (filter, delay) = (window.tile("Filter"), window.tile("Delay"));
+    window.drag(filter, delay - vec2(40.0, 0.0));
+    assert_eq!(window.chain(), ["Delay", "Filter", "Drive"]);
+    let (filter, delay) = (window.tile("Filter"), window.tile("Delay"));
+    window.drag(delay, filter + vec2(60.0, 0.0));
+    assert_eq!(window.chain(), ["Delay", "Filter", "Drive"]);
+
+    // Out of it, behind the holder.
+    let drive = window.tile("Drive");
+    window.right_click(drive);
+    let out = window.centre_of("Move out of the subchain");
+    window.click(out);
+    assert_eq!(window.chain(), ["+1", "Delay", "Drive", "Reverb", "Limiter"]);
+
+    // The subchain comes along with a duplicate, and what moves it too.
+    let member = Link::Copy(params.members(0, &holder)[0].knobs.clone());
+    let knob = moves(&window, &member, "fl_hc").target;
+    params.assign(0, Assignment::new(Source::Envelope, knob, 0.5));
+    let delay = window.tile("Delay");
+    window.click(delay);
+    let duplicate = window.centre_of("Duplicate");
+    window.click(duplicate);
+    let copies = params.copies(0);
+    let twin = copies.iter().find(|copy| copy.stage() == Stage::Delay).unwrap();
+    let twin = Link::Copy(twin.knobs.clone());
+    assert_eq!(stages(&params, &twin), [Stage::Filter]);
+    let member = Link::Copy(params.members(0, &twin)[0].knobs.clone());
+    assert_eq!(moves(&window, &member, "fl_hc").pulls, [(Source::Envelope, 0.5)]);
+    let remove = window.centre_of("Remove");
+    window.click(remove);
+    assert_eq!(stages(&params, &holder), [Stage::Filter]);
+    assert_eq!(params.copies(0).len(), 2, "the filter and the drive that moved out");
+}
+
+#[test]
+fn a_subchain_is_blended_by_its_holder_or_by_itself() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let text = "c0 dr_ in dl_ 1\nc1 dr_ in eq_ 1\n";
+    params.set_copies(0, crate::params::read_copies(text));
+    window.requests();
+    for (name, mixes) in [("Delay", "Delay Mix"), ("EQ", "Chain Edits")] {
+        let tile = window.tile(name);
+        window.click(tile);
+        window.click(tile);
+        assert!(window.texts().iter().any(|(text, _)| *text == format!("Inside {name}")));
+        let area = window.chain_area();
+        let texts = window.texts();
+        let mix = texts.iter().find(|(text, at)| text.starts_with("Mix ") && at.top() < area.top());
+        let mix = mix.expect("a mix").1.center();
+        window.drag(mix, mix - vec2(30.0, 0.0));
+        let requests = window.requests();
+        assert!(requests.iter().all(|(_, name, _)| name == mixes), "{requests:?}");
+        assert!(!requests.is_empty());
+        let back = window.centre_of("Back to layer 1");
+        window.click(back);
+    }
+    let blend = params.members(0, &Link::First(Stage::Eq))[0].within.clone().unwrap().blend;
+    assert!(blend.value() < 0.9, "at {}", blend.value());
+}
+
+#[test]
 fn an_effect_switched_off_stays_until_it_is_removed() {
     let mut window = Window::with_host();
     window.frame(vec![]);
@@ -1059,7 +1142,7 @@ fn the_window_says_when_no_more_fits() {
     assert!(window.texts().iter().any(|(text, _)| text.contains(chain::TOO_HEAVY)));
     window.editor.browser.is_open = false;
 
-    while params.has_room(0) {
+    while params.has_room(0, 1) {
         let mut copies = params.copies(0);
         copies.push(copy(Stage::Width, None));
         params.set_copies(0, copies);
@@ -1340,6 +1423,17 @@ fn draw_pages() {
     let voice = window.entry("Synth Voice");
     window.click(voice);
     save(&mut window, "chain-voice");
+    let reverb = window.tile("Reverb");
+    window.click(reverb);
+    window.click(reverb);
+    for name in ["EQ", "Chorus"] {
+        let entry = window.entry(name);
+        window.click(entry);
+    }
+    save(&mut window, "subchain");
+    let back = window.centre_of("Back to layer 1");
+    window.click(back);
+    save(&mut window, "chain-with-subchain");
     let tile = window.tile("Reverb");
     window.frame(vec![Event::PointerMoved(tile)]);
     window.frame(vec![button(tile, true)]);

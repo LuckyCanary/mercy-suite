@@ -40,6 +40,18 @@ Copies that delay the sound add to that without a limit. The name predates all b
   for everything; the audio thread swaps it in, lets what leaves fade out, and hands the old one
   back to be freed at the next change.
 
+- Subchains: any effect of a layer, the first or a copy, can hold copies that work on nothing but its
+  sound (`dsp/subchain.rs`, `Subchain` in `params.rs`). They follow it in the order and are saved
+  as `c3 dr_ in dl_ 1`, with the holder and the blend, which older versions take for a copy beside
+  the first of its kind. An effect in a subchain has none itself.
+  - Blending is the holder's own Mix, which then goes around the whole subchain, so its knob,
+    automation and assignments still work. Holders without one use the blend of the subchain, which
+    the host doesn't know. Effects with a `mix` must say so in `Effect::mix`, and leave only the
+    effect at 1.
+  - What goes around waits for the latency of the holder and its subchain. While the holder is off,
+    neither its subchain nor that latency counts.
+  - A `Group` stays with a holder whose subchain was emptied, so the mix goes back without a click.
+
 - Modulation: each layer has two LFOs, an envelope and a note envelope that follow the input as
   played, and the pitch of the note (`dsp/modulation.rs`); the plugin has eight macros for the
   host's automation, which also reach the knobs of copies. Any of them can move any knob of the

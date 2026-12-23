@@ -1,12 +1,22 @@
 use super::layer::Heard;
+use super::subchain::Mix;
 use super::{BLOCK, Frame, lerp};
 
 pub trait Effect {
-    type Settings;
+    type Settings: Clone;
 
     /// Whether the effect repeats sound later. Its input then fades in too when it is switched on,
     /// or the first repeat would start with a click.
     const REPEATS: bool = false;
+
+    /// Whether its mix goes by [`mix_gains`](super::mix_gains), if it has one.
+    const EVEN_POWER: bool = false;
+
+    /// How much of the effect is blended with the sound before it, for those that do so themselves.
+    /// All the way up, only the effect must be left.
+    fn mix(_settings: &mut Self::Settings) -> Option<&mut f32> {
+        None
+    }
 
     /// Replaces up to [`BLOCK`] frames with the processed signal.
     fn process(&mut self, settings: &Self::Settings, frames: &mut [Frame]);
@@ -30,6 +40,11 @@ pub trait Effect {
 
     /// Puts the wave that follows the tempo at `phase`, from 0 to 1, for the next sample.
     fn align(&mut self, _phase: f32) {}
+}
+
+pub fn mix_of<E: Effect>(settings: &E::Settings) -> Option<Mix> {
+    let mut settings = settings.clone();
+    E::mix(&mut settings).map(|amount| Mix { amount: *amount, even_power: E::EVEN_POWER })
 }
 
 /// What can be done to a slot without knowing which effect is in it.
@@ -129,6 +144,15 @@ impl<E: Effect> Slot<E> {
                 *dry = lerp(*dry, *wet, amount);
             }
         }
+    }
+
+    /// Leaves the mixing to someone else.
+    pub fn process_alone(&mut self, on: bool, settings: &E::Settings, frames: &mut [Frame]) {
+        let mut settings = settings.clone();
+        if let Some(mix) = E::mix(&mut settings) {
+            *mix = 1.0;
+        }
+        self.process(on, &settings, frames);
     }
 
     /// The delay it adds, which counts only while it is on.

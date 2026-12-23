@@ -12,13 +12,14 @@ use nice_plug::prelude::Param;
 use super::browser::EffectMenus;
 use super::cards::{self, Card};
 use super::controls::{
-    Hand, Panel, Setting, chip_width, cut_text, draw_cross, draw_light, menu_entry, text_button,
+    Control, Hand, Origin, Panel, Setting, chip_width, cut_text, draw_cross, draw_light,
+    menu_entry, text_button,
 };
 use super::meters::Bars;
 use super::{GAP, PAGE_HEIGHT, Page, ROW_WIDTH, help, theme};
 use crate::cost;
 use crate::dsp::{LAYERS, Stage};
-use crate::params::{CopyParams, EightfoldParams, Link, stage_name};
+use crate::params::{CopyParams, EightfoldParams, Link, Subchain, stage_name};
 
 const LIST_WIDTH: f32 = 236.0;
 const FIELD_HEIGHT: f32 = 26.0;
@@ -37,6 +38,9 @@ const LEAVING_SECONDS: f64 = 1.0;
 
 /// How long the page says why it didn't add an effect.
 const REFUSED_SECONDS: f64 = 6.0;
+const SUBCHAIN: &str =
+    "Opens a chain of its own for this effect, which works on nothing but its sound.";
+const MIX: &str = "How much of the effect and its subchain is blended with the sound before them.";
 const FULL: &str = "There is no room for another copy. Remove one first.";
 /// Shown while the pointer is on what would add it.
 pub const TOO_HEAVY: &str =
@@ -66,6 +70,8 @@ enum Held {
 #[derive(Default)]
 pub struct Chain {
     selected: [Option<Selected>; LAYERS],
+    /// The effect whose subchain is shown instead of the layer's chain.
+    inside: [Option<Link>; LAYERS],
     search: String,
     /// Effects that were just switched off to leave the chain, and when. The host takes a
     /// moment to do so, and until then they must not come back for being on.
@@ -81,6 +87,10 @@ enum Action {
     Switch(Link),
     Duplicate(Link),
     Remove(Link),
+    /// Shows the subchain of an effect, or the whole layer again.
+    Open(Option<Link>),
+    /// Out of its subchain, behind the effect that holds it.
+    MoveOut(Link),
     /// To a place among the effects shown.
     Move(Link, usize),
     Add(Stage, usize),
@@ -114,11 +124,13 @@ impl Chain {
         }
     }
 
-    /// The effects in use, in playing order.
+    /// The effects in use, in playing order, each with its subchain behind it.
     fn shown(params: &EightfoldParams, layer: usize) -> Vec<Link> {
         let mut links = params.links(layer);
         links.retain(|link| match link {
-            Link::First(stage) => params.is_shown(layer, *stage),
+            Link::First(stage) => {
+                params.is_shown(layer, *stage) || !params.members(layer, link).is_empty()
+            }
             Link::Copy(_) => true,
         });
         links
@@ -134,7 +146,15 @@ impl Chain {
         top_left: Pos2,
     ) {
         let params = hand.params;
-        let links = Self::shown(params, layer);
+        let all = Self::shown(params, layer);
+        let inside = self.inside[layer]
+            .take()
+            .filter(|holder| all.contains(holder) && params.subchain_with(layer, holder).is_none());
+        let links = level(params, layer, &all, inside.as_ref());
+        let names = names(&all);
+        let name = |link: &Link| {
+            all.iter().position(|other| other == link).map_or("", |index| names[index].as_str())
+        };
         let selected = match self.selected[layer].take() {
             Some(Selected::Link(link)) if !links.contains(&link) => None,
             before => before,
@@ -157,7 +177,8 @@ impl Chain {
         };
         // Why adding one more would fail or be too much, or what the effect does.
         let hint = |stage: Stage| {
-            if links.contains(&Link::First(stage)) && !params.has_room(layer) {
+            let adds_copy = inside.is_some() || links.contains(&Link::First(stage));
+            if adds_copy && !params.has_room(layer, 1) {
                 FULL
             } else if !bars.has_room_for(params, cost::of_stage(stage)) {
                 TOO_HEAVY
@@ -166,14 +187,16 @@ impl Chain {
             }
         };
         self.draw_list(ui, hand, list, next, &hint, &mut held, &mut action);
-        self.draw_tiles(ui, hand, area, layer, &links, selected.as_ref(), bars, held, &mut action);
+        let shown = Shown { links: &links, name: &name, inside: inside.as_ref() };
+        self.draw_tiles(ui, hand, area, layer, &shown, selected.as_ref(), bars, held, &mut action);
 
         let detail = Rect::from_min_max(
             area.left_bottom() + vec2(0.0, GAP),
             list.right_bottom() + vec2(CHAIN_WIDTH + GAP, 0.0),
         );
-        draw_detail(ui, hand, detail, layer, &links, selected.as_ref(), menus, bars, &mut action);
+        draw_detail(ui, hand, detail, layer, &shown, selected.as_ref(), menus, bars, &mut action);
         self.selected[layer] = selected;
+        self.inside[layer] = inside;
         if let Some(action) = action {
             self.act(hand, layer, &links, action);
         }
@@ -251,15 +274,29 @@ impl Chain {
         hand: Hand,
         rect: Rect,
         layer: usize,
-        links: &[Link],
+        shown: &Shown,
         selected: Option<&Selected>,
         bars: &Bars,
         mut held: Option<(Held, Pos2, bool)>,
         action: &mut Option<Action>,
     ) {
+        let Shown { links, name, inside } = *shown;
         ui.painter().rect_filled(rect, theme::CORNER, theme::CARD);
-        let head = pos2(rect.left() + 14.0, rect.top() + HEAD_HEIGHT / 2.0 + 2.0);
-        let title = format!("Layer {}", layer + 1);
+        let mut head = pos2(rect.left() + 14.0, rect.top() + HEAD_HEIGHT / 2.0 + 2.0);
+        let mut title = format!("Layer {}", layer + 1);
+        if let Some(holder) = inside {
+            let text = format!("Back to layer {}", layer + 1);
+            let size = vec2(chip_width(ui, &text), 20.0);
+            let button = Rect::from_min_size(pos2(rect.left() + PADDING, head.y - 10.0), size);
+            let response = text_button(ui, button, Id::unique("leave subchain"), &text);
+            hand.explain(&response, "Shows the whole chain again. The subchain plays on.");
+            if response.clicked() {
+                *action = Some(Action::Open(None));
+            }
+            head.x = button.right() + 14.0;
+            title = format!("Inside {}", name(holder));
+            draw_mix(ui, hand, rect, layer, holder);
+        }
         let title =
             ui.painter().text(head, Align2::LEFT_CENTER, title, theme::heading(), theme::TEXT);
         let left_out = |link: &Link| hand.params.is_left_out(layer, link);
@@ -271,9 +308,13 @@ impl Chain {
                 "There are more copies than can play. The red ones are silent until others are removed.",
                 theme::WARNING,
             )
+        } else if inside.is_some() && links.len() == 1 {
+            ("Click an effect on the left to add it to this subchain.", theme::TEXT_WEAK)
+        } else if inside.is_some() {
+            ("These only work on the sound of the first.", theme::TEXT_WEAK)
         } else if hand.params.layers[layer].mix.on.value() {
             (
-                "Click an effect to turn its knobs, drag it to move it, right-click for more.",
+                "Click an effect to turn its knobs, drag it to move it, double-click it for its subchain.",
                 theme::TEXT_WEAK,
             )
         } else {
@@ -295,6 +336,8 @@ impl Chain {
             ScrollArea::vertical().id_salt("chain").auto_shrink(false).show(ui, |ui| {
                 let origin = ui.max_rect().min;
                 let count = links.len() + usize::from(held.is_some());
+                // Inside a subchain its holder stays in front.
+                let fixed = usize::from(inside.is_some());
                 // The limiter has a place of its own at the end.
                 let lines = (count + 1).div_ceil(COLUMNS) as f32;
                 let height = lines * (TILE.y + TILE_GAP.y) - TILE_GAP.y;
@@ -307,8 +350,12 @@ impl Chain {
                     if response.clicked() {
                         *action = Some(Action::Select(Selected::Link(link.clone())));
                     }
+                    if response.double_clicked() && inside.is_none() {
+                        *action = Some(Action::Open(Some(link.clone())));
+                    }
                     if let Some(pointer) = response.interact_pointer_pos()
                         && (response.dragged() || response.drag_stopped())
+                        && index >= fixed
                     {
                         held = Some((Held::Link(link.clone()), pointer, response.drag_stopped()));
                     }
@@ -316,6 +363,15 @@ impl Chain {
                         let on = link.switch(&hand.params.layers[layer]).value();
                         if menu_entry(ui, if on { "Switch off" } else { "Switch on" }) {
                             *action = Some(Action::Switch(link.clone()));
+                        }
+                        if inside.is_none() && menu_entry(ui, "Open subchain") {
+                            *action = Some(Action::Open(Some(link.clone())));
+                        }
+                        if index < fixed {
+                            return;
+                        }
+                        if inside.is_some() && menu_entry(ui, "Move out of the subchain") {
+                            *action = Some(Action::MoveOut(link.clone()));
                         }
                         if menu_entry(ui, "Duplicate") {
                             *action = Some(Action::Duplicate(link.clone()));
@@ -326,7 +382,6 @@ impl Chain {
                     });
                 }
 
-                let names = names(links);
                 // While one is held, the others make room for it.
                 let mut order: Vec<Option<usize>> = (0..links.len()).map(Some).collect();
                 if let Some((what, pointer, dropped)) = &held
@@ -339,7 +394,7 @@ impl Chain {
                     if let Some(from) = from {
                         order.remove(from);
                     }
-                    let to = nearest(origin, *pointer, order.len() + 1);
+                    let to = nearest(origin, *pointer, order.len() + 1).max(fixed);
                     if *dropped {
                         *action = Some(match what {
                             Held::Link(link) => Action::Move(link.clone(), to),
@@ -360,13 +415,23 @@ impl Chain {
                     let link = &links[*of];
                     let settings = &hand.params.layers[layer];
                     let look = Look {
-                        name: &names[*of],
+                        name: name(link),
                         color: if left_out(link) { theme::WARNING } else { color_of(link.stage()) },
                         on: link.switch(settings).value(),
                         selected: matches!(selected, Some(Selected::Link(other)) if other == link),
                         hovered: held.is_none() && ui.rect_contains_pointer(place),
                     };
                     look.draw(ui.painter(), place);
+                    let members = hand.params.members(layer, link).len();
+                    if members > 0 && inside.is_none() && !look.hovered {
+                        ui.painter().text(
+                            pos2(place.right() - 7.0, place.top() + 13.0),
+                            Align2::RIGHT_CENTER,
+                            format!("+{members}"),
+                            theme::small(),
+                            theme::dim_unless(look.on, look.color),
+                        );
+                    }
                     if let Some(db) = bars.reduction(layer, link).filter(|_| look.on) {
                         let bar = Rect::from_min_max(
                             pos2(place.left() + 10.0, place.bottom() - 7.0),
@@ -387,7 +452,7 @@ impl Chain {
                     if light.clicked() {
                         *action = Some(Action::Switch(link.clone()));
                     }
-                    if look.hovered {
+                    if look.hovered && *of >= fixed {
                         let cross = corner(TILE.x - 24.0);
                         let response =
                             ui.interact(cross, link_id(link).with("remove"), Sense::click());
@@ -399,6 +464,25 @@ impl Chain {
                     }
                 }
 
+                if let Some((what, pointer, false)) = &held {
+                    // Above everything, also outside the chain.
+                    let (name, stage) = match what {
+                        Held::Link(link) => (name(link), link.stage()),
+                        Held::New(stage) => (stage_name(*stage), *stage),
+                    };
+                    let top = LayerId::new(Order::Tooltip, Id::unique("held effect"));
+                    let look = Look {
+                        name,
+                        color: color_of(stage),
+                        on: true,
+                        selected: true,
+                        hovered: true,
+                    };
+                    look.draw(&ui.ctx().layer_painter(top), Rect::from_center_size(*pointer, TILE));
+                }
+                if inside.is_some() {
+                    return;
+                }
                 let limiter = tile(origin, order.len());
                 draw_arrow(ui, origin, order.len());
                 let response = ui.interact(limiter, Id::unique("limiter tile"), Sense::click());
@@ -421,50 +505,34 @@ impl Chain {
                 let light = Rect::from_min_size(limiter.min + Vec2::splat(2.0), Vec2::splat(22.0));
                 let panel = Panel { ui, hand, color: look.color, on: true };
                 panel.light(light.translate(vec2(2.0, 0.0)), Setting::from(on));
-
-                if let Some((what, pointer, dropped)) = &held
-                    && !dropped
-                {
-                    // Above everything, also outside the chain.
-                    let name = match what {
-                        Held::Link(link) => links
-                            .iter()
-                            .position(|other| other == link)
-                            .map(|of| names[of].as_str()),
-                        Held::New(stage) => Some(stage_name(*stage)),
-                    };
-                    let stage = match what {
-                        Held::Link(link) => link.stage(),
-                        Held::New(stage) => *stage,
-                    };
-                    let top = LayerId::new(Order::Tooltip, Id::unique("held effect"));
-                    let look = Look {
-                        name: name.unwrap_or_default(),
-                        color: color_of(stage),
-                        on: true,
-                        selected: true,
-                        hovered: true,
-                    };
-                    look.draw(&ui.ctx().layer_painter(top), Rect::from_center_size(*pointer, TILE));
-                }
             });
         });
     }
 
     fn act(&mut self, hand: Hand, layer: usize, shown: &[Link], action: Action) {
         let params = hand.params;
-        let adds_copy = match &action {
-            Action::Duplicate(_) => true,
-            Action::Add(stage, _) => shown.contains(&Link::First(*stage)),
-            _ => false,
+        let inside = self.inside[layer].clone();
+        let more = match &action {
+            Action::Duplicate(link) => 1 + params.members(layer, link).len(),
+            Action::Add(stage, _) => {
+                usize::from(inside.is_some() || shown.contains(&Link::First(*stage)))
+            }
+            _ => 0,
         };
         self.refused = None;
-        if adds_copy && !params.has_room(layer) {
+        if more > 0 && !params.has_room(layer, more) {
             self.refused = Some(self.now);
             return;
         }
+        let spot = Spot { layer, shown, inside: inside.as_ref() };
         match action {
             Action::Select(selected) => self.selected[layer] = Some(selected),
+            Action::Open(holder) => {
+                if let Some(link) = holder.clone().or(inside) {
+                    self.selected[layer] = Some(Selected::Link(link));
+                }
+                self.inside[layer] = holder;
+            }
             Action::Switch(link) => {
                 let switch = link.switch(&params.layers[layer]);
                 let hand = Hand { for_copy: link.is_copy(), ..hand };
@@ -473,7 +541,20 @@ impl Chain {
             Action::Duplicate(link) => {
                 let copy = link.duplicate(&params.layers[layer]);
                 let at = shown.iter().position(|other| *other == link).map_or(0, |at| at + 1);
-                place(hand, layer, shown, &copy, at, Some(&link));
+                let mut twins = vec![(link.clone(), copy.clone())];
+                let mut members = Vec::new();
+                let mut subchain = None;
+                for member in params.members(layer, &link) {
+                    let from = Link::Copy(member.knobs.clone());
+                    let twin = from.duplicate(&params.layers[layer]);
+                    let blend = member.within.map_or(1.0, |within| within.blend.value());
+                    let own = subchain.get_or_insert_with(|| Subchain::new(copy.clone(), blend));
+                    if let Link::Copy(knobs) = &twin {
+                        members.push(CopyParams::new_within(knobs.clone(), own.clone()));
+                    }
+                    twins.push((from, twin));
+                }
+                spot.place(hand, &copy, at, members, &twins);
                 self.selected[layer] = Some(Selected::Link(copy));
             }
             Action::Remove(link) => {
@@ -493,11 +574,20 @@ impl Chain {
                 params.remove(layer, &link);
                 hand.mark_edit();
             }
-            Action::Move(link, to) => place(hand, layer, shown, &link, to, None),
+            Action::Move(link, to) => spot.place(hand, &link, to, Vec::new(), &[]),
+            Action::MoveOut(link) => {
+                let shown = level(params, layer, &Self::shown(params, layer), None);
+                let holder = shown.iter().position(|other| Some(other) == inside.as_ref());
+                let spot = Spot { layer, shown: &shown, inside: None };
+                spot.place(hand, &link, holder.map_or(0, |at| at + 1), Vec::new(), &[]);
+                self.inside[layer] = None;
+                self.selected[layer] = Some(Selected::Link(link));
+            }
             Action::Add(stage, to) => {
                 let first = Link::First(stage);
-                let link = if shown.contains(&first) { Link::new_copy(stage) } else { first };
-                place(hand, layer, shown, &link, to, None);
+                let is_copy = inside.is_some() || shown.contains(&first);
+                let link = if is_copy { Link::new_copy(stage) } else { first };
+                spot.place(hand, &link, to, Vec::new(), &[]);
                 if !link.is_copy() {
                     self.leaving[layer].retain(|(other, _)| *other != stage);
                     params.show(layer, stage, true);
@@ -509,49 +599,154 @@ impl Chain {
     }
 }
 
-/// Puts an effect at a place among those shown, whether it was in the chain before or not. All
-/// others, also those not in use, stay in the order they were in. Whatever moves the one it is a
-/// `twin` of moves it too.
-fn place(hand: Hand, layer: usize, shown: &[Link], link: &Link, to: usize, twin: Option<&Link>) {
-    let params = hand.params;
-    let mut links = params.links(layer);
-    links.retain(|other| other != link);
-    let others: Vec<&Link> = shown.iter().filter(|other| *other != link).collect();
-    let find = |other: &Link| links.iter().position(|found| found == other);
-    let at = match to.checked_sub(1).and_then(|before| others.get(before)) {
-        Some(before) => find(before).map(|at| at + 1),
-        None => others.first().and_then(|first| find(first)),
-    };
-    links.insert(at.unwrap_or(links.len()), link.clone());
+/// What the page shows of a layer.
+#[derive(Clone, Copy)]
+struct Shown<'a> {
+    links: &'a [Link],
+    name: &'a dyn Fn(&Link) -> &'a str,
+    inside: Option<&'a Link>,
+}
 
-    let before = params.copies(layer);
-    let mut copies = Vec::new();
-    let mut after = None;
-    let mut index = 0;
-    for link in links {
-        match link {
-            Link::First(stage) => {
-                let place = params.layers[layer].places.of(stage);
-                if place.value() != index {
-                    hand.change(place.into(), place.preview_normalized(index));
-                }
-                after = Some(stage);
-                index += 1;
+/// The effects beside each other: those of the layer itself, or a holder and its subchain.
+fn level(params: &EightfoldParams, layer: usize, all: &[Link], inside: Option<&Link>) -> Vec<Link> {
+    let is_here = |link: &&Link| {
+        let subchain = params.subchain_with(layer, link);
+        match inside {
+            Some(holder) => {
+                *link == holder || subchain.is_some_and(|within| within.holder == *holder)
             }
-            Link::Copy(knobs) => {
-                let known = before.iter().find(|copy| Arc::ptr_eq(&copy.knobs, &knobs)).cloned();
-                let mut copy = known.unwrap_or_else(|| CopyParams::new(knobs, after));
-                copy.after = after;
-                copies.push(copy);
-            }
+            None => subchain.is_none(),
+        }
+    };
+    all.iter().filter(is_here).cloned().collect()
+}
+
+/// Where effects are put: in a layer, or in the subchain of the first of those shown.
+struct Spot<'a> {
+    layer: usize,
+    shown: &'a [Link],
+    inside: Option<&'a Link>,
+}
+
+impl Spot<'_> {
+    /// Puts an effect at a place among those shown, whether it was in the chain before or not. All
+    /// others, also those not in use, stay in the order they were in. `members` come along in its
+    /// subchain, and whatever moves the first of two `twins` moves the second too.
+    fn place(
+        &self,
+        hand: Hand,
+        link: &Link,
+        to: usize,
+        members: Vec<CopyParams>,
+        twins: &[(Link, Link)],
+    ) {
+        let params = hand.params;
+        let before = params.copies(self.layer);
+        let mut copies = match self.inside {
+            Some(holder) => place_inside(&before, holder, link, to),
+            None => self.place_in_layer(hand, &before, link, to),
+        };
+        copies.extend(members);
+        let same = |(a, b): (&CopyParams, &CopyParams)| {
+            let holder = |copy: &CopyParams| copy.within.as_ref().map(|own| own.holder.clone());
+            Arc::ptr_eq(&a.knobs, &b.knobs) && a.after == b.after && holder(a) == holder(b)
+        };
+        if before.len() != copies.len() || !before.iter().zip(&copies).all(same) {
+            params.set_copies_with_twins(self.layer, copies, twins);
+            hand.mark_edit();
         }
     }
-    let same =
-        |(a, b): (&CopyParams, &CopyParams)| Arc::ptr_eq(&a.knobs, &b.knobs) && a.after == b.after;
-    if before.len() != copies.len() || !before.iter().zip(&copies).all(same) {
-        params.set_copies_with_twin(layer, copies, twin.map(|twin| (twin, link)));
-        hand.mark_edit();
+
+    fn place_in_layer(
+        &self,
+        hand: Hand,
+        before: &[CopyParams],
+        link: &Link,
+        to: usize,
+    ) -> Vec<CopyParams> {
+        let params = hand.params;
+        let mut links = level(params, self.layer, &params.links(self.layer), None);
+        links.retain(|other| other != link);
+        let others: Vec<&Link> = self.shown.iter().filter(|other| *other != link).collect();
+        let find = |other: &Link| links.iter().position(|found| found == other);
+        let at = match to.checked_sub(1).and_then(|before| others.get(before)) {
+            Some(before) => find(before).map(|at| at + 1),
+            None => others.first().and_then(|first| find(first)),
+        };
+        links.insert(at.unwrap_or(links.len()), link.clone());
+
+        let mut copies = Vec::new();
+        let mut after = None;
+        let mut index = 0;
+        for link in links {
+            match link {
+                Link::First(stage) => {
+                    let place = params.layers[self.layer].places.of(stage);
+                    if place.value() != index {
+                        hand.change(place.into(), place.preview_normalized(index));
+                    }
+                    after = Some(stage);
+                    index += 1;
+                }
+                Link::Copy(knobs) => {
+                    let known = before.iter().find(|copy| Arc::ptr_eq(&copy.knobs, &knobs));
+                    let known = known.cloned();
+                    let mut copy = known.unwrap_or_else(|| CopyParams::new(knobs, after));
+                    (copy.after, copy.within) = (after, None);
+                    copies.push(copy);
+                }
+            }
+        }
+        let stays =
+            |copy: &&CopyParams| copy.within.is_some() && Link::Copy(copy.knobs.clone()) != *link;
+        copies.extend(before.iter().filter(stays).cloned());
+        copies
     }
+}
+
+/// The copies of a layer with one of them at a place in the subchain of a holder, which is itself
+/// at the first place.
+fn place_inside(before: &[CopyParams], holder: &Link, link: &Link, to: usize) -> Vec<CopyParams> {
+    let Link::Copy(knobs) = link else { return before.to_vec() };
+    let is_it = |copy: &CopyParams| Arc::ptr_eq(&copy.knobs, knobs);
+    let known = before.iter().find(|copy| copy.is_within(holder));
+    let subchain = known.and_then(|copy| copy.within.clone());
+    let subchain = subchain.unwrap_or_else(|| Subchain::new(holder.clone(), 1.0));
+    let copy = before.iter().find(|copy| is_it(copy)).cloned();
+    let copy = copy.unwrap_or_else(|| CopyParams::new_within(knobs.clone(), subchain));
+    let others = before.iter().filter(|copy| !is_it(copy)).cloned();
+    let (mut members, mut copies): (Vec<_>, Vec<_>) =
+        others.partition(|copy| copy.is_within(holder));
+    members.insert(to.saturating_sub(1).min(members.len()), copy);
+    copies.extend(members);
+    copies
+}
+
+/// How much of a holder and its subchain is heard: the holder's own mix, or the subchain's.
+fn draw_mix(ui: &Ui, hand: Hand, area: Rect, layer: usize, holder: &Link) {
+    let settings = &hand.params.layers[layer];
+    let face = holder.face(settings);
+    let members = hand.params.members(layer, holder);
+    let subchain = members.first().and_then(|copy| copy.within.as_ref());
+    let own = face.knobs.iter().find(|knob| knob.label == "Mix");
+    let (setting, for_copy) = match (own, subchain) {
+        (Some(mix), _) => (mix.setting, holder.is_copy()),
+        (None, Some(subchain)) => (Setting::from(&*subchain.blend), true),
+        // Nothing to blend yet.
+        (None, None) => return,
+    };
+    let place = Rect::from_min_size(
+        pos2(area.right() - PADDING - 130.0, area.top() + 6.0),
+        vec2(130.0, 22.0),
+    );
+    let panel = Panel {
+        ui,
+        hand: Hand { for_copy, ..hand },
+        color: color_of(holder.stage()),
+        on: holder.switch(settings).value(),
+    };
+    let control = Control { label: "Mix", setting, origin: Origin::Minimum };
+    panel.slider(setting.id().with("subchain"), place, control, MIX);
 }
 
 fn color_of(stage: Stage) -> Color32 {
@@ -680,7 +875,7 @@ fn draw_detail(
     hand: Hand,
     rect: Rect,
     layer: usize,
-    links: &[Link],
+    shown: &Shown,
     selected: Option<&Selected>,
     menus: &EffectMenus,
     bars: &Bars,
@@ -707,9 +902,8 @@ fn draw_detail(
     };
 
     let settings = &params.layers[layer];
-    let name = links.iter().position(|other| other == link).map(|index| names(links).remove(index));
     let card = Card {
-        name: name.unwrap_or_default(),
+        name: (shown.name)(link).to_owned(),
         color: color_of(link.stage()),
         help: help::of(link.stage()),
         power: Some(link.switch(settings)),
@@ -722,21 +916,35 @@ fn draw_detail(
     let rest = card.draw(ui, Hand { for_copy: link.is_copy(), ..hand }, rect, rows);
 
     let mut left = rest.left() + 8.0;
-    let duplicate = if !params.has_room(layer) {
+    let members = params.members(layer, link);
+    let duplicate = if !params.has_room(layer, 1 + members.len()) {
         FULL
     } else if !bars.has_room_for(params, cost::of(link, settings)) {
         TOO_HEAVY
     } else {
         "Adds a copy with the same settings behind it."
     };
-    for (text, hint, wanted) in [
-        ("Duplicate", duplicate, Action::Duplicate(link.clone())),
-        ("Remove", "Takes the effect out of the chain.", Action::Remove(link.clone())),
-    ] {
+    let mut buttons = Vec::new();
+    if shown.inside.is_none() {
+        let text = match members.len() {
+            0 => "Subchain".to_owned(),
+            count => format!("Subchain +{count}"),
+        };
+        buttons.push((text, SUBCHAIN, Action::Open(Some(link.clone()))));
+    }
+    // The holder is looked after where it is one of the chain.
+    if shown.inside != Some(link) {
+        buttons.push(("Duplicate".to_owned(), duplicate, Action::Duplicate(link.clone())));
+        let hint = "Takes the effect out of the chain.";
+        buttons.push(("Remove".to_owned(), hint, Action::Remove(link.clone())));
+    }
+    for (index, (text, hint, wanted)) in buttons.into_iter().enumerate() {
+        let text = text.as_str();
         let size = vec2(chip_width(ui, text), 20.0);
         let button = Rect::from_min_size(pos2(left, rest.center().y - size.y / 2.0), size);
         left = button.right() + 6.0;
-        let response = text_button(ui, button, Id::unique(("detail", text)), text);
+        let response =
+            text_button(ui, button, Id::unique(("detail", index, shown.inside.is_some())), text);
         hand.explain(&response, hint);
         if response.clicked() {
             *action = Some(wanted);

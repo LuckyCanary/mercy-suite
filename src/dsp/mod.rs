@@ -41,6 +41,7 @@ mod shaper;
 mod slot;
 mod smooth;
 mod stages;
+pub mod subchain;
 mod sustainer;
 mod svf;
 mod swell;

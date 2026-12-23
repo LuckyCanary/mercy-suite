@@ -194,6 +194,10 @@ fn oscillator(wave: Wave, phase: f32, step: f32, modulator: f32, depth: f32) -> 
 impl Effect for SynthVoice {
     type Settings = SynthVoiceSettings;
 
+    fn mix(settings: &mut SynthVoiceSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
+
     fn process(&mut self, settings: &SynthVoiceSettings, frames: &mut [Frame]) {
         let glide = keep(self.sample_rate, settings.glide_ms.max(0.1));
         let attack = keep(self.sample_rate, settings.attack_ms);

@@ -6,8 +6,9 @@ use std::sync::Arc;
 use super::delay_line::DelayLine;
 use super::handover::Shared;
 use super::modulation::MovedKnobs;
-use super::run::{Move, Node};
+use super::run::{EffectId, Move, Node};
 use super::stages::{CopySlot, EffectSettings};
+use super::subchain::{Amount, Group};
 use super::{BLOCK, LAYERS, Stage};
 
 /// Where a copy gets its settings from. The audio thread reads them for every buffer, so that must
@@ -31,9 +32,20 @@ pub trait Knobs: Send + Sync {
 pub struct Placed {
     pub knobs: Arc<dyn Knobs>,
     pub after: Option<Stage>,
+    /// The subchain it is in instead, if it is in one.
+    pub within: Option<Within>,
+}
+
+/// The subchain of an effect that isn't in one itself.
+#[derive(Clone)]
+pub struct Within {
+    pub holder: Owner,
+    /// How much of the subchain is heard if the holder has no mix. The same for all in it.
+    pub blend: Arc<dyn Amount>,
 }
 
 /// An effect of a layer, by what is given to the [`Publisher`].
+#[derive(Clone, Copy)]
 pub enum Owner {
     First(Stage),
     /// By its index among the copies.
@@ -72,17 +84,29 @@ impl EffectCopy {
     }
 }
 
+/// Where a copy goes in its layer.
+#[derive(Clone, Copy)]
+pub struct Place {
+    pub key: Key,
+    pub after: Option<Stage>,
+    pub holder: Option<EffectId>,
+}
+
 /// The copies a layer should have, with room for everything the audio thread keeps about them.
 /// Once taken over, it carries what is no longer needed back to be freed.
 pub struct LayerPlan {
-    pub places: Vec<(Key, Option<Stage>)>,
+    pub places: Vec<Place>,
     /// Those the layer doesn't have yet.
     pub copies: Vec<EffectCopy>,
     pub leaving: Vec<EffectCopy>,
     pub playing: Vec<Node>,
     pub wanted: Vec<Node>,
     pub moves: Vec<Move>,
-    pub moved: Vec<(Node, Arc<dyn MovedKnobs>)>,
+    pub moved: Vec<(EffectId, Arc<dyn MovedKnobs>)>,
+    /// For holders that are new, or have a longer subchain than ever, with room for the others.
+    pub groups: Vec<Group>,
+    /// Empty, with room for those that are no longer needed.
+    pub old_groups: Vec<Group>,
 }
 
 /// The delay lines that have to last as long as the slowest layer is late.
@@ -162,19 +186,29 @@ struct Sent {
     longest_latency: usize,
 }
 
+/// A [`Group`] the audio thread has or is about to get.
+struct SentGroup {
+    holder: EffectId,
+    blend: Arc<dyn Amount>,
+    longest: usize,
+}
+
 /// Prepares the copies for a chain, on any thread but the audio thread.
 pub struct Publisher {
     mailbox: Arc<Mailbox>,
     sample_rate: f32,
-    /// The longest delay without any copies: what the limiter adds, and what a layer can.
+    /// The longest delays without any copies: what the limiter adds, and the first of each effect.
     limiter_latency: usize,
-    layer_latency: usize,
+    first_latencies: [usize; Stage::ALL.len()],
     /// The longest delay the lines last sent have room for.
     longest: usize,
     next_key: Key,
     sent: [Vec<Sent>; LAYERS],
+    groups: [Vec<SentGroup>; LAYERS],
     /// The most copies each layer ever had.
     most: [usize; LAYERS],
+    /// The same for groups.
+    most_groups: [usize; LAYERS],
 }
 
 impl Publisher {
@@ -182,17 +216,19 @@ impl Publisher {
         mailbox: Arc<Mailbox>,
         sample_rate: f32,
         limiter_latency: usize,
-        layer_latency: usize,
+        first_latencies: [usize; Stage::ALL.len()],
     ) -> Self {
         Self {
             mailbox,
             sample_rate,
             limiter_latency,
-            layer_latency,
-            longest: limiter_latency + layer_latency,
+            first_latencies,
+            longest: limiter_latency + first_latencies.iter().sum::<usize>(),
             next_key: 0,
             sent: Default::default(),
+            groups: Default::default(),
             most: [0; LAYERS],
+            most_groups: [0; LAYERS],
         }
     }
 
@@ -207,17 +243,23 @@ impl Publisher {
             (exchange.next.take(), exchange.used.take())
         };
         // What the audio thread never got goes along with this plan.
-        let (mut built, mut lines) = match recalled {
-            Some(plan) => (plan.layers.map(|layer| layer.copies), plan.lines),
-            None => Default::default(),
-        };
+        let mut built: [Vec<EffectCopy>; LAYERS] = Default::default();
+        let mut built_groups: [Vec<Group>; LAYERS] = Default::default();
+        let mut lines = None;
+        if let Some(plan) = recalled {
+            lines = plan.lines;
+            for (index, layer) in plan.layers.into_iter().enumerate() {
+                built[index] = layer.copies;
+                built_groups[index] = layer.groups;
+            }
+        }
         let mut slowest = 0;
         let mut moved = moved.into_iter();
         let plans = std::array::from_fn(|layer| {
             let mut sent = std::mem::take(&mut self.sent[layer]);
             let mut places = Vec::with_capacity(layers[layer].len());
             let mut fresh = Vec::new();
-            for Placed { knobs, after } in &layers[layer] {
+            for Placed { knobs, after, .. } in &layers[layer] {
                 let known = sent.iter().position(|copy| Arc::ptr_eq(&copy.knobs, knobs));
                 let copy = if let Some(index) = known {
                     let copy = sent.swap_remove(index);
@@ -232,18 +274,28 @@ impl Publisher {
                     fresh.push(copy);
                     Sent { key, knobs: knobs.clone(), longest_latency }
                 };
-                places.push((copy.key, *after));
+                places.push(Place { key: copy.key, after: *after, holder: None });
                 self.sent[layer].push(copy);
             }
+            let keys: Vec<Key> = places.iter().map(|place| place.key).collect();
+            let id = |owner: Owner| match owner {
+                Owner::First(stage) => EffectId::First(stage),
+                Owner::Copy(index) => EffectId::Copy(keys[index]),
+            };
+            for (place, placed) in places.iter_mut().zip(&layers[layer]) {
+                place.holder = placed.within.as_ref().map(|within| id(within.holder));
+            }
+            let (groups, old_groups) = self.make_groups(
+                layer,
+                &layers[layer],
+                &places,
+                std::mem::take(&mut built_groups[layer]),
+            );
             let latency = self.sent[layer].iter().map(|copy| copy.longest_latency).sum::<usize>();
             slowest = slowest.max(latency);
 
             let moved = moved.next().into_iter().flatten();
-            let moved = moved.map(|Moved { owner, knobs }| match owner {
-                Owner::First(stage) => (Node::First(stage), knobs),
-                Owner::Copy(index) => (Node::Copy(places[index].0), knobs),
-            });
-            let moved = moved.collect();
+            let moved = moved.map(|Moved { owner, knobs }| (id(owner), knobs)).collect();
 
             let most = self.most[layer].max(places.len());
             self.most[layer] = most;
@@ -259,13 +311,68 @@ impl Publisher {
                 wanted: Vec::with_capacity(nodes),
                 moves: Vec::with_capacity(nodes),
                 moved,
+                groups,
+                old_groups,
             }
         });
-        let longest = self.limiter_latency + self.layer_latency + slowest;
+        let longest = self.limiter_latency + self.first_latencies.iter().sum::<usize>() + slowest;
         if longest > self.longest {
             self.longest = longest;
             lines = Some(Lines::new(longest));
         }
         self.mailbox.0.wait().next = Some(Box::new(Plan { layers: plans, lines, earlier: None }));
+    }
+    /// What the layer needs to hold subchains besides what it has, and an empty list for what it
+    /// hands back. `built` is what it never got.
+    fn make_groups(
+        &mut self,
+        layer: usize,
+        placed: &[Placed],
+        places: &[Place],
+        mut built: Vec<Group>,
+    ) -> (Vec<Group>, Vec<Group>) {
+        let known = &mut self.groups[layer];
+        let is_there = |holder: EffectId| match holder {
+            EffectId::First(_) => true,
+            EffectId::Copy(key) => places.iter().any(|place| place.key == key),
+        };
+        known.retain(|group| is_there(group.holder));
+        built.retain(|group| is_there(group.holder));
+        for (place, within) in places.iter().zip(placed.iter().map(|placed| &placed.within)) {
+            let (Some(holder), Some(within)) = (place.holder, within) else { continue };
+            let members = places.iter().zip(&self.sent[layer]);
+            let members = members.filter(|(place, _)| place.holder == Some(holder));
+            let own = match holder {
+                EffectId::First(stage) => self.first_latencies[stage as usize],
+                EffectId::Copy(key) => self.sent[layer]
+                    .iter()
+                    .find(|copy| copy.key == key)
+                    .map_or(0, |copy| copy.longest_latency),
+            };
+            // With room for a slow effect from the start, as lines that grow have no sound yet that
+            // is older than they were long.
+            let longest = (own + members.map(|(_, copy)| copy.longest_latency).sum::<usize>())
+                .max(self.first_latencies.iter().sum());
+            let sent = known.iter().position(|group| group.holder == holder);
+            let fits = sent.is_some_and(|index| {
+                known[index].longest >= longest && Arc::ptr_eq(&known[index].blend, &within.blend)
+            });
+            if fits {
+                continue;
+            }
+            // Never shorter than before, as the sound in it is kept.
+            let longest = longest.max(sent.map_or(0, |index| known[index].longest));
+            known.retain(|group| group.holder != holder);
+            known.push(SentGroup { holder, blend: within.blend.clone(), longest });
+            built.retain(|group| group.holder != holder);
+            built.push(Group::new(holder, within.blend.clone(), longest, self.sample_rate));
+        }
+        let most = self.most_groups[layer].max(known.len());
+        self.most_groups[layer] = most;
+        // Those the audio thread has join the new ones, also if they are about to go.
+        let most = 2 * most + built.len();
+        let mut groups = Vec::with_capacity(most);
+        groups.append(&mut built);
+        (groups, Vec::with_capacity(most))
     }
 }

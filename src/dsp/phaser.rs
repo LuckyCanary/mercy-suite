@@ -65,6 +65,11 @@ impl Phaser {
 
 impl Effect for Phaser {
     type Settings = PhaserSettings;
+    const EVEN_POWER: bool = true;
+
+    fn mix(settings: &mut PhaserSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
 
     fn process(&mut self, settings: &PhaserSettings, frames: &mut [Frame]) {
         let count = frames.len();

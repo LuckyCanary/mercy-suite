@@ -131,7 +131,7 @@ impl Sound {
         let there = copies.len();
         let own = self.copies();
         let old: Vec<u32> = own.iter().map(CopyParams::number).collect();
-        copies.extend(own.into_iter().map(|copy| CopyParams::new(copy.knobs, copy.after)));
+        copies.extend(own.into_iter().map(CopyParams::unnumbered));
         params.set_copies(layer, copies);
         let new: Vec<u32> = params.copies(layer)[there..].iter().map(CopyParams::number).collect();
         for Assignment { source, target, amount } in self.assignments() {

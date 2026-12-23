@@ -5,9 +5,25 @@ use super::copies::Key;
 
 /// One effect in a layer: the first of its kind, which every layer has, or a copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Node {
+pub enum EffectId {
     First(Stage),
     Copy(Key),
+}
+
+/// An effect in the order they run in, where a subchain follows its holder. One that goes to
+/// another subchain, or leaves its own, counts as another node, so it fades even if it stays
+/// between the same neighbours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub id: EffectId,
+    /// The effect whose subchain it is in.
+    pub holder: Option<EffectId>,
+}
+
+impl Node {
+    pub fn first(stage: Stage) -> Self {
+        Self { id: EffectId::First(stage), holder: None }
+    }
 }
 
 /// What [`find_moves`] works out for one node.

@@ -65,6 +65,10 @@ impl Wah {
 impl Effect for Wah {
     type Settings = WahSettings;
 
+    fn mix(settings: &mut WahSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
+
     fn process(&mut self, settings: &WahSettings, frames: &mut [Frame]) {
         let count = frames.len();
         for frame in frames.iter() {

@@ -48,6 +48,11 @@ impl Flanger {
 impl Effect for Flanger {
     type Settings = FlangerSettings;
     const REPEATS: bool = true;
+    const EVEN_POWER: bool = true;
+
+    fn mix(settings: &mut FlangerSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
 
     fn process(&mut self, settings: &FlangerSettings, frames: &mut [Frame]) {
         self.depth.set(settings.depth);

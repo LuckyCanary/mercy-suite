@@ -222,6 +222,10 @@ impl Drive {
 impl Effect for Drive {
     type Settings = DriveSettings;
 
+    fn mix(settings: &mut DriveSettings) -> Option<&mut f32> {
+        Some(&mut settings.mix)
+    }
+
     fn process(&mut self, settings: &DriveSettings, frames: &mut [Frame]) {
         let voicing = settings.kind.voicing().biased(settings.bias);
         // The kind's own gain glides along with the knob, so switching kinds doesn't jump as much.
