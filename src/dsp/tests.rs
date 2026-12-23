@@ -622,18 +622,8 @@ fn ring_mod_makes_sum_and_difference_and_the_shifter_moves_by_hertz() {
 #[test]
 fn reverb_freeze_holds_the_tail_and_shimmer_raises_it_an_octave() {
     let mut settings = all_off();
-    settings.layers[0].reverb = (
-        true,
-        ReverbSettings {
-            pre_delay_seconds: 0.0,
-            size: 0.5,
-            decay_seconds: 3.0,
-            damping: 0.3,
-            shimmer: 0.0,
-            freeze: false,
-            mix: 1.0,
-        },
-    );
+    settings.layers[0].reverb =
+        (true, ReverbSettings { decay_seconds: 3.0, damping: 0.3, ..REVERB });
     let note: Vec<f32> = sine(440.0, 0.3).iter().map(|x| 0.3 * x).collect();
     let tail_after = |settings: &mut Settings, freeze_from: Option<usize>| {
         let mut chain = Chain::new(RATE);
@@ -1269,20 +1259,25 @@ fn echoes_arrive_on_time_and_swap_sides() {
     assert!(first > 0.3 && (0.0..=0.003 * RATE).contains(&place), "{first} at {place}");
 }
 
+/// Only the tail, of medium size, with the knobs that shape it out of the way.
+const REVERB: ReverbSettings = ReverbSettings {
+    kind: ReverbKind::Natural,
+    pre_delay_seconds: 0.0,
+    size: 0.5,
+    decay_seconds: 2.0,
+    damping: 0.0,
+    low_cut_hz: 100.0,
+    high_cut_hz: HIGHEST_CUT_HZ,
+    modulation: 0.0,
+    shimmer: 0.0,
+    freeze: false,
+    ducking: 0.0,
+    mix: 1.0,
+};
+
 fn reverb(decay_seconds: f32, damping: f32) -> Settings {
     let mut settings = all_off();
-    settings.layers[0].reverb = (
-        true,
-        ReverbSettings {
-            pre_delay_seconds: 0.0,
-            size: 0.5,
-            decay_seconds,
-            damping,
-            shimmer: 0.0,
-            freeze: false,
-            mix: 1.0,
-        },
-    );
+    settings.layers[0].reverb = (true, ReverbSettings { decay_seconds, damping, ..REVERB });
     settings
 }
 
@@ -1334,6 +1329,301 @@ fn reverb_is_wide_smooth_and_keeps_its_loudness() {
     let second = tail.iter().map(|x| x.powi(2)).sum::<f32>() / tail.len() as f32;
     let fourth = tail.iter().map(|x| x.powi(4)).sum::<f32>() / tail.len() as f32;
     assert!(fourth / second.powi(2) < 4.5, "kurtosis {}", fourth / second.powi(2));
+}
+
+const REVERBS: [ReverbKind; 4] =
+    [ReverbKind::Natural, ReverbKind::Plate, ReverbKind::Spring, ReverbKind::Hall];
+
+fn with_reverb(settings: ReverbSettings) -> Settings {
+    let mut all = all_off();
+    all.layers[0].reverb = (true, settings);
+    all
+}
+
+/// Lets a band through, steeply enough that nothing else counts.
+fn band(samples: &[f32], low_hz: f32, high_hz: f32) -> Vec<f32> {
+    let high_pass = svf::Coefficients::high_pass(RATE, low_hz, svf::BUTTERWORTH_Q);
+    let low_pass = svf::Coefficients::low_pass(RATE, high_hz, svf::BUTTERWORTH_Q);
+    let mut filters = [svf::Svf::default(); 6];
+    let (highs, lows) = filters.split_at_mut(3);
+    let filter = |x: &f32| {
+        let x = highs.iter_mut().fold(*x, |x, filter| filter.process(&high_pass, x));
+        lows.iter_mut().fold(x, |x, filter| filter.process(&low_pass, x))
+    };
+    samples.iter().map(filter).collect()
+}
+
+/// The time to fall by 60 dB, from the line that fits the tail best once it is at its loudest.
+fn decay_time(tail: &[f32], expected: f32) -> f32 {
+    let window = (0.03 * RATE) as usize;
+    let levels: Vec<f32> = tail.chunks_exact(window).map(power_db).collect();
+    let loudest = levels.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+    let windows = |seconds: f32| (seconds * RATE) as usize / window;
+    let falling = &levels[loudest + windows(0.08 * expected)..][..windows(0.65 * expected)];
+    let middle = 0.5 * (falling.len() - 1) as f32;
+    let average = falling.iter().sum::<f32>() / falling.len() as f32;
+    let (mut rise, mut run) = (0.0, 0.0);
+    for (index, level) in falling.iter().enumerate() {
+        let along = index as f32 - middle;
+        rise += along * (level - average);
+        run += along * along;
+    }
+    -60.0 * run / rise * window as f32 / RATE
+}
+
+#[test]
+fn every_reverb_type_decays_in_time_at_every_size() {
+    for kind in REVERBS {
+        for size in [0.0, 0.5, 1.0] {
+            for decay_seconds in [0.8, 2.0, 6.0] {
+                let settings = with_reverb(ReverbSettings { kind, size, decay_seconds, ..REVERB });
+                let output = run(&settings, impulse(1.2 * decay_seconds + 0.3));
+                let measured = decay_time(&band(&output, 150.0, 3_000.0), decay_seconds);
+                let what = format!("{kind:?} of size {size} and {decay_seconds} s");
+                assert_near(measured / decay_seconds, 1.0, 0.15, &what);
+            }
+        }
+        // Damping shortens the treble and leaves the bass.
+        let settings = with_reverb(ReverbSettings { kind, damping: 0.7, ..REVERB });
+        let output = run(&settings, impulse(2.7));
+        let bass = decay_time(&band(&output, 100.0, 400.0), 2.0);
+        assert_near(bass, 2.0, 0.3, &format!("{kind:?}, damped bass"));
+        let treble = decay_time(&band(&output, 7_000.0, 12_000.0), 0.8);
+        assert!(treble < 1.2, "{kind:?}, damped treble: {treble} s");
+    }
+}
+
+#[test]
+fn reverb_types_are_as_loud_as_each_other_and_wide() {
+    for decay_seconds in [1.0, 2.0, 6.0] {
+        let play = |kind, input: Vec<f32>| {
+            let settings = with_reverb(ReverbSettings { kind, decay_seconds, ..REVERB });
+            run_stereo(&settings, input.clone(), input)
+        };
+        let natural = power_db(&play(ReverbKind::Natural, plucks(4.0))[0]);
+        for kind in REVERBS {
+            let what = format!("{kind:?} at {decay_seconds} s");
+            assert_near(power_db(&play(kind, plucks(4.0))[0]), natural, 3.0, &what);
+            let [left, right] = play(kind, noise(1, 4 * RATE as usize));
+            assert_near(power_db(&left), power_db(&right), 1.5, &format!("{what}, balance"));
+            let shared: f32 = left.iter().zip(&right).map(|(l, r)| l * r).sum();
+            let total: f32 = left.iter().map(|x| x * x).sum();
+            assert!((shared / total).abs() < 0.3, "{what}: sides correlate by {}", shared / total);
+        }
+    }
+}
+
+/// The power at every frequency up to half the rate, in steps that divide it evenly.
+fn spectrum(samples: &[f32]) -> Vec<f32> {
+    let mut bins: Vec<fft::Complex> = (0..1 << 16)
+        .map(|i| {
+            let share = i as f32 / samples.len() as f32;
+            let window = 0.5 - 0.5 * (share * TAU).cos();
+            fft::Complex::new(samples.get(i).map_or(0.0, |x| x * window), 0.0)
+        })
+        .collect();
+    fft::Fft::new(bins.len()).forward(&mut bins);
+    bins[..1 << 15].iter().map(|bin| bin.norm().powi(2)).collect()
+}
+
+/// How far the loudest frequency of a stretch of tail stands out from those around it, in dB. A
+/// metallic ring is one that outlasts the others. Noise has about 9.
+fn ringing_db(tail: &[f32]) -> f32 {
+    let powers = spectrum(tail);
+    let bin = |hz: f32| (2.0 * hz / RATE * powers.len() as f32) as usize;
+    (bin(150.0)..bin(6_000.0))
+        .map(|at| {
+            let around = &powers[at * 8 / 9..at * 9 / 8];
+            let average = around.iter().sum::<f32>() / around.len() as f32;
+            10.0 * (powers[at] / average).log10()
+        })
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn reverb_tails_are_dense_and_do_not_ring() {
+    let kurtosis = |samples: &[f32]| {
+        let average =
+            |power: i32| samples.iter().map(|x| x.powi(power)).sum::<f32>() / samples.len() as f32;
+        average(4) / average(2).powi(2)
+    };
+    let at = |seconds: f32| (seconds * RATE) as usize;
+    // Noise has a kurtosis of 3, and separate echoes far more. The plate is dense soonest, while
+    // the springs' first echoes should stand apart.
+    let dense_after = [0.06, 0.04, 0.25, 0.08];
+    for (kind, dense) in REVERBS.into_iter().zip(dense_after) {
+        let settings = with_reverb(ReverbSettings { kind, decay_seconds: 3.0, ..REVERB });
+        let output = run(&settings, impulse(3.0));
+        let early = kurtosis(&output[at(dense)..at(dense + 0.04)]);
+        assert!(early < 6.0, "{kind:?}: kurtosis {early} after {dense} s");
+        let late = kurtosis(&output[at(0.5)..at(0.6)]);
+        assert!(late < 4.5, "{kind:?}: kurtosis {late} later");
+        let ringing = ringing_db(&output[at(1.5)..at(2.0)]);
+        assert!(ringing < 18.0, "{kind:?}: a frequency {ringing} dB above the rest");
+    }
+}
+
+/// Where the energy of the first moments of a sound lies on average, in seconds.
+fn arrival(samples: &[f32], seconds: f32) -> f32 {
+    let first = &samples[..(seconds * RATE) as usize];
+    let total: f32 = first.iter().map(|x| x * x).sum();
+    first.iter().enumerate().map(|(i, x)| i as f32 * x * x).sum::<f32>() / total / RATE
+}
+
+#[test]
+fn springs_chirp_and_the_hall_builds_up_slowly() {
+    let play = |kind| run(&with_reverb(ReverbSettings { kind, ..REVERB }), impulse(1.0));
+    let spring = play(ReverbKind::Spring);
+    let chirp = arrival(&band(&spring, 2_800.0, 3_800.0), 0.05)
+        - arrival(&band(&spring, 300.0, 1_000.0), 0.05);
+    assert!(chirp > 0.004, "high notes only arrive {chirp} s later");
+    let top = power_db(&band(&spring, 8_000.0, 16_000.0)) - power_db(&spring);
+    assert!(top < -20.0, "springs pass highs at {top} dB");
+
+    let [plate, hall] = [ReverbKind::Plate, ReverbKind::Hall].map(|kind| arrival(&play(kind), 0.2));
+    assert!(hall > plate + 0.015, "the hall arrives after {hall} s, the plate after {plate} s");
+}
+
+#[test]
+fn reverb_cuts_take_off_what_lies_beyond_them() {
+    for kind in REVERBS {
+        let level = |hz: f32, low_cut_hz: f32, high_cut_hz: f32| {
+            let settings = ReverbSettings { kind, low_cut_hz, high_cut_hz, ..REVERB };
+            tone_db(&run(&with_reverb(settings), sine(hz, 2.0)), hz)
+        };
+        let open = |hz: f32| level(hz, 20.0, HIGHEST_CUT_HZ);
+        let what = |cut: &str| format!("{kind:?}, {cut}");
+        assert_near(level(400.0, 400.0, 20_000.0) - open(400.0), -3.0, 0.3, &what("low cut"));
+        assert_near(level(100.0, 400.0, 20_000.0) - open(100.0), -24.1, 0.5, &what("below it"));
+        assert_near(level(2_000.0, 20.0, 2_000.0) - open(2_000.0), -3.0, 0.3, &what("high cut"));
+        assert_near(level(300.0, 20.0, 2_000.0) - open(300.0), 0.0, 0.2, &what("between"));
+    }
+}
+
+#[test]
+fn reverb_modulation_sways_the_pitch_of_the_tail() {
+    for kind in REVERBS {
+        // How far a tone strays from its pitch on average, in cents.
+        let sway = |modulation: f32| {
+            let settings = ReverbSettings { kind, modulation, decay_seconds: 1.0, ..REVERB };
+            let output = run(&with_reverb(settings), sine(1_000.0, 3.0));
+            let powers = spectrum(&output[output.len() - RATE as usize / 2..]);
+            let hz = |bin: usize| bin as f32 * 0.5 * RATE / powers.len() as f32;
+            let near = (0..powers.len()).filter(|bin| (hz(*bin) - 1_000.0).abs() < 60.0);
+            let (mut strayed, mut total) = (0.0, 0.0);
+            for bin in near {
+                strayed += powers[bin] * (1_200.0 * (hz(bin) / 1_000.0).log2()).powi(2);
+                total += powers[bin];
+            }
+            (strayed / total).sqrt()
+        };
+        let (still, swaying) = (sway(0.0), sway(1.0));
+        assert!(still < 4.0, "{kind:?} sways by {still} cents on its own");
+        assert!(swaying > 1.7 * still, "{kind:?}: from {still} to {swaying} cents");
+        // The tail stays as loud.
+        let level = |modulation: f32| {
+            let settings = ReverbSettings { kind, modulation, ..REVERB };
+            power_db(&run(&with_reverb(settings), noise(6, 3 * RATE as usize)))
+        };
+        assert_near(level(1.0), level(0.0), 1.0, &format!("{kind:?}, swaying loudness"));
+    }
+}
+
+#[test]
+fn reverb_ducks_while_playing_and_returns_in_the_gaps() {
+    // A second of playing, then a gap. Also quiet instruments must duck it.
+    for loudness in [0.5, 0.01] {
+        let mut input: Vec<f32> = sine(220.0, 3.0).iter().map(|x| x * loudness).collect();
+        input[RATE as usize..].fill(0.0);
+        let play = |ducking: f32| {
+            let settings = ReverbSettings { ducking, decay_seconds: 6.0, ..REVERB };
+            run(&with_reverb(settings), input.clone())
+        };
+        let (plain, half, full) = (play(0.0), play(0.5), play(1.0));
+        let change = |ducked: &[f32], from: f32, to: f32| {
+            let stretch = (from * RATE) as usize..(to * RATE) as usize;
+            power_db(&ducked[stretch.clone()]) - power_db(&plain[stretch])
+        };
+        assert_near(change(&full, 0.5, 1.0), -24.0, 1.0, "fully ducked while playing");
+        assert_near(change(&half, 0.5, 1.0), -12.0, 1.0, "half ducked while playing");
+        assert_near(change(&full, 2.5, 3.0), 0.0, 1.0, "back in the gap");
+        assert!(change(&full, 1.0, 1.1) < -15.0, "comes back at once instead of rising");
+    }
+}
+
+#[test]
+fn every_reverb_type_freezes_and_shimmers() {
+    for kind in REVERBS {
+        let play = |input: &[f32], shimmer: f32, freeze_from: usize| {
+            let mut settings = with_reverb(ReverbSettings { kind, shimmer, ..REVERB });
+            let mut chain = Chain::new(RATE);
+            let (mut left, mut right) = (input.to_vec(), input.to_vec());
+            let (first_left, rest_left) = left.split_at_mut(freeze_from);
+            let (first_right, rest_right) = right.split_at_mut(freeze_from);
+            chain.process(&settings, first_left, first_right, None);
+            settings.layers[0].reverb.1.freeze = true;
+            chain.process(&settings, rest_left, rest_right, None);
+            left
+        };
+        let mut burst = band(&noise(2, RATE as usize / 3), 200.0, 2_000.0);
+        burst.resize(4 * RATE as usize, 0.0);
+        let frozen = play(&burst, 0.0, RATE as usize / 2);
+        let level =
+            |from: f32, to: f32| power_db(&frozen[(from * RATE) as usize..(to * RATE) as usize]);
+        assert_near(level(3.5, 4.0), level(0.7, 1.2), 3.0, &format!("{kind:?}, frozen"));
+
+        let mut note = sine(440.0, 0.3);
+        note.resize(RATE as usize, 0.0);
+        let octave = |shimmer: f32| tone_db(&play(&note, shimmer, note.len()), 880.0);
+        let (plain, risen) = (octave(0.0), octave(1.0));
+        assert!(risen > plain + 10.0, "{kind:?}: the octave at {plain}, then {risen} dB");
+
+        // Loud noise into a frozen shimmer can't build up without end.
+        let mut settings =
+            with_reverb(ReverbSettings { kind, shimmer: 1.0, decay_seconds: 20.0, ..REVERB });
+        let mut chain = Chain::new(RATE);
+        let loud = noise(3, 2 * RATE as usize);
+        chain.process(&settings, &mut loud.clone(), &mut loud.clone(), None);
+        settings.layers[0].reverb.1.freeze = true;
+        let mut silence = [vec![0.0; 10 * RATE as usize], vec![0.0; 10 * RATE as usize]];
+        let [left, right] = &mut silence;
+        chain.process(&settings, left, right, None);
+        let loudest = left.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+        assert!(loudest < 8.0, "{kind:?} built up to {loudest}");
+    }
+}
+
+#[test]
+fn changing_the_reverb_type_does_not_click_and_starts_afresh() {
+    let mut chain = Chain::new(RATE);
+    let mut output = Vec::new();
+    let mut kinds = REVERBS.iter().cycle();
+    for (step, block) in sine(100.0, 4.0).chunks(RATE as usize / 4).enumerate() {
+        let kind = *kinds.next().unwrap();
+        let high_cut_hz = if step % 3 == 0 { 3_000.0 } else { HIGHEST_CUT_HZ };
+        let ducking = if step % 5 == 0 { 1.0 } else { 0.0 };
+        let settings =
+            with_reverb(ReverbSettings { kind, high_cut_hz, ducking, mix: 0.5, ..REVERB });
+        let mut left: Vec<f32> = block.iter().map(|x| 0.25 * x).collect();
+        chain.process(&settings, &mut left.clone(), &mut left, None);
+        output.extend(left);
+    }
+    // The tone itself starts with a small click.
+    let clicks = &band(&output, 5_000.0, 20_000.0)[1_000..];
+    let loudest = clicks.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!(gain_to_db(loudest) < -60.0, "{} dB", gain_to_db(loudest));
+
+    // The tail of one type can't come back once another has played.
+    let mut chain = Chain::new(RATE);
+    let mut play = |kind, input: Vec<f32>| {
+        let settings = with_reverb(ReverbSettings { kind, decay_seconds: 20.0, ..REVERB });
+        let mut left = input;
+        chain.process(&settings, &mut left.clone(), &mut left, None);
+        left
+    };
+    play(ReverbKind::Hall, noise(8, RATE as usize));
+    let after = play(ReverbKind::Plate, vec![0.0; RATE as usize]);
+    assert!(after[RATE as usize / 10..].iter().all(|x| x.abs() < 1e-4), "the old tail plays on");
 }
 
 #[test]
@@ -1551,6 +1841,10 @@ fn cpu_cost() {
     let mut layered = all_off();
     layered.layers.fill_with(plain_layer);
     println!("all layers on, their effects off: {:.2}%", percent(&layered));
+    for kind in REVERBS {
+        let load = percent(&with_reverb(ReverbSettings { kind, ..REVERB }));
+        println!("{kind:?} reverb: {load:.2}%");
+    }
 }
 
 /// A bass note is slower than a quick release. The gain must not follow its single waves.
@@ -1632,6 +1926,11 @@ fn processing_never_allocates() {
         let [layer, ..] = everything_on().layers;
         layer
     });
+    for (layer, kind) in layered.layers.iter_mut().zip(&REVERBS[1..]) {
+        layer.reverb.1.kind = *kind;
+        layer.reverb.1.high_cut_hz = 5_000.0;
+        layer.reverb.1.ducking = 0.5;
+    }
     let choices = [layered, reordered, all_off(), bypassed];
     let mut chain = Chain::new(RATE);
     let of_each = Stage::ALL.map(|stage| CopyParams {

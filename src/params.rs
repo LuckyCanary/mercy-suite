@@ -10,11 +10,12 @@ use crate::dsp::{
     AmpKind, AmpSettings, CabinetKind, CabinetSettings, ChorusSettings, CompressorSettings,
     CrusherSettings, Cycles, DelaySettings, DriveKind, DriveSettings, EffectSettings, EqSettings,
     FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings,
-    Harmonic, LAYERS, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, Order,
-    PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode,
-    RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings, Stage, SustainerSettings,
-    SwellSettings, SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings,
-    VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
+    HIGHEST_CUT_HZ, Harmonic, LAYERS, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS,
+    OctaverSettings, Order, PhaserSettings, PitchSettings, PumpSettings, ReverbKind,
+    ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS, SaturationSettings, Scale,
+    SequencerSettings, Stage, SustainerSettings, SwellSettings, SynthFilterSettings,
+    SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings,
+    Wave, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -881,6 +882,16 @@ pub struct ReverbParams {
     pub freeze: BoolParam,
     #[id = "rv_mx"]
     pub mix: FloatParam,
+    #[id = "rv_ty"]
+    pub kind: EnumParam<ReverbType>,
+    #[id = "rv_lc"]
+    pub low_cut: FloatParam,
+    #[id = "rv_hc"]
+    pub high_cut: FloatParam,
+    #[id = "rv_md"]
+    pub modulation: FloatParam,
+    #[id = "rv_dk"]
+    pub ducking: FloatParam,
 }
 
 #[derive(Params)]
@@ -954,6 +965,30 @@ impl DriveType {
             Self::BigFuzz => DriveKind::BigFuzz,
             Self::Octave => DriveKind::Octave,
             Self::Folder => DriveKind::Folder,
+        }
+    }
+}
+
+/// Presets hold a type by its place here, so new ones go last.
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum ReverbType {
+    #[id = "nat"]
+    Natural,
+    #[id = "plt"]
+    Plate,
+    #[id = "spr"]
+    Spring,
+    #[id = "hal"]
+    Hall,
+}
+
+impl ReverbType {
+    fn kind(self) -> ReverbKind {
+        match self {
+            Self::Natural => ReverbKind::Natural,
+            Self::Plate => ReverbKind::Plate,
+            Self::Spring => ReverbKind::Spring,
+            Self::Hall => ReverbKind::Hall,
         }
     }
 }
@@ -2535,6 +2570,11 @@ impl EffectKnobs for ReverbParams {
             shimmer: percent(&name("Reverb Shimmer"), 0.0),
             freeze: BoolParam::new(name("Reverb Freeze"), false),
             mix: percent(&name("Reverb Mix"), 0.25),
+            kind: EnumParam::new(name("Reverb Type"), ReverbType::Natural),
+            low_cut: hertz(&name("Reverb Low Cut"), 100.0, 20.0, 1_000.0),
+            high_cut: hertz(&name("Reverb High Cut"), HIGHEST_CUT_HZ, 1_000.0, HIGHEST_CUT_HZ),
+            modulation: percent(&name("Reverb Modulation"), 0.0),
+            ducking: percent(&name("Reverb Ducking"), 0.0),
         }
     }
 
@@ -2542,12 +2582,17 @@ impl EffectKnobs for ReverbParams {
         (
             self.on.value(),
             ReverbSettings {
+                kind: self.kind.value().kind(),
                 pre_delay_seconds: self.pre_delay.value() / 1000.0,
                 size: self.size.value(),
                 decay_seconds: self.decay.value(),
                 damping: self.damping.value(),
+                low_cut_hz: self.low_cut.value(),
+                high_cut_hz: self.high_cut.value(),
+                modulation: self.modulation.value(),
                 shimmer: self.shimmer.value(),
                 freeze: self.freeze.value(),
+                ducking: self.ducking.value(),
                 mix: self.mix.value(),
             },
         )

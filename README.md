@@ -45,6 +45,11 @@ Copies that delay the sound add to that without a limit. The name predates all b
   others prefix them with `l2_`, `l3_`. A preset fills the layer shown, and sets what is shared only
   while no other layer is on, so its loudness belongs in `ly_lv` rather than the output trim.
 
+- The reverb types (`dsp/reverb/`) all work in the same delay lines, whose lengths come from the
+  natural type, so a new one costs no memory and no time while another plays. Changing the type
+  drops the old tail with a short fade. Without Modulation, cuts and Ducking the natural type must
+  sound exactly as it did before there were others.
+
 - Test: `cargo test`. The tests measure the sound, run the window without a display, and fail if
   processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints
   the processor load. `preset_report` (same flags, with `EIGHTFOLD_AUDIO` listing WAV takes,

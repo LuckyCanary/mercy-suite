@@ -94,7 +94,7 @@ impl Page {
             Page::Drive => &[&[4, 8], &[5, 5], &[11, 3]],
             Page::Modulation => &[&[5, 3, 3, 4], &[5, 4, 2]],
             Page::Rhythm => &[&[4, 5, 3, 4]],
-            Page::Space => &[&[5, 6, 3]],
+            Page::Space => &[&[5], &[11, 3]],
             Page::Synth => &[&[9], &[14, 2], &[4, 8]],
             // Tiles of its own instead of cards.
             Page::Order => &[],
@@ -638,11 +638,16 @@ impl EightfoldEditor {
         board
             .card("Reverb", &reverb.on)
             .chip("Freeze", 50.0, &reverb.freeze)
+            .knob("Type", &reverb.kind)
             .knob("Pre-delay", &reverb.pre_delay)
             .knob("Size", &reverb.size)
             .knob("Decay", &reverb.decay)
             .knob("Damping", &reverb.damping)
+            .knob("Low cut", &reverb.low_cut)
+            .knob("High cut", &reverb.high_cut)
+            .knob("Modulation", &reverb.modulation)
             .knob("Shimmer", &reverb.shimmer)
+            .knob("Ducking", &reverb.ducking)
             .knob("Mix", &reverb.mix);
 
         let width = &params.width;
