@@ -49,6 +49,16 @@ impl Targets {
     }
 }
 
+/// How an effect of a sound joins those a layer already plays.
+enum Joining {
+    /// As the first of its kind.
+    First,
+    /// As a copy, since the first already plays something else.
+    Copy,
+    /// It is there already, with the same settings: this one.
+    There(Link),
+}
+
 /// Whatever a sound doesn't name is at its default.
 pub struct Sound {
     pub name: String,
@@ -124,19 +134,69 @@ impl Sound {
             && own.iter().all(|assignment| there.contains(assignment))
     }
 
-    /// Adds the copies and assignments to those a layer has. The copies get new numbers, and
-    /// their assignments follow.
+    fn joining(&self, params: &EightfoldParams, layer: usize, stage: Stage) -> Joining {
+        let own = &params.layers[layer];
+        let first = Link::First(stage);
+        // A guitar goes through one amp and one cabinet, and through two of them it only gets dull.
+        if !own.switch(stage).value() || matches!(stage, Stage::Amp | Stage::Cabinet) {
+            return Joining::First;
+        }
+        let is_same = |link: &Link| are_set(&self.effect_targets(own, link));
+        let copies = params.copies(layer).into_iter();
+        let copies = copies.filter(|copy| copy.stage() == stage && copy.within.is_none());
+        let mut links = std::iter::once(first).chain(copies.map(|copy| Link::Copy(copy.knobs)));
+        links.find(is_same).map_or(Joining::Copy, Joining::There)
+    }
+
+    /// Adds the copies and assignments to those a layer has, and copies for effects whose first
+    /// already plays something else. The copies get new numbers, and their assignments follow.
     pub fn add_chain(&self, params: &EightfoldParams, layer: usize) {
         let mut copies = params.copies(layer);
         let there = copies.len();
         let own = self.copies();
         let old: Vec<u32> = own.iter().map(CopyParams::number).collect();
         copies.extend(own.into_iter().map(CopyParams::unnumbered));
+        // Which effect plays each of the sound's own first ones.
+        let mut players: Vec<(Stage, Link)> = Vec::new();
+        for stage in self.effects(&params.layers[layer]) {
+            let link = match self.joining(params, layer, stage) {
+                Joining::First => Link::First(stage),
+                Joining::There(link) => link,
+                Joining::Copy => {
+                    let link = Link::new_copy(stage);
+                    for (param, value) in self.effect_targets(&params.layers[layer], &link).knobs {
+                        // SAFETY: the copy is alive, and nothing else uses it yet.
+                        unsafe { param._internal_set_normalized_value(value) };
+                    }
+                    if let Link::Copy(knobs) = &link {
+                        copies.push(CopyParams::new(knobs.clone(), Some(stage)));
+                    }
+                    link
+                }
+            };
+            players.push((stage, link));
+        }
+        // What the sound holds in a subchain goes along with the holder.
+        for copy in &mut copies[there..] {
+            if let Some(within) = &mut copy.within
+                && let Link::First(stage) = within.holder
+                && let Some((_, link)) = players.iter().find(|(of, _)| *of == stage)
+            {
+                within.holder = link.clone();
+            }
+        }
         params.set_copies(layer, copies);
+        let numbers = params.copies(layer);
+        let number_of = |link: &Link| {
+            let copy = numbers.iter().find(|copy| Link::Copy(copy.knobs.clone()) == *link);
+            copy.map(CopyParams::number)
+        };
         let new: Vec<u32> = params.copies(layer)[there..].iter().map(CopyParams::number).collect();
         for Assignment { source, target, amount } in self.assignments() {
             let copy = match target.copy {
-                None => None,
+                None => target
+                    .stage()
+                    .and_then(|stage| number_of(&players.iter().find(|(of, _)| *of == stage)?.1)),
                 Some(number) => match old.iter().position(|old| *old == number) {
                     Some(index) => Some(new[index]),
                     None => continue,
@@ -184,10 +244,19 @@ impl Sound {
         Targets { knobs, files: self.file_targets(files) }
     }
 
-    /// The effects the sound switches on, for adding them to what a layer already plays.
-    pub fn added_targets(&self, layer: &LayerParams) -> Targets {
-        let mut targets = Targets { knobs: vec![(layer.mix.on.as_ptr(), 1.0)], files: Vec::new() };
+    /// What changes in a layer when the effects the sound switches on are added to those it already
+    /// plays. Belongs before [`add_chain`](Self::add_chain), which adds the rest.
+    pub fn added_targets(&self, params: &EightfoldParams, index: usize) -> Targets {
+        let layer = &params.layers[index];
+        let level = &layer.mix.level;
+        // Sounds bring their loudness down to that of the others. Both at once would be too much.
+        let lower = self.target("ly_lv", level.as_ptr()).min(level.unmodulated_normalized_value());
+        let knobs = vec![(layer.mix.on.as_ptr(), 1.0), (level.as_ptr(), lower)];
+        let mut targets = Targets { knobs, files: Vec::new() };
         for stage in self.effects(layer) {
+            if !matches!(self.joining(params, index, stage), Joining::First) {
+                continue;
+            }
             let effect = self.effect_targets(layer, &Link::First(stage));
             targets.knobs.extend(effect.knobs);
             targets.files.extend(effect.files);
@@ -595,7 +664,7 @@ pub(crate) mod tests {
             .iter()
             .find(|sound| sound.uses(layer, Stage::Drive) && !sound.uses(layer, Stage::Gate))
             .unwrap();
-        set(&added.added_targets(layer).knobs);
+        set(&added.added_targets(&params, 0).knobs);
         assert!(layer.drive.on.value() && layer.gate.on.value());
         assert!(same(layer.gate.threshold.unmodulated_normalized_value(), 0.3));
     }
@@ -684,6 +753,73 @@ pub(crate) mod tests {
         assert_eq!((copies.len(), copy.stage()), (2, Stage::Drive));
         set(&[(lfo(1), 0.2)]);
         assert!(moving.added_sources(&other, 1).knobs.is_empty(), "it already moves something");
+    }
+
+    #[test]
+    fn a_stacked_sound_leaves_what_the_layer_plays() {
+        let sound = |values: &[(&str, f32)], copies: &str| Sound {
+            name: String::new(),
+            bank: None,
+            values: values.iter().map(|(id, value)| ((*id).to_owned(), *value)).collect(),
+            files: BTreeMap::new(),
+            copies: copies.to_owned(),
+        };
+        let params = EightfoldParams::default();
+        let stack = |sound: &Sound| {
+            let sources = sound.added_sources(&params, 0);
+            let targets = sound.added_targets(&params, 0);
+            sound.add_chain(&params, 0);
+            set(&targets.knobs);
+            set(&sources.knobs);
+        };
+        let quiet = [("dl_on", 0.0), ("rv_on", 0.0)];
+        let with = |more: &[(&'static str, f32)]| [&quiet[..], more].concat();
+        let first = sound(
+            &with(&[
+                ("dr_on", 1.0),
+                ("dr_dr", 10.0),
+                ("am_on", 1.0),
+                ("am_gn", 5.0),
+                ("ly_lv", -4.0),
+            ]),
+            "",
+        );
+        set(&first.targets(&params, 0).knobs);
+
+        let second = sound(
+            &with(&[
+                ("dr_on", 1.0),
+                ("dr_dr", 30.0),
+                ("ch_on", 1.0),
+                ("am_on", 1.0),
+                ("am_gn", 25.0),
+                ("ly_lv", -9.0),
+                ("env>dr_dr", 0.5),
+                ("env>ch_mx", 0.2),
+            ]),
+            "c0 eq_ in dr_ 1\n",
+        );
+        stack(&second);
+        let layer = &params.layers[0];
+        assert_eq!(layer.drive.drive.value(), 10.0, "the first drive plays on");
+        assert!((layer.amp.gain.value() - 25.0).abs() < 0.01, "the amp makes way");
+        assert!((layer.mix.level.value() + 9.0).abs() < 0.01, "as low as the lower");
+        assert!(layer.chorus.on.value());
+        let copies = params.copies(0);
+        let drive = copies.iter().find(|copy| copy.stage() == Stage::Drive).unwrap();
+        assert_eq!((copies.len(), drive.after), (2, Some(Stage::Drive)));
+        let link = Link::Copy(drive.knobs.clone());
+        assert!(are_set(&second.effect_targets(layer, &link)));
+        assert_eq!(params.members(0, &link).len(), 1, "with its subchain");
+        let moved: Vec<_> = params.assignments(0).into_iter().map(|own| own.target).collect();
+        assert_eq!(moved[0], Target { copy: None, id: "ch_mx".to_owned() });
+        assert_eq!(moved[1], Target { copy: Some(drive.number()), id: "dr_dr".to_owned() });
+
+        // What is there already doesn't come twice.
+        let third = sound(&with(&[("dr_on", 1.0), ("dr_dr", 30.0), ("ch_on", 1.0)]), "");
+        stack(&third);
+        assert_eq!(params.copies(0).len(), 2);
+        assert_eq!(layer.drive.drive.value(), 10.0);
     }
 
     #[test]

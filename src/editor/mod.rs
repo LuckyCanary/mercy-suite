@@ -525,10 +525,12 @@ impl EightfoldEditor {
             Request::Add(index) => {
                 let sound = &self.library.sounds[index];
                 let sources = sound.added_sources(params, self.layer);
-                let targets = sound.added_targets(layer);
-                let changes_chain = targets.changes_files()
-                    || !(sound.copies().is_empty() && sound.assignments().is_empty());
+                let targets = sound.added_targets(params, self.layer);
+                let copies = params.copies(self.layer).len();
                 sound.add_chain(params, self.layer);
+                let changes_chain = targets.changes_files()
+                    || params.copies(self.layer).len() != copies
+                    || !sound.assignments().is_empty();
                 let name = match params.sound_name(self.layer) {
                     before if before.is_empty() => sound.name.clone(),
                     before if before.split(" + ").any(|part| part == sound.name) => before,

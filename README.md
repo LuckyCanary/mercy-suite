@@ -30,6 +30,9 @@ Copies that delay the sound add to that without a limit. The name predates all b
   to change a default. The name of the sound each layer plays is saved with the project.
   Those in Genres, Players and Songs come from what is known of the rigs, not from recordings. Their
   `ly_lv` brings each to 7 dB below the input where the playing is loud, by `preset_report`.
+  Stacking one on a layer (`Sound::add_chain`) leaves what plays there: an effect that is already on
+  joins as a copy behind it, unless it is there with the same settings. Only the amp and the cabinet
+  are replaced. The order stays the layer's, and its level becomes the lower of the two.
 
 - The order is one parameter per effect, its place. When it changes, only the effects that have to
   move fade out and in again; the others play on (`find_moves` in `run.rs`).
