@@ -1,12 +1,9 @@
 use super::delay_line::DelayLine;
 use super::layer::Heard;
+use super::onsets::Onsets;
 use super::slot::Effect;
-use super::{BLOCK, Frame, db_to_gain, keep};
+use super::{BLOCK, Frame, db_to_gain};
 
-/// A new note is a jump of this much (6 dB) above the recent level.
-const ONSET_JUMP: f32 = 2.0;
-/// Notes closer together than this count as one, so a pick's scrape doesn't restart the swell.
-const HOLD_SECONDS: f32 = 0.05;
 /// The sound is delayed this much behind what the swell listens to, so the last note has faded
 /// out before the next pick arrives. Cutting it any faster clicks.
 const LOOKAHEAD_SECONDS: f32 = 0.005;
@@ -22,6 +19,7 @@ pub fn lookahead(sample_rate: f32) -> usize {
     (LOOKAHEAD_SECONDS * sample_rate) as usize
 }
 
+#[derive(Clone)]
 pub struct SwellSettings {
     pub threshold_db: f32,
     pub attack_ms: f32,
@@ -32,15 +30,10 @@ pub struct SwellSettings {
 /// string and pick noise raised by the effects before it isn't heard.
 pub struct Swell {
     sample_rate: f32,
-    fast: f32,
-    slow: f32,
-    fast_attack: f32,
-    fast_release: f32,
-    slow_keep: f32,
+    onsets: Onsets,
     /// From 0 to 1 over a note's swell.
     progress: f32,
     dropping: bool,
-    hold: usize,
     /// The level of the sound as played, for the frames about to be processed, `lookahead`
     /// samples ahead of them.
     played: [f32; BLOCK],
@@ -54,14 +47,9 @@ impl Swell {
         let lookahead = lookahead(sample_rate);
         Self {
             sample_rate,
-            fast: 0.0,
-            slow: 0.0,
-            fast_attack: keep(sample_rate, 0.5),
-            fast_release: keep(sample_rate, 15.0),
-            slow_keep: keep(sample_rate, 40.0),
+            onsets: Onsets::new(sample_rate),
             progress: 0.0,
             dropping: false,
-            hold: 0,
             played: [0.0; BLOCK],
             lookahead,
             waiting: std::array::from_fn(|_| DelayLine::new(lookahead)),
@@ -79,23 +67,14 @@ impl Effect for Swell {
         let drop = 1.0 / (DROP_SECONDS * self.sample_rate);
         let close = 1.0 / (CLOSE_SECONDS * self.sample_rate);
         for (frame, &level) in frames.iter_mut().zip(&self.played) {
-            let fast_keep = if level > self.fast { self.fast_attack } else { self.fast_release };
-            self.fast = level + fast_keep * (self.fast - level);
-            self.slow = self.fast + self.slow_keep * (self.slow - self.fast);
-
-            self.hold = self.hold.saturating_sub(1);
-            if self.hold == 0 && self.fast > threshold && self.fast > ONSET_JUMP * self.slow {
-                self.dropping = true;
-                self.hold = (HOLD_SECONDS * self.sample_rate) as usize;
-            }
+            self.dropping |= self.onsets.hear(level, threshold);
             if self.dropping {
                 self.progress -= drop;
                 if self.progress <= 0.0 {
                     self.progress = 0.0;
                     self.dropping = false;
                 }
-            } else if self.fast.max(self.slow) < CLOSE_BELOW * threshold {
-                // The slow level bridges the dips between the peaks of a low note.
+            } else if self.onsets.level() < CLOSE_BELOW * threshold {
                 self.progress = (self.progress - close).max(0.0);
             } else {
                 self.progress = (self.progress + rise).min(1.0);
@@ -110,11 +89,9 @@ impl Effect for Swell {
     }
 
     fn reset(&mut self) {
-        self.fast = 0.0;
-        self.slow = 0.0;
+        self.onsets.reset();
         self.progress = 0.0;
         self.dropping = false;
-        self.hold = 0;
         for line in &mut self.waiting {
             line.clear();
         }

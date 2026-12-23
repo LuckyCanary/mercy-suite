@@ -69,6 +69,7 @@ impl Window {
             layer: 0,
             library: Library::open(None),
             browser: Browser::default(),
+            panel: modulation::Panel::default(),
             notice: String::new(),
             host: None,
         };
@@ -436,4 +437,65 @@ fn the_names_of_the_sounds_are_saved_with_the_project() {
     assert_eq!(params.sound_name(0), "Slapback");
     params.deserialize_fields(&Default::default());
     assert_eq!(params.sound_name(0), "");
+}
+
+#[test]
+fn picking_a_source_and_a_knob_lets_one_move_the_other() {
+    let mut window = Window::new();
+    window.show(Page::Control);
+    // The first of these is the name on the card with its knobs.
+    let source = |window: &mut Window, name: &str| {
+        let texts = window.texts();
+        let last = texts.iter().rfind(|(text, _)| text == name).expect(name);
+        last.1.center()
+    };
+    let lfo = source(&mut window, "LFO 2");
+    window.click(lfo);
+    let filter = window.centre_of("Filter");
+    window.click(filter);
+    let cut = window.centre_of("High Cut");
+    window.click(cut);
+    let target = crate::modulation::Target { copy: None, id: "fl_hc".to_owned() };
+    let there = |window: &Window| window.editor.params.assignments_of(0, &target);
+    assert_eq!(there(&window).len(), 1);
+    assert_eq!(there(&window)[0].source, crate::dsp::modulation::Source::Lfo2);
+    assert_eq!(there(&window)[0].amount, 0.5);
+    assert!(window.texts().iter().any(|(text, _)| text == "LFO 2: Filter High Cut"));
+
+    let amount = window.centre_of("+50%");
+    window.frame(vec![Event::PointerMoved(amount)]);
+    window.frame(vec![button(amount, true)]);
+    for step in 1..=10 {
+        window.frame(vec![Event::PointerMoved(amount - vec2(6.0 * step as f32, 0.0))]);
+    }
+    window.frame(vec![button(amount - vec2(60.0, 0.0), false)]);
+    let now = there(&window)[0].amount;
+    assert!((-0.35..-0.15).contains(&now), "dragged to {now}");
+
+    window.click(cut);
+    assert!(there(&window).is_empty(), "a second click takes it away");
+    assert!(window.requests().is_empty(), "the knobs stay where they were set");
+}
+
+#[test]
+fn many_assignments_stay_inside_the_window() {
+    let mut window = Window::new();
+    let sound = "c0 dr_ -\nc1 dr_ -\n";
+    window.editor.params.set_copies(0, crate::params::read_copies(sound));
+    for source in crate::dsp::modulation::Source::ALL {
+        for id in ["sv_vr", "dr_dr"] {
+            for copy in [None, Some(1), Some(9)] {
+                let target = crate::modulation::Target { copy, id: id.to_owned() };
+                let assignment = crate::modulation::Assignment::new(source, target, -1.0);
+                window.editor.params.assign(0, assignment);
+            }
+        }
+    }
+    window.editor.page = Page::Control;
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(WINDOW_SIZE.width, WINDOW_SIZE.height));
+    let texts = window.texts();
+    assert!(texts.iter().any(|(text, _)| text == "LFO 1: Drive 3 Drive"));
+    for (text, rect) in texts {
+        assert!(bounds.contains_rect(rect), "{text:?} leaves the window at {rect:?}");
+    }
 }

@@ -40,7 +40,27 @@ Copies that delay the sound add to that without a limit. The name predates all b
   for everything; the audio thread swaps it in, lets what leaves fade out, and hands the old one
   back to be freed at the next change.
 
-- The trims, the limiter and the bypass are shared by all layers (`EightfoldParams`), the rest
+- Modulation: each layer has two LFOs, an envelope and a note envelope that follow the input as
+  played, and the pitch of the note (`dsp/modulation.rs`); the plugin has eight macros for the
+  host's automation, which also reach the knobs of copies. Any of them can move any knob of the
+  layer's effects by an amount either way, in shares of the knob's range (`modulation.rs`, the
+  Control page).
+  - A knob is addressed by its layer, the copy it is on or none for the first of an effect, and its
+    parameter id in the first layer. Copies have a number for that, the one in `c0`, which they keep
+    when saved, moved, or when others go (`Copies::set` in `params.rs`). Older versions numbered
+    them by their place, so their copies keep that as their number.
+  - An assignment is saved like a setting: `env>dr_dr 0.5` or `lfo1>c2_dr_dr -0.3`, in the state
+    under `l1_moves` and so on, and as such lines in presets, where older versions skip them as
+    unknown. Those to knobs that aren't there do nothing.
+  - The parameters stay where they were set. An effect with assignments plays with a second set of
+    its knobs that follows the first, moved, for every block of 32 frames (`MovedEffect`), so a new
+    knob or effect needs nothing extra. Without assignments none of this runs.
+  - The sources hear the input without the delay of slower effects before the one they move: behind
+    a Poly pitch shifter they come its 85 ms early. Moving a switch that changes the latency (the
+    pitch shifter's Poly and On, the swell's On) makes the host adjust every time, so it isn't for
+    LFOs.
+
+- The trims, the limiter, the macros and the bypass are shared by all layers (`EightfoldParams`), the rest
   belongs to each (`LayerParams`). The first layer has the ids from before there were others; the
   others prefix them with `l2_`, `l3_`. A preset fills the layer shown, and sets what is shared only
   while no other layer is on, so its loudness belongs in `ly_lv` rather than the output trim.

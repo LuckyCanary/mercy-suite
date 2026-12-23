@@ -4,6 +4,7 @@ use super::slot::{Effect, Fader};
 use super::smooth::Smooth;
 use super::{Frame, lerp};
 
+#[derive(Clone)]
 pub struct TremoloSettings {
     pub rate_hz: f32,
     pub depth: f32,

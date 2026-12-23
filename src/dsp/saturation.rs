@@ -14,6 +14,7 @@ const MOST_LOPSIDED: f32 = 0.3;
 /// Lopsided clipping leaves an offset that would eat headroom further on.
 const DC_HZ: f32 = 10.0;
 
+#[derive(Clone)]
 pub struct SaturationSettings {
     pub drive_db: f32,
     /// How much harder the lows are driven than the rest. Their level stays.

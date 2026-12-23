@@ -1,4 +1,5 @@
 use std::mem::swap;
+use std::sync::Arc;
 
 use super::amp::AmpSettings;
 use super::cabinet::CabinetSettings;
@@ -14,6 +15,7 @@ use super::filter::FilterSettings;
 use super::flanger::FlangerSettings;
 use super::gate::GateSettings;
 use super::glitch::GlitchSettings;
+use super::modulation::{MACROS, MovedKnobs, SourceSettings, Sources};
 use super::octaver::OctaverSettings;
 use super::phaser::PhaserSettings;
 use super::pitch::PitchSettings;
@@ -40,6 +42,7 @@ use super::{BLOCK, Frame, Order, Stage, db_to_gain};
 
 /// How a layer sits in the mix, and the switch and settings of the first of each effect. Its
 /// copies have their own [`Knobs`](super::copies::Knobs).
+#[derive(Clone)]
 pub struct LayerSettings {
     pub on: bool,
     pub level_db: f32,
@@ -48,6 +51,7 @@ pub struct LayerSettings {
     pub mute: bool,
     pub solo: bool,
     pub order: Order,
+    pub sources: SourceSettings,
     pub gate: (bool, GateSettings),
     pub filter: (bool, FilterSettings),
     pub eq: (bool, EqSettings),
@@ -119,6 +123,9 @@ pub struct Layer {
     /// The order of the first effects that the wanted one was made from. None once the copies
     /// have changed since.
     order: Option<Order>,
+    /// The effects some of whose knobs the sources move.
+    moved: Vec<(Node, Arc<dyn MovedKnobs>)>,
+    sources: Sources,
     /// Whether copies taken over last are not all in place yet, or those they replace not gone.
     settling: bool,
     /// What the effects add to the latency with the settings last given.
@@ -142,6 +149,8 @@ impl Layer {
             wanted: nodes(),
             moves: Vec::with_capacity(Stage::ALL.len()),
             order: None,
+            moved: Vec::new(),
+            sources: Sources::new(sample_rate),
             settling: false,
             latency: 0,
             fader: Fader::new(sample_rate),
@@ -171,6 +180,8 @@ impl Layer {
         swap(&mut self.leaving, &mut plan.leaving);
         swap(&mut self.wanted, &mut plan.wanted);
         swap(&mut self.moves, &mut plan.moves);
+        swap(&mut self.moved, &mut plan.moved);
+        self.sources.run_only(|source| self.moved.iter().any(|(_, knobs)| knobs.uses(source)));
         self.order = None;
         self.settling = true;
     }
@@ -190,6 +201,36 @@ impl Layer {
         }
     }
 
+    pub fn is_moved(&self) -> bool {
+        !self.moved.is_empty()
+    }
+
+    /// Moves the sources on by the block of input about to be processed, in mono, and puts the
+    /// knobs where they pull them: those of the first effects in the settings given.
+    pub fn move_knobs(
+        &mut self,
+        settings: &mut LayerSettings,
+        macros: &[f32; MACROS],
+        input: &[f32],
+        tempo: f32,
+    ) {
+        if self.moved.is_empty() || (!settings.on && self.fader.is_off()) {
+            return;
+        }
+        let values = self.sources.advance(&settings.sources, macros, input, tempo);
+        for (node, knobs) in &self.moved {
+            let (on, moved) = knobs.read(&values, tempo);
+            match node {
+                Node::First(_) => settings.set(on, moved),
+                Node::Copy(key) => {
+                    if let Some(copy) = self.copies.iter_mut().find(|copy| copy.key == *key) {
+                        (copy.on, copy.settings) = (on, moved);
+                    }
+                }
+            }
+        }
+    }
+
     /// Takes over what decides the latency, and returns it in samples.
     pub fn prepare(&mut self, settings: &LayerSettings) -> usize {
         let first = Stage::ALL.iter().map(|stage| self.slots.latency(*stage, settings));
@@ -199,12 +240,16 @@ impl Layer {
         self.latency
     }
 
-    /// Whether an effect that can sound on forever is on.
+    /// Whether an effect that can sound on forever is on, or a source may switch one on.
     pub fn rings(&self, settings: &LayerSettings) -> bool {
         let endless = |copy: &EffectCopy| {
             copy.on && matches!(copy.knobs.stage(), Stage::Delay | Stage::Reverb)
         };
-        settings.on && (settings.delay.0 || settings.reverb.0 || self.copies.iter().any(endless))
+        settings.on
+            && (settings.delay.0
+                || settings.reverb.0
+                || self.is_moved()
+                || self.copies.iter().any(endless))
     }
 
     /// See [`Chain::align`](super::chain::Chain::align).
@@ -220,6 +265,18 @@ impl Layer {
                 copy.slot.get_mut().align(phase(cycle));
             }
         }
+        for (node, knobs) in &self.moved {
+            let Some(cycle) = knobs.cycle(tempo) else { continue };
+            let slot = match node {
+                Node::First(stage) => self.slots.get_mut(*stage),
+                Node::Copy(key) => match self.copies.iter_mut().find(|copy| copy.key == *key) {
+                    Some(copy) => copy.slot.get_mut(),
+                    None => continue,
+                },
+            };
+            slot.align(phase(cycle));
+        }
+        self.sources.align(beats);
     }
 
     /// Adds the layer to the mix, `latency` samples behind the input. An inaudible layer plays on
@@ -354,12 +411,14 @@ impl Layer {
         self.update_wanted(&settings.order);
         self.settle();
         self.fader.switch_off();
+        self.sources.reset();
         self.forget(waiting);
     }
 
     pub fn reset(&mut self, waiting: &mut [DelayLine; 2]) {
         self.each_slot(|slot| slot.reset());
         self.fader.reset();
+        self.sources.reset();
         self.forget(waiting);
     }
 

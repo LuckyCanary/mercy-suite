@@ -12,6 +12,7 @@ const SWEEP_SECONDS: f32 = 0.005;
 /// The right side sweeps a quarter cycle behind the left.
 const PHASES: [f32; 2] = [0.0, 0.25];
 
+#[derive(Clone)]
 pub struct FlangerSettings {
     pub rate_hz: f32,
     pub depth: f32,

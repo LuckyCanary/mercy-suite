@@ -30,6 +30,7 @@ pub enum AmpKind {
     Bass,
 }
 
+#[derive(Clone)]
 pub struct AmpSettings {
     pub kind: AmpKind,
     pub gain_db: f32,

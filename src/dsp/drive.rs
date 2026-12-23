@@ -44,6 +44,7 @@ pub enum DriveKind {
     Folder,
 }
 
+#[derive(Clone)]
 pub struct DriveSettings {
     pub kind: DriveKind,
     pub drive_db: f32,

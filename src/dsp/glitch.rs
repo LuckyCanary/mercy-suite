@@ -23,6 +23,7 @@ pub enum GlitchMode {
     TapeStop,
 }
 
+#[derive(Clone)]
 pub struct GlitchSettings {
     pub mode: GlitchMode,
     /// Held down, the effect plays; let go, the live sound returns.

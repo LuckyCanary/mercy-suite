@@ -203,7 +203,7 @@ impl Browser {
     }
 }
 
-fn line(ui: &Ui, rect: Rect, text: &str, selected: bool, hovered: bool) {
+pub fn line(ui: &Ui, rect: Rect, text: &str, selected: bool, hovered: bool) {
     let body = if hovered { theme::KNOB } else { theme::CARD };
     ui.painter().rect_filled(rect, 4.0, body);
     if selected {

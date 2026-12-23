@@ -2,6 +2,7 @@ use super::Frame;
 use super::pitch::{PitchSettings, PitchShifter, VOICES, Voice};
 use super::slot::Effect;
 
+#[derive(Clone)]
 pub struct SequencerSettings {
     /// Steps per second.
     pub rate_hz: f32,

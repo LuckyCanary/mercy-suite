@@ -59,6 +59,7 @@ impl Wave {
     }
 }
 
+#[derive(Clone)]
 pub struct SynthVoiceSettings {
     pub wave: Wave,
     /// Octaves above (or below) the note played.

@@ -56,6 +56,7 @@ const SHIMMER_SHARE: f32 = 0.4;
 /// it would only pile up there.
 const SHIMMER_LOW_CUT_HZ: f32 = 200.0;
 
+#[derive(Clone)]
 pub struct ReverbSettings {
     pub pre_delay_seconds: f32,
     pub size: f32,

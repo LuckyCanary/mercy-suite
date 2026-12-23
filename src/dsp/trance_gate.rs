@@ -5,6 +5,7 @@ use super::{Frame, flush, keep};
 /// Steps in one pass through a pattern.
 pub const STEPS: usize = 16;
 
+#[derive(Clone)]
 pub struct TranceGateSettings {
     /// Steps per second.
     pub rate_hz: f32,

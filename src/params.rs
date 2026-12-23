@@ -5,7 +5,8 @@ use nice_plug::plugin::ParamValue;
 use nice_plug::prelude::*;
 
 use crate::dsp::chain::Settings;
-use crate::dsp::copies::{Knobs, Placed, Publisher};
+use crate::dsp::copies::{Knobs, Moved, Owner, Placed, Publisher};
+use crate::dsp::modulation::{MovedKnobs, Source};
 use crate::dsp::{
     AmpKind, AmpSettings, CabinetKind, CabinetSettings, ChorusSettings, CompressorSettings,
     CrusherSettings, Cycles, DelaySettings, DriveKind, DriveSettings, EffectSettings, EqSettings,
@@ -16,6 +17,10 @@ use crate::dsp::{
     SwellSettings, SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings,
     VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
 };
+use crate::modulation::{
+    Assignment, MacroParams, MovedEffect, SourceParams, Target, copy_number, read_assignments,
+    write_assignments,
+};
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
 /// New settings must default to how the plugin sounded without them, so old projects stay the same.
@@ -23,7 +28,9 @@ pub struct EightfoldParams {
     pub bypass: BoolParam,
     pub trim: TrimParams,
     pub limiter: LimiterParams,
-    pub layers: [LayerParams; LAYERS],
+    pub macros: MacroParams,
+    /// Shared with the effects whose knobs are moved.
+    pub layers: Arc<[LayerParams; LAYERS]>,
     /// The sound each layer was last given, by name, or empty. Only the window uses it.
     sounds: Mutex<[String; LAYERS]>,
     copies: Mutex<Copies>,
@@ -35,24 +42,128 @@ pub struct EightfoldParams {
 pub struct CopyParams {
     pub knobs: Arc<EffectParams>,
     pub after: Option<Stage>,
+    /// Which copy of the layer this is, wherever it goes. Assignments and saved states know it by
+    /// that.
+    number: u32,
 }
 
+/// What a copy has for a number until [`EightfoldParams::set_copies`] gives it one.
+const UNNUMBERED: u32 = u32::MAX;
+
+impl CopyParams {
+    pub fn new(knobs: Arc<EffectParams>, after: Option<Stage>) -> Self {
+        Self { knobs, after, number: UNNUMBERED }
+    }
+
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+
+    pub fn stage(&self) -> Stage {
+        self.knobs.stage()
+    }
+}
+
+/// The moved knobs of an effect, by the copy it is, if it is one.
+type MovedParams = (Option<u32>, Arc<EffectParams>);
+
+/// What is saved besides the host parameters, and how the audio thread gets it.
 #[derive(Default)]
 struct Copies {
     layers: [Vec<CopyParams>; LAYERS],
+    /// Also those to copies that are gone, which may be brought back.
+    assignments: [Vec<Assignment>; LAYERS],
+    /// What the effects with assignments play with.
+    moved: [Vec<MovedParams>; LAYERS],
     /// None until the plugin is ready to play.
     publisher: Option<Publisher>,
 }
 
 impl Copies {
-    fn publish(&mut self) {
-        if let Some(publisher) = &mut self.publisher {
-            publisher.publish(&self.layers.each_ref().map(|layer| {
-                let placed =
-                    |copy: &CopyParams| Placed { knobs: copy.knobs.clone(), after: copy.after };
-                layer.iter().map(placed).collect()
-            }));
+    fn publish(&mut self, layers: &Arc<[LayerParams; LAYERS]>) {
+        if self.publisher.is_none() {
+            return;
         }
+        let moved = std::array::from_fn(|layer| self.move_knobs(layers, layer));
+        let copies = self.layers.each_ref().map(|layer| {
+            let placed =
+                |copy: &CopyParams| Placed { knobs: copy.knobs.clone(), after: copy.after };
+            layer.iter().map(placed).collect()
+        });
+        if let Some(publisher) = &mut self.publisher {
+            publisher.publish(&copies, moved);
+        }
+    }
+
+    /// Prepares the effects of a layer that have assignments, and leaves out those that aren't
+    /// there.
+    fn move_knobs(&mut self, layers: &Arc<[LayerParams; LAYERS]>, layer: usize) -> Vec<Moved> {
+        let before = std::mem::take(&mut self.moved[layer]);
+        let assignments = &self.assignments[layer];
+        let mut all = Vec::new();
+        let firsts = Stage::ALL.map(|stage| (None, stage));
+        let copies = &self.layers[layer];
+        let copied = copies.iter().map(|copy| (Some(copy.number), copy.stage()));
+        for (index, (copy, stage)) in firsts.into_iter().chain(copied).enumerate() {
+            let own = assignments.iter().filter(|assignment| assignment.target.copy == copy);
+            let own = own.filter(|assignment| assignment.target.stage() == Some(stage));
+            if own.clone().next().is_none() {
+                continue;
+            }
+            // Those known already are kept, so the window goes on showing where they are.
+            let known = before.iter().find(|(of, knobs)| *of == copy && knobs.stage() == stage);
+            let knobs = known
+                .map_or_else(|| Arc::new(EffectParams::new(stage)), |(_, knobs)| knobs.clone());
+            let (owner, moved) = match index.checked_sub(Stage::ALL.len()) {
+                None => {
+                    let set = layers[layer].effect(stage);
+                    let moved = MovedEffect::new(set, layers.clone(), knobs.clone(), own);
+                    (Owner::First(stage), moved)
+                }
+                Some(index) => {
+                    let set = copies[index].knobs.clone();
+                    let moved = MovedEffect::new(set.params(), set.clone(), knobs.clone(), own);
+                    (Owner::Copy(index), moved)
+                }
+            };
+            if let Some(moved) = moved {
+                if known.is_none() {
+                    // Where the knobs are set, until the audio thread moves them.
+                    moved.read(&[0.0; Source::ALL.len()], 120.0);
+                }
+                self.moved[layer].push((copy, knobs));
+                all.push(Moved { owner, knobs: Arc::new(moved) });
+            }
+        }
+        all
+    }
+
+    /// Gives a layer these copies, and a number of its own to each that has none yet, or that of
+    /// one that was there before, as when it was made from what that one saves.
+    fn set(&mut self, layer: usize, mut copies: Vec<CopyParams>) {
+        let before = &self.layers[layer];
+        let was_there = |copy: &CopyParams| {
+            before
+                .iter()
+                .any(|old| old.number == copy.number && Arc::ptr_eq(&old.knobs, &copy.knobs))
+        };
+        let mut taken: Vec<u32> =
+            copies.iter().filter(|copy| was_there(copy)).map(|copy| copy.number).collect();
+        let used = before.iter().chain(&copies).map(|copy| copy.number);
+        let assigned = self.assignments[layer].iter().filter_map(|other| other.target.copy);
+        let highest = used.chain(assigned).filter(|number| *number != UNNUMBERED).max();
+        let mut next = highest.map_or(0, |highest| highest + 1);
+        for copy in &mut copies {
+            if was_there(copy) {
+                continue;
+            }
+            if copy.number == UNNUMBERED || taken.contains(&copy.number) {
+                copy.number = next;
+                next += 1;
+            }
+            taken.push(copy.number);
+        }
+        self.layers[layer] = copies;
     }
 }
 
@@ -73,18 +184,71 @@ impl EightfoldParams {
         self.all_copies().layers[layer].clone()
     }
 
-    /// Those that were there before play on.
+    /// Those that were there before play on, and keep their number.
     pub fn set_copies(&self, layer: usize, copies: Vec<CopyParams>) {
         let mut all = self.all_copies();
-        all.layers[layer] = copies;
-        all.publish();
+        all.set(layer, copies);
+        all.publish(&self.layers);
     }
 
-    /// Gives a new chain its copies, now and whenever they change.
+    /// Replaces a layer's copies along with everything that moves its knobs, by the numbers the
+    /// copies come with.
+    pub fn set_chain(&self, layer: usize, copies: Vec<CopyParams>, assignments: Vec<Assignment>) {
+        let mut all = self.all_copies();
+        all.layers[layer].clear();
+        all.assignments[layer] = assignments;
+        all.set(layer, copies);
+        all.publish(&self.layers);
+    }
+
+    /// What moves the knobs of a layer, also those of copies that are gone.
+    pub fn assignments(&self, layer: usize) -> Vec<Assignment> {
+        self.all_copies().assignments[layer].clone()
+    }
+
+    /// What moves one knob.
+    pub fn assignments_of(&self, layer: usize, target: &Target) -> Vec<Assignment> {
+        let all = self.all_copies();
+        all.assignments[layer].iter().filter(|other| other.target == *target).cloned().collect()
+    }
+
+    /// Lets a source move a knob, or changes how far it already does.
+    pub fn assign(&self, layer: usize, assignment: Assignment) {
+        let mut all = self.all_copies();
+        let assignments = &mut all.assignments[layer];
+        let same = |other: &&mut Assignment| {
+            other.source == assignment.source && other.target == assignment.target
+        };
+        match assignments.iter_mut().find(same) {
+            Some(known) => known.amount = assignment.amount,
+            None => assignments.push(assignment),
+        }
+        all.publish(&self.layers);
+    }
+
+    pub fn unassign(&self, layer: usize, source: Source, target: &Target) {
+        let mut all = self.all_copies();
+        all.assignments[layer].retain(|other| other.source != source || other.target != *target);
+        all.publish(&self.layers);
+    }
+
+    /// Where in its range a knob is right now, from 0 to 1. None while nothing moves its effect.
+    pub fn moved_value(&self, layer: usize, target: &Target) -> Option<f32> {
+        let all = self.all_copies();
+        let moved = all.moved[layer]
+            .iter()
+            .find(|(copy, knobs)| *copy == target.copy && Some(knobs.stage()) == target.stage());
+        let map = moved?.1.params().param_map();
+        let (_, param, _) = map.iter().find(|(id, ..)| *id == target.id)?;
+        // SAFETY: the knobs are borrowed from `all`.
+        Some(unsafe { param.modulated_normalized_value() })
+    }
+
+    /// Gives a new chain its copies and moved knobs, now and whenever they change.
     pub fn attach(&self, publisher: Publisher) {
         let mut all = self.all_copies();
         all.publisher = Some(publisher);
-        all.publish();
+        all.publish(&self.layers);
     }
 }
 
@@ -93,15 +257,21 @@ fn copies_key(layer: usize) -> String {
     format!("l{}_copies", layer + 1)
 }
 
-/// One line per copy with its effect and the one it comes after, both by the start of their ids,
-/// then one for each setting that isn't at its default. In a preset, versions that know no copies
+/// Where a layer's assignments are kept in a saved state.
+fn assignments_key(layer: usize) -> String {
+    format!("l{}_moves", layer + 1)
+}
+
+/// One line per copy with its number, its effect and the one it comes after, both by the start of
+/// their ids, then one for each setting that isn't at its default. In a preset, versions that know no copies
 /// take these lines for settings they don't know.
 pub fn write_copies(copies: &[CopyParams]) -> String {
     let mut text = String::new();
-    for (index, copy) in copies.iter().enumerate() {
-        let effect = stage_prefix(copy.knobs.stage());
+    for copy in copies {
+        let number = copy.number;
+        let effect = stage_prefix(copy.stage());
         let after = copy.after.map_or("-", stage_prefix);
-        text += &format!("c{index} {effect} {after}\n");
+        text += &format!("c{number} {effect} {after}\n");
         for (id, param, _) in copy.knobs.params().param_map() {
             // SAFETY: the knobs are borrowed for the whole call.
             let (now, default, value) = unsafe {
@@ -112,7 +282,7 @@ pub fn write_copies(copies: &[CopyParams]) -> String {
                 )
             };
             if now != default {
-                text += &format!("c{index}_{id} {value}\n");
+                text += &format!("c{number}_{id} {value}\n");
             }
         }
     }
@@ -131,7 +301,8 @@ pub fn read_copies(text: &str) -> Vec<CopyParams> {
                 // Beside the first of its kind if it came after an effect only a later version has.
                 let after = if after == "-" { None } else { stage(after).or(Some(effect)) };
                 let knobs = Arc::new(EffectParams::new(effect));
-                copies.push((id, CopyParams { knobs, after }));
+                let number = copy_number(id).unwrap_or(UNNUMBERED);
+                copies.push((id, CopyParams { knobs, after, number }));
             }
         } else if let Some((name, id)) = id.split_once('_')
             && let Some((_, copy)) = copies.iter().find(|(copy, _)| *copy == name)
@@ -161,6 +332,7 @@ unsafe impl Params for EightfoldParams {
         };
         let mut map = vec![("bypass".to_owned(), self.bypass.as_ptr(), String::new())];
         map.extend(group("Trim", &self.trim));
+        let mut sources = Vec::new();
         for (index, layer) in self.layers.iter().enumerate() {
             let mut params = layer.param_map();
             if index == 0 {
@@ -175,8 +347,12 @@ unsafe impl Params for EightfoldParams {
                     *group = format!("Layer {number}/{group}").trim_end_matches('/').to_owned();
                 }
             }
+            // The sources came after there were layers, so they follow all of them.
+            sources.extend(params.split_off(params.len() - layer.sources.param_map().len()));
             map.extend(params);
         }
+        map.extend(sources);
+        map.extend(group("Macros", &self.macros));
         map
     }
 
@@ -185,23 +361,27 @@ unsafe impl Params for EightfoldParams {
         let names = sounds.iter().enumerate().map(|(layer, name)| (sound_key(layer), name.clone()));
         let all = self.all_copies();
         let copies = all.layers.iter().enumerate();
+        let assignments = all.assignments.iter().enumerate();
         names
             .chain(copies.map(|(layer, copies)| (copies_key(layer), write_copies(copies))))
+            .chain(assignments.map(|(layer, all)| (assignments_key(layer), write_assignments(all))))
             .collect()
     }
 
-    /// States from before the names and copies were kept have none.
+    /// States from before the names, copies and assignments were kept have none.
     fn deserialize_fields(&self, saved: &BTreeMap<String, String>) {
         let mut sounds = self.sounds.lock().unwrap_or_else(|error| error.into_inner());
         for (layer, name) in sounds.iter_mut().enumerate() {
             *name = saved.get(&sound_key(layer)).cloned().unwrap_or_default();
         }
         let mut all = self.all_copies();
-        for (layer, copies) in all.layers.iter_mut().enumerate() {
-            *copies =
-                saved.get(&copies_key(layer)).map(|text| read_copies(text)).unwrap_or_default();
+        for layer in 0..LAYERS {
+            let text = |key: String| saved.get(&key).map(String::as_str).unwrap_or_default();
+            all.layers[layer].clear();
+            all.assignments[layer] = read_assignments(text(assignments_key(layer)));
+            all.set(layer, read_copies(text(copies_key(layer))));
         }
-        all.publish();
+        all.publish(&self.layers);
     }
 }
 
@@ -273,6 +453,9 @@ pub struct LayerParams {
     pub places: PlaceParams,
     #[nested(group = "Mix")]
     pub mix: MixParams,
+    /// Must stay the last: see [`EightfoldParams::param_map`].
+    #[nested]
+    pub sources: SourceParams,
 }
 
 /// How a layer sits beside the others.
@@ -1393,6 +1576,7 @@ impl EightfoldParams {
                     release_ms: limiter.release.value(),
                 },
             ),
+            macros: self.macros.all().map(FloatParam::value),
             layers: std::array::from_fn(|index| self.layers[index].settings(tempo)),
         }
     }
@@ -1432,6 +1616,13 @@ macro_rules! effects {
                 }
             }
 
+            /// The knobs of the first of an effect, as [`EffectParams`] has them for a copy.
+            pub fn effect(&self, stage: Stage) -> &dyn Params {
+                match stage {
+                    $(Stage::$stage => &self.$effect,)*
+                }
+            }
+
             pub fn cycles(&self, tempo: f32) -> Cycles {
                 Stage::ALL.map(|stage| match stage {
                     $(Stage::$stage => self.$effect.cycle(tempo),)*
@@ -1439,7 +1630,7 @@ macro_rules! effects {
             }
 
             pub fn settings(&self, tempo: f32) -> LayerSettings {
-                let Self { mix, .. } = self;
+                let Self { mix, sources, .. } = self;
                 LayerSettings {
                     on: mix.on.value(),
                     level_db: mix.level.value(),
@@ -1447,6 +1638,7 @@ macro_rules! effects {
                     mute: mix.mute.value(),
                     solo: mix.solo.value(),
                     order: self.order(),
+                    sources: sources.settings(),
                     $($effect: self.$effect.settings(tempo),)*
                 }
             }
@@ -1551,10 +1743,11 @@ impl Default for EightfoldParams {
                 ceiling: decibels("Limiter Ceiling", -0.3, -12.0, 0.0),
                 release: milliseconds("Limiter Release", 100.0, 10.0, 1_000.0),
             },
-            layers: std::array::from_fn(|index| match index {
+            macros: MacroParams::default(),
+            layers: Arc::new(std::array::from_fn(|index| match index {
                 0 => LayerParams::new("", true),
                 _ => LayerParams::new(&format!("Layer {} ", index + 1), false),
-            }),
+            })),
             sounds: Mutex::default(),
             copies: Mutex::default(),
         }
@@ -1609,6 +1802,7 @@ impl LayerParams {
                 mute: BoolParam::new(layer("Mute"), false),
                 solo: BoolParam::new(layer("Solo"), false),
             },
+            sources: SourceParams::new(prefix),
         }
     }
 }
@@ -2644,7 +2838,7 @@ fn hertz(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
 }
 
 /// Speeds of a wave, in hertz with two decimals.
-fn rate(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
+pub fn rate(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
     FloatParam::new(name, default, skewed(min, max, 0.4))
         .with_unit(" Hz")
         .with_value_to_string(formatters::v2s_f32_rounded(2))
@@ -2661,19 +2855,19 @@ fn ratio(name: &str, default: f32) -> FloatParam {
         .with_string_to_value(formatters::s2v_compression_ratio())
 }
 
-fn milliseconds(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
+pub fn milliseconds(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
     FloatParam::new(name, default, logarithmic(min, max))
         .with_unit(" ms")
         .with_value_to_string(formatters::v2s_f32_rounded(if min < 1.0 { 1 } else { 0 }))
 }
 
-fn decibels(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
+pub fn decibels(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
     FloatParam::new(name, default, FloatRange::Linear { min, max })
         .with_unit(" dB")
         .with_value_to_string(formatters::v2s_f32_rounded(1))
 }
 
-fn percent(name: &str, default: f32) -> FloatParam {
+pub fn percent(name: &str, default: f32) -> FloatParam {
     percent_between(name, default, 0.0, 1.0)
 }
 
@@ -2747,7 +2941,7 @@ mod tests {
     }
 
     fn copy(stage: Stage, after: Option<Stage>, knobs: f32) -> CopyParams {
-        let copy = CopyParams { knobs: Arc::new(EffectParams::new(stage)), after };
+        let copy = CopyParams::new(Arc::new(EffectParams::new(stage)), after);
         set(copy.knobs.params(), knobs);
         copy
     }
@@ -2853,6 +3047,6 @@ mod tests {
         assert_eq!(copies.len(), 1);
         assert_eq!(copies[0].knobs.stage(), Stage::Drive);
         assert_eq!(copies[0].after, Some(Stage::Drive));
-        assert_eq!(write_copies(&copies), "c0 dr_ dr_\nc0_dr_on 1\n");
+        assert_eq!(write_copies(&copies), "c1 dr_ dr_\nc1_dr_on 1\n");
     }
 }

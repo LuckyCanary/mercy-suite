@@ -3,6 +3,7 @@ use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{Coefficients, Glide, Svf};
 
+#[derive(Clone)]
 pub struct FilterSettings {
     pub low_cut: f32,
     pub high_cut: f32,

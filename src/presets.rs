@@ -49,7 +49,8 @@ impl Bank {
 }
 
 /// Settings that differ from the defaults, by the parameter ids of the first layer, in the units of the knob
-/// (percentages from 0 to 1, switches 0 or 1).
+/// (percentages from 0 to 1, switches 0 or 1). `("env>dr_dr", 0.5)` lets the envelope raise the drive
+/// by up to half its range: see [`Assignment::read`](crate::modulation::Assignment::read).
 pub type Values = &'static [(&'static str, f32)];
 
 pub struct Preset {
@@ -1947,6 +1948,118 @@ pub const PRESETS: &[Preset] = &[
             ("rv_mx", 0.2),
         ],
     },
+    Preset {
+        // Clean when played softly, and breaks up the harder it is dug into.
+        name: "Dig In",
+        bank: Bank::Drive,
+        values: &[
+            ("dr_on", 1.0),
+            ("dr_dr", 3.0),
+            ("dr_tn", 3_000.0),
+            ("ev_sn", 0.6),
+            ("ev_re", 250.0),
+            ("env>dr_dr", 0.6),
+            ("env>dr_tn", 0.2),
+            ("dl_on", 0.0),
+            ("rv_mx", 0.15),
+        ],
+    },
+    Preset {
+        // Echoes and reverb step back while playing and fill the pauses.
+        name: "Ducking Echoes",
+        bank: Bank::CleanSpace,
+        values: &[
+            ("dl_dv", 7.0),
+            ("dl_pp", 1.0),
+            ("dl_fb", 0.55),
+            ("dl_mx", 0.5),
+            ("rv_sz", 0.8),
+            ("rv_dc", 4.0),
+            ("rv_mx", 0.4),
+            ("ev_sn", 0.7),
+            ("ev_at", 5.0),
+            ("ev_re", 400.0),
+            ("env>dl_mx", -0.45),
+            ("env>rv_mx", -0.3),
+        ],
+    },
+    Preset {
+        // The filter opens and closes once every four bars, in time with the song.
+        name: "Slow Tide",
+        bank: Bank::Modulation,
+        values: &[
+            ("fl_on", 1.0),
+            ("fl_hc", 1_500.0),
+            ("fl_rs", 2.0),
+            ("la_sy", 1.0),
+            ("la_ln", 10.0),
+            ("lfo1>fl_hc", 0.35),
+            ("rv_sz", 0.7),
+            ("rv_mx", 0.3),
+        ],
+    },
+    Preset {
+        // Each pick sets the phaser spinning, and it slows down as the note rings.
+        name: "Pick Swirl",
+        bank: Bank::Modulation,
+        values: &[
+            ("ph_on", 1.0),
+            ("ph_rt", 0.3),
+            ("ph_dp", 0.7),
+            ("nt_dc", 1_500.0),
+            ("note>ph_rt", 0.6),
+            ("note>ph_fb", 0.3),
+            ("dl_mx", 0.12),
+        ],
+    },
+    Preset {
+        // A filter that jumps somewhere else every eighth note.
+        name: "Random Steps",
+        bank: Bank::Rhythm,
+        values: &[
+            ("sf_on", 1.0),
+            ("sf_ct", 900.0),
+            ("sf_rs", 4.0),
+            ("sf_ev", 0.0),
+            ("la_sh", 5.0),
+            ("la_sy", 1.0),
+            ("la_ln", 2.0),
+            ("lfo1>sf_ct", 0.3),
+            ("dl_mx", 0.25),
+        ],
+    },
+    Preset {
+        // The higher the note, the further away it floats.
+        name: "Lead in the Clouds",
+        bank: Bank::CleanSpace,
+        values: &[
+            ("dl_mx", 0.05),
+            ("dl_fb", 0.45),
+            ("rv_sz", 0.9),
+            ("rv_dc", 5.0),
+            ("rv_mx", 0.05),
+            ("pitch>dl_mx", 0.4),
+            ("pitch>rv_mx", 0.5),
+        ],
+    },
+    Preset {
+        // Raise Macro 1, by hand or in the host's automation, to leave the ground.
+        name: "Macro 1 Lift-off",
+        bank: Bank::CleanSpace,
+        values: &[
+            ("fl_on", 1.0),
+            ("dl_mx", 0.1),
+            ("dl_fb", 0.3),
+            ("rv_sz", 0.9),
+            ("rv_dc", 6.0),
+            ("rv_mx", 0.12),
+            ("m1>fl_lc", 0.6),
+            ("m1>dl_mx", 0.35),
+            ("m1>dl_fb", 0.4),
+            ("m1>rv_mx", 0.5),
+            ("m1>rv_sh", 0.5),
+        ],
+    },
 ];
 
 /// Settings for a single effect that no whole sound shows off. The menu on its card lists them
@@ -2075,6 +2188,7 @@ mod tests {
     use nice_plug::prelude::*;
 
     use super::*;
+    use crate::modulation::Assignment;
     use crate::params::{EightfoldParams, stage_prefix};
 
     #[test]
@@ -2089,6 +2203,12 @@ mod tests {
         });
         for (name, values) in whole.chain(single) {
             for (id, value) in values {
+                // How far a source moves a knob.
+                if let Some(assignment) = Assignment::read(id, *value) {
+                    assert!(map.iter().any(|(known, ..)| *known == assignment.target.id), "{id}");
+                    assert_eq!(assignment.amount, *value, "{name}: {id}");
+                    continue;
+                }
                 let (_, param, _) = map
                     .iter()
                     .find(|(known, ..)| known == id)
@@ -2190,12 +2310,14 @@ pub(crate) mod report {
     }
 
     fn set(params: &EightfoldParams, preset: &Preset) {
-        for (param, target) in Sound::from(preset).targets(params, 0) {
+        let sound = Sound::from(preset);
+        for (param, target) in sound.targets(params, 0) {
             // SAFETY: `params` is alive and nothing else uses it.
             unsafe {
                 param._internal_set_normalized_value(target);
             }
         }
+        params.set_chain(0, sound.copies(), sound.assignments());
     }
 
     #[test]
@@ -2252,6 +2374,7 @@ pub(crate) mod report {
                 (0.0, 0.0, 0.0f32, 0, 0isize, 0.0, 0.0);
             for (_, input) in &takes {
                 let mut chain = Chain::new(RATE);
+                params.attach(chain.publisher(RATE));
                 let (mut left, mut right) = (input.clone(), input.clone());
                 let start = Instant::now();
                 for (left, right) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
@@ -2281,6 +2404,7 @@ pub(crate) mod report {
             let mut hiss = 0.0;
             for input in &hiss_inputs {
                 let mut chain = Chain::new(RATE);
+                params.attach(chain.publisher(RATE));
                 let (mut left, mut right) = (input.clone(), input.clone());
                 chain.process(&settings, &mut left, &mut right, None);
                 let last = &left[left.len() - RATE as usize..];

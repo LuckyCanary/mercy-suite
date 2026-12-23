@@ -23,6 +23,7 @@ const DRUM_LOUDNESS: f32 = 0.35;
 /// The delay the swing moves around, so it never reaches zero.
 const CENTRE_SECONDS: f32 = 0.002;
 
+#[derive(Clone)]
 pub struct RotarySettings {
     pub fast: bool,
     pub depth: f32,

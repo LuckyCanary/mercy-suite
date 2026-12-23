@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use super::delay_line::DelayLine;
+use super::modulation::MovedKnobs;
 use super::run::{Move, Node};
 use super::stages::{CopySlot, EffectSettings};
 use super::{BLOCK, LAYERS, Stage};
@@ -26,6 +27,19 @@ pub trait Knobs: Send + Sync {
 pub struct Placed {
     pub knobs: Arc<dyn Knobs>,
     pub after: Option<Stage>,
+}
+
+/// An effect of a layer, by what is given to the [`Publisher`].
+pub enum Owner {
+    First(Stage),
+    /// By its index among the copies.
+    Copy(usize),
+}
+
+/// The knobs of an effect that has some moved by sources, in place of its own.
+pub struct Moved {
+    pub owner: Owner,
+    pub knobs: Arc<dyn MovedKnobs>,
 }
 
 /// Tells copies apart. Never used twice, so one that is removed and brought back starts anew.
@@ -64,6 +78,7 @@ pub struct LayerPlan {
     pub playing: Vec<Node>,
     pub wanted: Vec<Node>,
     pub moves: Vec<Move>,
+    pub moved: Vec<(Node, Arc<dyn MovedKnobs>)>,
 }
 
 /// The delay lines that have to last as long as the slowest layer is late.
@@ -190,8 +205,8 @@ impl Publisher {
         }
     }
 
-    /// Gives every layer exactly these copies. Those it already has play on.
-    pub fn publish(&mut self, layers: &[Vec<Placed>; LAYERS]) {
+    /// Gives every layer exactly these copies and moved knobs. Copies it already has play on.
+    pub fn publish(&mut self, layers: &[Vec<Placed>; LAYERS], moved: [Vec<Moved>; LAYERS]) {
         let (recalled, _used) = {
             let mut exchange = self.mailbox.wait();
             (exchange.next.take(), exchange.used.take())
@@ -202,6 +217,7 @@ impl Publisher {
             None => Default::default(),
         };
         let mut slowest = 0;
+        let mut moved = moved.into_iter();
         let plans = std::array::from_fn(|layer| {
             let mut sent = std::mem::take(&mut self.sent[layer]);
             let mut places = Vec::with_capacity(layers[layer].len());
@@ -227,6 +243,13 @@ impl Publisher {
             let latency = self.sent[layer].iter().map(|copy| copy.longest_latency).sum::<usize>();
             slowest = slowest.max(latency);
 
+            let moved = moved.next().into_iter().flatten();
+            let moved = moved.map(|Moved { owner, knobs }| match owner {
+                Owner::First(stage) => (Node::First(stage), knobs),
+                Owner::Copy(index) => (Node::Copy(places[index].0), knobs),
+            });
+            let moved = moved.collect();
+
             let most = self.most[layer].max(places.len());
             self.most[layer] = most;
             let nodes = Stage::ALL.len() + most;
@@ -240,6 +263,7 @@ impl Publisher {
                 playing: Vec::with_capacity(nodes),
                 wanted: Vec::with_capacity(nodes),
                 moves: Vec::with_capacity(nodes),
+                moved,
             }
         });
         let longest = self.limiter_latency + self.layer_latency + slowest;

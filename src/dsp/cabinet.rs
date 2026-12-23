@@ -15,6 +15,7 @@ pub enum CabinetKind {
     Bass,
 }
 
+#[derive(Clone)]
 pub struct CabinetSettings {
     pub kind: CabinetKind,
     /// The upper mids where pick attack lives, in dB either way.

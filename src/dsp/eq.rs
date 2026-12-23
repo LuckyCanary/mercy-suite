@@ -3,6 +3,7 @@ use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
 
+#[derive(Clone)]
 pub struct EqSettings {
     pub low_db: f32,
     pub low_hz: f32,

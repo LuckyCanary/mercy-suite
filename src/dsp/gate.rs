@@ -6,6 +6,7 @@ const HOLD_SECONDS: f32 = 0.02;
 /// How quickly the level detector lets go between the peaks of a waveform.
 const DETECTOR_MS: f32 = 10.0;
 
+#[derive(Clone)]
 pub struct GateSettings {
     pub threshold_db: f32,
     /// How steeply sound below the threshold is turned down. 2 is a gentle expander, 20 a gate.

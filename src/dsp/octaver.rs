@@ -20,6 +20,7 @@ const ENVELOPE_RELEASE_MS: f32 = 60.0;
 /// Quieter than this (-70 dB) the octaves stay silent instead of buzzing on noise.
 const FLOOR: f32 = 3e-4;
 
+#[derive(Clone)]
 pub struct OctaverSettings {
     /// The octave below, from 0 to 1.
     pub first: f32,

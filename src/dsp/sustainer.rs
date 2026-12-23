@@ -53,6 +53,7 @@ impl Harmonic {
     }
 }
 
+#[derive(Clone)]
 pub struct SustainerSettings {
     /// How much of a note's decay is held back, from 0 to 1.
     pub sustain: f32,

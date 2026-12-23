@@ -14,6 +14,7 @@ const LOW_CUT_HZ: f32 = 60.0;
 const WOW: (f32, f32) = (0.5, 0.0025);
 const FLUTTER: (f32, f32) = (6.3, 0.00015);
 
+#[derive(Clone)]
 pub struct DelaySettings {
     /// At most [`MAX_DELAY_SECONDS`].
     pub seconds: f32,

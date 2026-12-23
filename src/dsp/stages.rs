@@ -149,6 +149,13 @@ macro_rules! stages {
                     $(Stage::$stage => self.$slot.0,)*
                 }
             }
+
+            /// Replaces the switch and settings of the first of an effect.
+            pub fn set(&mut self, on: bool, settings: EffectSettings) {
+                match settings {
+                    $(EffectSettings::$stage(settings) => self.$slot = (on, settings),)*
+                }
+            }
         }
     };
 }

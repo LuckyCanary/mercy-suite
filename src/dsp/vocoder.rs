@@ -29,6 +29,7 @@ const QUIETEST: f32 = 1e-3;
 /// Brings noise's level, as followed, to the voice's hiss level.
 const HISS_GAIN: f32 = 1.5;
 
+#[derive(Clone)]
 pub struct VocoderSettings {
     pub response_ms: f32,
     pub hiss: f32,

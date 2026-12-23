@@ -22,6 +22,7 @@ pub struct Voice {
     pub level: f32,
 }
 
+#[derive(Clone)]
 pub struct PitchSettings {
     /// Chords as well as single notes, a frame of sound late.
     pub poly: bool,

@@ -9,6 +9,7 @@ use nice_plug::context::gui::GuiContext;
 use nice_plug::prelude::*;
 
 use crate::dsp::Stage;
+use crate::modulation::{Assignment, Target, source_prefix, write_assignments};
 use crate::params::{
     CopyParams, EightfoldParams, LayerParams, read_copies, stage_name, stage_prefix, write_copies,
 };
@@ -27,7 +28,8 @@ pub struct Sound {
     pub name: String,
     /// None for those saved by the user or made for one effect.
     pub bank: Option<Bank>,
-    /// In the units of the knobs, by the parameter ids of the first layer.
+    /// In the units of the knobs, by the parameter ids of the first layer, and the amounts of
+    /// assignments, by ids as [`Assignment::read`] takes them.
     values: BTreeMap<String, f32>,
     /// Its copies of effects, as [`read_copies`] takes them.
     copies: String,
@@ -74,9 +76,57 @@ impl Sound {
         read_copies(&self.copies)
     }
 
+    /// What moves its knobs.
+    pub fn assignments(&self) -> Vec<Assignment> {
+        self.values.iter().filter_map(|(id, amount)| Assignment::read(id, *amount)).collect()
+    }
+
     /// Whether a layer still is as the sound left it.
     pub fn is_set(&self, params: &EightfoldParams, layer: usize) -> bool {
-        are_set(&self.targets(params, layer)) && write_copies(&params.copies(layer)) == self.copies
+        let (own, there) = (self.assignments(), params.assignments(layer));
+        are_set(&self.targets(params, layer))
+            && write_copies(&params.copies(layer)) == self.copies
+            && own.len() == there.len()
+            && own.iter().all(|assignment| there.contains(assignment))
+    }
+
+    /// Adds the copies and assignments to those a layer has. The copies get new numbers, and
+    /// their assignments follow.
+    pub fn add_chain(&self, params: &EightfoldParams, layer: usize) {
+        let mut copies = params.copies(layer);
+        let there = copies.len();
+        let own = self.copies();
+        let old: Vec<u32> = own.iter().map(CopyParams::number).collect();
+        copies.extend(own.into_iter().map(|copy| CopyParams::new(copy.knobs, copy.after)));
+        params.set_copies(layer, copies);
+        let new: Vec<u32> = params.copies(layer)[there..].iter().map(CopyParams::number).collect();
+        for Assignment { source, target, amount } in self.assignments() {
+            let copy = match target.copy {
+                None => None,
+                Some(number) => match old.iter().position(|old| *old == number) {
+                    Some(index) => Some(new[index]),
+                    None => continue,
+                },
+            };
+            params.assign(layer, Assignment { source, target: Target { copy, ..target }, amount });
+        }
+    }
+
+    /// The settings of the sources the sound uses, except for those already moving something.
+    /// Belongs before [`add_chain`](Self::add_chain).
+    pub fn added_sources(&self, params: &EightfoldParams, layer: usize) -> Targets {
+        let there = params.assignments(layer);
+        let own = self.assignments();
+        let added: Vec<&str> = own
+            .iter()
+            .filter(|own| !there.iter().any(|other| other.source == own.source))
+            .filter_map(|own| source_prefix(own.source))
+            .collect();
+        let settings = params.layers[layer].sources.param_map().into_iter();
+        settings
+            .filter(|(id, ..)| added.iter().any(|prefix| id.starts_with(prefix)))
+            .map(|(id, param, _)| (param, self.target(&id, param)))
+            .collect()
     }
 
     /// Only the settings of one effect, which is switched on.
@@ -138,6 +188,7 @@ fn sound_params(params: &EightfoldParams, layer: usize, shared: bool) -> Vec<(St
     if shared {
         map.extend(params.trim.param_map());
         map.extend(params.limiter.param_map());
+        map.extend(params.macros.param_map());
     }
     map.into_iter()
         .filter(|(id, ..)| !MIX_IDS.contains(&id.as_str()))
@@ -335,6 +386,7 @@ impl Library {
         }
         if stage.is_none() {
             text += &write_copies(&params.copies(layer));
+            text += &write_assignments(&params.assignments(layer));
         }
         let path = self.path(stage, name)?;
         if let Some(folder) = path.parent() {
@@ -517,5 +569,41 @@ mod tests {
         assert!(two.is_set(&other, 0));
         assert_eq!(write_copies(&other.copies(0)), write_copies(&params.copies(0)));
         assert!(!other.layers[0].drive.on.value(), "the first drive stays as it was");
+    }
+
+    #[test]
+    fn a_saved_sound_keeps_its_assignments_and_takes_them_along() {
+        let folder = Folder::new("moves");
+        let mut library = Library::open(Some(folder.0.clone()));
+        let params = EightfoldParams::default();
+        params.set_copies(0, read_copies("c3 dr_ -\n"));
+        set(&vec![(params.layers[0].sources.lfo1.rate.as_ptr(), 0.9)]);
+        for (id, amount) in [("lfo1>c3_dr_dr", 0.3), ("m1>dl_mx", -0.4)] {
+            params.assign(0, Assignment::read(id, amount).unwrap());
+        }
+        library.save(&params, 0, None, "Moving").unwrap();
+
+        let library = Library::open(Some(folder.0.clone()));
+        let moving = sound(&library, "Moving");
+        let other = EightfoldParams::default();
+        set(&moving.targets(&other, 0));
+        assert!(!moving.is_set(&other, 0), "nothing moves yet");
+        other.set_chain(0, moving.copies(), moving.assignments());
+        assert!(moving.is_set(&other, 0));
+
+        // Added to a layer that has a copy with the same number.
+        let other = EightfoldParams::default();
+        other.set_copies(1, read_copies("c3 eq_ -\n"));
+        set(&moving.added_sources(&other, 1));
+        moving.add_chain(&other, 1);
+        let lfo = |layer: usize| other.layers[layer].sources.lfo1.rate.as_ptr();
+        // SAFETY: `other` is still alive.
+        assert!(same(unsafe { lfo(1).unmodulated_normalized_value() }, 0.9));
+        let target = other.assignments(1).into_iter().find_map(|it| it.target.copy).unwrap();
+        let copies = other.copies(1);
+        let copy = copies.iter().find(|copy| copy.number() == target).unwrap();
+        assert_eq!((copies.len(), copy.stage()), (2, Stage::Drive));
+        set(&vec![(lfo(1), 0.2)]);
+        assert!(moving.added_sources(&other, 1).is_empty(), "it already moves something");
     }
 }

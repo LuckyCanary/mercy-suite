@@ -7,6 +7,7 @@ use super::{Frame, db_to_gain, gain_to_db, keep, lerp};
 
 const LOOKAHEAD_SECONDS: f32 = 0.0015;
 
+#[derive(Clone)]
 pub struct LimiterSettings {
     pub gain_db: f32,
     pub ceiling_db: f32,

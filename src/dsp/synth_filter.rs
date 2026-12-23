@@ -21,6 +21,7 @@ pub enum FilterKind {
     High,
 }
 
+#[derive(Clone)]
 pub struct SynthFilterSettings {
     pub kind: FilterKind,
     /// 24 dB an octave instead of 12.

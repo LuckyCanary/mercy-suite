@@ -41,6 +41,7 @@ impl PeakHold {
     }
 }
 
+#[derive(Clone)]
 pub struct CompressorSettings {
     pub threshold_db: f32,
     pub ratio: f32,

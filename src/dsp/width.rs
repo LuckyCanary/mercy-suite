@@ -3,6 +3,7 @@ use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
 
+#[derive(Clone)]
 pub struct WidthSettings {
     /// 0 is mono, 1 leaves the sound as it is, 2 doubles the difference between the sides.
     pub width: f32,

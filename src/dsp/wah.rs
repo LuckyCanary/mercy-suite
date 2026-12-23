@@ -8,6 +8,7 @@ use super::{Frame, keep, lerp};
 const ENVELOPE_ATTACK_MS: f32 = 4.0;
 const ENVELOPE_RELEASE_MS: f32 = 80.0;
 
+#[derive(Clone)]
 pub struct WahSettings {
     /// Follows the playing level instead of sweeping by itself.
     pub envelope: bool,
@@ -33,6 +34,8 @@ pub struct Wah {
     low: Smooth,
     high: Smooth,
     resonance: Smooth,
+    /// The gain at the end of the last block.
+    peak: Option<f32>,
     mix: Smooth,
     glide: Glide,
     filters: [Svf; 2],
@@ -51,6 +54,7 @@ impl Wah {
             low: smooth(),
             high: smooth(),
             resonance: smooth(),
+            peak: None,
             mix: smooth(),
             glide: Glide::default(),
             filters: Default::default(),
@@ -87,11 +91,14 @@ impl Effect for Wah {
         self.glide.aim(Coefficients::band_pass(self.sample_rate, hz, resonance), count);
         // A narrower band passes less sound. Raising its peak along with the resonance keeps the
         // loudness about even.
-        let peak = resonance.sqrt();
+        let target = resonance.sqrt();
+        let mut peak = self.peak.replace(target).unwrap_or(target);
+        let step = (target - peak) / count as f32;
 
         for frame in frames {
             let band = self.glide.next();
             let mix = self.mix.next();
+            peak += step;
             for (sample, filter) in frame.iter_mut().zip(&mut self.filters) {
                 *sample = lerp(*sample, peak * filter.process(&band, *sample), mix);
             }
@@ -105,6 +112,7 @@ impl Effect for Wah {
         {
             smooth.reset();
         }
+        self.peak = None;
         self.glide.reset();
         self.filters = Default::default();
     }

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use super::copies::{Lines, Mailbox, Plan, Publisher};
 use super::layer::{Cycles, Heard, Layer, LayerSettings, Reduction};
 use super::limiter::{Limiter, LimiterSettings};
+use super::modulation::MACROS;
 use super::slot::Fader;
 use super::smooth::Smooth;
 use super::{BLOCK, Frame, LAYERS, db_to_gain, lerp};
@@ -10,7 +11,12 @@ use super::{BLOCK, Frame, LAYERS, db_to_gain, lerp};
 /// Louder input than this (+60 dB) is a fault upstream, and would overflow in the feedback loops.
 const LOUDEST_INPUT: f32 = 1000.0;
 
+fn tame(sample: f32) -> f32 {
+    if sample.is_finite() { sample.clamp(-LOUDEST_INPUT, LOUDEST_INPUT) } else { 0.0 }
+}
+
 /// What all layers share, and each layer's own settings.
+#[derive(Clone)]
 pub struct Settings {
     /// In beats per minute, for the copies.
     pub tempo: f32,
@@ -18,6 +24,8 @@ pub struct Settings {
     pub input_db: f32,
     pub output_db: f32,
     pub limiter: (bool, LimiterSettings),
+    /// From 0 to 1.
+    pub macros: [f32; MACROS],
     pub layers: [LayerSettings; LAYERS],
 }
 
@@ -125,6 +133,9 @@ impl Chain {
         for layer in &mut self.layers {
             layer.read_copies(settings.tempo);
         }
+        // What the sources move changes with every block.
+        let mut moved = self.layers.iter().any(Layer::is_moved).then(|| settings.clone());
+        let input_gain = db_to_gain(settings.input_db);
         let mut levels = Levels::default();
         for (index, (left, right)) in
             left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)).enumerate()
@@ -142,7 +153,16 @@ impl Chain {
                     *voice = 0.5 * (left + right);
                 }
             }
-            self.process_block(settings, frames, &voice);
+            if let Some(Settings { layers, macros, tempo, .. }) = &mut moved {
+                let mut played = [0.0; BLOCK];
+                for (played, [left, right]) in played.iter_mut().zip(frames.iter()) {
+                    *played = tame(0.5 * (left + right)) * input_gain;
+                }
+                for (layer, settings) in self.layers.iter_mut().zip(layers) {
+                    layer.move_knobs(settings, macros, &played[..frames.len()], *tempo);
+                }
+            }
+            self.process_block(moved.as_ref().unwrap_or(settings), frames, &voice);
             for ((frame, left), right) in frames.iter().zip(left).zip(right) {
                 [*left, *right] = *frame;
                 for (peak, sample) in levels.output_peak.iter_mut().zip(frame) {
@@ -171,11 +191,7 @@ impl Chain {
         for (delayed, frame) in dry.iter_mut().zip(frames.iter_mut()) {
             for ((delayed, sample), line) in delayed.iter_mut().zip(frame).zip(&mut self.lines.dry)
             {
-                *sample = if sample.is_finite() {
-                    sample.clamp(-LOUDEST_INPUT, LOUDEST_INPUT)
-                } else {
-                    0.0
-                };
+                *sample = tame(*sample);
                 line.push(*sample);
                 *delayed = line.read(latency);
             }

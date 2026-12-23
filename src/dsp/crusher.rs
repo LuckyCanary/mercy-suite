@@ -10,6 +10,7 @@ const FOLLOW_MS: f32 = 60.0;
 /// The quietest playing the steps shrink for, -60 dB, so noise isn't crushed as loud as notes.
 const QUIETEST: f32 = 0.001;
 
+#[derive(Clone)]
 pub struct CrusherSettings {
     /// From 1 to 16, in fractions too.
     pub bits: f32,

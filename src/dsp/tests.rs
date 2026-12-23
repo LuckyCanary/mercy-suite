@@ -6,6 +6,7 @@ use nice_plug::prelude::Params;
 
 use super::chain::{Chain, Levels, Settings};
 use super::*;
+use crate::modulation::{Assignment, Target};
 use crate::params::{CopyParams, EffectParams, EightfoldParams};
 
 const RATE: f32 = 48_000.0;
@@ -1634,15 +1635,23 @@ fn processing_never_allocates() {
     });
     let choices = [layered, reordered, all_off(), bypassed];
     let mut chain = Chain::new(RATE);
-    let of_each = Stage::ALL.map(|stage| CopyParams {
-        knobs: std::sync::Arc::new(EffectParams::new(stage)),
-        after: Some(stage),
-    });
+    let of_each = Stage::ALL
+        .map(|stage| CopyParams::new(std::sync::Arc::new(EffectParams::new(stage)), Some(stage)));
     for (_, param, _) in of_each.iter().flat_map(|copy| copy.knobs.params().param_map()) {
         // SAFETY: the copies are alive, and nothing else uses them yet.
         unsafe { param._internal_set_normalized_value(1.0) };
     }
     params.set_copies(0, of_each.into());
+    // Every source moves something, in every effect and every copy.
+    let targets = params.copies(0).into_iter().flat_map(|copy| {
+        let knobs = copy.knobs.params().param_map().into_iter();
+        knobs.flat_map(move |(id, ..)| {
+            [None, Some(copy.number())].map(|copy| Target { copy, id: id.clone() })
+        })
+    });
+    for (target, source) in targets.zip(modulation::Source::ALL.into_iter().cycle()) {
+        params.assign(0, Assignment::new(source, target, 0.3));
+    }
     params.attach(chain.publisher(RATE));
     let mut left = noise(4, 4_096);
     let mut right = noise(5, 4_096);
@@ -2235,7 +2244,7 @@ fn low_pass_copy(after: Option<Stage>, high_cut: f32) -> copies::Placed {
 
 fn chain_with(copies: Vec<copies::Placed>) -> Chain {
     let chain = Chain::new(RATE);
-    chain.publisher(RATE).publish(&[copies, Vec::new(), Vec::new()]);
+    chain.publisher(RATE).publish(&[copies, Vec::new(), Vec::new()], Default::default());
     chain
 }
 
@@ -2272,7 +2281,7 @@ fn latencies_of_copies_add_up_and_layers_still_line_up() {
     let second = RATE as usize;
     chain.process(&settings, &mut left[..second], &mut right[..second], None);
     let polys = || [poly_copy(None), poly_copy(Some(Stage::Eq)), poly_copy(Some(Stage::Width))];
-    publisher.publish(&[polys().into(), Vec::new(), Vec::new()]);
+    publisher.publish(&[polys().into(), Vec::new(), Vec::new()], Default::default());
     for (left, right) in left[second..].chunks_mut(480).zip(right[second..].chunks_mut(480)) {
         chain.process(&settings, left, right, None);
     }
@@ -2344,8 +2353,8 @@ fn changing_copies_while_playing_neither_clicks_nor_allocates() {
     for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
         if let Some(copies) = round.checked_sub(1).and_then(|round| steps.get(round)) {
             // Twice in a row, so the second replaces a plan nobody has taken yet.
-            publisher.publish(&[copies.clone(), Vec::new(), Vec::new()]);
-            publisher.publish(&[copies.clone(), copies.clone(), Vec::new()]);
+            publisher.publish(&[copies.clone(), Vec::new(), Vec::new()], Default::default());
+            publisher.publish(&[copies.clone(), copies.clone(), Vec::new()], Default::default());
         }
         COUNTING.with(|on| on.set(true));
         for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
@@ -2379,10 +2388,10 @@ fn copies_brought_back_play_once() {
         let mut chain = Chain::new(RATE);
         let mut publisher = chain.publisher(RATE);
         let (mut left, mut right) = (sine(2_000.0, 0.1), sine(2_000.0, 0.1));
-        publisher.publish(&[vec![cut.clone()], Vec::new(), Vec::new()]);
+        publisher.publish(&[vec![cut.clone()], Vec::new(), Vec::new()], Default::default());
         chain.process(&settings, &mut left, &mut right, None);
         for plan in plans {
-            publisher.publish(&[plan.clone(), Vec::new(), Vec::new()]);
+            publisher.publish(&[plan.clone(), Vec::new(), Vec::new()], Default::default());
         }
         let (mut left, mut right) = (sine(2_000.0, 1.0), sine(2_000.0, 1.0));
         for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {

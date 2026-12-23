@@ -19,6 +19,7 @@ pub enum RingMode {
     ShiftDown,
 }
 
+#[derive(Clone)]
 pub struct RingModSettings {
     pub mode: RingMode,
     pub hz: f32,

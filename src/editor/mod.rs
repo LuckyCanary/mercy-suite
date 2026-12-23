@@ -1,6 +1,7 @@
 mod browser;
 mod controls;
 mod meters;
+mod modulation;
 mod order;
 #[cfg(test)]
 mod tests;
@@ -43,7 +44,7 @@ const ROW_WIDTH: f32 = 1120.0;
 const ROWS: usize = 5;
 /// Keeps the knobs of a sparse page from drifting apart.
 const MAX_PLACE: f32 = 96.0;
-const TAB_WIDTH: f32 = 86.0;
+const TAB_WIDTH: f32 = 75.0;
 
 pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(
     2.0 * MARGIN + ROW_WIDTH,
@@ -60,10 +61,11 @@ enum Page {
     Space,
     Synth,
     Order,
+    Control,
 }
 
 impl Page {
-    const ALL: [Page; 7] = [
+    const ALL: [Page; 8] = [
         Page::Dynamics,
         Page::Drive,
         Page::Modulation,
@@ -71,6 +73,7 @@ impl Page {
         Page::Space,
         Page::Synth,
         Page::Order,
+        Page::Control,
     ];
 
     fn name(self) -> &'static str {
@@ -82,6 +85,7 @@ impl Page {
             Page::Space => "Space",
             Page::Synth => "Synth",
             Page::Order => "Order",
+            Page::Control => "Control",
         }
     }
 
@@ -98,6 +102,8 @@ impl Page {
             Page::Synth => &[&[9], &[14, 2], &[4, 8]],
             // Tiles of its own instead of cards.
             Page::Order => &[],
+            // What the sources move goes below them.
+            Page::Control => &[&[2, 2, 3, 3], &[8]],
         }
     }
 
@@ -129,7 +135,7 @@ impl Page {
             Page::Synth => {
                 &[&p.pitch.on, &p.synth_voice.on, &p.swell.on, &p.vocoder.on, &p.synth_filter.on]
             }
-            Page::Order => &[],
+            Page::Order | Page::Control => &[],
         };
         switches.iter().any(|switch| switch.value())
     }
@@ -145,6 +151,7 @@ pub struct EightfoldEditor {
     layer: usize,
     library: Library,
     browser: Browser,
+    panel: modulation::Panel,
     /// Why the last sound could not be saved or deleted, or empty.
     notice: String,
     /// Only there while the window is open.
@@ -166,6 +173,7 @@ pub fn create(
         layer: 0,
         library: Library::open(library::default_folder()),
         browser: Browser::default(),
+        panel: modulation::Panel::default(),
         notice: String::new(),
         host: None,
     };
@@ -270,9 +278,14 @@ impl EightfoldEditor {
                 let limiter = &self.params.limiter;
                 order::draw(board.ui, board.setter, self.shown(), limiter, top_left);
             }
+            Page::Control => self.draw_control(&mut board),
         }
         debug_assert!(board.cells.next().is_none(), "a card for every place in the layout");
         let request = menus.request.into_inner();
+        if self.page == Page::Control {
+            let below = top_left + vec2(0.0, 2.0 * (CARD_HEIGHT + GAP));
+            self.panel.draw(ui, &self.params, self.layer, below);
+        }
         self.handle(request, host);
     }
 
@@ -283,16 +296,15 @@ impl EightfoldEditor {
             Request::Load(index) => {
                 let sound = &self.library.sounds[index];
                 library::apply(&sound.targets(&self.params, self.layer), host);
-                self.params.set_copies(self.layer, sound.copies());
+                self.params.set_chain(self.layer, sound.copies(), sound.assignments());
                 let name = sound.name.clone();
                 self.params.set_sound_name(self.layer, name);
             }
             Request::Add(index) => {
                 let sound = &self.library.sounds[index];
                 library::apply(&sound.added_targets(self.shown()), host);
-                let mut copies = self.params.copies(self.layer);
-                copies.extend(sound.copies());
-                self.params.set_copies(self.layer, copies);
+                library::apply(&sound.added_sources(&self.params, self.layer), host);
+                sound.add_chain(&self.params, self.layer);
                 let name = match self.params.sound_name(self.layer) {
                     before if before.is_empty() => sound.name.clone(),
                     before if before.split(" + ").any(|part| part == sound.name) => before,
@@ -716,6 +728,37 @@ impl EightfoldEditor {
             .knob("Mix", &filter.mix);
     }
 
+    /// The sources, which move knobs of the layer shown.
+    fn draw_control(&self, board: &mut Board<'_, impl Cells>) {
+        let sources = &self.shown().sources;
+        for (name, lfo) in [("LFO 1", &sources.lfo1), ("LFO 2", &sources.lfo2)] {
+            let card = board.plain_card(name).chip("Sync", 40.0, &lfo.sync);
+            let card = card.knob("Shape", &lfo.shape);
+            if lfo.sync.value() {
+                card.knob("Length", &lfo.length);
+            } else {
+                card.knob("Rate", &lfo.rate);
+            }
+        }
+        let follower = &sources.follower;
+        board
+            .plain_card("Envelope")
+            .knob("Sensitivity", &follower.sensitivity)
+            .knob("Attack", &follower.attack)
+            .knob("Release", &follower.release);
+        let note = &sources.note;
+        board
+            .plain_card("Note")
+            .knob("Threshold", &note.threshold)
+            .knob("Attack", &note.attack)
+            .knob("Decay", &note.decay);
+
+        let mut macros = board.plain_card("Macros");
+        for (index, knob) in self.params.macros.all().into_iter().enumerate() {
+            macros = macros.knob(&format!("Macro {}", index + 1), knob);
+        }
+    }
+
     fn draw_header(&mut self, ui: &mut Ui, host: &GuiContext, top_left: egui::Pos2) {
         let header = Rect::from_min_size(top_left, vec2(ROW_WIDTH, HEADER_HEIGHT));
         ui.painter().text(
@@ -745,7 +788,8 @@ impl EightfoldEditor {
                 );
                 ui.painter().rect_filled(line, 1.0, theme::ACCENT);
             }
-            if page.any_on(self.shown(), &self.params.limiter.on) {
+            let moves = page == Page::Control && !self.params.assignments(self.layer).is_empty();
+            if moves || page.any_on(self.shown(), &self.params.limiter.on) {
                 ui.painter().circle_filled(
                     pos2(tab.left() + 6.0, tab.center().y),
                     3.0,

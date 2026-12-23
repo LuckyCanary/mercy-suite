@@ -2,6 +2,7 @@ use super::Frame;
 use super::slot::Effect;
 use super::smooth::Smooth;
 
+#[derive(Clone)]
 pub struct PumpSettings {
     /// Dips per second.
     pub rate_hz: f32,
