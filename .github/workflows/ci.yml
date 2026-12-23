@@ -89,7 +89,7 @@ jobs:
         timeout-minutes: 15
         run: |
           "$RUNNER_TEMP/clap-validator/clap-validator.exe" validate --only-failed \
-            --test-filter "$FRAMEWORK_FAULT" --invert-filter target/bundle/Eightfold.clap
+            --exclude "$FRAMEWORK_FAULT" target/bundle/Eightfold.clap
 
       - name: clap-validator, tests that fail in the framework (#40)
         if: ${{ !cancelled() && steps.validators.outcome == 'success' }}
@@ -97,4 +97,4 @@ jobs:
         timeout-minutes: 15
         run: |
           "$RUNNER_TEMP/clap-validator/clap-validator.exe" validate --only-failed \
-            --test-filter "$FRAMEWORK_FAULT" target/bundle/Eightfold.clap
+            --include "$FRAMEWORK_FAULT" target/bundle/Eightfold.clap
