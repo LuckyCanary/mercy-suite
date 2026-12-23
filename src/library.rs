@@ -9,7 +9,9 @@ use nice_plug::context::gui::GuiContext;
 use nice_plug::prelude::*;
 
 use crate::dsp::Stage;
-use crate::params::{EightfoldParams, LayerParams, stage_name, stage_prefix};
+use crate::params::{
+    CopyParams, EightfoldParams, LayerParams, read_copies, stage_name, stage_prefix, write_copies,
+};
 use crate::presets::{Bank, EFFECT_PRESETS, PRESETS, Preset};
 
 const EXTENSION: &str = "preset";
@@ -27,12 +29,19 @@ pub struct Sound {
     pub bank: Option<Bank>,
     /// In the units of the knobs, by the parameter ids of the first layer.
     values: BTreeMap<String, f32>,
+    /// Its copies of effects, as [`read_copies`] takes them.
+    copies: String,
 }
 
 impl From<&Preset> for Sound {
     fn from(preset: &Preset) -> Self {
         let values = preset.values.iter().map(|(id, value)| ((*id).to_owned(), *value)).collect();
-        Self { name: preset.name.to_owned(), bank: Some(preset.bank), values }
+        Self {
+            name: preset.name.to_owned(),
+            bank: Some(preset.bank),
+            values,
+            copies: String::new(),
+        }
     }
 }
 
@@ -58,6 +67,16 @@ impl Sound {
             .collect();
         targets.push((params.layers[layer].mix.on.as_ptr(), 1.0));
         targets
+    }
+
+    /// The copies the sound brings, new each time.
+    pub fn copies(&self) -> Vec<CopyParams> {
+        read_copies(&self.copies)
+    }
+
+    /// Whether a layer still is as the sound left it.
+    pub fn is_set(&self, params: &EightfoldParams, layer: usize) -> bool {
+        are_set(&self.targets(params, layer)) && write_copies(&params.copies(layer)) == self.copies
     }
 
     /// Only the settings of one effect, which is switched on.
@@ -109,7 +128,7 @@ impl Sound {
                 value.is_finite().then(|| (id.to_owned(), value))
             })
             .collect();
-        Some(Self { name, bank: None, values })
+        Some(Self { name, bank: None, values, copies: write_copies(&read_copies(&text)) })
     }
 }
 
@@ -185,7 +204,10 @@ impl Library {
             .iter()
             .map(|(stage, name, values)| {
                 let values = values.iter().map(|(id, value)| ((*id).to_owned(), *value)).collect();
-                (*stage, Sound { name: (*name).to_owned(), bank: None, values })
+                (
+                    *stage,
+                    Sound { name: (*name).to_owned(), bank: None, values, copies: String::new() },
+                )
             })
             .collect();
         let mut library = Self { folder, sounds: Vec::new(), effects: Vec::new(), built_in };
@@ -311,6 +333,9 @@ impl Library {
                 text += &format!("{id} {value}\n");
             }
         }
+        if stage.is_none() {
+            text += &write_copies(&params.copies(layer));
+        }
         let path = self.path(stage, name)?;
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
@@ -337,7 +362,8 @@ impl Library {
 
 /// The effect switched on with all its knobs at their defaults.
 pub fn default_effect(layer: &LayerParams, stage: Stage) -> Targets {
-    let sound = Sound { name: String::new(), bank: None, values: BTreeMap::new() };
+    let sound =
+        Sound { name: String::new(), bank: None, values: BTreeMap::new(), copies: String::new() };
     sound.effect_targets(layer, stage)
 }
 
@@ -472,5 +498,24 @@ mod tests {
         set(&sound(&library, "Odd").targets(&params, 0));
         assert!(params.layers[0].drive.on.value());
         assert!(params.settings(120.0).layers[0].drive.1.tone_hz <= 12_000.0);
+    }
+
+    #[test]
+    fn a_saved_sound_keeps_its_copies() {
+        let folder = Folder::new("copies");
+        let mut library = Library::open(Some(folder.0.clone()));
+        let params = EightfoldParams::default();
+        params.set_copies(0, read_copies("c0 dr_ am_\nc0_dr_on 1\nc0_dr_dr 31\nc1 dr_ -\n"));
+        library.save(&params, 0, None, "Two drives").unwrap();
+
+        let library = Library::open(Some(folder.0.clone()));
+        let two = sound(&library, "Two drives");
+        let other = EightfoldParams::default();
+        set(&two.targets(&other, 0));
+        assert!(!two.is_set(&other, 0), "the copies are still missing");
+        other.set_copies(0, two.copies());
+        assert!(two.is_set(&other, 0));
+        assert_eq!(write_copies(&other.copies(0)), write_copies(&params.copies(0)));
+        assert!(!other.layers[0].drive.on.value(), "the first drive stays as it was");
     }
 }

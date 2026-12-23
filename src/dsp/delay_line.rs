@@ -1,4 +1,4 @@
-use super::lerp;
+use super::{BLOCK, lerp};
 
 /// A delay buffer. A delay of 0 is the sample pushed last.
 pub struct DelayLine {
@@ -45,6 +45,26 @@ impl DelayLine {
         let cubic = slope_b + slope_c + 2.0 * bend;
         let square = -3.0 * bend - 2.0 * slope_b - slope_c;
         ((cubic * t + square) * t + slope_b) * t + b
+    }
+
+    /// The last `count` samples pushed, or as many from `late` samples before.
+    pub fn latest(&self, late: usize, count: usize) -> [f32; BLOCK] {
+        let mut samples = [0.0; BLOCK];
+        for (index, sample) in samples[..count].iter_mut().enumerate() {
+            *sample = self.read(late + count - 1 - index);
+        }
+        samples
+    }
+
+    /// Goes on in a line at least as long without losing any sound, and leaves the old one there.
+    pub fn move_into(&mut self, longer: &mut Self) {
+        let length = self.samples.len();
+        let (recent, oldest) = self.samples.split_at(self.newest + 1);
+        longer.samples[..oldest.len()].copy_from_slice(oldest);
+        longer.samples[oldest.len()..length].copy_from_slice(recent);
+        longer.newest = length - 1;
+        longer.filled = self.filled;
+        std::mem::swap(self, longer);
     }
 
     pub fn clear(&mut self) {

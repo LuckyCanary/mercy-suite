@@ -283,12 +283,16 @@ impl EightfoldEditor {
             Request::Load(index) => {
                 let sound = &self.library.sounds[index];
                 library::apply(&sound.targets(&self.params, self.layer), host);
+                self.params.set_copies(self.layer, sound.copies());
                 let name = sound.name.clone();
                 self.params.set_sound_name(self.layer, name);
             }
             Request::Add(index) => {
                 let sound = &self.library.sounds[index];
                 library::apply(&sound.added_targets(self.shown()), host);
+                let mut copies = self.params.copies(self.layer);
+                copies.extend(sound.copies());
+                self.params.set_copies(self.layer, copies);
                 let name = match self.params.sound_name(self.layer) {
                     before if before.is_empty() => sound.name.clone(),
                     before if before.split(" + ").any(|part| part == sound.name) => before,
@@ -782,8 +786,7 @@ impl EightfoldEditor {
         }
         let name = self.params.sound_name(self.layer);
         let sound = self.library.find(&name).map(|index| &self.library.sounds[index]);
-        let changed =
-            sound.is_some_and(|sound| !library::are_set(&sound.targets(&self.params, self.layer)));
+        let changed = sound.is_some_and(|sound| !sound.is_set(&self.params, self.layer));
         let label = match (name.is_empty(), changed) {
             (true, _) => "Presets".to_owned(),
             (false, true) => format!("* {name}"),

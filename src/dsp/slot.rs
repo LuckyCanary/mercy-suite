@@ -1,3 +1,4 @@
+use super::layer::Heard;
 use super::{BLOCK, Frame, lerp};
 
 pub trait Effect {
@@ -12,6 +13,32 @@ pub trait Effect {
 
     /// Forgets all sound and jumps to the next settings instead of gliding. Runs on the audio
     /// thread, so it must be cheap.
+    fn reset(&mut self);
+
+    /// The delay the effect adds with these settings, in samples.
+    fn latency(&self, _settings: &Self::Settings) -> usize {
+        0
+    }
+
+    /// The most [`latency`](Self::latency) can return.
+    fn longest_latency(&self) -> usize {
+        0
+    }
+
+    /// Hears what every layer hears, as late as the sound of the `count` frames processed next.
+    fn listen(&mut self, _heard: &Heard, _late: usize, _count: usize) {}
+
+    /// Puts the wave that follows the tempo at `phase`, from 0 to 1, for the next sample.
+    fn align(&mut self, _phase: f32) {}
+}
+
+/// What can be done to a slot without knowing which effect is in it.
+pub trait AnySlot {
+    fn longest_latency(&self) -> usize;
+    fn listen(&mut self, heard: &Heard, late: usize, count: usize);
+    fn align(&mut self, phase: f32);
+    fn is_off(&self) -> bool;
+    fn switch_off(&mut self);
     fn reset(&mut self);
 }
 
@@ -104,16 +131,36 @@ impl<E: Effect> Slot<E> {
         }
     }
 
-    pub fn reset(&mut self) {
-        self.effect.reset();
-        self.fader.reset();
+    /// The delay it adds, which counts only while it is on.
+    pub fn latency(&self, on: bool, settings: &E::Settings) -> usize {
+        if on { self.effect.latency(settings) } else { 0 }
+    }
+}
+
+impl<E: Effect> AnySlot for Slot<E> {
+    fn longest_latency(&self) -> usize {
+        self.effect.longest_latency()
     }
 
-    pub fn switch_off(&mut self) {
+    fn listen(&mut self, heard: &Heard, late: usize, count: usize) {
+        self.effect.listen(heard, late, count);
+    }
+
+    fn align(&mut self, phase: f32) {
+        self.effect.align(phase);
+    }
+
+    fn is_off(&self) -> bool {
+        self.fader.is_off()
+    }
+
+    /// Stops at once. The next time it is on it fades in.
+    fn switch_off(&mut self) {
         self.fader.switch_off();
     }
 
-    pub fn is_off(&self) -> bool {
-        self.fader.is_off()
+    fn reset(&mut self) {
+        self.effect.reset();
+        self.fader.reset();
     }
 }

@@ -1,4 +1,5 @@
 use super::delay_line::DelayLine;
+use super::layer::Heard;
 use super::slot::Effect;
 use super::{BLOCK, Frame, db_to_gain, keep};
 
@@ -66,11 +67,6 @@ impl Swell {
             waiting: std::array::from_fn(|_| DelayLine::new(lookahead)),
         }
     }
-
-    /// Notes are found in the sound as played, before other effects even out its level.
-    pub fn listen(&mut self, levels: &[f32]) {
-        self.played[..levels.len()].copy_from_slice(levels);
-    }
 }
 
 impl Effect for Swell {
@@ -122,5 +118,18 @@ impl Effect for Swell {
         for line in &mut self.waiting {
             line.clear();
         }
+    }
+
+    fn latency(&self, _settings: &SwellSettings) -> usize {
+        self.lookahead
+    }
+
+    fn longest_latency(&self) -> usize {
+        self.lookahead
+    }
+
+    /// Notes are found in the sound as played, before other effects even out its level.
+    fn listen(&mut self, heard: &Heard, late: usize, count: usize) {
+        self.played = heard.played.latest(late, count).map(f32::abs);
     }
 }

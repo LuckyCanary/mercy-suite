@@ -1,19 +1,20 @@
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use nice_plug::plugin::ParamValue;
 use nice_plug::prelude::*;
 
 use crate::dsp::chain::Settings;
+use crate::dsp::copies::{Knobs, Placed, Publisher};
 use crate::dsp::{
     AmpKind, AmpSettings, CabinetKind, CabinetSettings, ChorusSettings, CompressorSettings,
-    CrusherSettings, Cycles, DelaySettings, DriveKind, DriveSettings, EqSettings, FilterKind,
-    FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings, Harmonic, LAYERS,
-    LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, Order, PhaserSettings,
-    PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS,
-    SaturationSettings, Scale, SequencerSettings, Stage, SustainerSettings, SwellSettings,
-    SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings,
-    Voice, WahSettings, Wave, WidthSettings,
+    CrusherSettings, Cycles, DelaySettings, DriveKind, DriveSettings, EffectSettings, EqSettings,
+    FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings,
+    Harmonic, LAYERS, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, Order,
+    PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode,
+    RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings, Stage, SustainerSettings,
+    SwellSettings, SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings,
+    VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -25,6 +26,34 @@ pub struct EightfoldParams {
     pub layers: [LayerParams; LAYERS],
     /// The sound each layer was last given, by name, or empty. Only the window uses it.
     sounds: Mutex<[String; LAYERS]>,
+    copies: Mutex<Copies>,
+}
+
+/// An effect beyond the first of its kind, and what it comes after: the first of an effect, or
+/// the start of the layer.
+#[derive(Clone)]
+pub struct CopyParams {
+    pub knobs: Arc<EffectParams>,
+    pub after: Option<Stage>,
+}
+
+#[derive(Default)]
+struct Copies {
+    layers: [Vec<CopyParams>; LAYERS],
+    /// None until the plugin is ready to play.
+    publisher: Option<Publisher>,
+}
+
+impl Copies {
+    fn publish(&mut self) {
+        if let Some(publisher) = &mut self.publisher {
+            publisher.publish(&self.layers.each_ref().map(|layer| {
+                let placed =
+                    |copy: &CopyParams| Placed { knobs: copy.knobs.clone(), after: copy.after };
+                layer.iter().map(placed).collect()
+            }));
+        }
+    }
 }
 
 impl EightfoldParams {
@@ -35,6 +64,87 @@ impl EightfoldParams {
     pub fn set_sound_name(&self, layer: usize, name: String) {
         self.sounds.lock().unwrap_or_else(|error| error.into_inner())[layer] = name;
     }
+
+    fn all_copies(&self) -> MutexGuard<'_, Copies> {
+        self.copies.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub fn copies(&self, layer: usize) -> Vec<CopyParams> {
+        self.all_copies().layers[layer].clone()
+    }
+
+    /// Those that were there before play on.
+    pub fn set_copies(&self, layer: usize, copies: Vec<CopyParams>) {
+        let mut all = self.all_copies();
+        all.layers[layer] = copies;
+        all.publish();
+    }
+
+    /// Gives a new chain its copies, now and whenever they change.
+    pub fn attach(&self, publisher: Publisher) {
+        let mut all = self.all_copies();
+        all.publisher = Some(publisher);
+        all.publish();
+    }
+}
+
+/// Where a layer's copies are kept in a saved state.
+fn copies_key(layer: usize) -> String {
+    format!("l{}_copies", layer + 1)
+}
+
+/// One line per copy with its effect and the one it comes after, both by the start of their ids,
+/// then one for each setting that isn't at its default. In a preset, versions that know no copies
+/// take these lines for settings they don't know.
+pub fn write_copies(copies: &[CopyParams]) -> String {
+    let mut text = String::new();
+    for (index, copy) in copies.iter().enumerate() {
+        let effect = stage_prefix(copy.knobs.stage());
+        let after = copy.after.map_or("-", stage_prefix);
+        text += &format!("c{index} {effect} {after}\n");
+        for (id, param, _) in copy.knobs.params().param_map() {
+            // SAFETY: the knobs are borrowed for the whole call.
+            let (now, default, value) = unsafe {
+                (
+                    param.unmodulated_normalized_value(),
+                    param.default_normalized_value(),
+                    param.unmodulated_plain_value(),
+                )
+            };
+            if now != default {
+                text += &format!("c{index}_{id} {value}\n");
+            }
+        }
+    }
+    text
+}
+
+/// New copies as [`write_copies`] wrote them. Leaves out effects and settings of later versions,
+/// and all lines that aren't about copies.
+pub fn read_copies(text: &str) -> Vec<CopyParams> {
+    let stage = |prefix: &str| Stage::ALL.into_iter().find(|stage| stage_prefix(*stage) == prefix);
+    let mut copies: Vec<(&str, CopyParams)> = Vec::new();
+    for line in text.lines() {
+        let Some((id, value)) = line.split_once(' ') else { continue };
+        if let Some((effect, after)) = value.split_once(' ') {
+            if let Some(effect) = stage(effect) {
+                // Beside the first of its kind if it came after an effect only a later version has.
+                let after = if after == "-" { None } else { stage(after).or(Some(effect)) };
+                let knobs = Arc::new(EffectParams::new(effect));
+                copies.push((id, CopyParams { knobs, after }));
+            }
+        } else if let Some((name, id)) = id.split_once('_')
+            && let Some((_, copy)) = copies.iter().find(|(copy, _)| *copy == name)
+            && let Some(value) = value.trim().parse().ok().filter(|value: &f32| value.is_finite())
+        {
+            let map = copy.knobs.params().param_map();
+            if let Some((_, param, _)) = map.iter().find(|(known, ..)| known == id) {
+                // SAFETY: the knobs were just made, and nothing else uses them yet.
+                unsafe { param._internal_set_normalized_value(param.preview_normalized(value)) };
+            }
+        }
+    }
+    copies.into_iter().map(|(_, copy)| copy).collect()
 }
 
 /// Where a layer's sound is kept in a saved state.
@@ -72,15 +182,26 @@ unsafe impl Params for EightfoldParams {
 
     fn serialize_fields(&self) -> BTreeMap<String, String> {
         let sounds = self.sounds.lock().unwrap_or_else(|error| error.into_inner());
-        sounds.iter().enumerate().map(|(layer, name)| (sound_key(layer), name.clone())).collect()
+        let names = sounds.iter().enumerate().map(|(layer, name)| (sound_key(layer), name.clone()));
+        let all = self.all_copies();
+        let copies = all.layers.iter().enumerate();
+        names
+            .chain(copies.map(|(layer, copies)| (copies_key(layer), write_copies(copies))))
+            .collect()
     }
 
-    /// States from before the names were kept have none.
+    /// States from before the names and copies were kept have none.
     fn deserialize_fields(&self, saved: &BTreeMap<String, String>) {
         let mut sounds = self.sounds.lock().unwrap_or_else(|error| error.into_inner());
         for (layer, name) in sounds.iter_mut().enumerate() {
             *name = saved.get(&sound_key(layer)).cloned().unwrap_or_default();
         }
+        let mut all = self.all_copies();
+        for (layer, copies) in all.layers.iter_mut().enumerate() {
+            *copies =
+                saved.get(&copies_key(layer)).map(|text| read_copies(text)).unwrap_or_default();
+        }
+        all.publish();
     }
 }
 
@@ -1260,6 +1381,7 @@ impl EightfoldParams {
     pub fn settings(&self, tempo: f32) -> Settings {
         let Self { trim, limiter, .. } = self;
         Settings {
+            tempo,
             bypass: self.bypass.value(),
             input_db: trim.input.value(),
             output_db: trim.output.value(),
@@ -1282,436 +1404,136 @@ impl LayerParams {
         order.sort_unstable_by_key(|stage| (self.places.of(*stage).value(), *stage as usize));
         order
     }
+}
 
-    pub fn switch(&self, stage: Stage) -> &BoolParam {
-        match stage {
-            Stage::Gate => &self.gate.on,
-            Stage::Filter => &self.filter.on,
-            Stage::Eq => &self.eq.on,
-            Stage::Compressor => &self.compressor.on,
-            Stage::Sustainer => &self.sustainer.on,
-            Stage::Octaver => &self.octaver.on,
-            Stage::Wah => &self.wah.on,
-            Stage::Drive => &self.drive.on,
-            Stage::Saturation => &self.saturation.on,
-            Stage::Crusher => &self.crusher.on,
-            Stage::Amp => &self.amp.on,
-            Stage::Cabinet => &self.cabinet.on,
-            Stage::Pitch => &self.pitch.on,
-            Stage::Sequencer => &self.sequencer.on,
-            Stage::SynthVoice => &self.synth_voice.on,
-            Stage::Swell => &self.swell.on,
-            Stage::Vocoder => &self.vocoder.on,
-            Stage::SynthFilter => &self.synth_filter.on,
-            Stage::RingMod => &self.ring_mod.on,
-            Stage::Chorus => &self.chorus.on,
-            Stage::Flanger => &self.flanger.on,
-            Stage::Phaser => &self.phaser.on,
-            Stage::Tremolo => &self.tremolo.on,
-            Stage::Rotary => &self.rotary.on,
-            Stage::TranceGate => &self.trance_gate.on,
-            Stage::Glitch => &self.glitch.on,
-            Stage::Delay => &self.delay.on,
-            Stage::Reverb => &self.reverb.on,
-            Stage::Pump => &self.pump.on,
-            Stage::Width => &self.width.on,
-        }
-    }
+/// What the knobs of one effect have in common. The first of an effect and its copies share it.
+trait EffectKnobs: Params {
+    type Settings;
 
-    pub fn cycles(&self, tempo: f32) -> Cycles {
-        let beats = |division: &EnumParam<Division>| {
-            f64::from(division.value().seconds(tempo) * tempo / 60.0)
-        };
-        Cycles {
-            tremolo: self.tremolo.sync.value().then(|| beats(&self.tremolo.division)),
-            trance_gate: STEPS as f64 * beats(&self.trance_gate.division),
-            synth_filter: beats(&self.synth_filter.division),
-            sequencer: self.sequencer.pattern.value().steps().len() as f64
-                * beats(&self.sequencer.division),
-            pump: beats(&self.pump.division),
-        }
-    }
+    /// The prefix tells the layers' settings apart in the host's lists.
+    fn new(prefix: &str) -> Self;
 
-    pub fn settings(&self, tempo: f32) -> LayerSettings {
-        let Self {
-            gate,
-            filter,
-            eq,
-            compressor,
-            sustainer,
-            octaver,
-            wah,
-            drive,
-            saturation,
-            crusher,
-            amp,
-            cabinet,
-            pitch,
-            sequencer,
-            synth_voice,
-            swell,
-            vocoder,
-            synth_filter,
-            ring_mod,
-            chorus,
-            flanger,
-            phaser,
-            tremolo,
-            rotary,
-            trance_gate,
-            glitch,
-            delay,
-            reverb,
-            pump,
-            width,
-            mix,
-            places: _,
-        } = self;
-        LayerSettings {
-            on: mix.on.value(),
-            level_db: mix.level.value(),
-            pan: mix.pan.value(),
-            mute: mix.mute.value(),
-            solo: mix.solo.value(),
-            order: self.order(),
-            gate: (
-                gate.on.value(),
-                GateSettings {
-                    threshold_db: gate.threshold.value(),
-                    ratio: gate.ratio.value(),
-                    range_db: gate.range.value(),
-                    attack_ms: gate.attack.value(),
-                    release_ms: gate.release.value(),
-                },
-            ),
-            filter: (
-                filter.on.value(),
-                FilterSettings {
-                    low_cut: filter.low_cut.value(),
-                    high_cut: filter.high_cut.value(),
-                    resonance: filter.resonance.value(),
-                },
-            ),
-            eq: (
-                eq.on.value(),
-                EqSettings {
-                    low_db: eq.low.value(),
-                    low_hz: eq.low_frequency.value(),
-                    mid_db: eq.mid.value(),
-                    mid_hz: eq.mid_frequency.value(),
-                    mid_q: eq.mid_q.value(),
-                    high_db: eq.high.value(),
-                    high_hz: eq.high_frequency.value(),
-                },
-            ),
-            compressor: (
-                compressor.on.value(),
-                CompressorSettings {
-                    threshold_db: compressor.threshold.value(),
-                    ratio: compressor.ratio.value(),
-                    attack_ms: compressor.attack.value(),
-                    release_ms: compressor.release.value(),
-                    makeup_db: compressor.makeup.value(),
-                    mix: compressor.mix.value(),
-                    sidechain_filter: compressor.sidechain_filter.value(),
-                },
-            ),
-            sustainer: (
-                sustainer.on.value(),
-                SustainerSettings {
-                    sustain: sustainer.sustain.value(),
-                    bloom: sustainer.bloom.value(),
-                    harmonic: sustainer.harmonic.value().harmonic(),
-                    bloom_seconds: sustainer.bloom_time.value(),
-                    freeze: sustainer.freeze.value(),
-                    freeze_level: sustainer.freeze_level.value(),
-                },
-            ),
-            octaver: (
-                octaver.on.value(),
-                OctaverSettings {
-                    first: octaver.first.value(),
-                    second: octaver.second.value(),
-                    dry: octaver.dry.value(),
-                    tone_hz: octaver.tone.value(),
-                },
-            ),
-            wah: (
-                wah.on.value(),
-                WahSettings {
-                    envelope: wah.envelope.value(),
-                    rate_hz: wah.rate.value(),
-                    sensitivity: wah.sensitivity.value(),
-                    low_hz: wah.low.value(),
-                    high_hz: wah.high.value(),
-                    resonance: wah.resonance.value(),
-                    mix: wah.mix.value(),
-                },
-            ),
-            drive: (
-                drive.on.value(),
-                DriveSettings {
-                    kind: drive.kind.value().kind(),
-                    drive_db: drive.drive.value(),
-                    low_cut_octaves: drive.low_cut.value(),
-                    bias: drive.bias.value(),
-                    mid_db: drive.mid.value(),
-                    tone_hz: drive.tone.value(),
-                    level_db: drive.level.value(),
-                    mix: drive.mix.value(),
-                },
-            ),
-            saturation: (
-                saturation.on.value(),
-                SaturationSettings {
-                    drive_db: saturation.drive.value(),
-                    lows_db: saturation.lows.value(),
-                    even: saturation.even.value(),
-                    tone_hz: saturation.tone.value(),
-                    mix: saturation.mix.value(),
-                },
-            ),
-            crusher: (
-                crusher.on.value(),
-                CrusherSettings {
-                    bits: crusher.bits.value(),
-                    downsample: crusher.downsample.value(),
-                    follow: crusher.follow.value(),
-                    tone_hz: crusher.tone.value(),
-                    mix: crusher.mix.value(),
-                },
-            ),
-            amp: (
-                amp.on.value(),
-                AmpSettings {
-                    kind: amp.kind.value().kind(),
-                    gain_db: amp.gain.value(),
-                    low_cut_octaves: amp.low_cut.value(),
-                    bias: amp.bias.value(),
-                    bass_db: amp.bass.value(),
-                    mid_db: amp.mid.value(),
-                    treble_db: amp.treble.value(),
-                    master_db: amp.master.value(),
-                    sag: amp.sag.value(),
-                    level_db: amp.level.value(),
-                    mix: amp.mix.value(),
-                },
-            ),
-            cabinet: (
-                cabinet.on.value(),
-                CabinetSettings {
-                    kind: cabinet.kind.value().kind(),
-                    presence_db: cabinet.presence.value(),
-                    mix: cabinet.mix.value(),
-                },
-            ),
-            pitch: (
-                pitch.on.value(),
-                PitchSettings {
-                    poly: pitch.poly.value(),
-                    voices: [
-                        Voice {
-                            semitones: pitch.semitones.value() + pitch.fine.value() / 100.0,
-                            level: 1.0,
-                        },
-                        Voice {
-                            semitones: pitch.semitones_2.value(),
-                            level: pitch.level_2.value(),
-                        },
-                        Voice {
-                            semitones: pitch.semitones_3.value(),
-                            level: pitch.level_3.value(),
-                        },
-                    ],
-                    scale: pitch
-                        .scale
-                        .value()
-                        .notes()
-                        .map(|notes| Scale { key: pitch.key.value() as u8, notes }),
-                    mix: pitch.mix.value(),
-                },
-            ),
-            sequencer: (
-                sequencer.on.value(),
-                SequencerSettings {
-                    rate_hz: 1.0 / sequencer.division.value().seconds(tempo),
-                    steps: sequencer.pattern.value().steps(),
-                    glide: sequencer.glide.value(),
-                    mix: sequencer.mix.value(),
-                },
-            ),
-            synth_voice: (
-                synth_voice.on.value(),
-                SynthVoiceSettings {
-                    wave: synth_voice.wave.value().wave(),
-                    octave: synth_voice.octave.value(),
-                    sub: synth_voice.sub.value(),
-                    detune_cents: synth_voice.detune.value(),
-                    glide_ms: synth_voice.glide.value(),
-                    vibrato_cents: synth_voice.vibrato.value(),
-                    vibrato_hz: synth_voice.vibrato_rate.value(),
-                    scoop_cents: synth_voice.scoop.value(),
-                    breath: synth_voice.breath.value(),
-                    chiff: synth_voice.chiff.value(),
-                    attack_ms: synth_voice.attack.value(),
-                    decay_seconds: match synth_voice.decay.value() {
-                        held if held >= DECAY_HELD => f32::INFINITY,
-                        seconds => seconds,
-                    },
-                    release_ms: synth_voice.release.value(),
-                    mix: synth_voice.mix.value(),
-                },
-            ),
-            swell: (
-                swell.on.value(),
-                SwellSettings {
-                    threshold_db: swell.threshold.value(),
-                    attack_ms: swell.attack.value(),
-                },
-            ),
-            vocoder: (
-                vocoder.on.value(),
-                VocoderSettings {
-                    response_ms: vocoder.response.value(),
-                    hiss: vocoder.hiss.value(),
-                    gate_db: vocoder.gate.value(),
-                    mix: vocoder.mix.value(),
-                },
-            ),
-            synth_filter: (
-                synth_filter.on.value(),
-                SynthFilterSettings {
-                    kind: synth_filter.kind.value().kind(),
-                    steep: synth_filter.steep.value(),
-                    cutoff_hz: synth_filter.cutoff.value(),
-                    resonance: synth_filter.resonance.value(),
-                    envelope: synth_filter.envelope.value(),
-                    lfo_depth: synth_filter.lfo_depth.value(),
-                    lfo_rate_hz: 1.0 / synth_filter.division.value().seconds(tempo),
-                    drive_db: synth_filter.drive.value(),
-                    mix: synth_filter.mix.value(),
-                },
-            ),
-            ring_mod: (
-                ring_mod.on.value(),
-                RingModSettings {
-                    mode: ring_mod.mode.value().mode(),
-                    hz: ring_mod.frequency.value(),
-                    mix: ring_mod.mix.value(),
-                },
-            ),
-            chorus: (
-                chorus.on.value(),
-                ChorusSettings {
-                    rate_hz: chorus.rate.value(),
-                    depth: chorus.depth.value(),
-                    mix: chorus.mix.value(),
-                },
-            ),
-            flanger: (
-                flanger.on.value(),
-                FlangerSettings {
-                    rate_hz: flanger.rate.value(),
-                    depth: flanger.depth.value(),
-                    feedback: flanger.feedback.value(),
-                    mix: flanger.mix.value(),
-                },
-            ),
-            phaser: (
-                phaser.on.value(),
-                PhaserSettings {
-                    rate_hz: phaser.rate.value(),
-                    depth: phaser.depth.value(),
-                    centre_hz: phaser.centre.value(),
-                    feedback: phaser.feedback.value(),
-                    mix: phaser.mix.value(),
-                },
-            ),
-            tremolo: (
-                tremolo.on.value(),
-                TremoloSettings {
-                    rate_hz: if tremolo.sync.value() {
-                        1.0 / tremolo.division.value().seconds(tempo)
-                    } else {
-                        tremolo.rate.value()
-                    },
-                    depth: tremolo.depth.value(),
-                    shape: tremolo.shape.value(),
-                    pan: tremolo.pan.value(),
-                },
-            ),
-            rotary: (
-                rotary.on.value(),
-                RotarySettings {
-                    fast: rotary.fast.value(),
-                    depth: rotary.depth.value(),
-                    mix: rotary.mix.value(),
-                },
-            ),
-            trance_gate: (
-                trance_gate.on.value(),
-                TranceGateSettings {
-                    rate_hz: 1.0 / trance_gate.division.value().seconds(tempo),
-                    pattern: trance_gate.pattern.value().steps(),
-                    depth: trance_gate.depth.value(),
-                    length: trance_gate.length.value(),
-                    smooth_ms: trance_gate.smooth.value(),
-                },
-            ),
-            glitch: (
-                glitch.on.value(),
-                GlitchSettings {
-                    mode: glitch.mode.value().mode(),
-                    hold: glitch.hold.value(),
-                    slice_seconds: glitch.division.value().seconds(tempo),
-                    stop_seconds: glitch.stop.value() / 1000.0,
-                },
-            ),
-            delay: (
-                delay.on.value(),
-                DelaySettings {
-                    seconds: if delay.sync.value() {
-                        delay.division.value().seconds(tempo)
-                    } else {
-                        delay.time.value() / 1000.0
-                    },
-                    feedback: delay.feedback.value(),
-                    tone_hz: delay.tone.value(),
-                    mix: delay.mix.value(),
-                    ping_pong: delay.ping_pong.value(),
-                    modulation: delay.modulation.value(),
-                },
-            ),
-            reverb: (
-                reverb.on.value(),
-                ReverbSettings {
-                    pre_delay_seconds: reverb.pre_delay.value() / 1000.0,
-                    size: reverb.size.value(),
-                    decay_seconds: reverb.decay.value(),
-                    damping: reverb.damping.value(),
-                    shimmer: reverb.shimmer.value(),
-                    freeze: reverb.freeze.value(),
-                    mix: reverb.mix.value(),
-                },
-            ),
-            pump: (
-                pump.on.value(),
-                PumpSettings {
-                    rate_hz: 1.0 / pump.division.value().seconds(tempo),
-                    depth: pump.depth.value(),
-                    release: pump.release.value(),
-                    curve: pump.curve.value(),
-                },
-            ),
-            width: (
-                width.on.value(),
-                WidthSettings {
-                    width: width.width.value(),
-                    mono_below_hz: width.mono_below.value(),
-                },
-            ),
-        }
+    /// The switch, and what the knobs ask of the effect.
+    fn settings(&self, tempo: f32) -> (bool, Self::Settings);
+
+    /// How many beats the effect's wave lasts, if it follows the tempo.
+    fn cycle(&self, _tempo: f32) -> Option<f64> {
+        None
     }
+}
+
+/// Which knobs each effect has, and what is done to all of them alike.
+macro_rules! effects {
+    ($($stage:ident $effect:ident: $params:ty,)*) => {
+        impl LayerParams {
+            pub fn switch(&self, stage: Stage) -> &BoolParam {
+                match stage {
+                    $(Stage::$stage => &self.$effect.on,)*
+                }
+            }
+
+            pub fn cycles(&self, tempo: f32) -> Cycles {
+                Stage::ALL.map(|stage| match stage {
+                    $(Stage::$stage => self.$effect.cycle(tempo),)*
+                })
+            }
+
+            pub fn settings(&self, tempo: f32) -> LayerSettings {
+                let Self { mix, .. } = self;
+                LayerSettings {
+                    on: mix.on.value(),
+                    level_db: mix.level.value(),
+                    pan: mix.pan.value(),
+                    mute: mix.mute.value(),
+                    solo: mix.solo.value(),
+                    order: self.order(),
+                    $($effect: self.$effect.settings(tempo),)*
+                }
+            }
+        }
+
+        /// The knobs of a copy, which the host doesn't know. They have the ids of the first
+        /// layer's.
+        #[expect(clippy::large_enum_variant, reason = "each has an allocation of its own")]
+        pub enum EffectParams {
+            $($stage($params),)*
+        }
+
+        impl EffectParams {
+            pub fn new(stage: Stage) -> Self {
+                match stage {
+                    $(Stage::$stage => Self::$stage(<$params>::new("")),)*
+                }
+            }
+
+            pub fn params(&self) -> &dyn Params {
+                match self {
+                    $(Self::$stage(params) => params,)*
+                }
+            }
+        }
+
+        impl Knobs for EffectParams {
+            fn stage(&self) -> Stage {
+                match self {
+                    $(Self::$stage(_) => Stage::$stage,)*
+                }
+            }
+
+            fn read(&self, tempo: f32) -> (bool, EffectSettings) {
+                match self {
+                    $(Self::$stage(params) => {
+                        let (on, settings) = params.settings(tempo);
+                        (on, EffectSettings::$stage(settings))
+                    })*
+                }
+            }
+
+            fn cycle(&self, tempo: f32) -> Option<f64> {
+                match self {
+                    $(Self::$stage(params) => params.cycle(tempo),)*
+                }
+            }
+        }
+    };
+}
+
+effects! {
+    Gate gate: GateParams,
+    Filter filter: FilterParams,
+    Eq eq: EqParams,
+    Compressor compressor: CompressorParams,
+    Sustainer sustainer: SustainerParams,
+    Octaver octaver: OctaverParams,
+    Wah wah: WahParams,
+    Drive drive: DriveParams,
+    Saturation saturation: SaturationParams,
+    Crusher crusher: CrusherParams,
+    Amp amp: AmpParams,
+    Cabinet cabinet: CabinetParams,
+    Pitch pitch: PitchParams,
+    Sequencer sequencer: SequencerParams,
+    SynthVoice synth_voice: SynthVoiceParams,
+    Swell swell: SwellParams,
+    Vocoder vocoder: VocoderParams,
+    SynthFilter synth_filter: SynthFilterParams,
+    RingMod ring_mod: RingModParams,
+    Chorus chorus: ChorusParams,
+    Flanger flanger: FlangerParams,
+    Phaser phaser: PhaserParams,
+    Tremolo tremolo: TremoloParams,
+    Rotary rotary: RotaryParams,
+    TranceGate trance_gate: TranceGateParams,
+    Glitch glitch: GlitchParams,
+    Delay delay: DelayParams,
+    Reverb reverb: ReverbParams,
+    Pump pump: PumpParams,
+    Width width: WidthParams,
+}
+
+/// How many beats a note length lasts, as the effects play it.
+fn beats(division: &EnumParam<Division>, tempo: f32) -> f64 {
+    f64::from(division.value().seconds(tempo) * tempo / 60.0)
 }
 
 impl Default for EightfoldParams {
@@ -1734,6 +1556,7 @@ impl Default for EightfoldParams {
                 _ => LayerParams::new(&format!("Layer {} ", index + 1), false),
             }),
             sounds: Mutex::default(),
+            copies: Mutex::default(),
         }
     }
 }
@@ -1741,344 +1564,41 @@ impl Default for EightfoldParams {
 impl LayerParams {
     /// The prefix tells the layers' settings apart in the host's lists.
     fn new(prefix: &str, on: bool) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
         // The first layer's settings go by the effects alone, as before there were others.
         let layer = |name: &str| {
             if prefix.is_empty() { format!("Layer 1 {name}") } else { format!("{prefix}{name}") }
         };
         Self {
-            gate: GateParams {
-                on: switch(&name("Gate"), false),
-                threshold: decibels(&name("Gate Threshold"), -50.0, -80.0, 0.0),
-                ratio: ratio(&name("Gate Ratio"), 10.0),
-                range: decibels(&name("Gate Range"), 40.0, 0.0, 80.0),
-                attack: milliseconds(&name("Gate Attack"), 1.0, 0.1, 50.0),
-                release: milliseconds(&name("Gate Release"), 100.0, 10.0, 1_000.0),
-            },
-            filter: FilterParams {
-                on: switch(&name("Filter"), false),
-                low_cut: hertz(&name("Filter Low Cut"), 20.0, 20.0, 2_000.0),
-                high_cut: hertz(&name("Filter High Cut"), 20_000.0, 200.0, 20_000.0),
-                resonance: q(&name("Filter Resonance"), 0.707, 0.5, 8.0),
-            },
-            eq: EqParams {
-                on: switch(&name("EQ"), false),
-                low: decibels(&name("EQ Low"), 0.0, -15.0, 15.0),
-                low_frequency: hertz(&name("EQ Low Freq"), 120.0, 30.0, 500.0),
-                mid: decibels(&name("EQ Mid"), 0.0, -15.0, 15.0),
-                mid_frequency: hertz(&name("EQ Mid Freq"), 1_000.0, 200.0, 8_000.0),
-                mid_q: q(&name("EQ Mid Q"), 0.9, 0.3, 6.0),
-                high: decibels(&name("EQ High"), 0.0, -15.0, 15.0),
-                high_frequency: hertz(&name("EQ High Freq"), 8_000.0, 2_000.0, 16_000.0),
-            },
-            compressor: CompressorParams {
-                on: switch(&name("Compressor"), false),
-                threshold: decibels(&name("Compressor Threshold"), -18.0, -60.0, 0.0),
-                ratio: ratio(&name("Compressor Ratio"), 3.0),
-                attack: milliseconds(&name("Compressor Attack"), 10.0, 0.5, 100.0),
-                release: milliseconds(&name("Compressor Release"), 120.0, 20.0, 1_000.0),
-                makeup: decibels(&name("Compressor Makeup"), 0.0, 0.0, 24.0),
-                mix: percent(&name("Compressor Mix"), 1.0),
-                sidechain_filter: BoolParam::new(name("Compressor Sidechain HPF"), false),
-            },
-            sustainer: SustainerParams {
-                on: switch(&name("Sustainer"), false),
-                sustain: percent(&name("Sustainer Sustain"), 0.7),
-                bloom: percent(&name("Sustainer Bloom"), 0.0),
-                harmonic: EnumParam::new(name("Sustainer Harmonic"), FeedbackHarmonic::Octave),
-                bloom_time: FloatParam::new(
-                    name("Sustainer Bloom Time"),
-                    2.0,
-                    logarithmic(0.3, 8.0),
-                )
-                .with_unit(" s")
-                .with_value_to_string(formatters::v2s_f32_rounded(1)),
-                freeze: BoolParam::new(name("Sustainer Freeze"), false),
-                freeze_level: percent(&name("Sustainer Freeze Level"), 0.8),
-            },
-            octaver: OctaverParams {
-                on: switch(&name("Octaver"), false),
-                first: percent(&name("Octaver Octave Down"), 0.7),
-                second: percent(&name("Octaver Two Down"), 0.0),
-                dry: percent(&name("Octaver Dry"), 1.0),
-                tone: hertz(&name("Octaver Tone"), 600.0, 100.0, 4_000.0),
-            },
-            wah: WahParams {
-                on: switch(&name("Wah"), false),
-                envelope: BoolParam::new(name("Wah Envelope"), false),
-                rate: rate(&name("Wah Rate"), 1.5, 0.1, 10.0),
-                sensitivity: percent(&name("Wah Sensitivity"), 0.5),
-                low: hertz(&name("Wah Low"), 400.0, 100.0, 2_000.0),
-                high: hertz(&name("Wah High"), 2_500.0, 500.0, 8_000.0),
-                resonance: q(&name("Wah Resonance"), 3.0, 0.7, 10.0),
-                mix: percent(&name("Wah Mix"), 1.0),
-            },
-            drive: DriveParams {
-                on: switch(&name("Drive"), false),
-                kind: EnumParam::new(name("Drive Type"), DriveType::Overdrive),
-                drive: decibels(&name("Drive Drive"), 18.0, 0.0, 40.0),
-                tone: hertz(&name("Drive Tone"), 4_000.0, 500.0, 12_000.0),
-                level: decibels(&name("Drive Level"), 0.0, -24.0, 12.0),
-                mix: percent(&name("Drive Mix"), 1.0),
-                low_cut: octaves(&name("Drive Low Cut")),
-                bias: percent_between(&name("Drive Bias"), 0.0, -1.0, 1.0),
-                mid: decibels(&name("Drive Mid"), 0.0, -12.0, 12.0),
-            },
-            saturation: SaturationParams {
-                on: switch(&name("Saturation"), false),
-                drive: decibels(&name("Saturation Drive"), 9.0, 0.0, 36.0),
-                tone: hertz(&name("Saturation Tone"), 20_000.0, 1_000.0, 20_000.0),
-                mix: percent(&name("Saturation Mix"), 1.0),
-                lows: decibels(&name("Saturation Lows"), 0.0, -18.0, 18.0),
-                even: percent(&name("Saturation Even"), 0.0),
-            },
-            crusher: CrusherParams {
-                on: switch(&name("Crusher"), false),
-                bits: FloatParam::new(
-                    name("Crusher Bits"),
-                    8.0,
-                    FloatRange::Linear { min: 1.0, max: 16.0 },
-                )
-                .with_value_to_string(formatters::v2s_f32_rounded(1)),
-                downsample: FloatParam::new(
-                    name("Crusher Downsample"),
-                    1.0,
-                    skewed(1.0, 32.0, 0.4),
-                )
-                .with_unit("x")
-                .with_value_to_string(formatters::v2s_f32_rounded(1)),
-                mix: percent(&name("Crusher Mix"), 1.0),
-                follow: percent(&name("Crusher Follow"), 0.0),
-                tone: hertz(&name("Crusher Tone"), 20_000.0, 500.0, 20_000.0),
-            },
-            amp: AmpParams {
-                on: switch(&name("Amp"), false),
-                kind: EnumParam::new(name("Amp Type"), AmpType::Crunch),
-                gain: decibels(&name("Amp Gain"), 18.0, 0.0, 40.0),
-                bass: decibels(&name("Amp Bass"), 0.0, -12.0, 12.0),
-                mid: decibels(&name("Amp Mid"), 0.0, -12.0, 12.0),
-                treble: decibels(&name("Amp Treble"), 0.0, -12.0, 12.0),
-                master: decibels(&name("Amp Master"), 6.0, 0.0, 24.0),
-                level: decibels(&name("Amp Level"), 0.0, -24.0, 12.0),
-                low_cut: octaves(&name("Amp Low Cut")),
-                bias: percent_between(&name("Amp Bias"), 0.0, -1.0, 1.0),
-                sag: percent_between(&name("Amp Sag"), 1.0, 0.0, 2.0),
-                mix: percent(&name("Amp Mix"), 1.0),
-            },
-            cabinet: CabinetParams {
-                on: switch(&name("Cabinet"), false),
-                kind: EnumParam::new(name("Cabinet Type"), CabinetType::British),
-                presence: decibels(&name("Cabinet Presence"), 0.0, -6.0, 6.0),
-                mix: percent(&name("Cabinet Mix"), 1.0),
-            },
-            pitch: PitchParams {
-                on: switch(&name("Pitch"), false),
-                semitones: FloatParam::new(
-                    name("Pitch Semitones"),
-                    12.0,
-                    FloatRange::Linear { min: -12.0, max: 12.0 },
-                )
-                .with_step_size(1.0)
-                .with_unit(" st")
-                .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                fine: FloatParam::new(
-                    name("Pitch Fine"),
-                    0.0,
-                    FloatRange::Linear { min: -50.0, max: 50.0 },
-                )
-                .with_unit(" ct")
-                .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                mix: percent(&name("Pitch Mix"), 0.5),
-                poly: BoolParam::new(name("Pitch Poly"), false),
-                semitones_2: semitones(&name("Pitch Voice 2"), 7.0),
-                level_2: percent(&name("Pitch Voice 2 Level"), 0.0),
-                semitones_3: semitones(&name("Pitch Voice 3"), 12.0),
-                level_3: percent(&name("Pitch Voice 3 Level"), 0.0),
-                key: EnumParam::new(name("Pitch Key"), KeyNote::C),
-                scale: EnumParam::new(name("Pitch Scale"), ScaleKind::Chromatic),
-            },
-            sequencer: SequencerParams {
-                on: switch(&name("Sequencer"), false),
-                pattern: EnumParam::new(name("Sequencer Pattern"), StepPattern::MajorArpeggio),
-                division: EnumParam::new(name("Sequencer Division"), Division::Sixteenth),
-                glide: percent(&name("Sequencer Glide"), 0.0),
-                mix: percent(&name("Sequencer Mix"), 1.0),
-            },
-            synth_voice: SynthVoiceParams {
-                on: switch(&name("Synth Voice"), false),
-                wave: EnumParam::new(name("Synth Voice Wave"), WaveShape::Saw),
-                octave: FloatParam::new(
-                    name("Synth Voice Octave"),
-                    0.0,
-                    FloatRange::Linear { min: -2.0, max: 2.0 },
-                )
-                .with_step_size(1.0)
-                .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                sub: percent(&name("Synth Voice Sub"), 0.0),
-                detune: FloatParam::new(
-                    name("Synth Voice Detune"),
-                    0.0,
-                    FloatRange::Linear { min: 0.0, max: 50.0 },
-                )
-                .with_unit(" ct")
-                .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                glide: milliseconds(&name("Synth Voice Glide"), 15.0, 1.0, 500.0),
-                vibrato: FloatParam::new(
-                    name("Synth Voice Vibrato"),
-                    0.0,
-                    FloatRange::Linear { min: 0.0, max: 60.0 },
-                )
-                .with_unit(" ct")
-                .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                // The 5 to 7 a second that string and brass players use.
-                vibrato_rate: rate(&name("Synth Voice Vibrato Rate"), 5.5, 3.0, 9.0),
-                scoop: FloatParam::new(
-                    name("Synth Voice Scoop"),
-                    0.0,
-                    FloatRange::Linear { min: 0.0, max: 200.0 },
-                )
-                .with_unit(" ct")
-                .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                breath: percent(&name("Synth Voice Breath"), 0.0),
-                chiff: percent(&name("Synth Voice Chiff"), 0.0),
-                attack: milliseconds(&name("Synth Voice Attack"), 5.0, 1.0, 1_000.0),
-                decay: FloatParam::new(
-                    name("Synth Voice Decay"),
-                    DECAY_HELD,
-                    logarithmic(0.1, DECAY_HELD),
-                )
-                .with_value_to_string(std::sync::Arc::new(
-                    |seconds| match seconds {
-                        held if held >= DECAY_HELD => "Held".to_owned(),
-                        seconds => format!("{seconds:.1} s"),
-                    },
-                )),
-                release: milliseconds(&name("Synth Voice Release"), 120.0, 10.0, 2_000.0),
-                mix: percent(&name("Synth Voice Mix"), 1.0),
-            },
-            swell: SwellParams {
-                on: switch(&name("Swell"), false),
-                threshold: decibels(&name("Swell Threshold"), -50.0, -80.0, -10.0),
-                attack: milliseconds(&name("Swell Attack"), 300.0, 5.0, 3_000.0),
-            },
-            vocoder: VocoderParams {
-                on: switch(&name("Vocoder"), false),
-                response: milliseconds(&name("Vocoder Response"), 10.0, 2.0, 100.0),
-                hiss: percent(&name("Vocoder Hiss"), 0.3),
-                gate: decibels(&name("Vocoder Gate"), -45.0, -80.0, -20.0),
-                mix: percent(&name("Vocoder Mix"), 1.0),
-            },
-            synth_filter: SynthFilterParams {
-                on: switch(&name("Synth Filter"), false),
-                kind: EnumParam::new(name("Synth Filter Type"), FilterType::Low),
-                steep: BoolParam::new(name("Synth Filter 24 dB"), true),
-                cutoff: hertz(&name("Synth Filter Cutoff"), 800.0, 40.0, 12_000.0),
-                resonance: FloatParam::new(
-                    name("Synth Filter Resonance"),
-                    2.0,
-                    logarithmic(0.5, 10.0),
-                )
-                .with_value_to_string(formatters::v2s_f32_rounded(1)),
-                envelope: percent_between(&name("Synth Filter Envelope"), 0.5, -1.0, 1.0),
-                lfo_depth: percent(&name("Synth Filter LFO"), 0.0),
-                division: EnumParam::new(name("Synth Filter LFO Rate"), Division::Whole),
-                drive: decibels(&name("Synth Filter Drive"), 0.0, 0.0, 24.0),
-                mix: percent(&name("Synth Filter Mix"), 1.0),
-            },
-            ring_mod: RingModParams {
-                on: switch(&name("Ring Mod"), false),
-                mode: EnumParam::new(name("Ring Mod Mode"), RingModeParam::Ring),
-                frequency: hertz(&name("Ring Mod Frequency"), 220.0, 1.0, 3_000.0),
-                mix: percent(&name("Ring Mod Mix"), 1.0),
-            },
-            chorus: ChorusParams {
-                on: switch(&name("Chorus"), false),
-                rate: rate(&name("Chorus Rate"), 0.6, 0.05, 5.0),
-                depth: percent(&name("Chorus Depth"), 0.5),
-                mix: percent(&name("Chorus Mix"), 0.5),
-            },
-            flanger: FlangerParams {
-                on: switch(&name("Flanger"), false),
-                rate: rate(&name("Flanger Rate"), 0.2, 0.02, 5.0),
-                depth: percent(&name("Flanger Depth"), 0.7),
-                feedback: percent_between(&name("Flanger Feedback"), 0.5, -0.9, 0.9),
-                mix: percent(&name("Flanger Mix"), 0.5),
-            },
-            phaser: PhaserParams {
-                on: switch(&name("Phaser"), false),
-                rate: rate(&name("Phaser Rate"), 0.4, 0.02, 8.0),
-                depth: percent(&name("Phaser Depth"), 0.6),
-                centre: hertz(&name("Phaser Centre"), 800.0, 200.0, 4_000.0),
-                feedback: percent_between(&name("Phaser Feedback"), 0.4, 0.0, 0.9),
-                mix: percent(&name("Phaser Mix"), 0.5),
-            },
-            tremolo: TremoloParams {
-                on: switch(&name("Tremolo"), false),
-                sync: BoolParam::new(name("Tremolo Sync"), false),
-                division: EnumParam::new(name("Tremolo Division"), Division::Eighth),
-                rate: rate(&name("Tremolo Rate"), 5.0, 0.1, 20.0),
-                depth: percent(&name("Tremolo Depth"), 0.6),
-                shape: percent(&name("Tremolo Shape"), 0.0),
-                pan: BoolParam::new(name("Tremolo Pan"), false),
-            },
-            rotary: RotaryParams {
-                on: switch(&name("Rotary"), false),
-                fast: BoolParam::new(name("Rotary Fast"), false),
-                depth: percent(&name("Rotary Depth"), 0.7),
-                mix: percent(&name("Rotary Mix"), 1.0),
-            },
-            trance_gate: TranceGateParams {
-                on: switch(&name("Trance Gate"), false),
-                pattern: EnumParam::new(name("Trance Gate Pattern"), GatePattern::Trance),
-                division: EnumParam::new(name("Trance Gate Division"), Division::Sixteenth),
-                depth: percent(&name("Trance Gate Depth"), 1.0),
-                length: percent_between(&name("Trance Gate Length"), 0.75, 0.05, 1.0),
-                smooth: milliseconds(&name("Trance Gate Smooth"), 3.0, 0.5, 50.0),
-            },
-            glitch: GlitchParams {
-                on: switch(&name("Glitch"), false),
-                mode: EnumParam::new(name("Glitch Mode"), GlitchModeParam::Stutter),
-                hold: BoolParam::new(name("Glitch Hold"), false),
-                division: EnumParam::new(name("Glitch Slice"), Division::Sixteenth),
-                stop: milliseconds(&name("Glitch Stop Time"), 600.0, 50.0, 2_000.0),
-            },
-            delay: DelayParams {
-                on: switch(&name("Delay"), true),
-                sync: BoolParam::new(name("Delay Sync"), true),
-                division: EnumParam::new(name("Delay Division"), Division::Quarter),
-                time: milliseconds(&name("Delay Time"), 350.0, 1.0, 2_000.0),
-                feedback: percent_between(&name("Delay Feedback"), 0.35, 0.0, 0.95),
-                tone: hertz(&name("Delay Tone"), 6_000.0, 500.0, 20_000.0),
-                modulation: percent(&name("Delay Modulation"), 0.0),
-                ping_pong: BoolParam::new(name("Delay Ping-pong"), false),
-                mix: percent(&name("Delay Mix"), 0.2),
-            },
-            reverb: ReverbParams {
-                on: switch(&name("Reverb"), true),
-                pre_delay: FloatParam::new(name("Reverb Pre-delay"), 15.0, skewed(0.0, 200.0, 0.5))
-                    .with_unit(" ms")
-                    .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                size: percent(&name("Reverb Size"), 0.5),
-                decay: FloatParam::new(name("Reverb Decay"), 1.8, skewed(0.2, 20.0, 0.35))
-                    .with_unit(" s")
-                    .with_value_to_string(formatters::v2s_f32_rounded(1)),
-                damping: percent(&name("Reverb Damping"), 0.4),
-                shimmer: percent(&name("Reverb Shimmer"), 0.0),
-                freeze: BoolParam::new(name("Reverb Freeze"), false),
-                mix: percent(&name("Reverb Mix"), 0.25),
-            },
-            pump: PumpParams {
-                on: switch(&name("Pump"), false),
-                division: EnumParam::new(name("Pump Division"), Division::Quarter),
-                depth: percent(&name("Pump Depth"), 0.75),
-                release: percent_between(&name("Pump Release"), 0.6, 0.1, 1.0),
-                curve: percent(&name("Pump Curve"), 0.5),
-            },
-            width: WidthParams {
-                on: switch(&name("Width"), false),
-                width: percent_between(&name("Width Amount"), 1.3, 0.0, 2.0),
-                mono_below: hertz(&name("Width Mono Below"), 120.0, 20.0, 500.0),
-            },
+            gate: GateParams::new(prefix),
+            filter: FilterParams::new(prefix),
+            eq: EqParams::new(prefix),
+            compressor: CompressorParams::new(prefix),
+            sustainer: SustainerParams::new(prefix),
+            octaver: OctaverParams::new(prefix),
+            wah: WahParams::new(prefix),
+            drive: DriveParams::new(prefix),
+            saturation: SaturationParams::new(prefix),
+            crusher: CrusherParams::new(prefix),
+            amp: AmpParams::new(prefix),
+            cabinet: CabinetParams::new(prefix),
+            pitch: PitchParams::new(prefix),
+            sequencer: SequencerParams::new(prefix),
+            synth_voice: SynthVoiceParams::new(prefix),
+            swell: SwellParams::new(prefix),
+            vocoder: VocoderParams::new(prefix),
+            synth_filter: SynthFilterParams::new(prefix),
+            ring_mod: RingModParams::new(prefix),
+            chorus: ChorusParams::new(prefix),
+            flanger: FlangerParams::new(prefix),
+            phaser: PhaserParams::new(prefix),
+            tremolo: TremoloParams::new(prefix),
+            rotary: RotaryParams::new(prefix),
+            trance_gate: TranceGateParams::new(prefix),
+            glitch: GlitchParams::new(prefix),
+            delay: DelayParams::new(prefix),
+            reverb: ReverbParams::new(prefix),
+            pump: PumpParams::new(prefix),
+            width: WidthParams::new(prefix),
             places: PlaceParams::new(prefix),
             mix: MixParams {
                 on: BoolParam::new(layer("On"), on),
@@ -2090,6 +1610,998 @@ impl LayerParams {
                 solo: BoolParam::new(layer("Solo"), false),
             },
         }
+    }
+}
+
+impl EffectKnobs for GateParams {
+    type Settings = GateSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Gate"), false),
+            threshold: decibels(&name("Gate Threshold"), -50.0, -80.0, 0.0),
+            ratio: ratio(&name("Gate Ratio"), 10.0),
+            range: decibels(&name("Gate Range"), 40.0, 0.0, 80.0),
+            attack: milliseconds(&name("Gate Attack"), 1.0, 0.1, 50.0),
+            release: milliseconds(&name("Gate Release"), 100.0, 10.0, 1_000.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, GateSettings) {
+        (
+            self.on.value(),
+            GateSettings {
+                threshold_db: self.threshold.value(),
+                ratio: self.ratio.value(),
+                range_db: self.range.value(),
+                attack_ms: self.attack.value(),
+                release_ms: self.release.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for FilterParams {
+    type Settings = FilterSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Filter"), false),
+            low_cut: hertz(&name("Filter Low Cut"), 20.0, 20.0, 2_000.0),
+            high_cut: hertz(&name("Filter High Cut"), 20_000.0, 200.0, 20_000.0),
+            resonance: q(&name("Filter Resonance"), 0.707, 0.5, 8.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, FilterSettings) {
+        (
+            self.on.value(),
+            FilterSettings {
+                low_cut: self.low_cut.value(),
+                high_cut: self.high_cut.value(),
+                resonance: self.resonance.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for EqParams {
+    type Settings = EqSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("EQ"), false),
+            low: decibels(&name("EQ Low"), 0.0, -15.0, 15.0),
+            low_frequency: hertz(&name("EQ Low Freq"), 120.0, 30.0, 500.0),
+            mid: decibels(&name("EQ Mid"), 0.0, -15.0, 15.0),
+            mid_frequency: hertz(&name("EQ Mid Freq"), 1_000.0, 200.0, 8_000.0),
+            mid_q: q(&name("EQ Mid Q"), 0.9, 0.3, 6.0),
+            high: decibels(&name("EQ High"), 0.0, -15.0, 15.0),
+            high_frequency: hertz(&name("EQ High Freq"), 8_000.0, 2_000.0, 16_000.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, EqSettings) {
+        (
+            self.on.value(),
+            EqSettings {
+                low_db: self.low.value(),
+                low_hz: self.low_frequency.value(),
+                mid_db: self.mid.value(),
+                mid_hz: self.mid_frequency.value(),
+                mid_q: self.mid_q.value(),
+                high_db: self.high.value(),
+                high_hz: self.high_frequency.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for CompressorParams {
+    type Settings = CompressorSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Compressor"), false),
+            threshold: decibels(&name("Compressor Threshold"), -18.0, -60.0, 0.0),
+            ratio: ratio(&name("Compressor Ratio"), 3.0),
+            attack: milliseconds(&name("Compressor Attack"), 10.0, 0.5, 100.0),
+            release: milliseconds(&name("Compressor Release"), 120.0, 20.0, 1_000.0),
+            makeup: decibels(&name("Compressor Makeup"), 0.0, 0.0, 24.0),
+            mix: percent(&name("Compressor Mix"), 1.0),
+            sidechain_filter: BoolParam::new(name("Compressor Sidechain HPF"), false),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, CompressorSettings) {
+        (
+            self.on.value(),
+            CompressorSettings {
+                threshold_db: self.threshold.value(),
+                ratio: self.ratio.value(),
+                attack_ms: self.attack.value(),
+                release_ms: self.release.value(),
+                makeup_db: self.makeup.value(),
+                mix: self.mix.value(),
+                sidechain_filter: self.sidechain_filter.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for SustainerParams {
+    type Settings = SustainerSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Sustainer"), false),
+            sustain: percent(&name("Sustainer Sustain"), 0.7),
+            bloom: percent(&name("Sustainer Bloom"), 0.0),
+            harmonic: EnumParam::new(name("Sustainer Harmonic"), FeedbackHarmonic::Octave),
+            bloom_time: FloatParam::new(name("Sustainer Bloom Time"), 2.0, logarithmic(0.3, 8.0))
+                .with_unit(" s")
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
+            freeze: BoolParam::new(name("Sustainer Freeze"), false),
+            freeze_level: percent(&name("Sustainer Freeze Level"), 0.8),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, SustainerSettings) {
+        (
+            self.on.value(),
+            SustainerSettings {
+                sustain: self.sustain.value(),
+                bloom: self.bloom.value(),
+                harmonic: self.harmonic.value().harmonic(),
+                bloom_seconds: self.bloom_time.value(),
+                freeze: self.freeze.value(),
+                freeze_level: self.freeze_level.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for OctaverParams {
+    type Settings = OctaverSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Octaver"), false),
+            first: percent(&name("Octaver Octave Down"), 0.7),
+            second: percent(&name("Octaver Two Down"), 0.0),
+            dry: percent(&name("Octaver Dry"), 1.0),
+            tone: hertz(&name("Octaver Tone"), 600.0, 100.0, 4_000.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, OctaverSettings) {
+        (
+            self.on.value(),
+            OctaverSettings {
+                first: self.first.value(),
+                second: self.second.value(),
+                dry: self.dry.value(),
+                tone_hz: self.tone.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for WahParams {
+    type Settings = WahSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Wah"), false),
+            envelope: BoolParam::new(name("Wah Envelope"), false),
+            rate: rate(&name("Wah Rate"), 1.5, 0.1, 10.0),
+            sensitivity: percent(&name("Wah Sensitivity"), 0.5),
+            low: hertz(&name("Wah Low"), 400.0, 100.0, 2_000.0),
+            high: hertz(&name("Wah High"), 2_500.0, 500.0, 8_000.0),
+            resonance: q(&name("Wah Resonance"), 3.0, 0.7, 10.0),
+            mix: percent(&name("Wah Mix"), 1.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, WahSettings) {
+        (
+            self.on.value(),
+            WahSettings {
+                envelope: self.envelope.value(),
+                rate_hz: self.rate.value(),
+                sensitivity: self.sensitivity.value(),
+                low_hz: self.low.value(),
+                high_hz: self.high.value(),
+                resonance: self.resonance.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for DriveParams {
+    type Settings = DriveSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Drive"), false),
+            kind: EnumParam::new(name("Drive Type"), DriveType::Overdrive),
+            drive: decibels(&name("Drive Drive"), 18.0, 0.0, 40.0),
+            tone: hertz(&name("Drive Tone"), 4_000.0, 500.0, 12_000.0),
+            level: decibels(&name("Drive Level"), 0.0, -24.0, 12.0),
+            mix: percent(&name("Drive Mix"), 1.0),
+            low_cut: octaves(&name("Drive Low Cut")),
+            bias: percent_between(&name("Drive Bias"), 0.0, -1.0, 1.0),
+            mid: decibels(&name("Drive Mid"), 0.0, -12.0, 12.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, DriveSettings) {
+        (
+            self.on.value(),
+            DriveSettings {
+                kind: self.kind.value().kind(),
+                drive_db: self.drive.value(),
+                low_cut_octaves: self.low_cut.value(),
+                bias: self.bias.value(),
+                mid_db: self.mid.value(),
+                tone_hz: self.tone.value(),
+                level_db: self.level.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for SaturationParams {
+    type Settings = SaturationSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Saturation"), false),
+            drive: decibels(&name("Saturation Drive"), 9.0, 0.0, 36.0),
+            tone: hertz(&name("Saturation Tone"), 20_000.0, 1_000.0, 20_000.0),
+            mix: percent(&name("Saturation Mix"), 1.0),
+            lows: decibels(&name("Saturation Lows"), 0.0, -18.0, 18.0),
+            even: percent(&name("Saturation Even"), 0.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, SaturationSettings) {
+        (
+            self.on.value(),
+            SaturationSettings {
+                drive_db: self.drive.value(),
+                lows_db: self.lows.value(),
+                even: self.even.value(),
+                tone_hz: self.tone.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for CrusherParams {
+    type Settings = CrusherSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Crusher"), false),
+            bits: FloatParam::new(
+                name("Crusher Bits"),
+                8.0,
+                FloatRange::Linear { min: 1.0, max: 16.0 },
+            )
+            .with_value_to_string(formatters::v2s_f32_rounded(1)),
+            downsample: FloatParam::new(name("Crusher Downsample"), 1.0, skewed(1.0, 32.0, 0.4))
+                .with_unit("x")
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
+            mix: percent(&name("Crusher Mix"), 1.0),
+            follow: percent(&name("Crusher Follow"), 0.0),
+            tone: hertz(&name("Crusher Tone"), 20_000.0, 500.0, 20_000.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, CrusherSettings) {
+        (
+            self.on.value(),
+            CrusherSettings {
+                bits: self.bits.value(),
+                downsample: self.downsample.value(),
+                follow: self.follow.value(),
+                tone_hz: self.tone.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for AmpParams {
+    type Settings = AmpSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Amp"), false),
+            kind: EnumParam::new(name("Amp Type"), AmpType::Crunch),
+            gain: decibels(&name("Amp Gain"), 18.0, 0.0, 40.0),
+            bass: decibels(&name("Amp Bass"), 0.0, -12.0, 12.0),
+            mid: decibels(&name("Amp Mid"), 0.0, -12.0, 12.0),
+            treble: decibels(&name("Amp Treble"), 0.0, -12.0, 12.0),
+            master: decibels(&name("Amp Master"), 6.0, 0.0, 24.0),
+            level: decibels(&name("Amp Level"), 0.0, -24.0, 12.0),
+            low_cut: octaves(&name("Amp Low Cut")),
+            bias: percent_between(&name("Amp Bias"), 0.0, -1.0, 1.0),
+            sag: percent_between(&name("Amp Sag"), 1.0, 0.0, 2.0),
+            mix: percent(&name("Amp Mix"), 1.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, AmpSettings) {
+        (
+            self.on.value(),
+            AmpSettings {
+                kind: self.kind.value().kind(),
+                gain_db: self.gain.value(),
+                low_cut_octaves: self.low_cut.value(),
+                bias: self.bias.value(),
+                bass_db: self.bass.value(),
+                mid_db: self.mid.value(),
+                treble_db: self.treble.value(),
+                master_db: self.master.value(),
+                sag: self.sag.value(),
+                level_db: self.level.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for CabinetParams {
+    type Settings = CabinetSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Cabinet"), false),
+            kind: EnumParam::new(name("Cabinet Type"), CabinetType::British),
+            presence: decibels(&name("Cabinet Presence"), 0.0, -6.0, 6.0),
+            mix: percent(&name("Cabinet Mix"), 1.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, CabinetSettings) {
+        (
+            self.on.value(),
+            CabinetSettings {
+                kind: self.kind.value().kind(),
+                presence_db: self.presence.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for PitchParams {
+    type Settings = PitchSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Pitch"), false),
+            semitones: FloatParam::new(
+                name("Pitch Semitones"),
+                12.0,
+                FloatRange::Linear { min: -12.0, max: 12.0 },
+            )
+            .with_step_size(1.0)
+            .with_unit(" st")
+            .with_value_to_string(formatters::v2s_f32_rounded(0)),
+            fine: FloatParam::new(
+                name("Pitch Fine"),
+                0.0,
+                FloatRange::Linear { min: -50.0, max: 50.0 },
+            )
+            .with_unit(" ct")
+            .with_value_to_string(formatters::v2s_f32_rounded(0)),
+            mix: percent(&name("Pitch Mix"), 0.5),
+            poly: BoolParam::new(name("Pitch Poly"), false),
+            semitones_2: semitones(&name("Pitch Voice 2"), 7.0),
+            level_2: percent(&name("Pitch Voice 2 Level"), 0.0),
+            semitones_3: semitones(&name("Pitch Voice 3"), 12.0),
+            level_3: percent(&name("Pitch Voice 3 Level"), 0.0),
+            key: EnumParam::new(name("Pitch Key"), KeyNote::C),
+            scale: EnumParam::new(name("Pitch Scale"), ScaleKind::Chromatic),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, PitchSettings) {
+        (
+            self.on.value(),
+            PitchSettings {
+                poly: self.poly.value(),
+                voices: [
+                    Voice {
+                        semitones: self.semitones.value() + self.fine.value() / 100.0,
+                        level: 1.0,
+                    },
+                    Voice { semitones: self.semitones_2.value(), level: self.level_2.value() },
+                    Voice { semitones: self.semitones_3.value(), level: self.level_3.value() },
+                ],
+                scale: self
+                    .scale
+                    .value()
+                    .notes()
+                    .map(|notes| Scale { key: self.key.value() as u8, notes }),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for SequencerParams {
+    type Settings = SequencerSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Sequencer"), false),
+            pattern: EnumParam::new(name("Sequencer Pattern"), StepPattern::MajorArpeggio),
+            division: EnumParam::new(name("Sequencer Division"), Division::Sixteenth),
+            glide: percent(&name("Sequencer Glide"), 0.0),
+            mix: percent(&name("Sequencer Mix"), 1.0),
+        }
+    }
+
+    fn settings(&self, tempo: f32) -> (bool, SequencerSettings) {
+        (
+            self.on.value(),
+            SequencerSettings {
+                rate_hz: 1.0 / self.division.value().seconds(tempo),
+                steps: self.pattern.value().steps(),
+                glide: self.glide.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+
+    fn cycle(&self, tempo: f32) -> Option<f64> {
+        Some(self.pattern.value().steps().len() as f64 * beats(&self.division, tempo))
+    }
+}
+
+impl EffectKnobs for SynthVoiceParams {
+    type Settings = SynthVoiceSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Synth Voice"), false),
+            wave: EnumParam::new(name("Synth Voice Wave"), WaveShape::Saw),
+            octave: FloatParam::new(
+                name("Synth Voice Octave"),
+                0.0,
+                FloatRange::Linear { min: -2.0, max: 2.0 },
+            )
+            .with_step_size(1.0)
+            .with_value_to_string(formatters::v2s_f32_rounded(0)),
+            sub: percent(&name("Synth Voice Sub"), 0.0),
+            detune: FloatParam::new(
+                name("Synth Voice Detune"),
+                0.0,
+                FloatRange::Linear { min: 0.0, max: 50.0 },
+            )
+            .with_unit(" ct")
+            .with_value_to_string(formatters::v2s_f32_rounded(0)),
+            glide: milliseconds(&name("Synth Voice Glide"), 15.0, 1.0, 500.0),
+            vibrato: FloatParam::new(
+                name("Synth Voice Vibrato"),
+                0.0,
+                FloatRange::Linear { min: 0.0, max: 60.0 },
+            )
+            .with_unit(" ct")
+            .with_value_to_string(formatters::v2s_f32_rounded(0)),
+            // The 5 to 7 a second that string and brass players use.
+            vibrato_rate: rate(&name("Synth Voice Vibrato Rate"), 5.5, 3.0, 9.0),
+            scoop: FloatParam::new(
+                name("Synth Voice Scoop"),
+                0.0,
+                FloatRange::Linear { min: 0.0, max: 200.0 },
+            )
+            .with_unit(" ct")
+            .with_value_to_string(formatters::v2s_f32_rounded(0)),
+            breath: percent(&name("Synth Voice Breath"), 0.0),
+            chiff: percent(&name("Synth Voice Chiff"), 0.0),
+            attack: milliseconds(&name("Synth Voice Attack"), 5.0, 1.0, 1_000.0),
+            decay: FloatParam::new(
+                name("Synth Voice Decay"),
+                DECAY_HELD,
+                logarithmic(0.1, DECAY_HELD),
+            )
+            .with_value_to_string(std::sync::Arc::new(|seconds| match seconds {
+                held if held >= DECAY_HELD => "Held".to_owned(),
+                seconds => format!("{seconds:.1} s"),
+            })),
+            release: milliseconds(&name("Synth Voice Release"), 120.0, 10.0, 2_000.0),
+            mix: percent(&name("Synth Voice Mix"), 1.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, SynthVoiceSettings) {
+        (
+            self.on.value(),
+            SynthVoiceSettings {
+                wave: self.wave.value().wave(),
+                octave: self.octave.value(),
+                sub: self.sub.value(),
+                detune_cents: self.detune.value(),
+                glide_ms: self.glide.value(),
+                vibrato_cents: self.vibrato.value(),
+                vibrato_hz: self.vibrato_rate.value(),
+                scoop_cents: self.scoop.value(),
+                breath: self.breath.value(),
+                chiff: self.chiff.value(),
+                attack_ms: self.attack.value(),
+                decay_seconds: match self.decay.value() {
+                    held if held >= DECAY_HELD => f32::INFINITY,
+                    seconds => seconds,
+                },
+                release_ms: self.release.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for SwellParams {
+    type Settings = SwellSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Swell"), false),
+            threshold: decibels(&name("Swell Threshold"), -50.0, -80.0, -10.0),
+            attack: milliseconds(&name("Swell Attack"), 300.0, 5.0, 3_000.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, SwellSettings) {
+        (
+            self.on.value(),
+            SwellSettings { threshold_db: self.threshold.value(), attack_ms: self.attack.value() },
+        )
+    }
+}
+
+impl EffectKnobs for VocoderParams {
+    type Settings = VocoderSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Vocoder"), false),
+            response: milliseconds(&name("Vocoder Response"), 10.0, 2.0, 100.0),
+            hiss: percent(&name("Vocoder Hiss"), 0.3),
+            gate: decibels(&name("Vocoder Gate"), -45.0, -80.0, -20.0),
+            mix: percent(&name("Vocoder Mix"), 1.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, VocoderSettings) {
+        (
+            self.on.value(),
+            VocoderSettings {
+                response_ms: self.response.value(),
+                hiss: self.hiss.value(),
+                gate_db: self.gate.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for SynthFilterParams {
+    type Settings = SynthFilterSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Synth Filter"), false),
+            kind: EnumParam::new(name("Synth Filter Type"), FilterType::Low),
+            steep: BoolParam::new(name("Synth Filter 24 dB"), true),
+            cutoff: hertz(&name("Synth Filter Cutoff"), 800.0, 40.0, 12_000.0),
+            resonance: FloatParam::new(name("Synth Filter Resonance"), 2.0, logarithmic(0.5, 10.0))
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
+            envelope: percent_between(&name("Synth Filter Envelope"), 0.5, -1.0, 1.0),
+            lfo_depth: percent(&name("Synth Filter LFO"), 0.0),
+            division: EnumParam::new(name("Synth Filter LFO Rate"), Division::Whole),
+            drive: decibels(&name("Synth Filter Drive"), 0.0, 0.0, 24.0),
+            mix: percent(&name("Synth Filter Mix"), 1.0),
+        }
+    }
+
+    fn settings(&self, tempo: f32) -> (bool, SynthFilterSettings) {
+        (
+            self.on.value(),
+            SynthFilterSettings {
+                kind: self.kind.value().kind(),
+                steep: self.steep.value(),
+                cutoff_hz: self.cutoff.value(),
+                resonance: self.resonance.value(),
+                envelope: self.envelope.value(),
+                lfo_depth: self.lfo_depth.value(),
+                lfo_rate_hz: 1.0 / self.division.value().seconds(tempo),
+                drive_db: self.drive.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+
+    fn cycle(&self, tempo: f32) -> Option<f64> {
+        Some(beats(&self.division, tempo))
+    }
+}
+
+impl EffectKnobs for RingModParams {
+    type Settings = RingModSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Ring Mod"), false),
+            mode: EnumParam::new(name("Ring Mod Mode"), RingModeParam::Ring),
+            frequency: hertz(&name("Ring Mod Frequency"), 220.0, 1.0, 3_000.0),
+            mix: percent(&name("Ring Mod Mix"), 1.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, RingModSettings) {
+        (
+            self.on.value(),
+            RingModSettings {
+                mode: self.mode.value().mode(),
+                hz: self.frequency.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for ChorusParams {
+    type Settings = ChorusSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Chorus"), false),
+            rate: rate(&name("Chorus Rate"), 0.6, 0.05, 5.0),
+            depth: percent(&name("Chorus Depth"), 0.5),
+            mix: percent(&name("Chorus Mix"), 0.5),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, ChorusSettings) {
+        (
+            self.on.value(),
+            ChorusSettings {
+                rate_hz: self.rate.value(),
+                depth: self.depth.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for FlangerParams {
+    type Settings = FlangerSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Flanger"), false),
+            rate: rate(&name("Flanger Rate"), 0.2, 0.02, 5.0),
+            depth: percent(&name("Flanger Depth"), 0.7),
+            feedback: percent_between(&name("Flanger Feedback"), 0.5, -0.9, 0.9),
+            mix: percent(&name("Flanger Mix"), 0.5),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, FlangerSettings) {
+        (
+            self.on.value(),
+            FlangerSettings {
+                rate_hz: self.rate.value(),
+                depth: self.depth.value(),
+                feedback: self.feedback.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for PhaserParams {
+    type Settings = PhaserSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Phaser"), false),
+            rate: rate(&name("Phaser Rate"), 0.4, 0.02, 8.0),
+            depth: percent(&name("Phaser Depth"), 0.6),
+            centre: hertz(&name("Phaser Centre"), 800.0, 200.0, 4_000.0),
+            feedback: percent_between(&name("Phaser Feedback"), 0.4, 0.0, 0.9),
+            mix: percent(&name("Phaser Mix"), 0.5),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, PhaserSettings) {
+        (
+            self.on.value(),
+            PhaserSettings {
+                rate_hz: self.rate.value(),
+                depth: self.depth.value(),
+                centre_hz: self.centre.value(),
+                feedback: self.feedback.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for TremoloParams {
+    type Settings = TremoloSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Tremolo"), false),
+            sync: BoolParam::new(name("Tremolo Sync"), false),
+            division: EnumParam::new(name("Tremolo Division"), Division::Eighth),
+            rate: rate(&name("Tremolo Rate"), 5.0, 0.1, 20.0),
+            depth: percent(&name("Tremolo Depth"), 0.6),
+            shape: percent(&name("Tremolo Shape"), 0.0),
+            pan: BoolParam::new(name("Tremolo Pan"), false),
+        }
+    }
+
+    fn settings(&self, tempo: f32) -> (bool, TremoloSettings) {
+        (
+            self.on.value(),
+            TremoloSettings {
+                rate_hz: if self.sync.value() {
+                    1.0 / self.division.value().seconds(tempo)
+                } else {
+                    self.rate.value()
+                },
+                depth: self.depth.value(),
+                shape: self.shape.value(),
+                pan: self.pan.value(),
+            },
+        )
+    }
+
+    fn cycle(&self, tempo: f32) -> Option<f64> {
+        self.sync.value().then(|| beats(&self.division, tempo))
+    }
+}
+
+impl EffectKnobs for RotaryParams {
+    type Settings = RotarySettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Rotary"), false),
+            fast: BoolParam::new(name("Rotary Fast"), false),
+            depth: percent(&name("Rotary Depth"), 0.7),
+            mix: percent(&name("Rotary Mix"), 1.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, RotarySettings) {
+        (
+            self.on.value(),
+            RotarySettings {
+                fast: self.fast.value(),
+                depth: self.depth.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for TranceGateParams {
+    type Settings = TranceGateSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Trance Gate"), false),
+            pattern: EnumParam::new(name("Trance Gate Pattern"), GatePattern::Trance),
+            division: EnumParam::new(name("Trance Gate Division"), Division::Sixteenth),
+            depth: percent(&name("Trance Gate Depth"), 1.0),
+            length: percent_between(&name("Trance Gate Length"), 0.75, 0.05, 1.0),
+            smooth: milliseconds(&name("Trance Gate Smooth"), 3.0, 0.5, 50.0),
+        }
+    }
+
+    fn settings(&self, tempo: f32) -> (bool, TranceGateSettings) {
+        (
+            self.on.value(),
+            TranceGateSettings {
+                rate_hz: 1.0 / self.division.value().seconds(tempo),
+                pattern: self.pattern.value().steps(),
+                depth: self.depth.value(),
+                length: self.length.value(),
+                smooth_ms: self.smooth.value(),
+            },
+        )
+    }
+
+    fn cycle(&self, tempo: f32) -> Option<f64> {
+        Some(STEPS as f64 * beats(&self.division, tempo))
+    }
+}
+
+impl EffectKnobs for GlitchParams {
+    type Settings = GlitchSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Glitch"), false),
+            mode: EnumParam::new(name("Glitch Mode"), GlitchModeParam::Stutter),
+            hold: BoolParam::new(name("Glitch Hold"), false),
+            division: EnumParam::new(name("Glitch Slice"), Division::Sixteenth),
+            stop: milliseconds(&name("Glitch Stop Time"), 600.0, 50.0, 2_000.0),
+        }
+    }
+
+    fn settings(&self, tempo: f32) -> (bool, GlitchSettings) {
+        (
+            self.on.value(),
+            GlitchSettings {
+                mode: self.mode.value().mode(),
+                hold: self.hold.value(),
+                slice_seconds: self.division.value().seconds(tempo),
+                stop_seconds: self.stop.value() / 1000.0,
+            },
+        )
+    }
+}
+
+impl EffectKnobs for DelayParams {
+    type Settings = DelaySettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Delay"), true),
+            sync: BoolParam::new(name("Delay Sync"), true),
+            division: EnumParam::new(name("Delay Division"), Division::Quarter),
+            time: milliseconds(&name("Delay Time"), 350.0, 1.0, 2_000.0),
+            feedback: percent_between(&name("Delay Feedback"), 0.35, 0.0, 0.95),
+            tone: hertz(&name("Delay Tone"), 6_000.0, 500.0, 20_000.0),
+            modulation: percent(&name("Delay Modulation"), 0.0),
+            ping_pong: BoolParam::new(name("Delay Ping-pong"), false),
+            mix: percent(&name("Delay Mix"), 0.2),
+        }
+    }
+
+    fn settings(&self, tempo: f32) -> (bool, DelaySettings) {
+        (
+            self.on.value(),
+            DelaySettings {
+                seconds: if self.sync.value() {
+                    self.division.value().seconds(tempo)
+                } else {
+                    self.time.value() / 1000.0
+                },
+                feedback: self.feedback.value(),
+                tone_hz: self.tone.value(),
+                mix: self.mix.value(),
+                ping_pong: self.ping_pong.value(),
+                modulation: self.modulation.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for ReverbParams {
+    type Settings = ReverbSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Reverb"), true),
+            pre_delay: FloatParam::new(name("Reverb Pre-delay"), 15.0, skewed(0.0, 200.0, 0.5))
+                .with_unit(" ms")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+            size: percent(&name("Reverb Size"), 0.5),
+            decay: FloatParam::new(name("Reverb Decay"), 1.8, skewed(0.2, 20.0, 0.35))
+                .with_unit(" s")
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
+            damping: percent(&name("Reverb Damping"), 0.4),
+            shimmer: percent(&name("Reverb Shimmer"), 0.0),
+            freeze: BoolParam::new(name("Reverb Freeze"), false),
+            mix: percent(&name("Reverb Mix"), 0.25),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, ReverbSettings) {
+        (
+            self.on.value(),
+            ReverbSettings {
+                pre_delay_seconds: self.pre_delay.value() / 1000.0,
+                size: self.size.value(),
+                decay_seconds: self.decay.value(),
+                damping: self.damping.value(),
+                shimmer: self.shimmer.value(),
+                freeze: self.freeze.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for PumpParams {
+    type Settings = PumpSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Pump"), false),
+            division: EnumParam::new(name("Pump Division"), Division::Quarter),
+            depth: percent(&name("Pump Depth"), 0.75),
+            release: percent_between(&name("Pump Release"), 0.6, 0.1, 1.0),
+            curve: percent(&name("Pump Curve"), 0.5),
+        }
+    }
+
+    fn settings(&self, tempo: f32) -> (bool, PumpSettings) {
+        (
+            self.on.value(),
+            PumpSettings {
+                rate_hz: 1.0 / self.division.value().seconds(tempo),
+                depth: self.depth.value(),
+                release: self.release.value(),
+                curve: self.curve.value(),
+            },
+        )
+    }
+
+    fn cycle(&self, tempo: f32) -> Option<f64> {
+        Some(beats(&self.division, tempo))
+    }
+}
+
+impl EffectKnobs for WidthParams {
+    type Settings = WidthSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Width"), false),
+            width: percent_between(&name("Width Amount"), 1.3, 0.0, 2.0),
+            mono_below: hertz(&name("Width Mono Below"), 120.0, 20.0, 500.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, WidthSettings) {
+        (
+            self.on.value(),
+            WidthSettings { width: self.width.value(), mono_below_hz: self.mono_below.value() },
+        )
     }
 }
 
@@ -2177,6 +2689,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::dsp::chain::Chain;
 
     #[test]
     fn places_belong_to_their_effects_and_always_make_a_whole_order() {
@@ -2223,5 +2736,123 @@ mod tests {
         let names: BTreeSet<_> = map.iter().map(|(_, param, _)| unsafe { param.name() }).collect();
         assert_eq!(names.len(), ids.len(), "every setting has its own name");
         assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), ids.len());
+    }
+
+    fn set(params: &dyn Params, knobs: f32) {
+        for (id, param, _) in params.param_map() {
+            let value = if id.ends_with("_on") { 1.0 } else { knobs };
+            // SAFETY: the tests keep the parameters alive and use them on one thread.
+            unsafe { param._internal_set_normalized_value(value) };
+        }
+    }
+
+    fn copy(stage: Stage, after: Option<Stage>, knobs: f32) -> CopyParams {
+        let copy = CopyParams { knobs: Arc::new(EffectParams::new(stage)), after };
+        set(copy.knobs.params(), knobs);
+        copy
+    }
+
+    /// Whatever its knobs say, and also in what follows the song or listens to the playing.
+    #[test]
+    fn a_copy_sounds_just_like_the_first() {
+        const RATE: f32 = 48_000.0;
+        let tone = |i: usize| {
+            let t = (i % 9_600) as f32 / RATE;
+            let wave = |h: f32| (std::f32::consts::TAU * 110.0 * h * t).sin() / h;
+            0.3 * (-20.0 * t).exp() * (wave(1.0) + wave(2.0) + wave(3.0))
+        };
+        let input: Vec<f32> = (0..24_000).map(tone).collect();
+        let voice: Vec<f32> = input.iter().rev().copied().collect();
+        let play = |params: &EightfoldParams| {
+            let mut chain = Chain::new(RATE);
+            params.attach(chain.publisher(RATE));
+            // The sides differ, or the width would have nothing to do.
+            let (mut left, mut right) = (input.clone(), input.clone());
+            right.rotate_right(20);
+            for (index, (left, right)) in
+                left.chunks_mut(512).zip(right.chunks_mut(512)).enumerate()
+            {
+                if index == 10 {
+                    chain.align(&params.cycles(97.0), 97.0, 3.3);
+                }
+                let key = &voice[index * 512..][..left.len()];
+                chain.process(&params.settings(97.0), left, right, Some([key, key]));
+            }
+            (left, right, chain.latency())
+        };
+        let silent = || {
+            let params = EightfoldParams::default();
+            for stage in [Stage::Delay, Stage::Reverb] {
+                let switch = params.layers[0].switch(stage).as_ptr();
+                // SAFETY: as in `set`.
+                unsafe { switch._internal_set_normalized_value(0.0) };
+            }
+            params
+        };
+        let dry = play(&silent());
+        for stage in Stage::ALL {
+            let mut heard = false;
+            for knobs in [0.35, 0.65] {
+                let first = silent();
+                let own = copy(stage, None, knobs);
+                let ids: BTreeSet<_> =
+                    own.knobs.params().param_map().into_iter().map(|(id, ..)| id).collect();
+                for (id, param, _) in first.layers[0].param_map() {
+                    if ids.contains(&id) {
+                        let value = if id.ends_with("_on") { 1.0 } else { knobs };
+                        // SAFETY: as in `set`.
+                        unsafe { param._internal_set_normalized_value(value) };
+                    }
+                }
+                let copied = silent();
+                copied.set_copies(0, vec![own]);
+                let expected = play(&first);
+                assert!(expected == play(&copied), "{} at {knobs}", stage_name(stage));
+                heard |= expected != dry;
+            }
+            assert!(heard, "{} does nothing", stage_name(stage));
+        }
+    }
+
+    #[test]
+    fn copies_are_saved_with_the_project() {
+        let params = EightfoldParams::default();
+        let copies = vec![
+            copy(Stage::Drive, Some(Stage::Drive), 0.3),
+            copy(Stage::Drive, None, 0.8),
+            copy(Stage::SynthFilter, Some(Stage::Width), 0.6),
+        ];
+        params.set_copies(1, copies);
+        let saved = params.serialize_fields();
+        let other = EightfoldParams::default();
+        other.set_copies(0, vec![copy(Stage::Eq, None, 0.5)]);
+        other.deserialize_fields(&saved);
+        assert!(other.copies(0).is_empty());
+        let restored = other.copies(1);
+        assert_eq!(restored.len(), 3);
+        for (a, b) in params.copies(1).iter().zip(&restored) {
+            assert!(a.after == b.after && a.knobs.stage() == b.knobs.stage());
+            let maps = [a, b].map(|copy| copy.knobs.params().param_map());
+            for ((id, a, _), (_, b, _)) in maps[0].iter().zip(&maps[1]) {
+                // SAFETY: both copies are still alive.
+                let (a, b) =
+                    unsafe { (a.unmodulated_normalized_value(), b.unmodulated_normalized_value()) };
+                assert!((a - b).abs() < 1e-5, "{id}: {a} became {b}");
+            }
+        }
+
+        other.deserialize_fields(&BTreeMap::new());
+        assert!(other.copies(1).is_empty(), "projects from before there were copies have none");
+    }
+
+    #[test]
+    fn copies_of_later_versions_are_left_out() {
+        let text =
+            "dr_on 1\nc0 zz_ -\nc0_zz_on 1\nc1 dr_ zz_\nc1_dr_on 1\nc1_dr_zz 4\nc1_dr_dr NaN\n";
+        let copies = read_copies(text);
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0].knobs.stage(), Stage::Drive);
+        assert_eq!(copies[0].after, Some(Stage::Drive));
+        assert_eq!(write_copies(&copies), "c0 dr_ dr_\nc0_dr_on 1\n");
     }
 }

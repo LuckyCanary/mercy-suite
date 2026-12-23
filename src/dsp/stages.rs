@@ -1,3 +1,4 @@
+use super::Frame;
 use super::amp::Amp;
 use super::cabinet::Cabinet;
 use super::chorus::Chorus;
@@ -20,7 +21,7 @@ use super::ring_mod::RingMod;
 use super::rotary::Rotary;
 use super::saturation::Saturation;
 use super::sequencer::Sequencer;
-use super::slot::Slot;
+use super::slot::{AnySlot, Effect, Slot};
 use super::sustainer::Sustainer;
 use super::swell::Swell;
 use super::synth_filter::SynthFilter;
@@ -30,7 +31,6 @@ use super::tremolo::Tremolo;
 use super::vocoder::Vocoder;
 use super::wah::Wah;
 use super::width::Width;
-use super::{Frame, Order};
 
 /// Declares every effect that can move within the chain, in the default order, and what is done
 /// to each of them alike.
@@ -72,23 +72,79 @@ macro_rules! stages {
                 }
             }
 
-            pub fn is_off(&self, stage: Stage) -> bool {
+            pub fn latency(&self, stage: Stage, settings: &LayerSettings) -> usize {
                 match stage {
-                    $(Stage::$stage => self.$slot.is_off(),)*
+                    $(Stage::$stage => self.$slot.latency(settings.$slot.0, &settings.$slot.1),)*
                 }
             }
 
-            pub fn switch_off(&mut self) {
-                $(self.$slot.switch_off();)*
+            pub fn get(&self, stage: Stage) -> &dyn AnySlot {
+                match stage {
+                    $(Stage::$stage => &self.$slot,)*
+                }
             }
 
-            pub fn reset(&mut self) {
-                $(self.$slot.reset();)*
+            pub fn get_mut(&mut self, stage: Stage) -> &mut dyn AnySlot {
+                match stage {
+                    $(Stage::$stage => &mut self.$slot,)*
+                }
+            }
+        }
+
+        /// The settings of any one effect.
+        pub enum EffectSettings {
+            $($stage(<$effect as Effect>::Settings),)*
+        }
+
+        /// A slot of its own for a copy of any one effect.
+        pub enum CopySlot {
+            $($stage(Box<Slot<$effect>>),)*
+        }
+
+        impl CopySlot {
+            pub fn new(stage: Stage, sample_rate: f32) -> Self {
+                match stage {
+                    $(Stage::$stage => {
+                        let effect = <$effect>::new(sample_rate);
+                        Self::$stage(Box::new(Slot::new(sample_rate, effect)))
+                    })*
+                }
+            }
+
+            /// Settings of another effect leave the sound as it is.
+            pub fn process(&mut self, on: bool, settings: &EffectSettings, frames: &mut [Frame]) {
+                match (self, settings) {
+                    $((Self::$stage(slot), EffectSettings::$stage(settings)) => {
+                        slot.process(on, settings, frames);
+                    })*
+                    _ => debug_assert!(false, "settings of another effect"),
+                }
+            }
+
+            pub fn latency(&self, on: bool, settings: &EffectSettings) -> usize {
+                match (self, settings) {
+                    $((Self::$stage(slot), EffectSettings::$stage(settings)) => {
+                        slot.latency(on, settings)
+                    })*
+                    _ => 0,
+                }
+            }
+
+            pub fn get(&self) -> &dyn AnySlot {
+                match self {
+                    $(Self::$stage(slot) => &**slot,)*
+                }
+            }
+
+            pub fn get_mut(&mut self) -> &mut dyn AnySlot {
+                match self {
+                    $(Self::$stage(slot) => &mut **slot,)*
+                }
             }
         }
 
         impl LayerSettings {
-            fn is_on(&self, stage: Stage) -> bool {
+            pub fn is_on(&self, stage: Stage) -> bool {
                 match stage {
                     $(Stage::$stage => self.$slot.0,)*
                 }
@@ -128,37 +184,4 @@ stages! {
     Reverb reverb: Reverb,
     Pump pump: Pump,
     Width width: Width,
-}
-
-/// Which effects, by their index in [`Stage::ALL`], have to move to turn `from` into `to`. The
-/// rest already follow each other in the right order. Those that are switched on stay in place
-/// where possible, since moving one interrupts it.
-pub fn moving(from: &Order, to: &Order, settings: &LayerSettings) -> [bool; Stage::ALL.len()] {
-    const COUNT: usize = Stage::ALL.len();
-    let mut place = [0; COUNT];
-    for (index, stage) in to.iter().enumerate() {
-        place[*stage as usize] = index;
-    }
-    // The heaviest run of effects whose places rise, by the effect it ends with.
-    let mut weights = [0; COUNT];
-    let mut previous = [None; COUNT];
-    let mut last = 0;
-    for (end, stage) in from.iter().enumerate() {
-        let before = (0..end)
-            .filter(|earlier| place[from[*earlier] as usize] < place[*stage as usize])
-            .max_by_key(|earlier| weights[*earlier]);
-        let own = if settings.is_on(*stage) { COUNT } else { 1 };
-        weights[end] = own + before.map_or(0, |before| weights[before]);
-        previous[end] = before;
-        if weights[end] > weights[last] {
-            last = end;
-        }
-    }
-    let mut moving = [true; COUNT];
-    let mut kept = Some(last);
-    while let Some(index) = kept {
-        moving[from[index] as usize] = false;
-        kept = previous[index];
-    }
-    moving
 }

@@ -5,6 +5,7 @@ mod cabinet;
 pub mod chain;
 mod chorus;
 mod compressor;
+pub mod copies;
 mod crusher;
 mod delay;
 mod delay_line;
@@ -25,6 +26,7 @@ mod pump;
 mod reverb;
 mod ring_mod;
 mod rotary;
+mod run;
 mod saturation;
 mod sequencer;
 mod shaper;
@@ -68,7 +70,7 @@ pub use ring_mod::{RingModSettings, RingMode};
 pub use rotary::RotarySettings;
 pub use saturation::SaturationSettings;
 pub use sequencer::SequencerSettings;
-pub use stages::Stage;
+pub use stages::{EffectSettings, Stage};
 pub use sustainer::{Harmonic, SustainerSettings};
 pub use swell::SwellSettings;
 pub use synth_filter::{FilterKind, SynthFilterSettings};
@@ -79,7 +81,7 @@ pub use vocoder::VocoderSettings;
 pub use wah::WahSettings;
 pub use width::WidthSettings;
 
-/// The effects in the order the sound runs through them, each exactly once.
+/// The first of each effect in the order the sound runs through them, each exactly once.
 pub type Order = [Stage; Stage::ALL.len()];
 
 /// How many chains play side by side. More can be added, but projects may use every one there is.

@@ -1,4 +1,6 @@
-use super::delay_line::DelayLine;
+use std::sync::Arc;
+
+use super::copies::{Lines, Mailbox, Plan, Publisher};
 use super::layer::{Cycles, Heard, Layer, LayerSettings, Reduction};
 use super::limiter::{Limiter, LimiterSettings};
 use super::slot::Fader;
@@ -10,6 +12,8 @@ const LOUDEST_INPUT: f32 = 1000.0;
 
 /// What all layers share, and each layer's own settings.
 pub struct Settings {
+    /// In beats per minute, for the copies.
+    pub tempo: f32,
     pub bypass: bool,
     pub input_db: f32,
     pub output_db: f32,
@@ -24,13 +28,14 @@ pub struct Chain {
     limiter: Limiter,
     output: Smooth,
     bypass: Fader,
-    /// The untouched input, delayed by the plugin's latency so that bypassing causes no jump.
-    dry: [DelayLine; 2],
+    /// `dry` is the untouched input, delayed by the plugin's latency so that bypassing causes no
+    /// jump, `waiting` belongs to the layers, and the others are what they hear: see [`Heard`].
+    lines: Lines,
     /// What the slowest layer adds to the latency with the settings last given.
     layer_latency: usize,
-    /// See [`Heard`].
-    played: DelayLine,
-    voice: DelayLine,
+    mailbox: Arc<Mailbox>,
+    /// The plan taken over last, until everything it replaces is silent and handed back.
+    replaced: Option<Box<Plan>>,
 }
 
 /// What the meters show for one stretch of audio.
@@ -51,12 +56,46 @@ impl Chain {
             layers,
             output: Smooth::new(sample_rate, 20.0),
             bypass: Fader::new(sample_rate),
-            dry: std::array::from_fn(|_| DelayLine::new(longest)),
+            lines: Lines::new(longest),
             layer_latency: 0,
-            played: DelayLine::new(longest + BLOCK),
-            voice: DelayLine::new(longest + BLOCK),
+            mailbox: Arc::default(),
+            replaced: None,
             limiter,
         }
+    }
+
+    /// What gives this chain its copies. There must only be one.
+    pub fn publisher(&self, sample_rate: f32) -> Publisher {
+        let layer = self.layers[0].longest_latency();
+        Publisher::new(self.mailbox.clone(), sample_rate, self.limiter.latency(), layer)
+    }
+
+    /// Hands back what the last plan replaced, and takes over the next.
+    fn exchange_plans(&mut self) {
+        if let Some(plan) = &mut self.replaced {
+            let layers = self.layers.iter_mut().zip(&mut plan.layers);
+            // Every layer must get its turn, so this can't stop at the first that isn't ready.
+            if !layers.fold(true, |ready, (layer, plan)| layer.hand_back(plan) && ready) {
+                return;
+            }
+            self.mailbox.give_back(&mut self.replaced);
+        }
+        if self.replaced.is_none()
+            && let Some(mut plan) = self.mailbox.take()
+        {
+            for (layer, plan) in self.layers.iter_mut().zip(&mut plan.layers) {
+                layer.take_over(plan);
+            }
+            if let Some(lines) = &mut plan.lines {
+                self.lines.move_into(lines);
+            }
+            self.replaced = Some(plan);
+        }
+    }
+
+    /// Whether an effect that can sound on forever is on.
+    pub fn rings(&self, settings: &Settings) -> bool {
+        self.layers.iter().zip(&settings.layers).any(|(layer, settings)| layer.rings(settings))
     }
 
     /// In samples, for the settings last given: that of the slowest layer that is on. The others
@@ -67,9 +106,9 @@ impl Chain {
 
     /// Puts the waves that follow the tempo where they belong `beats` into the song, for the next
     /// sample.
-    pub fn align(&mut self, cycles: &[Cycles; LAYERS], beats: f64) {
+    pub fn align(&mut self, cycles: &[Cycles; LAYERS], tempo: f32, beats: f64) {
         for (layer, cycles) in self.layers.iter_mut().zip(cycles) {
-            layer.align(cycles, beats);
+            layer.align(cycles, tempo, beats);
         }
     }
 
@@ -82,6 +121,10 @@ impl Chain {
         right: &mut [f32],
         sidechain: Option<[&[f32]; 2]>,
     ) -> Levels {
+        self.exchange_plans();
+        for layer in &mut self.layers {
+            layer.read_copies(settings.tempo);
+        }
         let mut levels = Levels::default();
         for (index, (left, right)) in
             left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)).enumerate()
@@ -126,7 +169,8 @@ impl Chain {
         let mut dry = [[0.0; 2]; BLOCK];
         let dry = &mut dry[..frames.len()];
         for (delayed, frame) in dry.iter_mut().zip(frames.iter_mut()) {
-            for ((delayed, sample), line) in delayed.iter_mut().zip(frame).zip(&mut self.dry) {
+            for ((delayed, sample), line) in delayed.iter_mut().zip(frame).zip(&mut self.lines.dry)
+            {
                 *sample = if sample.is_finite() {
                     sample.clamp(-LOUDEST_INPUT, LOUDEST_INPUT)
                 } else {
@@ -141,8 +185,9 @@ impl Chain {
         if self.bypass.is_fully_on() {
             // The limiter keeps its delayed sound current, and the rest starts over with a fade.
             self.limiter.process(false, &settings.limiter.1, frames);
-            for (layer, settings) in self.layers.iter_mut().zip(&settings.layers) {
-                layer.switch_off(settings);
+            let layers = self.layers.iter_mut().zip(&mut self.lines.waiting);
+            for ((layer, waiting), settings) in layers.zip(&settings.layers) {
+                layer.switch_off(settings, waiting);
             }
             frames.copy_from_slice(dry);
             return;
@@ -152,16 +197,18 @@ impl Chain {
         for (frame, voice) in frames.iter_mut().zip(voice) {
             let gain = self.input.next();
             *frame = frame.map(|sample| sample * gain);
-            self.played.push(0.5 * (frame[0] + frame[1]));
-            self.voice.push(*voice);
+            self.lines.played.push(0.5 * (frame[0] + frame[1]));
+            self.lines.voice.push(*voice);
         }
         let mut mix = [[0.0; 2]; BLOCK];
         let mix = &mut mix[..frames.len()];
-        let heard = Heard { frames, played: &self.played, voice: &self.voice };
+        let Lines { played, voice, waiting, .. } = &mut self.lines;
+        let heard = Heard { frames, played, voice };
         let any_solo = settings.layers.iter().any(|layer| layer.on && layer.solo);
-        for (layer, settings) in self.layers.iter_mut().zip(&settings.layers) {
+        let layers = self.layers.iter_mut().zip(waiting);
+        for ((layer, waiting), settings) in layers.zip(&settings.layers) {
             let audible = !settings.mute && (settings.solo || !any_solo);
-            layer.process(settings, audible, self.layer_latency, &heard, mix);
+            layer.process(settings, audible, self.layer_latency, &heard, waiting, mix);
         }
         frames.copy_from_slice(mix);
         self.limiter.process(settings.limiter.0, &settings.limiter.1, frames);
@@ -178,16 +225,16 @@ impl Chain {
 
     pub fn reset(&mut self) {
         self.input.reset();
-        for layer in &mut self.layers {
-            layer.reset();
+        for (layer, waiting) in self.layers.iter_mut().zip(&mut self.lines.waiting) {
+            layer.reset(waiting);
         }
         self.limiter.reset();
         self.output.reset();
         self.bypass.reset();
-        for line in &mut self.dry {
+        for line in &mut self.lines.dry {
             line.clear();
         }
-        self.played.clear();
-        self.voice.clear();
+        self.lines.played.clear();
+        self.lines.voice.clear();
     }
 }

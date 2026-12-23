@@ -28,10 +28,6 @@ impl Sequencer {
     pub fn new(sample_rate: f32) -> Self {
         Self { sample_rate, phase: 0.0, semitones: 0.0, shifter: PitchShifter::new(sample_rate) }
     }
-
-    pub fn align(&mut self, phase: f32) {
-        self.phase = phase;
-    }
 }
 
 impl Effect for Sequencer {
@@ -59,5 +55,9 @@ impl Effect for Sequencer {
     fn reset(&mut self) {
         self.shifter.reset();
         self.semitones = 0.0;
+    }
+
+    fn align(&mut self, phase: f32) {
+        self.phase = phase;
     }
 }

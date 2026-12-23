@@ -6,7 +6,7 @@ use nice_plug::prelude::Params;
 
 use super::chain::{Chain, Levels, Settings};
 use super::*;
-use crate::params::EightfoldParams;
+use crate::params::{CopyParams, EffectParams, EightfoldParams};
 
 const RATE: f32 = 48_000.0;
 
@@ -1174,9 +1174,9 @@ fn synced_effects_follow_the_song() {
         (true, PumpSettings { rate_hz: 2.0, depth: 1.0, release: 0.5, curve: 0.0 });
     let mut chain = Chain::new(RATE);
     // Half a beat in, the pump is back up and dips again half a beat (12000 samples) later.
-    let cycles =
-        Cycles { tremolo: None, trance_gate: 4.0, sequencer: 2.0, synth_filter: 4.0, pump: 1.0 };
-    chain.align(&[(); LAYERS].map(|()| cycles), 10.5);
+    let mut cycles = [None; Stage::ALL.len()];
+    cycles[Stage::Pump as usize] = Some(1.0);
+    chain.align(&[cycles; LAYERS], 120.0, 10.5);
     let mut left = vec![0.5; RATE as usize];
     let mut right = left.clone();
     chain.process(&settings, &mut left, &mut right, None);
@@ -1588,7 +1588,7 @@ fn drive_keeps_its_loudness() {
     }
 }
 
-/// Counts the allocations of threads that ask for it. Allocating on the audio thread can wait on
+/// Counts what threads that ask for it allocate and free. Either on the audio thread can wait on
 /// a lock, which shows as rare dropouts, so processing must never do it.
 struct CountingAllocator;
 
@@ -1608,6 +1608,9 @@ unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: std::alloc::Layout) {
+        if COUNTING.try_with(std::cell::Cell::get).unwrap_or(false) {
+            ALLOCATIONS.with(|count| count.set(count.get() + 1));
+        }
         // SAFETY: as in `alloc`.
         unsafe { std::alloc::System.dealloc(pointer, layout) }
     }
@@ -1631,6 +1634,16 @@ fn processing_never_allocates() {
     });
     let choices = [layered, reordered, all_off(), bypassed];
     let mut chain = Chain::new(RATE);
+    let of_each = Stage::ALL.map(|stage| CopyParams {
+        knobs: std::sync::Arc::new(EffectParams::new(stage)),
+        after: Some(stage),
+    });
+    for (_, param, _) in of_each.iter().flat_map(|copy| copy.knobs.params().param_map()) {
+        // SAFETY: the copies are alive, and nothing else uses them yet.
+        unsafe { param._internal_set_normalized_value(1.0) };
+    }
+    params.set_copies(0, of_each.into());
+    params.attach(chain.publisher(RATE));
     let mut left = noise(4, 4_096);
     let mut right = noise(5, 4_096);
     let left_voice = noise(7, 4_096);
@@ -1641,7 +1654,7 @@ fn processing_never_allocates() {
         let settings = if round % 5 == 4 { &from_knobs } else { &choices[round % 5] };
         let voice = &left_voice[..size];
         chain.process(settings, &mut left[..size], &mut right[..size], Some([voice, voice]));
-        chain.align(&params.cycles(90.0), 7.25);
+        chain.align(&params.cycles(90.0), 90.0, 7.25);
     }
     COUNTING.with(|on| on.set(false));
     assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);
@@ -1865,8 +1878,13 @@ fn reordering_only_interrupts_what_has_to_move() {
     let mut settings = all_off();
     settings.layers[0].drive.0 = true;
     let moved = |to: &Order, settings: &Settings| -> Vec<Stage> {
-        let moving = stages::moving(&Stage::ALL, to, &settings.layers[0]);
-        Stage::ALL.into_iter().filter(|stage| moving[*stage as usize]).collect()
+        let is_on =
+            |node| matches!(node, run::Node::First(stage) if settings.layers[0].is_on(stage));
+        let mut moves = Vec::new();
+        let [from, to] = [&Stage::ALL, to].map(|order| order.map(run::Node::First));
+        run::find_moves(&from, &to, is_on, &mut moves);
+        let moves = Stage::ALL.into_iter().zip(moves);
+        moves.filter(|(_, to)| to.held).map(|(stage, _)| stage).collect()
     };
     assert_eq!(moved(&Stage::ALL, &settings), []);
     assert_eq!(moved(&order_with(Stage::Reverb, 0), &settings), [Stage::Reverb]);
@@ -2175,4 +2193,204 @@ fn amp_knobs_shape_its_clipping_and_blend_in_the_dry_sound() {
 
     let dry = run(&with(AmpSettings { mix: 0.0, ..pushed }), sine(1_000.0, 1.0));
     assert_near(tone_db(&dry, 1_000.0), 0.0, 0.1, "dry path");
+}
+
+type ReadKnobs = dyn Fn() -> (bool, EffectSettings) + Send + Sync;
+
+/// A copy whose knobs stay as they are.
+struct Fixed(Stage, Box<ReadKnobs>);
+
+impl copies::Knobs for Fixed {
+    fn stage(&self) -> Stage {
+        self.0
+    }
+
+    fn read(&self, _tempo: f32) -> (bool, EffectSettings) {
+        (self.1)()
+    }
+
+    fn cycle(&self, _tempo: f32) -> Option<f64> {
+        None
+    }
+}
+
+fn copy(
+    stage: Stage,
+    after: Option<Stage>,
+    settings: impl Fn() -> EffectSettings + Send + Sync + 'static,
+) -> copies::Placed {
+    let read = Box::new(move || (true, settings()));
+    copies::Placed { knobs: std::sync::Arc::new(Fixed(stage, read)), after }
+}
+
+fn poly_copy(after: Option<Stage>) -> copies::Placed {
+    copy(Stage::Pitch, after, || EffectSettings::Pitch(shifter(true, &[(0.0, 1.0)], 0.0)))
+}
+
+fn low_pass_copy(after: Option<Stage>, high_cut: f32) -> copies::Placed {
+    copy(Stage::Filter, after, move || {
+        EffectSettings::Filter(FilterSettings { low_cut: 20.0, high_cut, resonance: 0.7 })
+    })
+}
+
+fn chain_with(copies: Vec<copies::Placed>) -> Chain {
+    let chain = Chain::new(RATE);
+    chain.publisher(RATE).publish(&[copies, Vec::new(), Vec::new()]);
+    chain
+}
+
+#[test]
+fn copies_play_in_their_place_beside_the_first() {
+    let mut settings = all_off();
+    settings.layers[0].drive.0 = true;
+    let input: Vec<f32> = sine(440.0, 1.0).iter().map(|x| 0.5 * x).collect();
+    let third = |copies: Vec<copies::Placed>| {
+        let (mut left, mut right) = (input.clone(), input.clone());
+        chain_with(copies).process(&settings, &mut left, &mut right, None);
+        tone_db(&left, 1_320.0) - tone_db(&left, 440.0)
+    };
+    let none = third(Vec::new());
+    let before = third(vec![low_pass_copy(None, 500.0)]);
+    let once = third(vec![low_pass_copy(Some(Stage::Drive), 500.0)]);
+    let twice = third(vec![
+        low_pass_copy(Some(Stage::Drive), 500.0),
+        low_pass_copy(Some(Stage::Drive), 500.0),
+    ]);
+    assert!(once < before - 10.0, "{once} dB behind the drive, {before} dB in front");
+    assert_near(twice - once, once - none, 0.5, "the second copy cuts as much as the first");
+}
+
+/// Every Poly shifter adds its frame, and the lines grow for it while the sound goes on.
+#[test]
+fn latencies_of_copies_add_up_and_layers_still_line_up() {
+    let input = noise(21, 3 * RATE as usize);
+    let mut settings = all_off();
+    settings.layers[1] = plain_layer();
+    let mut chain = Chain::new(RATE);
+    let mut publisher = chain.publisher(RATE);
+    let (mut left, mut right) = (input.clone(), input.clone());
+    let second = RATE as usize;
+    chain.process(&settings, &mut left[..second], &mut right[..second], None);
+    let polys = || [poly_copy(None), poly_copy(Some(Stage::Eq)), poly_copy(Some(Stage::Width))];
+    publisher.publish(&[polys().into(), Vec::new(), Vec::new()]);
+    for (left, right) in left[second..].chunks_mut(480).zip(right[second..].chunks_mut(480)) {
+        chain.process(&settings, left, right, None);
+    }
+    let frame = shifter_frame();
+    assert_eq!(chain.latency(), latency_off() + 3 * frame);
+    let start = 2 * second;
+    for (output, input) in left[start..].iter().zip(&input[start - chain.latency()..]) {
+        assert_near(*output, 2.0 * input, 0.01, "both layers at once");
+    }
+
+    settings.bypass = true;
+    let (mut left, mut right) = (input.clone(), input.clone());
+    chain.process(&settings, &mut left, &mut right, None);
+    for (output, input) in left[second..].iter().zip(&input[second - chain.latency()..]) {
+        assert_near(*output, *input, 1e-6, "bypassed");
+    }
+}
+
+/// What a Poly shifter adds to the latency.
+fn shifter_frame() -> usize {
+    let mut settings = all_off();
+    settings.layers[0].pitch = (true, shifter(true, &[(0.0, 1.0)], 0.0));
+    let mut chain = Chain::new(RATE);
+    chain.process(&settings, &mut [0.0; 64], &mut [0.0; 64], None);
+    chain.latency() - latency_off()
+}
+
+#[test]
+fn listeners_hear_in_time_behind_copies() {
+    let mut settings = all_off();
+    settings.layers[0].synth_voice.0 = true;
+    settings.layers[0].synth_voice.1.mix = 1.0;
+    let mut chain = chain_with(vec![poly_copy(None), poly_copy(None)]);
+    let mut left = vec![0.0; RATE as usize / 2];
+    left.extend(sine(220.0, 0.5).iter().map(|x| 0.3 * x));
+    let mut right = left.clone();
+    chain.process(&settings, &mut left, &mut right, None);
+    let start = left.iter().position(|x| x.abs() > 0.02).expect("the voice plays");
+    let late = (start as f32 - (RATE / 2.0 + chain.latency() as f32)) / RATE;
+    assert!((-0.045..0.06).contains(&late), "the voice starts {late} s after the note");
+}
+
+#[test]
+fn changing_copies_while_playing_neither_clicks_nor_allocates() {
+    let boost = |after| {
+        copy(Stage::Eq, after, || EffectSettings::Eq(EqSettings { low_db: 6.0, ..all_off_eq() }))
+    };
+    let (first, second) = (boost(None), boost(Some(Stage::Drive)));
+    let moved = copies::Placed { after: Some(Stage::Width), ..first.clone() };
+    let steps = [
+        vec![first.clone()],
+        vec![first.clone(), second.clone()],
+        vec![second.clone(), moved.clone()],
+        vec![moved.clone(), poly_copy(None)],
+        Vec::new(),
+        vec![first, second],
+    ];
+    let step = RATE as usize / 4;
+    let input: Vec<f32> = sine(220.0, 2.0).iter().map(|x| 0.2 * x).collect();
+    let bend = |part: &[f32]| {
+        part.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0f32, f32::max)
+    };
+    // As loud as it gets with both boosts.
+    let steady = 4.0 * bend(&input);
+    let settings = all_off();
+    let mut chain = Chain::new(RATE);
+    let mut publisher = chain.publisher(RATE);
+    let (mut left, mut right) = (input.clone(), input);
+    for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
+        if let Some(copies) = round.checked_sub(1).and_then(|round| steps.get(round)) {
+            // Twice in a row, so the second replaces a plan nobody has taken yet.
+            publisher.publish(&[copies.clone(), Vec::new(), Vec::new()]);
+            publisher.publish(&[copies.clone(), copies.clone(), Vec::new()]);
+        }
+        COUNTING.with(|on| on.set(true));
+        for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
+            chain.process(&settings, left, right, None);
+        }
+        COUNTING.with(|on| on.set(false));
+    }
+    assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);
+    let sharpest = bend(&left[step / 2..]);
+    assert!(sharpest < 1.5 * steady, "bends by {sharpest}, steady {steady}");
+}
+
+fn all_off_eq() -> EqSettings {
+    EqSettings {
+        low_db: 0.0,
+        low_hz: 100.0,
+        mid_db: 0.0,
+        mid_hz: 1_000.0,
+        mid_q: 0.7,
+        high_db: 0.0,
+        high_hz: 8_000.0,
+    }
+}
+
+/// A copy that is removed and brought back before the audio thread noticed must still play once.
+#[test]
+fn copies_brought_back_play_once() {
+    let settings = all_off();
+    let cut = low_pass_copy(None, 500.0);
+    let level = |plans: &[Vec<copies::Placed>]| {
+        let mut chain = Chain::new(RATE);
+        let mut publisher = chain.publisher(RATE);
+        let (mut left, mut right) = (sine(2_000.0, 0.1), sine(2_000.0, 0.1));
+        publisher.publish(&[vec![cut.clone()], Vec::new(), Vec::new()]);
+        chain.process(&settings, &mut left, &mut right, None);
+        for plan in plans {
+            publisher.publish(&[plan.clone(), Vec::new(), Vec::new()]);
+        }
+        let (mut left, mut right) = (sine(2_000.0, 1.0), sine(2_000.0, 1.0));
+        for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
+            chain.process(&settings, left, right, None);
+        }
+        tone_db(&left, 2_000.0)
+    };
+    let steady = level(&[]);
+    assert_near(level(&[Vec::new(), vec![cut.clone()]]), steady, 0.1, "brought back");
+    assert!(level(&[Vec::new()]) > steady + 10.0, "removed");
 }

@@ -72,10 +72,6 @@ impl SynthFilter {
             filters: Default::default(),
         }
     }
-
-    pub fn align(&mut self, phase: f32) {
-        self.phase = phase;
-    }
 }
 
 fn coefficients(kind: FilterKind, sample_rate: f32, hz: f32, q: f32) -> Coefficients {
@@ -144,5 +140,9 @@ impl Effect for SynthFilter {
         self.first.reset();
         self.second.reset();
         self.filters = Default::default();
+    }
+
+    fn align(&mut self, phase: f32) {
+        self.phase = phase;
     }
 }

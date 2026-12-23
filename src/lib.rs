@@ -106,6 +106,7 @@ impl Plugin for Eightfold {
     ) -> bool {
         self.mono_input = audio_io_layout.main_input_channels == NonZeroU32::new(1);
         self.chain = Chain::new(buffer_config.sample_rate);
+        self.params.attach(self.chain.publisher(buffer_config.sample_rate));
         self.tuner = Tuner::new(buffer_config.sample_rate);
         self.latency = self.chain.latency();
         context.set_latency_samples(self.latency as u32);
@@ -129,7 +130,7 @@ impl Plugin for Eightfold {
         let settings = self.params.settings(tempo as f32);
         // While the song plays, synced effects follow its beats instead of only their speed.
         if let (true, Some(beats)) = (transport.playing, transport.pos_beats()) {
-            self.chain.align(&self.params.cycles(tempo as f32), beats);
+            self.chain.align(&self.params.cycles(tempo as f32), tempo as f32, beats);
         }
 
         let [left, right] = buffer.as_slice() else {
@@ -161,7 +162,7 @@ impl Plugin for Eightfold {
             self.repaint.request_repaint();
         }
 
-        if settings.layers.iter().any(|layer| layer.on && (layer.delay.0 || layer.reverb.0)) {
+        if self.chain.rings(&settings) {
             ProcessStatus::KeepAlive
         } else {
             let tail = (SHORT_TAIL_SECONDS * context.transport().sample_rate) as usize;

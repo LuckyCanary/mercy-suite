@@ -1,7 +1,10 @@
+use std::mem::swap;
+
 use super::amp::AmpSettings;
 use super::cabinet::CabinetSettings;
 use super::chorus::ChorusSettings;
 use super::compressor::CompressorSettings;
+use super::copies::{EffectCopy, Key, LayerPlan};
 use super::crusher::CrusherSettings;
 use super::delay::DelaySettings;
 use super::delay_line::{DelayLine, Tap};
@@ -18,13 +21,14 @@ use super::pump::PumpSettings;
 use super::reverb::ReverbSettings;
 use super::ring_mod::RingModSettings;
 use super::rotary::RotarySettings;
+use super::run::{Move, Node, find_moves};
 use super::saturation::SaturationSettings;
 use super::sequencer::SequencerSettings;
-use super::slot::Fader;
+use super::slot::{AnySlot, Fader};
 use super::smooth::Smooth;
-use super::stages::{Slots, moving};
+use super::stages::Slots;
 use super::sustainer::SustainerSettings;
-use super::swell::{self, SwellSettings};
+use super::swell::SwellSettings;
 use super::synth_filter::SynthFilterSettings;
 use super::synth_voice::SynthVoiceSettings;
 use super::trance_gate::TranceGateSettings;
@@ -34,7 +38,8 @@ use super::wah::WahSettings;
 use super::width::WidthSettings;
 use super::{BLOCK, Frame, Order, Stage, db_to_gain};
 
-/// How a layer sits in the mix, and each of its effects' switch and settings.
+/// How a layer sits in the mix, and the switch and settings of the first of each effect. Its
+/// copies have their own [`Knobs`](super::copies::Knobs).
 pub struct LayerSettings {
     pub on: bool,
     pub level_db: f32,
@@ -75,19 +80,9 @@ pub struct LayerSettings {
     pub width: (bool, WidthSettings),
 }
 
-/// How many beats each wave that follows the tempo lasts.
-#[derive(Clone, Copy)]
-pub struct Cycles {
-    /// None while the tremolo keeps its own speed.
-    pub tremolo: Option<f64>,
-    /// The whole pattern, not one step.
-    pub trance_gate: f64,
-    /// The whole sequence, not one step.
-    pub sequencer: f64,
-    /// One sweep of the synth filter.
-    pub synth_filter: f64,
-    pub pump: f64,
-}
+/// How many beats the wave of the first of each effect lasts, by [`Stage::ALL`]. None for those
+/// that don't follow the tempo.
+pub type Cycles = [Option<f64>; Stage::ALL.len()];
 
 /// How far a layer's effects turned the sound down, at most.
 #[derive(Clone, Copy, Default)]
@@ -110,79 +105,138 @@ pub struct Heard<'a> {
 /// One chain of effects, in an order that can change while they play, and its place in the mix.
 /// It costs nothing while it is off.
 pub struct Layer {
+    /// The first of each effect.
     slots: Slots,
-    /// The order now playing, which follows the settings once the effects that move are silent.
-    order: Order,
-    /// What the pitch shifter adds to the latency with the settings last given.
-    pitch_latency: usize,
-    /// How far ahead the swell listens, in samples.
-    swell_lookahead: usize,
-    /// What the swell's lookahead adds to the latency, while it is on.
-    swell_latency: usize,
+    copies: Vec<EffectCopy>,
+    /// Which copies there should be, and where.
+    places: Vec<(Key, Option<Stage>)>,
+    /// Copies that have fallen silent and wait to be freed elsewhere.
+    leaving: Vec<EffectCopy>,
+    /// The order now playing, which follows the wanted one once the effects that move are silent.
+    playing: Vec<Node>,
+    wanted: Vec<Node>,
+    moves: Vec<Move>,
+    /// The order of the first effects that the wanted one was made from. None once the copies
+    /// have changed since.
+    order: Option<Order>,
+    /// Whether copies taken over last are not all in place yet, or those they replace not gone.
+    settling: bool,
+    /// What the effects add to the latency with the settings last given.
+    latency: usize,
     fader: Fader,
     gains: [Smooth; 2],
-    /// Keeps the sound until the slowest layer has caught up.
-    waiting: [DelayLine; 2],
     wait: Tap,
 }
 
 impl Layer {
     pub fn new(sample_rate: f32) -> Self {
-        let slots = Slots::new(sample_rate);
-        let swell_lookahead = swell::lookahead(sample_rate);
-        let longest = slots.pitch.effect.longest_latency() + swell_lookahead;
+        let nodes = || Vec::with_capacity(Stage::ALL.len());
+        let mut playing = nodes();
+        playing.extend(Stage::ALL.map(Node::First));
         Self {
-            slots,
-            order: Stage::ALL,
-            pitch_latency: 0,
-            swell_lookahead,
-            swell_latency: 0,
+            slots: Slots::new(sample_rate),
+            copies: Vec::new(),
+            places: Vec::new(),
+            leaving: Vec::new(),
+            playing,
+            wanted: nodes(),
+            moves: Vec::with_capacity(Stage::ALL.len()),
+            order: None,
+            settling: false,
+            latency: 0,
             fader: Fader::new(sample_rate),
             gains: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
-            waiting: std::array::from_fn(|_| DelayLine::new(longest)),
             wait: Tap::new(sample_rate),
         }
     }
 
-    /// The most [`prepare`](Self::prepare) can return.
+    /// The most [`prepare`](Self::prepare) can return without any copies.
     pub fn longest_latency(&self) -> usize {
-        self.slots.pitch.effect.longest_latency() + self.swell_lookahead
+        Stage::ALL.iter().map(|stage| self.slots.get(*stage).longest_latency()).sum()
     }
 
-    /// Takes over what decides the latency, and returns it in samples. It changes with the pitch
-    /// shifter's mode and the swell.
+    /// Takes over the copies in the plan and leaves there what they replace, except for those
+    /// that must fade out first: see [`hand_back`](Self::hand_back).
+    pub fn take_over(&mut self, plan: &mut LayerPlan) {
+        if !self.fader.is_off() {
+            for copy in &mut plan.copies {
+                copy.slot.get_mut().switch_off();
+            }
+        }
+        plan.copies.append(&mut self.copies);
+        plan.playing.append(&mut self.playing);
+        swap(&mut self.copies, &mut plan.copies);
+        swap(&mut self.playing, &mut plan.playing);
+        swap(&mut self.places, &mut plan.places);
+        swap(&mut self.leaving, &mut plan.leaving);
+        swap(&mut self.wanted, &mut plan.wanted);
+        swap(&mut self.moves, &mut plan.moves);
+        self.order = None;
+        self.settling = true;
+    }
+
+    /// Moves the copies that are gone into the plan they left with. False while some still fade.
+    pub fn hand_back(&mut self, plan: &mut LayerPlan) -> bool {
+        if !self.settling {
+            plan.leaving.append(&mut self.leaving);
+        }
+        !self.settling
+    }
+
+    /// Reads the knobs of the copies, once per buffer.
+    pub fn read_copies(&mut self, tempo: f32) {
+        for copy in &mut self.copies {
+            (copy.on, copy.settings) = copy.knobs.read(tempo);
+        }
+    }
+
+    /// Takes over what decides the latency, and returns it in samples.
     pub fn prepare(&mut self, settings: &LayerSettings) -> usize {
-        self.pitch_latency =
-            if settings.pitch.0 { self.slots.pitch.effect.latency(&settings.pitch.1) } else { 0 };
-        self.swell_latency = if settings.swell.0 { self.swell_lookahead } else { 0 };
-        self.pitch_latency + self.swell_latency
+        let first = Stage::ALL.iter().map(|stage| self.slots.latency(*stage, settings));
+        // Those on their way out no longer count, just like effects that are switched off.
+        let staying = self.copies.iter().filter(|copy| is_placed(&self.places, copy.key));
+        self.latency = first.sum::<usize>() + staying.map(EffectCopy::latency).sum::<usize>();
+        self.latency
+    }
+
+    /// Whether an effect that can sound on forever is on.
+    pub fn rings(&self, settings: &LayerSettings) -> bool {
+        let endless = |copy: &EffectCopy| {
+            copy.on && matches!(copy.knobs.stage(), Stage::Delay | Stage::Reverb)
+        };
+        settings.on && (settings.delay.0 || settings.reverb.0 || self.copies.iter().any(endless))
     }
 
     /// See [`Chain::align`](super::chain::Chain::align).
-    pub fn align(&mut self, cycles: &Cycles, beats: f64) {
+    pub fn align(&mut self, cycles: &Cycles, tempo: f32, beats: f64) {
         let phase = |cycle: f64| (beats / cycle).rem_euclid(1.0) as f32;
-        if let Some(cycle) = cycles.tremolo {
-            self.slots.tremolo.effect.align(phase(cycle));
+        for (stage, cycle) in Stage::ALL.into_iter().zip(cycles) {
+            if let Some(cycle) = cycle {
+                self.slots.get_mut(stage).align(phase(*cycle));
+            }
         }
-        self.slots.trance_gate.effect.align(phase(cycles.trance_gate));
-        self.slots.sequencer.effect.align(phase(cycles.sequencer));
-        self.slots.synth_filter.effect.align(phase(cycles.synth_filter));
-        self.slots.pump.effect.align(phase(cycles.pump));
+        for copy in &mut self.copies {
+            if let Some(cycle) = copy.knobs.cycle(tempo) {
+                copy.slot.get_mut().align(phase(cycle));
+            }
+        }
     }
 
     /// Adds the layer to the mix, `latency` samples behind the input. An inaudible layer plays on
-    /// in silence, so it comes back with its echoes and at the same latency.
+    /// in silence, so it comes back with its echoes and at the same latency. `waiting` keeps its
+    /// sound until the slowest layer has caught up.
     pub fn process(
         &mut self,
         settings: &LayerSettings,
         audible: bool,
         latency: usize,
         heard: &Heard,
+        waiting: &mut [DelayLine; 2],
         mix: &mut [Frame],
     ) {
         self.fader.set(settings.on);
         if self.fader.is_off() {
-            self.switch_off(settings);
+            self.switch_off(settings, waiting);
             return;
         }
 
@@ -198,11 +252,11 @@ impl Layer {
             gain.set(level * side);
         }
         // A layer that is fading out no longer counts towards the latency.
-        let wait = latency.saturating_sub(self.pitch_latency + self.swell_latency);
+        let wait = latency.saturating_sub(self.latency);
         for (frame, mix) in frames.iter().zip(mix) {
             let amount = self.fader.next();
             self.wait.advance(wait);
-            let channels = self.waiting.iter_mut().zip(&mut self.gains);
+            let channels = waiting.iter_mut().zip(&mut self.gains);
             for ((sample, mix), (line, gain)) in frame.iter().zip(mix).zip(channels) {
                 // Fading only what comes out would let the sound start with a click after the wait.
                 line.push(sample * amount);
@@ -212,43 +266,74 @@ impl Layer {
     }
 
     /// Runs everything that can move. For a new order, the effects that have to move fade out
-    /// where they are and fade in again at their new place, while the others play on.
+    /// where they are and fade in again at their new place, while the others play on. So do copies
+    /// that come or go.
     fn run_effects(&mut self, settings: &LayerSettings, heard: &Heard, frames: &mut [Frame]) {
-        let mut held = [false; Stage::ALL.len()];
-        if self.order != settings.order {
-            held = moving(&self.order, &settings.order, settings);
-            let silent = |stage: &Stage| !held[*stage as usize] || self.slots.is_off(*stage);
-            if self.order.iter().all(silent) {
-                self.order = settings.order;
-                held.fill(false);
-            }
+        self.update_wanted(&settings.order);
+        let mut moving = self.playing != self.wanted;
+        if moving {
+            let is_on = |node| match node {
+                Node::First(stage) => settings.is_on(stage),
+                Node::Copy(key) => find(&self.copies, key).is_some_and(|copy| copy.on),
+            };
+            find_moves(&self.playing, &self.wanted, is_on, &mut self.moves);
+            let is_off = |node: &Node| match node {
+                Node::First(stage) => self.slots.get(*stage).is_off(),
+                Node::Copy(key) => find(&self.copies, *key).is_none_or(|c| c.slot.get().is_off()),
+            };
+            moving =
+                self.playing.iter().zip(&self.moves).any(|(node, to)| to.held && !is_off(node));
+        }
+        if !moving {
+            self.settle();
         }
 
         // How far the sound has fallen behind the input by the time it reaches an effect.
         let mut late = 0;
-        let count = frames.len();
-        for stage in self.order {
-            match stage {
-                Stage::SynthVoice => {
-                    let played = latest(heard.played, late, count);
-                    self.slots.synth_voice.effect.listen(&played[..count]);
+        for (index, node) in self.playing.iter().enumerate() {
+            let held = moving && self.moves[index].held;
+            match node {
+                Node::First(stage) => {
+                    self.slots.get_mut(*stage).listen(heard, late, frames.len());
+                    self.slots.process(*stage, held, settings, frames);
+                    late += self.slots.latency(*stage, settings);
                 }
-                Stage::Swell => {
-                    let levels = latest(heard.played, late, count).map(f32::abs);
-                    self.slots.swell.effect.listen(&levels[..count]);
+                Node::Copy(key) => {
+                    let Some(copy) = self.copies.iter_mut().find(|copy| copy.key == *key) else {
+                        continue;
+                    };
+                    copy.slot.get_mut().listen(heard, late, frames.len());
+                    copy.slot.process(copy.on && !held, &copy.settings, frames);
+                    if is_placed(&self.places, *key) {
+                        late += copy.latency();
+                    }
                 }
-                Stage::Vocoder => {
-                    let voice = latest(heard.voice, late, count);
-                    self.slots.vocoder.effect.listen(&voice[..count]);
-                }
-                _ => {}
             }
-            self.slots.process(stage, held[stage as usize], settings, frames);
-            late += match stage {
-                Stage::Pitch => self.pitch_latency,
-                Stage::Swell => self.swell_latency,
-                _ => 0,
-            };
+        }
+    }
+
+    /// Puts the copies behind the first effects they belong to.
+    fn update_wanted(&mut self, order: &Order) {
+        if self.order.as_ref() == Some(order) {
+            return;
+        }
+        self.wanted.clear();
+        for stage in std::iter::once(None).chain(order.iter().copied().map(Some)) {
+            self.wanted.extend(stage.map(Node::First));
+            let behind = self.places.iter().filter(|(_, after)| *after == stage);
+            self.wanted.extend(behind.map(|(key, _)| Node::Copy(*key)));
+        }
+        self.order = Some(*order);
+    }
+
+    /// Starts the wanted order. Everything that moves must be silent.
+    fn settle(&mut self) {
+        self.playing.clear();
+        self.playing.extend_from_slice(&self.wanted);
+        if self.settling {
+            let gone = |copy: &mut EffectCopy| !is_placed(&self.places, copy.key);
+            self.leaving.extend(self.copies.extract_if(.., gone));
+            self.settling = false;
         }
     }
 
@@ -264,35 +349,44 @@ impl Layer {
     }
 
     /// Stops at once and forgets all sound. The layer starts over with a fade.
-    pub fn switch_off(&mut self, settings: &LayerSettings) {
-        self.slots.switch_off();
-        self.order = settings.order;
+    pub fn switch_off(&mut self, settings: &LayerSettings, waiting: &mut [DelayLine; 2]) {
+        self.each_slot(|slot| slot.switch_off());
+        self.update_wanted(&settings.order);
+        self.settle();
         self.fader.switch_off();
-        self.forget();
+        self.forget(waiting);
     }
 
-    pub fn reset(&mut self) {
-        self.slots.reset();
+    pub fn reset(&mut self, waiting: &mut [DelayLine; 2]) {
+        self.each_slot(|slot| slot.reset());
         self.fader.reset();
-        self.forget();
+        self.forget(waiting);
     }
 
-    fn forget(&mut self) {
+    fn each_slot(&mut self, change: impl Fn(&mut dyn AnySlot)) {
+        for stage in Stage::ALL {
+            change(self.slots.get_mut(stage));
+        }
+        for copy in &mut self.copies {
+            change(copy.slot.get_mut());
+        }
+    }
+
+    fn forget(&mut self, waiting: &mut [DelayLine; 2]) {
         for gain in &mut self.gains {
             gain.reset();
         }
-        for line in &mut self.waiting {
+        for line in waiting {
             line.clear();
         }
         self.wait.reset();
     }
 }
 
-/// The last `count` samples pushed, or as many from `late` samples before.
-fn latest(line: &DelayLine, late: usize, count: usize) -> [f32; BLOCK] {
-    let mut samples = [0.0; BLOCK];
-    for (index, sample) in samples[..count].iter_mut().enumerate() {
-        *sample = line.read(late + count - 1 - index);
-    }
-    samples
+fn find(copies: &[EffectCopy], key: Key) -> Option<&EffectCopy> {
+    copies.iter().find(|copy| copy.key == key)
+}
+
+fn is_placed(places: &[(Key, Option<Stage>)], key: Key) -> bool {
+    places.iter().any(|(placed, _)| *placed == key)
 }

@@ -1,3 +1,4 @@
+use super::layer::Heard;
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{Coefficients, Svf};
@@ -91,10 +92,6 @@ impl Vocoder {
         }
     }
 
-    pub fn listen(&mut self, voice: &[f32]) {
-        self.voice[..voice.len()].copy_from_slice(voice);
-    }
-
     fn next_noise(&mut self) -> f32 {
         self.noise ^= self.noise << 13;
         self.noise ^= self.noise >> 17;
@@ -177,5 +174,9 @@ impl Effect for Vocoder {
         self.voice_hiss_level = 0.0;
         self.noise_filter = Svf::default();
         self.mix.reset();
+    }
+
+    fn listen(&mut self, heard: &Heard, late: usize, count: usize) {
+        self.voice = heard.voice.latest(late, count);
     }
 }

@@ -30,10 +30,6 @@ impl Pump {
             gain: Smooth::new(sample_rate, 1.0),
         }
     }
-
-    pub fn align(&mut self, phase: f32) {
-        self.phase = phase;
-    }
 }
 
 impl Effect for Pump {
@@ -54,5 +50,9 @@ impl Effect for Pump {
     fn reset(&mut self) {
         self.depth.reset();
         self.gain.reset();
+    }
+
+    fn align(&mut self, phase: f32) {
+        self.phase = phase;
     }
 }

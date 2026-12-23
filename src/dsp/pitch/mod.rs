@@ -121,15 +121,6 @@ impl PitchShifter {
             played: None,
         }
     }
-
-    /// The delay these settings add, in samples.
-    pub fn latency(&self, settings: &PitchSettings) -> usize {
-        if settings.poly { self.vocoder.latency() } else { 0 }
-    }
-
-    pub fn longest_latency(&self) -> usize {
-        self.vocoder.latency()
-    }
 }
 
 impl Effect for PitchShifter {
@@ -218,5 +209,13 @@ impl Effect for PitchShifter {
         self.poly.reset();
         self.splicer_stale = true;
         self.vocoder_stale = true;
+    }
+
+    fn latency(&self, settings: &PitchSettings) -> usize {
+        if settings.poly { self.vocoder.latency() } else { 0 }
+    }
+
+    fn longest_latency(&self) -> usize {
+        self.vocoder.latency()
     }
 }

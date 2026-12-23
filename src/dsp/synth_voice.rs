@@ -1,5 +1,6 @@
 use std::f32::consts::TAU;
 
+use super::layer::Heard;
 use super::pitch::tracker::Tracker;
 use super::slot::Effect;
 use super::smooth::Smooth;
@@ -149,11 +150,6 @@ impl SynthVoice {
             noise: 0x9e37_79b9,
             mix: Smooth::new(sample_rate, 20.0),
         }
-    }
-
-    /// Pitch is found in the sound as played, before drive muddies it.
-    pub fn listen(&mut self, played: &[f32]) {
-        self.played[..played.len()].copy_from_slice(played);
     }
 
     fn next_noise(&mut self) -> f32 {
@@ -328,5 +324,10 @@ impl Effect for SynthVoice {
         self.level = 0.0;
         self.breath_filter = Svf::default();
         self.mix.reset();
+    }
+
+    /// Pitch is found in the sound as played, before drive muddies it.
+    fn listen(&mut self, heard: &Heard, late: usize, count: usize) {
+        self.played = heard.played.latest(late, count);
     }
 }
