@@ -37,6 +37,9 @@ USE
   at set intervals (Level 0 leaves them out) for harmonies. "Poly" shifts
   chords too, but delays the sound by 85 ms, which the DAW makes up for;
   leave it off for single notes and bass lines, which then play at once.
+- Sequencer (Rhythm page): steps a held note through a pattern in time
+  with the song, such as an arpeggio, octaves or a trill. Rate is the
+  length of each step, Glide slides between them. Single notes only.
 - Swell: fades every note in, like rolling up a volume pedal after each
   pick, and shuts out noise between notes. Attack is how long the fade
   takes. Raise Threshold if string or pick noise still gets through or
@@ -53,7 +56,8 @@ USE
   running a bypassed plugin.
 - "Presets" at the top has starting points. Synth Swell, Organ, Violin,
   Harpsichord, Muted Trumpet, Bass Guitar and Talking Guitar turn the
-  guitar into other instruments. To save your own in Reaper, use the +
+  guitar into other instruments; Arpeggiator plays a held note as an
+  arpeggio. To save your own in Reaper, use the +
   button at the top of the FX window.
 
 UNINSTALL

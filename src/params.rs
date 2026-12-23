@@ -5,8 +5,8 @@ use crate::dsp::{
     ChorusSettings, CompressorSettings, CrusherSettings, DelaySettings, DriveKind, DriveSettings,
     EqSettings, FilterSettings, FlangerSettings, GateSettings, LimiterSettings, MAX_DELAY_SECONDS,
     PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, STEPS, SaturationSettings,
-    SwellSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings,
-    WidthSettings,
+    SequencerSettings, SwellSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice,
+    WahSettings, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -35,6 +35,8 @@ pub struct EightfoldParams {
     pub crusher: CrusherParams,
     #[nested(group = "Pitch")]
     pub pitch: PitchParams,
+    #[nested(group = "Sequencer")]
+    pub sequencer: SequencerParams,
     #[nested(group = "Swell")]
     pub swell: SwellParams,
     #[nested(group = "Vocoder")]
@@ -217,6 +219,20 @@ pub struct PitchParams {
     pub semitones_3: FloatParam,
     #[id = "ps_l3"]
     pub level_3: FloatParam,
+}
+
+#[derive(Params)]
+pub struct SequencerParams {
+    #[id = "sq_on"]
+    pub on: BoolParam,
+    #[id = "sq_pt"]
+    pub pattern: EnumParam<StepPattern>,
+    #[id = "sq_dv"]
+    pub division: EnumParam<Division>,
+    #[id = "sq_gl"]
+    pub glide: FloatParam,
+    #[id = "sq_mx"]
+    pub mix: FloatParam,
 }
 
 #[derive(Params)]
@@ -451,6 +467,62 @@ impl GatePattern {
     }
 }
 
+/// The sequencer's patterns, in semitones from the played note.
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum StepPattern {
+    #[id = "oct"]
+    #[name = "Octaves"]
+    Octaves,
+    #[id = "maj"]
+    #[name = "Major Arp"]
+    MajorArpeggio,
+    #[id = "min"]
+    #[name = "Minor Arp"]
+    MinorArpeggio,
+    #[id = "mjr"]
+    #[name = "Major Up Down"]
+    MajorUpDown,
+    #[id = "mnr"]
+    #[name = "Minor Up Down"]
+    MinorUpDown,
+    #[id = "pow"]
+    #[name = "Power"]
+    Power,
+    #[id = "sus"]
+    #[name = "Sus"]
+    Suspended,
+    #[id = "pen"]
+    #[name = "Pentatonic"]
+    Pentatonic,
+    #[id = "scl"]
+    #[name = "Scale"]
+    Scale,
+    #[id = "trl"]
+    #[name = "Trill"]
+    Trill,
+    #[id = "dwn"]
+    #[name = "Octave Down"]
+    OctaveDown,
+}
+
+impl StepPattern {
+    fn steps(self) -> &'static [i8] {
+        match self {
+            Self::Octaves => &[0, 12],
+            Self::MajorArpeggio => &[0, 4, 7, 12],
+            Self::MinorArpeggio => &[0, 3, 7, 12],
+            Self::MajorUpDown => &[0, 4, 7, 12, 7, 4],
+            Self::MinorUpDown => &[0, 3, 7, 12, 7, 3],
+            Self::Power => &[0, 7, 12, 7],
+            Self::Suspended => &[0, 5, 7, 12],
+            Self::Pentatonic => &[0, 3, 5, 7, 10, 12, 10, 7, 5, 3],
+            Self::Scale => &[0, 2, 4, 5, 7, 9, 11, 12, 11, 9, 7, 5, 4, 2],
+            Self::Trill => &[0, 2],
+            Self::OctaveDown => &[0, -12],
+        }
+    }
+}
+
 /// Note lengths for the effects that follow the tempo, shortest first. T is a triplet, D is dotted.
 #[derive(Enum, Clone, Copy, PartialEq)]
 pub enum Division {
@@ -532,6 +604,8 @@ impl EightfoldParams {
         Cycles {
             tremolo: self.tremolo.sync.value().then(|| beats(&self.tremolo.division)),
             trance_gate: STEPS as f64 * beats(&self.trance_gate.division),
+            sequencer: self.sequencer.pattern.value().steps().len() as f64
+                * beats(&self.sequencer.division),
             pump: beats(&self.pump.division),
         }
     }
@@ -548,6 +622,7 @@ impl EightfoldParams {
             saturation,
             crusher,
             pitch,
+            sequencer,
             swell,
             vocoder,
             chorus,
@@ -665,6 +740,15 @@ impl EightfoldParams {
                         },
                     ],
                     mix: pitch.mix.value(),
+                },
+            ),
+            sequencer: (
+                sequencer.on.value(),
+                SequencerSettings {
+                    rate_hz: 1.0 / sequencer.division.value().seconds(tempo),
+                    steps: sequencer.pattern.value().steps(),
+                    glide: sequencer.glide.value(),
+                    mix: sequencer.mix.value(),
                 },
             ),
             swell: (
@@ -889,6 +973,13 @@ impl Default for EightfoldParams {
                 level_2: percent("Pitch Voice 2 Level", 0.0),
                 semitones_3: semitones("Pitch Voice 3", 12.0),
                 level_3: percent("Pitch Voice 3 Level", 0.0),
+            },
+            sequencer: SequencerParams {
+                on: switch("Sequencer", false),
+                pattern: EnumParam::new("Sequencer Pattern", StepPattern::MajorArpeggio),
+                division: EnumParam::new("Sequencer Division", Division::Sixteenth),
+                glide: percent("Sequencer Glide", 0.0),
+                mix: percent("Sequencer Mix", 1.0),
             },
             swell: SwellParams {
                 on: switch("Swell", false),

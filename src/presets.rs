@@ -444,6 +444,24 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        // A held note played back as a rising and falling arpeggio, in time with the song.
+        name: "Arpeggiator",
+        values: &[
+            ("cp_on", 1.0),
+            ("cp_th", -30.0),
+            ("cp_ra", 4.0),
+            ("cp_mk", 8.0),
+            ("dr_on", 1.0),
+            ("dr_dr", 10.0),
+            ("sq_on", 1.0),
+            ("sq_pt", 3.0),
+            ("sq_gl", 0.1),
+            ("dl_fb", 0.35),
+            ("dl_mx", 0.25),
+            ("rv_mx", 0.2),
+        ],
+    },
+    Preset {
         name: "Fifths & Octaves",
         values: &[
             ("ps_on", 1.0),

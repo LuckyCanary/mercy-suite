@@ -74,7 +74,7 @@ impl Page {
             Page::Dynamics => &[&[2, 5, 3, 7], &[6, 4]],
             Page::Drive => &[&[5, 3, 3]],
             Page::Modulation => &[&[5, 3, 4], &[5, 4]],
-            Page::Rhythm => &[&[5, 4]],
+            Page::Rhythm => &[&[4, 5, 4]],
             Page::Space => &[&[5, 5, 3]],
             Page::Synth => &[&[7, 2, 4]],
         }
@@ -90,7 +90,7 @@ impl Page {
             Page::Modulation => {
                 &[&p.wah.on, &p.chorus.on, &p.flanger.on, &p.phaser.on, &p.tremolo.on]
             }
-            Page::Rhythm => &[&p.trance_gate.on, &p.pump.on],
+            Page::Rhythm => &[&p.sequencer.on, &p.trance_gate.on, &p.pump.on],
             Page::Space => &[&p.delay.on, &p.reverb.on, &p.width.on],
             Page::Synth => &[&p.pitch.on, &p.swell.on, &p.vocoder.on],
         };
@@ -329,6 +329,14 @@ impl EightfoldEditor {
 
     fn draw_rhythm(&self, board: &mut Board<'_, impl Cells>) {
         let params = &*self.params;
+        let sequencer = &params.sequencer;
+        board
+            .card("Sequencer", &sequencer.on)
+            .knob("Pattern", &sequencer.pattern)
+            .knob("Rate", &sequencer.division)
+            .knob("Glide", &sequencer.glide)
+            .knob("Mix", &sequencer.mix);
+
         let trance_gate = &params.trance_gate;
         board
             .card("Trance Gate", &trance_gate.on)

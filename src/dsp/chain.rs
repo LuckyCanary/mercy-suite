@@ -14,6 +14,7 @@ use super::pitch::{PitchSettings, PitchShifter};
 use super::pump::{Pump, PumpSettings};
 use super::reverb::{Reverb, ReverbSettings};
 use super::saturation::{Saturation, SaturationSettings};
+use super::sequencer::{Sequencer, SequencerSettings};
 use super::slot::{Fader, Slot};
 use super::smooth::Smooth;
 use super::swell::{self, Swell, SwellSettings};
@@ -41,6 +42,7 @@ pub struct Settings {
     pub saturation: (bool, SaturationSettings),
     pub crusher: (bool, CrusherSettings),
     pub pitch: (bool, PitchSettings),
+    pub sequencer: (bool, SequencerSettings),
     pub swell: (bool, SwellSettings),
     pub vocoder: (bool, VocoderSettings),
     pub chorus: (bool, ChorusSettings),
@@ -67,6 +69,7 @@ pub struct Chain {
     saturation: Slot<Saturation>,
     crusher: Slot<Crusher>,
     pitch: Slot<PitchShifter>,
+    sequencer: Slot<Sequencer>,
     swell: Slot<Swell>,
     vocoder: Slot<Vocoder>,
     chorus: Slot<Chorus>,
@@ -104,6 +107,8 @@ pub struct Cycles {
     pub tremolo: Option<f64>,
     /// The whole pattern, not one step.
     pub trance_gate: f64,
+    /// The whole sequence, not one step.
+    pub sequencer: f64,
     pub pump: f64,
 }
 
@@ -133,6 +138,7 @@ impl Chain {
             saturation: Slot::new(sample_rate, Saturation::new(sample_rate)),
             crusher: Slot::new(sample_rate, Crusher::new(sample_rate)),
             pitch: Slot::new(sample_rate, pitch),
+            sequencer: Slot::new(sample_rate, Sequencer::new(sample_rate)),
             swell: Slot::new(sample_rate, Swell::new(sample_rate)),
             vocoder: Slot::new(sample_rate, Vocoder::new(sample_rate)),
             chorus: Slot::new(sample_rate, Chorus::new(sample_rate)),
@@ -171,6 +177,7 @@ impl Chain {
             self.tremolo.effect.align(phase(cycle));
         }
         self.trance_gate.effect.align(phase(cycles.trance_gate));
+        self.sequencer.effect.align(phase(cycles.sequencer));
         self.pump.effect.align(phase(cycles.pump));
     }
 
@@ -251,6 +258,7 @@ impl Chain {
             self.saturation.switch_off();
             self.crusher.switch_off();
             self.pitch.switch_off();
+            self.sequencer.switch_off();
             self.swell.switch_off();
             self.vocoder.switch_off();
             self.chorus.switch_off();
@@ -288,6 +296,7 @@ impl Chain {
         self.saturation.process(settings.saturation.0, &settings.saturation.1, frames);
         self.crusher.process(settings.crusher.0, &settings.crusher.1, frames);
         self.pitch.process(settings.pitch.0, &settings.pitch.1, frames);
+        self.sequencer.process(settings.sequencer.0, &settings.sequencer.1, frames);
         // Kept running while the swell is off, so switching it on doesn't start from silence.
         for frame in frames.iter_mut() {
             for (sample, line) in frame.iter_mut().zip(&mut self.swell_delay) {
@@ -331,6 +340,7 @@ impl Chain {
         self.saturation.reset();
         self.crusher.reset();
         self.pitch.reset();
+        self.sequencer.reset();
         self.swell.reset();
         self.vocoder.reset();
         self.chorus.reset();

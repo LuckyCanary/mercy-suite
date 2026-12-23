@@ -355,6 +355,21 @@ fn poly_shifts_every_note_of_a_chord() {
 }
 
 #[test]
+fn sequencer_steps_the_pitch_in_time() {
+    let mut settings = all_off();
+    settings.sequencer.0 = true;
+    // Octaves, half a second a step: up an octave from 0.5 s, back down from 1 s.
+    settings.sequencer.1.steps = &[0, 12];
+    settings.sequencer.1.rate_hz = 2.0;
+    let output = run(&settings, sine(220.0, 1.5));
+    let second = RATE as usize;
+    let up = &output[..second];
+    assert!(tone_db(up, 440.0) > tone_db(up, 220.0) + 20.0, "second step an octave up");
+    let back = &output[..output.len()];
+    assert!(tone_db(back, 220.0) > tone_db(back, 440.0) + 20.0, "back to the played note");
+}
+
+#[test]
 fn harmony_voices_play_beside_the_original() {
     for poly in [false, true] {
         let mut settings = all_off();
@@ -580,7 +595,7 @@ fn synced_effects_follow_the_song() {
     settings.pump = (true, PumpSettings { rate_hz: 2.0, depth: 1.0, release: 0.5, curve: 0.0 });
     let mut chain = Chain::new(RATE);
     // Half a beat in, the pump is back up and dips again half a beat (12000 samples) later.
-    chain.align(&Cycles { tremolo: None, trance_gate: 4.0, pump: 1.0 }, 10.5);
+    chain.align(&Cycles { tremolo: None, trance_gate: 4.0, sequencer: 2.0, pump: 1.0 }, 10.5);
     let mut left = vec![0.5; RATE as usize];
     let mut right = left.clone();
     chain.process(&settings, &mut left, &mut right, None);
@@ -903,6 +918,7 @@ fn everything_on() -> Settings {
     s.saturation.0 = true;
     s.crusher.0 = true;
     s.pitch.0 = true;
+    s.sequencer.0 = true;
     s.swell.0 = true;
     s.vocoder.0 = true;
     s.chorus.0 = true;
