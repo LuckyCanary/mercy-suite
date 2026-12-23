@@ -1,4 +1,4 @@
-use super::lerp;
+use super::{BLOCK, lerp};
 
 /// A delay buffer. A delay of 0 is the sample pushed last.
 pub struct DelayLine {
@@ -47,6 +47,26 @@ impl DelayLine {
         ((cubic * t + square) * t + slope_b) * t + b
     }
 
+    /// The last `count` samples pushed, or as many from `late` samples before.
+    pub fn latest(&self, late: usize, count: usize) -> [f32; BLOCK] {
+        let mut samples = [0.0; BLOCK];
+        for (index, sample) in samples[..count].iter_mut().enumerate() {
+            *sample = self.read(late + count - 1 - index);
+        }
+        samples
+    }
+
+    /// Goes on in a line at least as long without losing any sound, and leaves the old one there.
+    pub fn move_into(&mut self, longer: &mut Self) {
+        let length = self.samples.len();
+        let (recent, oldest) = self.samples.split_at(self.newest + 1);
+        longer.samples[..oldest.len()].copy_from_slice(oldest);
+        longer.samples[oldest.len()..length].copy_from_slice(recent);
+        longer.newest = length - 1;
+        longer.filled = self.filled;
+        std::mem::swap(self, longer);
+    }
+
     pub fn clear(&mut self) {
         self.filled = 0;
     }
@@ -83,8 +103,20 @@ impl Tap {
     }
 
     pub fn read(&self, line: &DelayLine) -> f32 {
-        let new = line.read(self.to);
-        if self.fade >= 1.0 { new } else { lerp(line.read(self.from), new, self.fade) }
+        self.read_further(line, 0.0)
+    }
+
+    /// Reads `extra` samples further back, between samples when that is not a whole number.
+    pub fn read_further(&self, line: &DelayLine, extra: f32) -> f32 {
+        let at = |delay: usize| {
+            if extra > 0.0 {
+                line.read_between((delay as f32 + extra).max(1.0))
+            } else {
+                line.read(delay)
+            }
+        };
+        let new = at(self.to);
+        if self.fade >= 1.0 { new } else { lerp(at(self.from), new, self.fade) }
     }
 
     pub fn reset(&mut self) {

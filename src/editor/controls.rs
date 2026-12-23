@@ -1,22 +1,209 @@
+//! Knobs, switches and the like, and how they change settings.
+
+use std::cell::Cell;
 use std::f32::consts::PI;
+use std::marker::PhantomData;
 
+use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Align2, Event, Id, MouseWheelUnit, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui,
-    Vec2, pos2, vec2,
+    Align2, Area, Button, Color32, Event, Id, Key, MouseWheelUnit, Order, Popup,
+    PopupCloseBehavior, Pos2, Rect, Response, ScrollArea, Sense, SetOpenCommand, Shape, Stroke,
+    StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
-use nice_plug::prelude::{BoolParam, Param, ParamSetter};
+use nice_plug::context::gui::GuiContext;
+use nice_plug::prelude::{Param, ParamPtr};
 
-use super::theme;
+use super::{modulation, theme};
+use crate::library::Targets;
+use crate::modulation::KnobMoves;
+use crate::params::{EDITS, EightfoldParams};
 
-pub const KNOB_SIZE: Vec2 = vec2(62.0, 82.0);
+pub const KNOB_SIZE: Vec2 = vec2(68.0, 96.0);
 
-const RADIUS: f32 = 19.0;
+const RADIUS: f32 = 24.0;
+/// Where a modulation's range is drawn, outside the knob's own ring.
+const MODULATION_RADIUS: f32 = 28.5;
+/// The bottom part of a knob, which shows its value and takes a typed one.
+const VALUE_HEIGHT: f32 = 20.0;
 const START_ANGLE: f32 = 0.75 * PI;
 const SWEEP: f32 = 1.5 * PI;
 /// Pixels of vertical movement for the whole range.
 const DRAG_DISTANCE: f32 = 200.0;
 const FINE: f32 = 0.1;
 const POINTS_PER_NOTCH: f32 = 50.0;
+
+/// What the footer says while the pointer rests on nothing in particular.
+pub const GENERAL_HINT: &str = "Drag a knob up or down, with Shift for fine steps. Double-click \
+                                resets it, a click on its value lets you type one.";
+
+/// Any parameter, whether the host knows it or not, for as long as it is borrowed.
+#[derive(Clone, Copy)]
+pub struct Setting<'a> {
+    param: ParamPtr,
+    borrowed: PhantomData<&'a ()>,
+}
+
+impl<'a, P: Param> From<&'a P> for Setting<'a> {
+    fn from(param: &'a P) -> Self {
+        Self { param: param.as_ptr(), borrowed: PhantomData }
+    }
+}
+
+impl Setting<'_> {
+    pub fn id(self) -> Id {
+        Id::unique(self.param)
+    }
+
+    /// As set, without what the host or a modulation adds.
+    pub fn value(self) -> f32 {
+        // SAFETY: here and below, the parameter is borrowed for as long as this exists.
+        unsafe { self.param.unmodulated_normalized_value() }
+    }
+
+    pub fn is_on(self) -> bool {
+        self.value() > 0.5
+    }
+
+    fn default(self) -> f32 {
+        // SAFETY: see `value`.
+        unsafe { self.param.default_normalized_value() }
+    }
+
+    /// Between which positions the plugin's sources, or else the host, move the setting.
+    fn moved_range(self, moves: Option<&KnobMoves>) -> Option<(f32, f32)> {
+        // SAFETY: see `value`.
+        let (set, played) = (self.value(), unsafe { self.param.modulated_normalized_value() });
+        match moves.filter(|moves| !moves.pulls.is_empty()) {
+            Some(moves) => Some(moves.range(played)),
+            None => (set != played).then(|| (set.min(played), set.max(played))),
+        }
+    }
+
+    pub fn is(self, param: ParamPtr) -> bool {
+        self.param == param
+    }
+
+    pub fn text(self, value: f32) -> String {
+        // SAFETY: see `value`.
+        unsafe { self.param.normalized_value_to_string(value, true) }
+    }
+
+    fn parse(self, text: &str) -> Option<f32> {
+        // SAFETY: see `value`.
+        let value = unsafe { self.param.string_to_normalized_value(text) }?;
+        value.is_finite().then(|| value.clamp(0.0, 1.0))
+    }
+
+    /// The names to choose from, for settings that aren't numbers.
+    fn choices(self) -> Option<Vec<(f32, String)>> {
+        let ParamPtr::EnumParam(_) = self.param else { return None };
+        // SAFETY: see `value`.
+        let last = unsafe { self.param.step_count() }?;
+        let at = |index: usize| index as f32 / last as f32;
+        Some((0..=last).map(|index| (at(index), self.text(at(index)))).collect())
+    }
+
+    fn step(self, from: f32, up: bool, fine: bool) -> f32 {
+        // SAFETY: see `value`.
+        unsafe {
+            if up {
+                self.param.next_normalized_step(from, fine)
+            } else {
+                self.param.previous_normalized_step(from, fine)
+            }
+        }
+    }
+}
+
+/// What the controls leave behind for the rest of the window.
+#[derive(Default)]
+pub struct Notes {
+    /// Explains whatever the pointer rests on.
+    pub hint: Cell<&'static str>,
+    last_edit: Cell<i32>,
+    /// Whether anything was changed by hand since this was last reset.
+    pub edited: Cell<bool>,
+}
+
+/// Changes settings. The host is asked for those it knows. It doesn't know those of copies, which
+/// are set directly.
+#[derive(Clone, Copy)]
+pub struct Hand<'a> {
+    pub host: &'a GuiContext,
+    pub params: &'a EightfoldParams,
+    pub notes: &'a Notes,
+    pub for_copy: bool,
+}
+
+impl Hand<'_> {
+    fn begin(&self, setting: Setting) {
+        if !self.for_copy {
+            // SAFETY: the setting is borrowed.
+            unsafe { self.host.raw_begin_set_parameter(setting.param) };
+        }
+    }
+
+    fn set(&self, setting: Setting, value: f32) {
+        self.notes.edited.set(true);
+        // SAFETY: the setting is borrowed, and storing its value is a single atomic write that the
+        // audio thread may read at any time.
+        unsafe {
+            if self.for_copy {
+                setting.param._internal_set_normalized_value(value);
+            } else {
+                self.host.raw_set_parameter_normalized(setting.param, value);
+            }
+        }
+    }
+
+    fn end(&self, setting: Setting) {
+        if self.for_copy {
+            self.mark_edit();
+        } else {
+            // SAFETY: the setting is borrowed.
+            unsafe { self.host.raw_end_set_parameter(setting.param) };
+        }
+    }
+
+    pub fn change(&self, setting: Setting, value: f32) {
+        self.begin(setting);
+        self.set(setting, value);
+        self.end(setting);
+    }
+
+    /// Changes many settings of a copy, and its files, as one step.
+    pub fn change_copy(&self, targets: &Targets) {
+        for (param, value) in &targets.knobs {
+            // SAFETY: targets are used up while the parameters they were made from are borrowed.
+            unsafe { param._internal_set_normalized_value(*value) };
+        }
+        targets.choose_files();
+        self.mark_edit();
+    }
+
+    /// Tells the host that the saved state is no longer the same, after a change to what it doesn't
+    /// know. Hosts save the whole state for their undo when a parameter has been moved, so one that
+    /// does nothing else moves here.
+    pub fn mark_edit(&self) {
+        let edits = &self.params.edits;
+        // The host may take a while to pass on the last value, and an undo sets an older one.
+        let mut next = (self.notes.last_edit.get() + 1) % (EDITS + 1);
+        if next == edits.value() {
+            next = (next + 1) % (EDITS + 1);
+        }
+        self.notes.last_edit.set(next);
+        let setter = self.host.param_setter();
+        setter.begin_set_parameter(edits);
+        setter.set_parameter(edits, next);
+        setter.end_set_parameter(edits);
+    }
+
+    pub fn explain(&self, response: &Response, hint: &'static str) {
+        if response.hovered() || response.dragged() {
+            self.notes.hint.set(hint);
+        }
+    }
+}
 
 /// Where a knob's coloured arc starts.
 #[derive(Clone, Copy)]
@@ -25,177 +212,429 @@ pub enum Origin {
     Centre,
 }
 
-pub fn knob<P: Param>(
-    ui: &Ui,
-    setter: &ParamSetter,
-    rect: Rect,
-    label: &str,
-    param: &P,
-    origin: Origin,
-    on: bool,
-) {
-    let response = ui.interact(rect, Id::unique(param.name()), Sense::click_and_drag());
-    handle_input(ui, setter, param, &response);
-
-    let value = param.modulated_normalized_value();
-    let painter = ui.painter();
-    let centre = pos2(rect.center().x, rect.top() + RADIUS + 5.0);
-    let accent = theme::dim_unless(on, theme::ACCENT);
-    let body = if response.hovered() || response.dragged() { theme::TRACK } else { theme::KNOB };
-    painter.circle_filled(centre, RADIUS - 4.0, body);
-    painter.add(arc(centre, 0.0, 1.0, Stroke::new(3.0, theme::TRACK)));
-    let from: f32 = match origin {
-        Origin::Minimum => 0.0,
-        Origin::Centre => 0.5,
-    };
-    painter.add(arc(centre, from.min(value), from.max(value), Stroke::new(3.0, accent)));
-    painter.line_segment(
-        [on_circle(centre, value, 6.0), on_circle(centre, value, RADIUS - 5.0)],
-        Stroke::new(2.0, theme::dim_unless(on, theme::TEXT)),
-    );
-
-    painter.text(
-        pos2(centre.x, rect.top() + 47.0),
-        Align2::CENTER_TOP,
-        label,
-        theme::small(),
-        theme::dim_unless(on, theme::TEXT_WEAK),
-    );
-    painter.text(
-        pos2(centre.x, rect.top() + 62.0),
-        Align2::CENTER_TOP,
-        param.normalized_value_to_string(value, true),
-        theme::small(),
-        theme::dim_unless(on, theme::TEXT),
-    );
+impl Origin {
+    fn position(self) -> f32 {
+        match self {
+            Origin::Minimum => 0.0,
+            Origin::Centre => 0.5,
+        }
+    }
 }
 
-fn handle_input<P: Param>(ui: &Ui, setter: &ParamSetter, param: &P, response: &Response) {
-    if response.double_clicked() {
-        change(setter, param, param.default_normalized_value());
+/// A setting as a card shows it.
+#[derive(Clone, Copy)]
+pub struct Control<'a> {
+    pub label: &'static str,
+    pub setting: Setting<'a>,
+    pub origin: Origin,
+}
+
+/// Draws controls that belong together.
+#[derive(Clone, Copy)]
+pub struct Panel<'a> {
+    pub ui: &'a Ui,
+    pub hand: Hand<'a>,
+    pub color: Color32,
+    /// Whether what they control is switched on.
+    pub on: bool,
+}
+
+impl Panel<'_> {
+    /// `moves` is what moves it, or nothing for a knob that can't be moved.
+    pub fn knob(
+        &self,
+        rect: Rect,
+        control: Control,
+        hint: &'static str,
+        moves: Option<&KnobMoves>,
+    ) {
+        let Self { ui, hand, on, .. } = *self;
+        let Control { label, setting, origin } = control;
+        let response = ui.interact(rect, setting.id(), Sense::click_and_drag());
+        hand.explain(&response, hint);
+        self.turn(setting, &response, -response.drag_delta().y / DRAG_DISTANCE);
+        let value_rect =
+            Rect::from_min_max(pos2(rect.left(), rect.bottom() - VALUE_HEIGHT), rect.max);
+        let over_value = !response.dragged() && ui.rect_contains_pointer(value_rect);
+        let typing = self.edit_value(setting, &response, value_rect, over_value, moves);
+
+        let value = setting.value();
+        let painter = ui.painter();
+        let color = theme::dim_unless(on, self.color);
+        let active = response.dragged() || response.hovered() && !over_value;
+        let centre = pos2(rect.center().x, rect.top() + RADIUS + 6.0);
+        painter.add(arc(centre, RADIUS, 0.0, 1.0, Stroke::new(4.0, theme::TRACK)));
+        let from = origin.position();
+        painter.add(arc(centre, RADIUS, from.min(value), from.max(value), Stroke::new(4.0, color)));
+        if let Some((low, high)) = setting.moved_range(moves) {
+            let stroke = Stroke::new(2.0, theme::dim_unless(on, theme::MOTION));
+            painter.add(arc(centre, MODULATION_RADIUS, low, high, stroke));
+        }
+        if let Some(moves) = moves.filter(|moves| !moves.pulls.is_empty()) {
+            let now = on_circle(centre, moves.now.unwrap_or(value), MODULATION_RADIUS);
+            painter.circle_filled(now, 3.0, theme::dim_unless(on, theme::TEXT));
+        }
+        let body = RADIUS - 5.5;
+        painter.circle_filled(centre + vec2(0.0, 1.5), body, theme::BACKGROUND);
+        painter.circle(
+            centre,
+            body,
+            if active { theme::TRACK } else { theme::RAISED },
+            Stroke::new(1.0, theme::TRACK),
+        );
+        painter.line_segment(
+            [on_circle(centre, value, 7.0), on_circle(centre, value, body - 2.0)],
+            Stroke::new(2.5, theme::dim_unless(on, theme::TEXT)),
+        );
+
+        painter.text(
+            pos2(centre.x, value_rect.top() - 1.0),
+            Align2::CENTER_BOTTOM,
+            label,
+            theme::small(),
+            theme::dim_unless(on, theme::TEXT_WEAK),
+        );
+        if typing {
+            return;
+        }
+        if over_value {
+            painter.rect_filled(value_rect.shrink2(vec2(2.0, 1.0)), 4.0, theme::RAISED);
+        }
+        painter.text(
+            value_rect.center(),
+            Align2::CENTER_CENTER,
+            setting.text(value),
+            theme::value(),
+            theme::dim_unless(on, theme::TEXT),
+        );
     }
 
-    // The exact drag position is kept apart from the value, which may only move in steps.
-    let position = response.id.with("drag");
-    if response.drag_started() {
-        setter.begin_set_parameter(param);
-        ui.data_mut(|data| data.insert_temp(position, param.unmodulated_normalized_value()));
+    /// A flat bar with its label and value inside, dragged sideways. It needs little height.
+    pub fn slider(&self, rect: Rect, control: Control, hint: &'static str) {
+        let Self { ui, hand, on, .. } = *self;
+        let Control { label, setting, origin } = control;
+        let response = ui.interact(rect, setting.id(), Sense::click_and_drag());
+        hand.explain(&response, hint);
+        self.turn(setting, &response, response.drag_delta().x / rect.width());
+        if self.edit_value(setting, &response, rect, false, None) {
+            return;
+        }
+
+        let value = setting.value();
+        let painter = ui.painter();
+        let active = response.hovered() || response.dragged();
+        painter.rect_filled(rect, 4.0, if active { theme::TRACK } else { theme::RAISED });
+        let from = origin.position();
+        let at = |position: f32| rect.left() + position * rect.width();
+        let line = Rect::from_x_y_ranges(
+            at(from.min(value))..=at(from.max(value)),
+            rect.bottom() - 3.0..=rect.bottom(),
+        );
+        painter.rect_filled(line, 1.0, theme::dim_unless(on, self.color));
+        painter.text(
+            rect.center() - vec2(0.0, 1.0),
+            Align2::CENTER_CENTER,
+            format!("{label} {}", setting.text(value)),
+            theme::small(),
+            theme::dim_unless(on, theme::TEXT),
+        );
     }
-    if response.dragged() {
-        let fine = if ui.input(|input| input.modifiers.shift) { FINE } else { 1.0 };
-        let moved = -response.drag_delta().y / DRAG_DISTANCE * fine;
-        let value = ui.data_mut(|data| {
-            let value: &mut f32 =
-                data.get_temp_mut_or(position, param.unmodulated_normalized_value());
-            *value = (*value + moved).clamp(0.0, 1.0);
-            *value
+
+    /// The menu of a setting, and choosing or typing its value. Returns whether one is being typed
+    /// where the value would be.
+    fn edit_value(
+        &self,
+        setting: Setting,
+        response: &Response,
+        rect: Rect,
+        over_value: bool,
+        moves: Option<&KnobMoves>,
+    ) -> bool {
+        let choices = setting.choices();
+        let mut start = over_value && response.clicked();
+        context_menu(response, |ui| {
+            self.setting_menu(ui, setting, &mut start);
+            if let Some(moves) = moves {
+                ui.separator();
+                modulation::draw_menu(ui, self.hand, moves);
+            }
         });
-        setter.set_parameter_normalized(param, value);
-    }
-    if response.drag_stopped() {
-        setter.end_set_parameter(param);
+
+        if let Some(choices) = choices {
+            let open = start.then_some(SetOpenCommand::Toggle);
+            Popup::from_response(response).id(response.id.with("choices")).open_memory(open).show(
+                |ui| {
+                    ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                        for (value, name) in choices {
+                            let chosen = setting.text(setting.value()) == name;
+                            if ui.selectable_label(chosen, name).clicked() {
+                                self.hand.change(setting, value);
+                                ui.close();
+                            }
+                        }
+                    });
+                },
+            );
+            return false;
+        }
+        self.type_value(setting, response.id.with("typed"), rect, start)
     }
 
-    if response.hovered() && !response.dragged() {
-        turn_with_wheel(ui, setter, param, response.id.with("wheel"));
-    }
-}
-
-/// One step per notch. Touchpads send fractions of a notch, which add up until they make one.
-fn turn_with_wheel<P: Param>(ui: &Ui, setter: &ParamSetter, param: &P, id: Id) {
-    let (scrolled, fine) = ui.input(|input| {
-        let scrolled: f32 = input
-            .events
-            .iter()
-            .map(|event| match event {
-                Event::MouseWheel { unit: MouseWheelUnit::Point, delta, .. } => {
-                    delta.y / POINTS_PER_NOTCH
-                }
-                Event::MouseWheel { delta, .. } => delta.y,
-                _ => 0.0,
-            })
-            .sum();
-        (scrolled, input.modifiers.shift)
-    });
-    if scrolled == 0.0 {
-        return;
+    /// What a right click on any knob or slider offers.
+    fn setting_menu(&self, ui: &mut Ui, setting: Setting, start: &mut bool) {
+        let choose = setting.choices().is_some();
+        if ui.button(if choose { "Choose..." } else { "Type a value..." }).clicked() {
+            *start = true;
+            ui.close();
+        }
+        let reset = format!("Reset to {}", setting.text(setting.default()));
+        if ui.button(reset).clicked() {
+            self.hand.change(setting, setting.default());
+            ui.close();
+        }
     }
 
-    let notches = ui.data_mut(|data| {
-        let pending: &mut f32 = data.get_temp_mut_or(id, 0.0);
-        *pending += scrolled;
-        let notches = pending.trunc();
-        *pending -= notches;
-        notches
-    });
-    let mut value = param.unmodulated_normalized_value();
-    for _ in 0..notches.abs() as usize {
-        value = if notches > 0.0 {
-            param.next_normalized_step(value, fine)
-        } else {
-            param.previous_normalized_step(value, fine)
+    fn type_value(&self, setting: Setting, id: Id, rect: Rect, start: bool) -> bool {
+        let context = self.ui.ctx();
+        if start {
+            context.data_mut(|data| data.insert_temp(id, setting.text(setting.value())));
+        }
+        let Some(mut text) = context.data(|data| data.get_temp::<String>(id)) else {
+            return false;
         };
+        let field = id.with("field");
+        let area = Area::new(id).order(Order::Foreground).fixed_pos(rect.min).constrain(false);
+        let done = area.show(context, |ui| {
+            let mut output = TextEdit::singleline(&mut text)
+                .id(field)
+                .font(theme::small())
+                .align(egui::Align2::CENTER_CENTER)
+                .margin(vec2(2.0, 2.0))
+                .desired_width(rect.width() - 4.0)
+                .show(ui);
+            if start {
+                let all = CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()));
+                output.state.cursor.set_char_range(Some(all));
+                output.state.store(ui.ctx(), field);
+                output.response.request_focus();
+            }
+            !start && !output.response.has_focus()
+        });
+        if !done.inner {
+            context.data_mut(|data| data.insert_temp(id, text));
+            return true;
+        }
+        context.data_mut(|data| data.remove::<String>(id));
+        if !self.ui.input(|input| input.key_pressed(Key::Escape))
+            && text != setting.text(setting.value())
+            && let Some(value) = setting.parse(&text)
+        {
+            self.hand.change(setting, value);
+        }
+        false
     }
-    if notches != 0.0 {
-        change(setter, param, value);
+
+    /// `moved` is how far the pointer went since the last frame, as a share of the whole range.
+    fn turn(&self, setting: Setting, response: &Response, moved: f32) {
+        let Self { ui, hand, .. } = *self;
+        if response.double_clicked() {
+            hand.change(setting, setting.default());
+        }
+
+        // The exact drag position is kept apart from the value, which may only move in steps.
+        let position = response.id.with("drag");
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            hand.begin(setting);
+            ui.data_mut(|data| data.insert_temp(position, setting.value()));
+        }
+        if response.dragged_by(egui::PointerButton::Primary) {
+            let fine = if ui.input(|input| input.modifiers.shift) { FINE } else { 1.0 };
+            let value = ui.data_mut(|data| {
+                let value: &mut f32 = data.get_temp_mut_or(position, setting.value());
+                *value = (*value + moved * fine).clamp(0.0, 1.0);
+                *value
+            });
+            hand.set(setting, value);
+        }
+        if response.drag_stopped_by(egui::PointerButton::Primary) {
+            hand.end(setting);
+        }
+
+        if response.hovered() && !response.dragged() {
+            self.turn_with_wheel(setting, response.id.with("wheel"));
+        }
+    }
+
+    /// One step per notch. Touchpads send fractions of a notch, which add up until they make one.
+    fn turn_with_wheel(&self, setting: Setting, id: Id) {
+        let (scrolled, fine) = self.ui.input(|input| {
+            let scrolled: f32 = input
+                .events
+                .iter()
+                .map(|event| match event {
+                    Event::MouseWheel { unit: MouseWheelUnit::Point, delta, .. } => {
+                        delta.y / POINTS_PER_NOTCH
+                    }
+                    Event::MouseWheel { delta, .. } => delta.y,
+                    _ => 0.0,
+                })
+                .sum();
+            (scrolled, input.modifiers.shift)
+        });
+        if scrolled == 0.0 {
+            return;
+        }
+
+        let notches = self.ui.data_mut(|data| {
+            let pending: &mut f32 = data.get_temp_mut_or(id, 0.0);
+            *pending += scrolled;
+            let notches = pending.trunc();
+            *pending -= notches;
+            notches
+        });
+        let mut value = setting.value();
+        for _ in 0..notches.abs() as usize {
+            value = setting.step(value, notches > 0.0, fine);
+        }
+        if notches != 0.0 {
+            self.hand.change(setting, value);
+        }
+    }
+
+    fn toggle(&self, rect: Rect, setting: Setting) -> Response {
+        let response = self.ui.interact(rect, setting.id(), Sense::click());
+        if response.clicked() {
+            self.hand.change(setting, if setting.is_on() { 0.0 } else { 1.0 });
+        }
+        response
+    }
+
+    /// An on/off light at the left of the area that switches it.
+    pub fn light(&self, rect: Rect, setting: Setting) -> Response {
+        let response = self.toggle(rect, setting);
+        let centre = pos2(rect.left() + 9.0, rect.center().y);
+        draw_light(self.ui, centre, self.color, setting.is_on(), response.hovered());
+        response
+    }
+
+    /// Lets a switch be moved too. Marks it if it is.
+    pub fn switch_moves(&self, response: &Response, moves: &KnobMoves) {
+        if !moves.pulls.is_empty() {
+            let corner = response.rect.right_top() + vec2(-1.0, 1.0);
+            self.ui.painter().circle_filled(corner, 3.0, theme::MOTION);
+        }
+        context_menu(response, |ui| modulation::draw_menu(ui, self.hand, moves));
+    }
+
+    pub fn chip(
+        &self,
+        rect: Rect,
+        control: Control,
+        hint: &'static str,
+        moves: Option<&KnobMoves>,
+    ) {
+        let response = self.toggle(rect, control.setting);
+        self.hand.explain(&response, hint);
+        let color = if control.setting.is_on() {
+            let color = theme::dim_unless(self.on, self.color);
+            self.ui.painter().rect_filled(rect, 4.0, color.gamma_multiply(0.2));
+            color
+        } else if response.hovered() {
+            theme::TEXT
+        } else {
+            theme::dim_unless(self.on, theme::TEXT_WEAK)
+        };
+        frame_text(self.ui, rect, control.label, color);
+        if let Some(moves) = moves {
+            self.switch_moves(&response, moves);
+        }
     }
 }
 
-fn change<P: Param>(setter: &ParamSetter, param: &P, normalized: f32) {
-    setter.begin_set_parameter(param);
-    setter.set_parameter_normalized(param, normalized);
-    setter.end_set_parameter(param);
+/// Stays open while things in it are clicked, unless they close it.
+fn context_menu(response: &Response, contents: impl FnOnce(&mut Ui)) {
+    let behavior = PopupCloseBehavior::CloseOnClickOutside;
+    Popup::context_menu(response).close_behavior(behavior).show(contents);
+}
+
+fn frame_text(ui: &Ui, rect: Rect, text: &str, color: Color32) {
+    ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, color), StrokeKind::Inside);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::small(), color);
+}
+
+/// How wide a chip or button must be for its text.
+pub fn chip_width(ui: &Ui, text: &str) -> f32 {
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::small(), theme::TEXT);
+    galley.size().x.ceil() + 14.0
+}
+
+/// A button that looks like a chip.
+pub fn text_button(ui: &Ui, rect: Rect, id: Id, text: &str) -> Response {
+    let response = ui.interact(rect, id, Sense::click());
+    frame_text(ui, rect, text, if response.hovered() { theme::TEXT } else { theme::TEXT_WEAK });
+    response
+}
+
+/// A menu entry that says it was clicked, and closes the menu then.
+pub fn menu_entry(ui: &mut Ui, text: &str) -> bool {
+    let clicked = ui.add(Button::new(text)).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+pub fn draw_light(ui: &Ui, centre: Pos2, color: Color32, on: bool, hovered: bool) {
+    if on {
+        ui.painter().circle_filled(centre, 8.0, color.gamma_multiply(0.2));
+        ui.painter().circle_filled(centre, 5.0, color);
+    } else {
+        let color = if hovered { theme::TEXT } else { theme::TEXT_WEAK };
+        ui.painter().circle_stroke(centre, 4.5, Stroke::new(1.5, color));
+    }
+}
+
+pub fn draw_cross(ui: &Ui, centre: Pos2, hovered: bool) {
+    let stroke = Stroke::new(1.5, if hovered { theme::WARNING } else { theme::TEXT_WEAK });
+    for side in [vec2(3.5, 3.5), vec2(3.5, -3.5)] {
+        ui.painter().line_segment([centre - side, centre + side], stroke);
+    }
+}
+
+/// A text that ends in dots where it has no more room.
+pub fn cut_text(ui: &Ui, left_top: Pos2, width: f32, text: &str, color: Color32) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), theme::small(), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(left_top, galley, color);
+}
+
+/// A small triangle that points the way it goes.
+pub fn arrow(ui: &Ui, rect: Rect, id: Id, direction: Vec2) -> Response {
+    let response = ui.interact(rect, id, Sense::click());
+    let color = if response.hovered() { theme::TEXT } else { theme::TEXT_WEAK };
+    draw_arrow(ui, rect.center(), direction, color);
+    response
+}
+
+pub fn draw_arrow(ui: &Ui, centre: Pos2, direction: Vec2, color: Color32) {
+    let side = direction.rot90();
+    let points = vec![
+        centre + 4.0 * direction,
+        centre - 3.0 * direction + 5.0 * side,
+        centre - 3.0 * direction - 5.0 * side,
+    ];
+    ui.painter().add(Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
 fn on_circle(centre: Pos2, value: f32, radius: f32) -> Pos2 {
     centre + radius * Vec2::angled(START_ANGLE + SWEEP * value)
 }
 
-fn arc(centre: Pos2, from: f32, to: f32, stroke: Stroke) -> Shape {
+fn arc(centre: Pos2, radius: f32, from: f32, to: f32, stroke: Stroke) -> Shape {
     const SEGMENTS: usize = 48;
     let points = (0..=SEGMENTS)
-        .map(|i| on_circle(centre, from + (to - from) * i as f32 / SEGMENTS as f32, RADIUS))
+        .map(|i| on_circle(centre, from + (to - from) * i as f32 / SEGMENTS as f32, radius))
         .collect();
     Shape::line(points, stroke)
-}
-
-fn toggle(ui: &Ui, setter: &ParamSetter, rect: Rect, param: &BoolParam) -> Response {
-    let response = ui.interact(rect, Id::unique(param.name()), Sense::click());
-    if response.clicked() {
-        change(setter, param, if param.value() { 0.0 } else { 1.0 });
-    }
-    response
-}
-
-/// An effect's name with its on/off light. The whole area is the switch.
-pub fn power_switch(ui: &Ui, setter: &ParamSetter, rect: Rect, name: &str, param: &BoolParam) {
-    let response = toggle(ui, setter, rect, param);
-    let on = param.value();
-    let light = pos2(rect.left() + 9.0, rect.center().y);
-    if on {
-        ui.painter().circle_filled(light, 5.0, theme::ACCENT);
-    } else {
-        let color = if response.hovered() { theme::TEXT } else { theme::TEXT_WEAK };
-        ui.painter().circle_stroke(light, 4.5, Stroke::new(1.5, color));
-    }
-    ui.painter().text(
-        pos2(rect.left() + 21.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        name,
-        theme::heading(),
-        if on || response.hovered() { theme::TEXT } else { theme::TEXT_WEAK },
-    );
-}
-
-pub fn chip(ui: &Ui, setter: &ParamSetter, rect: Rect, name: &str, param: &BoolParam, on: bool) {
-    let response = toggle(ui, setter, rect, param);
-    let color = if param.value() {
-        theme::dim_unless(on, theme::ACCENT)
-    } else if response.hovered() {
-        theme::TEXT
-    } else {
-        theme::dim_unless(on, theme::TEXT_WEAK)
-    };
-    ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, color), StrokeKind::Inside);
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, name, theme::small(), color);
 }

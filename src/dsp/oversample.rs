@@ -51,31 +51,62 @@ impl<const N: usize> Branches<N> {
 }
 
 #[derive(Clone)]
-pub struct Oversampler<const N: usize> {
+struct Oversampler<const N: usize> {
     up: Branches<N>,
     down: Branches<N>,
 }
 
 impl<const N: usize> Oversampler<N> {
-    pub fn new(transition: f64) -> Self {
+    fn new(transition: f64) -> Self {
         let branches =
             Branches { coefficients: design(transition), inputs: [0.0; N], outputs: [0.0; N] };
         Self { up: branches.clone(), down: branches }
     }
 
-    pub fn up(&mut self, sample: f32) -> [f32; 2] {
+    fn up(&mut self, sample: f32) -> [f32; 2] {
         self.up.process([sample; 2])
     }
 
-    pub fn down(&mut self, [first, second]: [f32; 2]) -> f32 {
+    fn down(&mut self, [first, second]: [f32; 2]) -> f32 {
         let [a, b] = self.down.process([second, first]);
         0.5 * (a + b)
     }
 
-    pub fn reset(&mut self) {
+    fn reset(&mut self) {
         for branches in [&mut self.up, &mut self.down] {
             branches.inputs = [0.0; N];
             branches.outputs = [0.0; N];
         }
+    }
+}
+
+/// Runs a function at four times the sample rate, in two doublings.
+#[derive(Clone)]
+pub struct Times4 {
+    outer: Oversampler<10>,
+    inner: Oversampler<4>,
+}
+
+impl Times4 {
+    pub fn new(sample_rate: f32) -> Self {
+        // Only what lies above 20 kHz may be lost, which leaves the first doubling a narrow gap.
+        let transition = f64::from((0.5 * sample_rate - 20_000.0) / (2.0 * sample_rate));
+        Self {
+            outer: Oversampler::new(transition.clamp(0.01, 0.12)),
+            inner: Oversampler::new(0.12),
+        }
+    }
+
+    pub fn process(&mut self, sample: f32, mut function: impl FnMut(f32) -> f32) -> f32 {
+        let doubled = self.outer.up(sample).map(|sample| {
+            let quadrupled = self.inner.up(sample).map(&mut function);
+            self.inner.down(quadrupled)
+        });
+        self.outer.down(doubled)
+    }
+
+    pub fn reset(&mut self) {
+        self.outer.reset();
+        self.inner.reset();
     }
 }

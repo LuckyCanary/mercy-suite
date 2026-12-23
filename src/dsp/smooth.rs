@@ -11,7 +11,7 @@ impl Smooth {
         Self {
             value: 0.0,
             target: 0.0,
-            keep: (-1000.0 / (milliseconds * sample_rate)).exp(),
+            keep: super::keep(sample_rate, milliseconds),
             primed: false,
         }
     }

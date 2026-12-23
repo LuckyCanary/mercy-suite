@@ -1,5 +1,8 @@
-EIGHTFOLD - eight effects in one plugin
-Filter, EQ, compressor, saturation, chorus, delay, reverb, limiter.
+EIGHTFOLD - a full effects chain in one plugin
+Gate, filter, EQ, compressor, wah, drive (overdrive, distortion, fuzz),
+saturation, bitcrusher, amp and cabinet, pitch shifter and harmonizer, swell, vocoder,
+chorus, flanger, phaser, tremolo/auto-pan, delay, reverb, stereo width and
+limiter, with input and output trim.
 Needs 64-bit Windows and a DAW that loads VST3 plugins, such as Reaper.
 
 INSTALL
@@ -15,15 +18,137 @@ If it refuses to load, right-click the downloaded zip > Properties > Unblock,
 then unzip and copy again.
 
 USE
-- Click an effect's name to switch it on or off. Sound runs through them from
-  left to right, top to bottom. Delay and Reverb start switched on.
+- The line at the bottom explains whatever the mouse rests on.
+- The Chain tab shows the effects in use, in the order the sound runs through
+  them. Click one in the list on the left to add it behind the selected one,
+  or drag it to where you want it. Every effect can be added as often as you
+  like. Click a tile to see its knobs, drag it to move it, click its light to
+  switch it on or off, and its x to take it out. The limiter always comes
+  last. The chain is saved with your project.
+- The first of each effect can be automated in your DAW. Further copies of it
+  can't yet.
+- The other tabs show all effects of a kind with all their knobs. A light on a
+  tab means an effect on it is switched on. Delay and Reverb start switched on.
+- Click "Tuner" at the top to show the tuner, and again to hide it.
+- Click an effect's name to switch it on or off.
 - Drag a knob up or down. Hold Shift for fine steps, double-click to reset,
-  or use the mouse wheel.
-- Delay: "Sync" follows the project tempo. T is triplet, D is dotted.
+  or use the mouse wheel. Click the value below a knob to type one or choose
+  from a list, and right-click the knob for a menu.
+- Knobs can move by themselves. Right-click any effect's knob or switch and
+  pick what moves it: two LFOs, how loud you play (Envelope), each picked note
+  (Note), how high it is (Pitch), or one of eight macros. Drag the amount in
+  that menu to set how far, to the left for the other way. The ring around the
+  knob shows the range, the dot where it is now.
+- The Motion tab has the settings of these sources and a list of everything
+  that moves. Macros do nothing by themselves: automate one in your DAW and it
+  moves every knob you gave it, also on copies.
+- CPU at the bottom right is how much of the time it has the plugin needs.
+  Size next to it makes the whole window larger or smaller, also next time.
+- Delay and Tremolo: "Sync" follows the project tempo. T is triplet, D is
+  dotted. Delay's Modulation adds a tape-like wobble to the echoes.
+- Wah: "Envelope" makes the filter follow how hard you play (an envelope
+  filter). Without it, the filter sweeps by itself at the Rate (an auto-wah).
+- Drive: the Type knob picks Overdrive, Distortion or Fuzz.
+- Compressor: "HPF" stops bass from pumping it. Mix below 100% is parallel
+  compression.
+- Gate: low Ratios gently turn down noise, high Ratios cut it off.
+- Tremolo: "Pan" moves the sound between left and right instead.
+- Pitch: Semitones moves the first voice. Voice 2 and Voice 3 add more notes
+  at set intervals (Level 0 leaves them out) for harmonies. "Poly" shifts
+  chords too, but delays the sound by 85 ms, which the DAW makes up for;
+  leave it off for single notes and bass lines, which then play at once.
+- Sequencer (Rhythm page): steps a held note through a pattern in time
+  with the song, such as an arpeggio, octaves or a trill. Rate is the
+  length of each step, Glide slides between them. Single notes only.
+- Rotary (Modulation page): a spinning-speaker cabinet with a horn for the
+  highs and a drum for the lows. Fast switches between slow (chorale) and
+  fast (tremolo); the horn changes speed quickly, the drum slowly.
+- Glitch (Rhythm page): while Hold is on, Stutter repeats the last Slice
+  (in time with the song), Reverse plays it backwards, and Tape stop winds
+  the sound down to a halt over Stop time, spinning back up when you let
+  go. Map Hold to a footswitch or automate it.
+- Swell: fades every note in, like rolling up a volume pedal after each
+  pick, and shuts out noise between notes. Attack is how long the fade
+  takes. Raise Threshold if string or pick noise still gets through or
+  starts swells. It delays the sound by 5 ms to fade the last note out
+  before the next pick.
+- Octaver (Drive page): adds the note an octave (1 down) and two octaves
+  (2 down) below, the way analog octave pedals do; Tone rounds it off.
+  Single notes only.
+- Pitch Key and Scale keep the harmony voices in a key: an interval that
+  would land outside the scale moves by a semitone (a third becomes major
+  or minor as the key needs). Off keeps fixed intervals. It follows single
+  notes.
+- Sustainer (Dynamics page): Sustain holds each note at the level you
+  picked it until you mute the string. Bloom lets a held note turn into
+  feedback at Harmonic (octave, octave + fifth, two octaves) over Bloom
+  time. Freeze captures what you are playing and holds it as a pad while
+  you play over it; map it to a footswitch in your DAW for live use.
+- Ring Mod (Modulation page): Ring multiplies the guitar by a tone at
+  Frequency for bell and robot sounds; Shift up/down moves every frequency
+  by that many hertz. A shift of a few hertz half mixed in gives an
+  endlessly rising (or falling) phaser.
+- Amp (Drive page): a tube amp's preamp, tone knobs and power stage, before
+  the Cabinet; use the two together. Type picks Clean, Crunch, High gain or
+  Bass. Gain drives the preamp, Master the power stage, which gives way
+  under loud chords and recovers. Level sets the loudness.
+  "Capture" on its title loads a capture of a real amp or pedal, a .nam
+  file made with Neural Amp Modeler, in place of the built-in amps.
+  tone3000.com has many. Gain at 18 dB plays it as it was made; Bass, Mid,
+  Treble, Level and Mix work as before, and the other knobs do nothing. If
+  the capture already includes a speaker, leave the Cabinet off.
+- Cabinet (Drive page): a speaker cabinet after the drive (1x12 combo,
+  4x12 British, 2x12 American, 8x10 bass), so drive played straight into
+  the interface sounds like a miked amp. Presence lifts or cuts the bite.
+  "Speaker 1" and "Speaker 2" on its title load impulse responses, which
+  are recordings of real speakers in WAV files, in place of the built-in
+  cabinet. The list stays open so you can try files while you play. With
+  two loaded, Blend mixes them, Level 2 sets the second against the first
+  and Align 2 shifts it in time. Projects and presets remember where the
+  files are, so keep them there; a missing one shows in orange.
+- Synth Voice: an oscillator that plays the note you play, as loud as you
+  play it. Single notes only; chords leave it silent. Wave picks the tone
+  (saw for strings and brass, square for clarinet, pulse for reeds, sine
+  for flute), Octave shifts it, Sub adds a square an octave below, Detune
+  thickens it, Glide slides between notes, Vibrato comes in after each
+  note settles, Breath adds bow or breath noise, and Attack/Release shape
+  each note. A compressor in front makes it sustain.
+- Synth Filter: a resonant low-, band- or high-pass filter like a
+  synthesizer's. Envelope opens it the harder you pick (or closes it when
+  turned below the middle), LFO sweeps it in time with the song at Rate,
+  and Drive rounds off the peaks the resonance raises. 24 dB is steeper.
+- Vocoder: makes the guitar talk with a voice sent to the plugin's
+  sidechain. In Reaper: set the guitar track to 4 channels (Route button),
+  then add a send from the voice track to the guitar track's channels 3/4.
+  Without a voice it stays silent. Play chords or drive the guitar for the
+  clearest words. Hiss adds the voice's s and t sounds. Raise Gate if
+  breathing or room noise makes the guitar hiss between words.
+- Reverb Shimmer feeds the tail back an octave up so it rises as it
+  fades. Freeze holds the tail forever and lets no new sound in, so you
+  can play over it.
+- Output Trim above 0 dB can push the sound past the limiter's ceiling.
 - If the knobs seem stuck, the plugin is bypassed in the DAW: Reaper stops
   running a bypassed plugin.
-- "Presets" at the top has starting points. To save your own in Reaper, use
-  the + button at the top of the FX window.
+- Tuning presets (Half Step Down, Whole Step Down, C/B/A Standard) shift
+  the whole guitar down, chords included. They delay the sound by 85 ms,
+  which Reaper makes up for on playback but which you feel when
+  monitoring live. A single string can't be retuned in software, so for
+  drop tunings tune your low E to D yourself and use Drop C, B or A (from
+  Drop D).
+- "Presets" at the top opens every sound: search, or pick a bank on the
+  left. Click one to load it into the layer you have selected. The arrows
+  beside the name go through the sounds listed. A * means you have changed
+  something since.
+- To stack sounds, click the + beside one: it brings its own effects and
+  leaves the others you already have alone.
+- The small arrow on each effect's title has presets for that effect only,
+  so you can build a sound one effect at a time. The list stays open while
+  you try them.
+- To save your own, type a name at the top right of the Presets page, or at
+  the bottom of an effect's list. They are kept in %APPDATA%\Eightfold\Presets
+  and appear in every project.
+- The instruments in Strings, Brass & Winds and Synths play single notes
+  through the synth voice.
 
 UNINSTALL
 Delete the "Eightfold.vst3" folder again.

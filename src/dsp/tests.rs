@@ -2,24 +2,25 @@
 
 use std::f32::consts::TAU;
 
-use nice_plug::prelude::Params;
+use nice_plug::prelude::{Param, Params};
 
 use super::chain::{Chain, Levels, Settings};
 use super::*;
-use crate::params::EightfoldParams;
+use crate::modulation::{Assignment, Target};
+use crate::params::{CopyParams, EffectParams, EightfoldParams, Link};
 
 const RATE: f32 = 48_000.0;
 
 /// The plugin's defaults with every effect off.
 fn all_off() -> Settings {
     let mut settings = EightfoldParams::default().settings(120.0);
-    settings.delay.0 = false;
-    settings.reverb.0 = false;
+    settings.layers[0].delay.0 = false;
+    settings.layers[0].reverb.0 = false;
     settings
 }
 
 fn run_stereo(settings: &Settings, mut left: Vec<f32>, mut right: Vec<f32>) -> [Vec<f32>; 2] {
-    Chain::new(RATE).process(settings, &mut left, &mut right);
+    Chain::new(RATE).process(settings, &mut left, &mut right, None);
     [left, right]
 }
 
@@ -61,7 +62,11 @@ fn power_db(samples: &[f32]) -> f32 {
 
 /// Level of one frequency in the last half second, where a full-scale sine is 0 dB.
 fn tone_db(samples: &[f32], hz: f32) -> f32 {
-    let tail = &samples[samples.len() - RATE as usize / 2..];
+    tone_db_over(&samples[samples.len() - RATE as usize / 2..], hz)
+}
+
+/// The same over all of `tail`.
+fn tone_db_over(tail: &[f32], hz: f32) -> f32 {
     let (mut re, mut im, mut total) = (0.0f64, 0.0f64, 0.0f64);
     for (i, sample) in tail.iter().enumerate() {
         let share = i as f64 / tail.len() as f64;
@@ -72,6 +77,18 @@ fn tone_db(samples: &[f32], hz: f32) -> f32 {
         total += window;
     }
     (20.0 * (2.0 * re.hypot(im) / total).max(1e-9).log10()) as f32
+}
+
+/// The average frequency of a wave, from where it first and last rises through zero.
+fn mean_hz(samples: &[f32]) -> f32 {
+    let rising: Vec<f32> = samples
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[0] < 0.0 && pair[1] >= 0.0)
+        .map(|(i, pair)| i as f32 + pair[0] / (pair[0] - pair[1]))
+        .collect();
+    let span = rising[rising.len() - 1] - rising[0];
+    (rising.len() - 1) as f32 * RATE / span
 }
 
 fn assert_near(actual: f32, expected: f32, tolerance: f32, what: &str) {
@@ -92,23 +109,44 @@ fn off_and_bypassed_only_delay_the_sound() {
 #[test]
 fn filter_and_eq_change_the_promised_frequencies() {
     let mut settings = all_off();
-    settings.filter =
+    settings.layers[0].filter =
         (true, FilterSettings { low_cut: 200.0, high_cut: 5_000.0, resonance: svf::BUTTERWORTH_Q });
     assert_near(tone_db(&run(&settings, sine(200.0, 1.0)), 200.0), -3.0, 0.2, "low cut");
     assert_near(tone_db(&run(&settings, sine(5_000.0, 1.0)), 5_000.0), -3.0, 0.2, "high cut");
     assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), 0.0, 0.1, "between");
 
     let mut settings = all_off();
-    settings.eq = (true, EqSettings { low_db: 6.0, mid_db: -9.0, mid_hz: 1_000.0, high_db: 4.0 });
+    settings.layers[0].eq.0 = true;
+    settings.layers[0].eq.1.low_db = 6.0;
+    settings.layers[0].eq.1.mid_db = -9.0;
+    settings.layers[0].eq.1.high_db = 4.0;
     assert_near(tone_db(&run(&settings, sine(25.0, 1.0)), 25.0), 6.0, 0.3, "low");
     assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), -9.0, 0.3, "mid");
     assert_near(tone_db(&run(&settings, sine(18_000.0, 1.0)), 18_000.0), 4.0, 0.3, "high");
+
+    // Moving the shelves moves where their boost begins: half the boost at the shelf frequency.
+    settings.layers[0].eq.1 = EqSettings {
+        low_db: 12.0,
+        low_hz: 400.0,
+        mid_db: 0.0,
+        mid_hz: 1_000.0,
+        mid_q: 4.0,
+        high_db: 0.0,
+        high_hz: 8_000.0,
+    };
+    assert_near(tone_db(&run(&settings, sine(400.0, 1.0)), 400.0), 6.0, 0.5, "moved low shelf");
+    assert_near(tone_db(&run(&settings, sine(4_000.0, 1.0)), 4_000.0), 0.0, 0.3, "above it");
+    // A narrow bell leaves an octave away nearly alone.
+    settings.layers[0].eq.1.low_db = 0.0;
+    settings.layers[0].eq.1.mid_db = -12.0;
+    assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), -12.0, 0.3, "narrow mid");
+    assert!(tone_db(&run(&settings, sine(2_000.0, 1.0)), 2_000.0) > -1.5, "too wide");
 }
 
 #[test]
 fn compressor_reaches_its_ratio() {
     let mut settings = all_off();
-    settings.compressor = (
+    settings.layers[0].compressor = (
         true,
         CompressorSettings {
             threshold_db: -20.0,
@@ -116,18 +154,1057 @@ fn compressor_reaches_its_ratio() {
             attack_ms: 1.0,
             release_ms: 500.0,
             makeup_db: 5.0,
+            mix: 1.0,
+            sidechain_filter: false,
         },
     );
     let output = run(&settings, sine(1_000.0, 2.0));
     // 20 dB over at 4:1 leaves 5 dB over, plus the makeup gain.
     assert_near(tone_db(&output, 1_000.0), -10.0, 0.7, "compressed level");
+
+    // Half the mix is halfway, in level, between the compressed and the untouched sound.
+    settings.layers[0].compressor.1.mix = 0.5;
+    settings.layers[0].compressor.1.makeup_db = 0.0;
+    let compressed = db_to_gain(-15.0);
+    let expected = gain_to_db(0.5 * (compressed + 1.0));
+    assert_near(tone_db(&run(&settings, sine(1_000.0, 2.0)), 1_000.0), expected, 0.5, "mix");
+
+    // The sidechain filter stops a deep bass note from pulling everything down.
+    settings.layers[0].compressor.1.mix = 1.0;
+    let bass = sine(40.0, 2.0);
+    let unfiltered = tone_db(&run(&settings, bass.clone()), 40.0);
+    settings.layers[0].compressor.1.sidechain_filter = true;
+    let filtered = tone_db(&run(&settings, bass), 40.0);
+    assert!(filtered - unfiltered > 6.0, "{unfiltered} dB, then {filtered} dB");
+}
+
+#[test]
+fn gate_closes_on_quiet_sound_and_opens_on_loud() {
+    let mut settings = all_off();
+    settings.layers[0].gate = (
+        true,
+        GateSettings {
+            threshold_db: -30.0,
+            ratio: 20.0,
+            range_db: 40.0,
+            attack_ms: 1.0,
+            release_ms: 20.0,
+        },
+    );
+    let quiet: Vec<f32> = sine(1_000.0, 1.0).iter().map(|x| x * db_to_gain(-50.0)).collect();
+    assert_near(tone_db(&run(&settings, quiet), 1_000.0), -90.0, 1.0, "closed by the range");
+    let loud: Vec<f32> = sine(1_000.0, 1.0).iter().map(|x| x * db_to_gain(-10.0)).collect();
+    assert_near(tone_db(&run(&settings, loud), 1_000.0), -10.0, 0.1, "open");
+
+    // A gentle ratio only turns down a little: 10 dB under at 2:1 goes 10 dB further.
+    settings.layers[0].gate.1.ratio = 2.0;
+    let under: Vec<f32> = sine(1_000.0, 1.0).iter().map(|x| x * db_to_gain(-40.0)).collect();
+    assert_near(tone_db(&run(&settings, under), 1_000.0), -50.0, 1.0, "expander");
+}
+
+#[test]
+fn wah_passes_its_band_and_follows_the_playing() {
+    let mut settings = all_off();
+    settings.layers[0].wah = (
+        true,
+        WahSettings {
+            envelope: false,
+            rate_hz: 1.0,
+            sensitivity: 0.5,
+            low_hz: 1_000.0,
+            high_hz: 1_000.0,
+            resonance: 1.0,
+            mix: 1.0,
+        },
+    );
+    assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), 0.0, 0.2, "centre");
+    assert!(tone_db(&run(&settings, sine(100.0, 1.0)), 100.0) < -18.0, "bass passes");
+    assert!(tone_db(&run(&settings, sine(10_000.0, 1.0)), 10_000.0) < -18.0, "treble passes");
+
+    // Following the level, loud playing opens the filter towards High.
+    settings.layers[0].wah.1 = WahSettings {
+        envelope: true,
+        low_hz: 300.0,
+        high_hz: 3_000.0,
+        resonance: 4.0,
+        ..settings.layers[0].wah.1
+    };
+    let level_at_high = |gain: f32| {
+        let input: Vec<f32> = sine(3_000.0, 1.0).iter().map(|x| x * gain).collect();
+        tone_db(&run(&settings, input), 3_000.0) - gain_to_db(gain)
+    };
+    assert!(level_at_high(0.5) - level_at_high(0.003) > 12.0, "doesn't open when played harder");
+}
+
+const DRIVES: [DriveKind; 8] = [
+    DriveKind::Overdrive,
+    DriveKind::Distortion,
+    DriveKind::Fuzz,
+    DriveKind::Screamer,
+    DriveKind::Hard,
+    DriveKind::BigFuzz,
+    DriveKind::Octave,
+    DriveKind::Folder,
+];
+
+/// A drive with its other knobs in the middle.
+fn drive(kind: DriveKind, drive_db: f32) -> DriveSettings {
+    DriveSettings {
+        kind,
+        drive_db,
+        low_cut_octaves: 0.0,
+        bias: 0.0,
+        mid_db: 0.0,
+        tone_hz: 4_000.0,
+        level_db: 0.0,
+        mix: 1.0,
+    }
+}
+
+const SATURATION: SaturationSettings =
+    SaturationSettings { drive_db: 9.0, lows_db: 0.0, even: 0.0, tone_hz: 20_000.0, mix: 1.0 };
+
+const CRUSHER: CrusherSettings =
+    CrusherSettings { bits: 8.0, downsample: 1.0, follow: 0.0, tone_hz: 20_000.0, mix: 1.0 };
+
+#[test]
+fn drive_kinds_add_harmonics_and_keep_the_loudness() {
+    for kind in [DriveKind::Overdrive, DriveKind::Distortion, DriveKind::Fuzz] {
+        let mut settings = all_off();
+        settings.layers[0].drive = (true, DriveSettings { tone_hz: 12_000.0, ..drive(kind, 24.0) });
+        let input: Vec<f32> = sine(220.0, 1.0).iter().map(|x| x * 0.35).collect();
+        let output = run(&settings, input);
+        let fundamental = tone_db(&output, 220.0);
+        assert_near(fundamental, gain_to_db(0.35), 6.0, "loudness");
+        let third = tone_db(&output, 660.0) - fundamental;
+        assert!(third > -20.0, "{} dB third harmonic", third);
+        let peak = output.iter().map(|x| x.abs()).fold(0.0, f32::max);
+        assert!(peak < 2.0, "peak {peak}");
+        // Lopsided clipping adds even harmonics, symmetric clipping hardly any.
+        let second = tone_db(&output, 440.0) - fundamental;
+        if kind == DriveKind::Distortion {
+            assert!(second < -40.0, "distortion has a {second} dB second harmonic");
+        } else {
+            assert!(second > -30.0, "{second} dB second harmonic");
+        }
+
+        settings.layers[0].drive.1.mix = 0.0;
+        assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), 0.0, 0.1, "dry path");
+    }
+}
+
+#[test]
+fn crusher_holds_and_rounds_samples() {
+    let mut settings = all_off();
+    settings.layers[0].crusher = (true, CrusherSettings { bits: 3.0, downsample: 4.0, ..CRUSHER });
+    let output = run(&settings, noise(3, 4_800));
+    // Past the switch-on fade, which blends in the dry sound.
+    let output = &output[latency() + (0.03 * RATE) as usize..];
+    // Three bits round to quarters.
+    assert!(output.iter().all(|x| (x * 4.0 - (x * 4.0).round()).abs() < 1e-4));
+    let changes = output.windows(2).filter(|pair| (pair[0] - pair[1]).abs() > 1e-6).count();
+    assert!(changes <= output.len() / 4 + 1, "{changes} changes in {} samples", output.len());
+}
+
+/// Voices as (semitones, level), the rest left out.
+fn shifter(poly: bool, voices: &[(f32, f32)], mix: f32) -> PitchSettings {
+    let mut all = [Voice { semitones: 0.0, level: 0.0 }; 3];
+    for (voice, (semitones, level)) in all.iter_mut().zip(voices) {
+        *voice = Voice { semitones: *semitones, level: *level };
+    }
+    PitchSettings { poly, voices: all, scale: None, mix }
+}
+
+/// How much of the last half second's power is not the one tone, in dB, after taking away the
+/// sine that fits it best. Warble moves power from the tone into its neighbours.
+fn impurity_db(samples: &[f32], hz: f32) -> f32 {
+    let tail = &samples[samples.len() - RATE as usize / 2..];
+    let (mut cc, mut cs, mut ss, mut xc, mut xs) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for (i, x) in tail.iter().enumerate() {
+        let angle = std::f64::consts::TAU * f64::from(hz) * i as f64 / f64::from(RATE);
+        let (s, c) = angle.sin_cos();
+        let x = f64::from(*x);
+        (cc, cs, ss, xc, xs) = (cc + c * c, cs + c * s, ss + s * s, xc + x * c, xs + x * s);
+    }
+    let determinant = cc * ss - cs * cs;
+    let (a, b) = ((xc * ss - xs * cs) / determinant, (xs * cc - xc * cs) / determinant);
+    let residual: Vec<f32> = tail
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let angle = std::f64::consts::TAU * f64::from(hz) * i as f64 / f64::from(RATE);
+            x - (a * angle.cos() + b * angle.sin()) as f32
+        })
+        .collect();
+    power_db(&residual) - power_db(tail)
+}
+
+#[test]
+fn pitch_shifter_moves_a_tone_by_its_interval() {
+    for poly in [false, true] {
+        let mut settings = all_off();
+        for (semitones, hz) in [(12.0, 880.0), (-12.0, 220.0), (7.0, 659.26)] {
+            settings.layers[0].pitch = (true, shifter(poly, &[(semitones, 1.0)], 1.0));
+            let output = run(&settings, sine(440.0, 1.5));
+            let shifted = tone_db(&output, hz);
+            assert!(shifted > -4.0, "{poly} {semitones}: shifted tone at {shifted} dB");
+            assert!(
+                tone_db(&output, 440.0) - shifted < -20.0,
+                "{poly} {semitones}: original stays"
+            );
+        }
+    }
+}
+
+/// Splices that don't line up with the wave make low notes warble, which the old shifter did below
+/// 100 Hz. Both modes must stay smooth down to the lowest bass notes.
+#[test]
+fn low_notes_shift_without_warble() {
+    for poly in [false, true] {
+        let mut settings = all_off();
+        let cases = [
+            (30.87, 12.0),
+            (41.2, 12.0),
+            (61.74, -12.0),
+            (65.4, -12.0),
+            (82.4, -12.0),
+            (82.4, 7.0),
+        ];
+        for (hz, semitones) in cases {
+            settings.layers[0].pitch = (true, shifter(poly, &[(semitones, 1.0)], 1.0));
+            let output = run(&settings, sine(hz, 2.0).iter().map(|x| 0.5 * x).collect());
+            let target = hz * (semitones / 12.0).exp2();
+            let impurity = impurity_db(&output, target);
+            assert!(
+                impurity < -35.0,
+                "{poly}: {hz} Hz by {semitones}: {impurity} dB beside the tone"
+            );
+        }
+    }
+}
+
+#[test]
+fn poly_shifts_every_note_of_a_chord() {
+    let notes = [110.0, 138.59, 164.81];
+    let chord: Vec<f32> = (0..(2.0 * RATE) as usize)
+        .map(|i| notes.iter().map(|hz| 0.25 * (TAU * hz * i as f32 / RATE).sin()).sum())
+        .collect();
+    let mut settings = all_off();
+    settings.layers[0].pitch = (true, shifter(true, &[(12.0, 1.0)], 1.0));
+    let output = run(&settings, chord);
+    for hz in notes {
+        let shifted = tone_db(&output, 2.0 * hz);
+        assert_near(shifted, gain_to_db(0.25), 3.0, &format!("{hz} Hz moved up"));
+        assert!(tone_db(&output, hz) < shifted - 20.0, "{hz} Hz stays");
+    }
+}
+
+#[test]
+fn synth_filter_cuts_above_its_cutoff_and_opens_when_played_hard() {
+    let mut settings = all_off();
+    settings.layers[0].synth_filter.0 = true;
+    let filter = &mut settings.layers[0].synth_filter.1;
+    filter.cutoff_hz = 400.0;
+    filter.resonance = 0.7;
+    filter.envelope = 0.0;
+    let loud = sawtooth(110.0, 1.5);
+    let output = run(&settings, loud.clone());
+    // 24 dB an octave: three octaves above the cutoff is down by about 70 dB, less the input's own
+    // fall of 1/n.
+    let removed = |output: &[f32], hz: f32| {
+        (tone_db(&loud, hz) - tone_db(output, hz))
+            - (tone_db(&loud, 110.0) - tone_db(output, 110.0))
+    };
+    assert!(removed(&output, 3_300.0) > 60.0, "highs down {} dB", removed(&output, 3_300.0));
+
+    // With the envelope up, a loud note opens the filter and a quiet one leaves it shut.
+    settings.layers[0].synth_filter.1.envelope = 1.0;
+    let opened = run(&settings, loud.clone());
+    let quiet: Vec<f32> = loud.iter().map(|x| x * 0.01).collect();
+    let shut = run(&settings, quiet);
+    let bright = |output: &[f32]| tone_db(output, 2_200.0) - tone_db(output, 110.0);
+    assert!(bright(&opened) > bright(&shut) + 30.0, "{} vs {}", bright(&opened), bright(&shut));
+}
+
+#[test]
+fn synth_voice_plays_the_note_played_as_loud_as_played() {
+    let mut settings = all_off();
+    settings.layers[0].synth_voice.0 = true;
+    let input: Vec<f32> = sine(220.0, 1.5).iter().map(|x| 0.3 * x).collect();
+    let output = run(&settings, input.clone());
+    // A saw on the same note: its second harmonic is 6 dB under the first, where the input has none.
+    let first = tone_db(&output, 220.0);
+    assert_near(tone_db(&output, 440.0) - first, -6.0, 1.5, "saw's second harmonic");
+    // About as loud as the note played.
+    let tail = output.len() / 2;
+    assert_near(power_db(&output[tail..]), power_db(&input[tail..]), 2.0, "level");
+
+    // An octave down it plays 110 Hz.
+    settings.layers[0].synth_voice.1.octave = -1.0;
+    let output = run(&settings, input.clone());
+    assert!(tone_db(&output, 110.0) > tone_db(&output, 220.0) + 3.0, "an octave down");
+
+    // Silence stays silent.
+    let silent = run(&settings, vec![0.0; RATE as usize]);
+    assert!(power_db(&silent) < -120.0, "plays with nothing played");
+}
+
+#[test]
+fn synth_voice_decays_scoops_and_mellows_each_note() {
+    let mut settings = all_off();
+    settings.layers[0].synth_voice.0 = true;
+    settings.layers[0].synth_voice.1.wave = synth_voice::Wave::Sine;
+    let input: Vec<f32> = sine(220.0, 2.0).iter().map(|x| 0.3 * x).collect();
+    let part = |output: &[f32], from: f32, seconds: f32| {
+        output[(from * RATE) as usize..((from + seconds) * RATE) as usize].to_vec()
+    };
+
+    // Held, the note stays as loud as played; with a 1 s decay it falls about 60 dB a second.
+    let held = run(&settings, input.clone());
+    settings.layers[0].synth_voice.1.decay_seconds = 1.0;
+    let decayed = run(&settings, input.clone());
+    settings.layers[0].synth_voice.1.decay_seconds = f32::INFINITY;
+    let fall =
+        |output: &[f32]| power_db(&part(output, 0.4, 0.1)) - power_db(&part(output, 1.4, 0.1));
+    assert_near(fall(&held), 0.0, 1.5, "held note");
+    assert_near(fall(&decayed), 60.0, 8.0, "decayed note");
+
+    // Scooped, the note starts flat and rises to pitch.
+    settings.layers[0].synth_voice.1.scoop_cents = 200.0;
+    let scooped = run(&settings, input.clone());
+    settings.layers[0].synth_voice.1.scoop_cents = 0.0;
+    let cents = |output: &[f32], from: f32| {
+        1200.0 * (mean_hz(&part(output, from, 0.09)) / mean_hz(&part(&held, from, 0.09))).log2()
+    };
+    assert!(cents(&scooped, 0.03) < -30.0, "starts flat: {}", cents(&scooped, 0.03));
+    assert_near(cents(&scooped, 0.5), 0.0, 3.0, "on pitch once settled");
+
+    // The attack noise is there at the start of the note and gone once it rings.
+    settings.layers[0].synth_voice.1.chiff = 1.0;
+    let chiffed = run(&settings, input.clone());
+    settings.layers[0].synth_voice.1.chiff = 0.0;
+    let added: Vec<f32> = chiffed.iter().zip(&held).map(|(a, b)| a - b).collect();
+    let start = power_db(&part(&added, 0.0, 0.1));
+    assert!(start > -30.0, "attack noise: {start}");
+    assert!(power_db(&part(&added, 1.0, 0.1)) < start - 60.0, "noise after the attack");
+
+    // A tine is bright when struck and mellows to nearly a sine.
+    settings.layers[0].synth_voice.1.wave = synth_voice::Wave::Tine;
+    let tine = run(&settings, input);
+    let bright = |from: f32| {
+        let part = part(&tine, from, 0.1);
+        tone_db_over(&part, 440.0) - tone_db_over(&part, 220.0)
+    };
+    assert!(bright(0.03) > bright(1.5) + 10.0, "mellows: {} then {}", bright(0.03), bright(1.5));
+}
+
+#[test]
+fn sustainer_holds_a_note_until_it_is_muted() {
+    let mut settings = all_off();
+    settings.layers[0].sustainer.0 = true;
+    settings.layers[0].sustainer.1.sustain = 1.0;
+    // A plucked note dying away 26 dB a second, then damped at 1.2 s.
+    let damped = (1.2 * RATE) as usize;
+    let input: Vec<f32> = sine(196.0, 1.6)
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let t = i as f32 / RATE;
+            let left = if i < damped { 1.0 } else { (-((i - damped) as f32) / 200.0).exp() };
+            0.3 * x * (-3.0 * t).exp() * left
+        })
+        .collect();
+    let output = run(&settings, input);
+    let level =
+        |from: f32, to: f32| power_db(&output[(from * RATE) as usize..(to * RATE) as usize]);
+    let early = level(0.1, 0.2);
+    assert_near(level(1.0, 1.1), early, 2.0, "held at the level picked");
+    assert!(level(1.4, 1.6) < early - 50.0, "still ringing after the mute");
+}
+
+#[test]
+fn sustainer_blooms_into_the_harmonic_and_freezes_a_chord() {
+    let mut settings = all_off();
+    settings.layers[0].sustainer = (
+        true,
+        SustainerSettings {
+            sustain: 0.0,
+            bloom: 1.0,
+            harmonic: Harmonic::Octave,
+            bloom_seconds: 0.5,
+            freeze: false,
+            freeze_level: 1.0,
+        },
+    );
+    let input: Vec<f32> = sine(110.0, 2.0).iter().map(|x| 0.3 * x).collect();
+    let output = run(&settings, input);
+    assert!(tone_db(&output, 220.0) > tone_db(&output, 110.0) + 6.0, "the octave takes over");
+
+    // Frozen while a note plays, it keeps sounding after the note stops.
+    settings.layers[0].sustainer.1.bloom = 0.0;
+    let mut chain = Chain::new(RATE);
+    let mut left: Vec<f32> = sine(440.0, 0.5).iter().map(|x| 0.3 * x).collect();
+    let mut right = left.clone();
+    chain.process(&settings, &mut left, &mut right, None);
+    settings.layers[0].sustainer.1.freeze = true;
+    let mut left = vec![0.0; 2 * RATE as usize];
+    let mut right = left.clone();
+    chain.process(&settings, &mut left, &mut right, None);
+    let held = tone_db(&left, 440.0);
+    assert_near(held, tone_db(&sine(440.0, 1.0), 440.0) + 20.0 * 0.3f32.log10(), 4.0, "frozen");
+}
+
+#[test]
+fn octaver_divides_the_note_by_two_and_four() {
+    let mut settings = all_off();
+    settings.layers[0].octaver =
+        (true, OctaverSettings { first: 1.0, second: 0.0, dry: 0.0, tone_hz: 1_000.0 });
+    // A bridge pickup on a low E: the second harmonic louder than the note itself, decaying.
+    let bridge: Vec<f32> = (0..(1.5 * RATE) as usize)
+        .map(|i| {
+            let t = i as f32 / RATE;
+            let wave: f32 = [0.4, 1.0, 0.7, 0.5, 0.3]
+                .iter()
+                .enumerate()
+                .map(|(h, a)| a * (TAU * 82.4 * (h + 1) as f32 * t).sin())
+                .sum();
+            0.05 * wave * (-1.5 * t).exp()
+        })
+        .collect();
+    let output = run(&settings, bridge);
+    let tail = |output: &[f32], hz: f32| tone_db(&output[..RATE as usize], hz);
+    assert!(
+        tail(&output, 41.2) > tail(&output, 82.4) + 6.0,
+        "an octave under a bridge-pickup E: {} vs {}",
+        tail(&output, 41.2),
+        tail(&output, 82.4)
+    );
+    // A low E, with harmonics strong enough to add crossings of their own.
+    let low: Vec<f32> = sawtooth(82.4, 1.5).iter().map(|x| 0.1 * x).collect();
+    let output = run(&settings, low);
+    assert!(tone_db(&output, 41.2) > tone_db(&output, 82.4) + 10.0, "an octave under a low E");
+    let subharmonics = [61.8, 103.0].map(|hz| tone_db(&output, hz));
+    for level in subharmonics {
+        assert!(level < tone_db(&output, 41.2) - 15.0, "the divider stumbles: {subharmonics:?}");
+    }
+    let input: Vec<f32> = sawtooth(220.0, 1.5);
+    let output = run(&settings, input.clone());
+    assert!(tone_db(&output, 110.0) > tone_db(&output, 220.0) + 10.0, "an octave down");
+    settings.layers[0].octaver.1 =
+        OctaverSettings { first: 0.0, second: 1.0, dry: 0.0, tone_hz: 1_000.0 };
+    let output = run(&settings, input);
+    assert!(tone_db(&output, 55.0) > tone_db(&output, 110.0) + 10.0, "two octaves down");
+
+    // Noise under the floor doesn't make it buzz.
+    let hiss: Vec<f32> = noise(3, RATE as usize).iter().map(|x| 0.0005 * x).collect();
+    assert!(power_db(&run(&settings, hiss)) < -90.0, "buzzes on noise");
+}
+
+#[test]
+fn ring_mod_makes_sum_and_difference_and_the_shifter_moves_by_hertz() {
+    let mut settings = all_off();
+    settings.layers[0].ring_mod =
+        (true, RingModSettings { mode: RingMode::Ring, hz: 100.0, mix: 1.0 });
+    let input: Vec<f32> = sine(440.0, 1.5).iter().map(|x| 0.5 * x).collect();
+    let output = run(&settings, input.clone());
+    assert!(tone_db(&output, 340.0) > tone_db(&output, 440.0) + 30.0, "difference");
+    assert!(tone_db(&output, 540.0) > tone_db(&output, 440.0) + 30.0, "sum");
+
+    // Shifted, only one side is left: up 100 Hz is 540 Hz, with 340 Hz far below it.
+    settings.layers[0].ring_mod.1.mode = RingMode::ShiftUp;
+    let output = run(&settings, input.clone());
+    let (up, down) = (tone_db(&output, 540.0), tone_db(&output, 340.0));
+    assert!(up > down + 30.0, "shifted up: 540 Hz at {up}, 340 Hz at {down}");
+    settings.layers[0].ring_mod.1.mode = RingMode::ShiftDown;
+    let output = run(&settings, input);
+    assert!(tone_db(&output, 340.0) > tone_db(&output, 540.0) + 30.0, "shifted down");
+}
+
+#[test]
+fn reverb_freeze_holds_the_tail_and_shimmer_raises_it_an_octave() {
+    let mut settings = all_off();
+    settings.layers[0].reverb =
+        (true, ReverbSettings { decay_seconds: 3.0, damping: 0.3, ..REVERB });
+    let note: Vec<f32> = sine(440.0, 0.3).iter().map(|x| 0.3 * x).collect();
+    let tail_after = |settings: &mut Settings, freeze_from: Option<usize>| {
+        let mut chain = Chain::new(RATE);
+        let mut left = note.clone();
+        left.resize(4 * RATE as usize, 0.0);
+        let mut right = left.clone();
+        let split = freeze_from.unwrap_or(left.len());
+        let (first_left, rest_left) = left.split_at_mut(split);
+        let (first_right, rest_right) = right.split_at_mut(split);
+        chain.process(settings, first_left, first_right, None);
+        settings.layers[0].reverb.1.freeze = freeze_from.is_some();
+        chain.process(settings, rest_left, rest_right, None);
+        settings.layers[0].reverb.1.freeze = false;
+        left
+    };
+
+    // Frozen half a second in, the tail is as loud three seconds later.
+    let frozen = tail_after(&mut settings, Some(RATE as usize / 2));
+    let level =
+        |from: f32, to: f32| power_db(&frozen[(from * RATE) as usize..(to * RATE) as usize]);
+    assert_near(level(3.5, 4.0), level(0.6, 1.1), 3.0, "frozen tail");
+
+    // With shimmer the tail holds the octave above the note.
+    let plain = tail_after(&mut settings, None);
+    settings.layers[0].reverb.1.shimmer = 1.0;
+    let shimmered = tail_after(&mut settings, None);
+    let octave = |output: &[f32]| tone_db(&output[..2 * RATE as usize], 880.0);
+    assert!(
+        octave(&shimmered) > octave(&plain) + 10.0,
+        "{} vs {}",
+        octave(&shimmered),
+        octave(&plain)
+    );
+
+    // Frozen with full shimmer, loud noise still can't build up without end.
+    settings.layers[0].reverb.1.decay_seconds = 20.0;
+    let mut chain = Chain::new(RATE);
+    let (mut left, mut right) = (noise(5, RATE as usize), noise(6, RATE as usize));
+    chain.process(&settings, &mut left, &mut right, None);
+    settings.layers[0].reverb.1.freeze = true;
+    let (mut left, mut right) = (vec![0.0; 10 * RATE as usize], vec![0.0; 10 * RATE as usize]);
+    chain.process(&settings, &mut left, &mut right, None);
+    let loudest = left.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!(loudest.is_finite() && loudest < 4.0, "built up to {loudest}");
+}
+
+#[test]
+fn glitch_repeats_reverses_or_stops_the_last_slice_while_held() {
+    let slice = 4_800; // 0.1 s
+    let mut settings = all_off();
+    settings.layers[0].glitch = (
+        true,
+        GlitchSettings {
+            mode: GlitchMode::Stutter,
+            hold: false,
+            slice_seconds: slice as f32 / RATE,
+            stop_seconds: 0.4,
+        },
+    );
+    // Held half a second in, while the input goes on to other sound.
+    let input = noise(7, RATE as usize);
+    let held_from = RATE as usize / 2;
+    let play = |settings: &mut Settings| {
+        let mut chain = Chain::new(RATE);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        settings.layers[0].glitch.1.hold = false;
+        let (before_left, after_left) = left.split_at_mut(held_from);
+        let (before_right, after_right) = right.split_at_mut(held_from);
+        chain.process(settings, before_left, before_right, None);
+        settings.layers[0].glitch.1.hold = true;
+        chain.process(settings, after_left, after_right, None);
+        left
+    };
+    let caught = &input[held_from - slice..held_from];
+    let middle = slice / 2;
+
+    // Away from the faded edges, each repeat is the slice, and so is the next one.
+    let output = play(&mut settings);
+    for repeat in 1..3 {
+        let at = latency() + held_from + repeat * slice + middle;
+        assert_near(output[at], caught[middle], 1e-4, &format!("stutter repeat {repeat}"));
+    }
+
+    settings.layers[0].glitch.1.mode = GlitchMode::Reverse;
+    let output = play(&mut settings);
+    let at = latency() + held_from + slice + middle;
+    assert_near(output[at], caught[slice - 1 - middle], 1e-4, "reversed");
+
+    // A stopped tape goes quiet: its last sample, held, has no sound left in it.
+    settings.layers[0].glitch.1.mode = GlitchMode::TapeStop;
+    let tone: Vec<f32> = sine(440.0, 1.0).iter().map(|x| 0.5 * x).collect();
+    let mut chain = Chain::new(RATE);
+    let (mut left, mut right) = (tone.clone(), tone.clone());
+    settings.layers[0].glitch.1.hold = true;
+    chain.process(&settings, &mut left, &mut right, None);
+    let stopped = &left[(0.6 * RATE) as usize..];
+    let wobble = stopped.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    assert!(wobble < 1e-3, "still moving by {wobble} once stopped");
+    // Halfway through stopping it plays about half as fast, so it crosses zero half as often.
+    let crossings = |part: &[f32]| part.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count();
+    let halfway = crossings(&left[(0.18 * RATE) as usize..(0.22 * RATE) as usize]) as f32;
+    let played = crossings(&tone[..(0.04 * RATE) as usize]) as f32;
+    assert_near(halfway / played, 0.5, 0.15, "speed halfway through stopping");
+}
+
+#[test]
+fn harmony_keeps_to_the_key() {
+    // A major third above D is F#, which C major doesn't have: there it becomes F.
+    let mut settings = all_off();
+    let major = Scale { key: 0, notes: 0b1010_1011_0101 };
+    let mut pitch = shifter(false, &[(4.0, 1.0)], 1.0);
+    pitch.scale = Some(major);
+    settings.layers[0].pitch = (true, pitch);
+    let d = sine(293.66, 1.5);
+    let output = run(&settings, d.clone());
+    assert!(tone_db(&output, 349.23) > tone_db(&output, 369.99) + 20.0, "F in C major");
+
+    // In D major the F# stays.
+    settings.layers[0].pitch.1.scale = Some(Scale { key: 2, ..major });
+    let output = run(&settings, d);
+    assert!(tone_db(&output, 369.99) > tone_db(&output, 349.23) + 20.0, "F# in D major");
+}
+
+#[test]
+fn rotary_swirls_the_highs_more_than_the_lows_and_speeds_up() {
+    let mut settings = all_off();
+    settings.layers[0].rotary = (true, RotarySettings { fast: true, depth: 1.0, mix: 1.0 });
+    // Loudness in 5 ms steps over the last two seconds.
+    let envelope = |samples: &[f32]| -> Vec<f32> {
+        samples[samples.len() - 2 * RATE as usize..]
+            .chunks(240)
+            .map(|chunk| (chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32).sqrt())
+            .collect()
+    };
+    let swing = |envelope: &[f32]| {
+        let (low, high) =
+            envelope.iter().fold((f32::MAX, 0.0f32), |(l, h), x| (l.min(*x), h.max(*x)));
+        high / low
+    };
+    // How often the loudness rises through its average, a second.
+    let turns = |envelope: &[f32]| {
+        let mean = envelope.iter().sum::<f32>() / envelope.len() as f32;
+        envelope.windows(2).filter(|w| w[0] < mean && w[1] >= mean).count() as f32 / 2.0
+    };
+
+    let [left, right] = run_stereo(&settings, sine(2_000.0, 3.0), sine(2_000.0, 3.0));
+    let (left, right) = (envelope(&left), envelope(&right));
+    assert!(swing(&left) > 2.0, "horn swirl {}", swing(&left));
+    // Ripple near the average adds the odd extra crossing.
+    assert_near(turns(&left), 6.7, 1.5, "horn turns fast");
+    let together: f32 = left.iter().zip(&right).map(|(l, r)| l * r).sum::<f32>();
+    let apart: f32 = left.iter().map(|l| l * l).sum::<f32>();
+    assert!(together < apart, "the sides swirl against each other");
+
+    let [lows, _] = run_stereo(&settings, sine(100.0, 3.0), sine(100.0, 3.0));
+    assert!(swing(&envelope(&lows)) < swing(&left), "drum swirls less than horn");
+
+    settings.layers[0].rotary.1.fast = false;
+    let [slow, _] = run_stereo(&settings, sine(2_000.0, 3.0), sine(2_000.0, 3.0));
+    assert!(turns(&envelope(&slow)) < 1.5, "slow turns {}", turns(&envelope(&slow)));
+}
+
+/// An amp setting with the knobs in the middle.
+fn amp(kind: AmpKind, gain_db: f32, master_db: f32) -> (bool, AmpSettings) {
+    let settings = AmpSettings {
+        kind,
+        gain_db,
+        low_cut_octaves: 0.0,
+        bias: 0.0,
+        bass_db: 0.0,
+        mid_db: 0.0,
+        treble_db: 0.0,
+        master_db,
+        sag: 1.0,
+        level_db: 0.0,
+        mix: 1.0,
+        capture: Default::default(),
+    };
+    (true, settings)
+}
+
+const AMPS: [AmpKind; 4] = [AmpKind::Clean, AmpKind::Crunch, AmpKind::HighGain, AmpKind::Bass];
+
+#[test]
+fn amp_keeps_its_loudness_and_follows_dying_notes() {
+    let input = plucks(3.0);
+    for kind in AMPS {
+        for gain_db in [0.0, 20.0, 40.0] {
+            for master_db in [0.0, 24.0] {
+                let what = format!("{} at {gain_db} dB into {master_db} dB", kind as u8);
+                let mut settings = all_off();
+                settings.layers[0].amp = amp(kind, gain_db, master_db);
+                let output = run(&settings, input.clone());
+                assert_near(power_db(&output) - power_db(&input), 0.0, 6.0, &what);
+                let silenced = output
+                    .chunks(480)
+                    .zip(input.chunks(480))
+                    .skip(10)
+                    .filter(|(output, input)| power_db(input) > -40.0 && power_db(output) < -46.0)
+                    .count();
+                assert_eq!(silenced, 0, "{what}: notes cut off");
+            }
+        }
+    }
+}
+
+#[test]
+fn amps_break_up_in_order_and_with_the_playing() {
+    // How far the harmonics stand below the note, played at this level.
+    let dirt = |kind, level: f32| {
+        let mut settings = all_off();
+        settings.layers[0].amp = amp(kind, 18.0, 6.0);
+        let output = run(&settings, sine(220.0, 1.0).iter().map(|x| x * level).collect());
+        let harmonics: f32 =
+            (2..8).map(|n| 10f32.powf(tone_db(&output, 220.0 * n as f32) / 10.0)).sum();
+        10.0 * harmonics.log10() - tone_db(&output, 220.0)
+    };
+    let [clean, crunch, high_gain, _] = AMPS.map(|kind| dirt(kind, 0.15));
+    assert!(clean < -20.0, "clean at {clean} dB");
+    assert!(crunch > clean + 6.0, "crunch at {crunch} dB, clean at {clean} dB");
+    assert!(high_gain > crunch, "high gain at {high_gain} dB, crunch at {crunch} dB");
+    let soft = dirt(AmpKind::Crunch, 0.015);
+    assert!(soft < crunch - 10.0, "crunch at {soft} dB when played softly, {crunch} dB when not");
+}
+
+#[test]
+fn amp_tone_knobs_move_their_band() {
+    // Quiet and clean, so that clipping doesn't hide the change.
+    let level = |hz: f32, change: fn(&mut AmpSettings)| {
+        let mut settings = all_off();
+        settings.layers[0].amp = amp(AmpKind::Clean, 0.0, 0.0);
+        change(&mut settings.layers[0].amp.1);
+        tone_db(&run(&settings, sine(hz, 1.0).iter().map(|x| x * 0.01).collect()), hz)
+    };
+    let gained = |hz, change| level(hz, change) - level(hz, |_| ());
+    assert_near(gained(50.0, |amp| amp.bass_db = 6.0), 6.0, 1.0, "bass");
+    assert_near(gained(500.0, |amp| amp.mid_db = 6.0), 6.0, 0.5, "mid");
+    assert_near(gained(8_000.0, |amp| amp.treble_db = 6.0), 6.0, 1.0, "treble");
+}
+
+#[test]
+fn amp_gives_way_under_a_loud_note() {
+    let mut settings = all_off();
+    settings.layers[0].amp = amp(AmpKind::Crunch, 30.0, 18.0);
+    let mut input = vec![0.0; (0.2 * RATE) as usize];
+    input.extend(sine(220.0, 1.0).iter().map(|x| x * 0.3));
+    let output = run(&settings, input);
+    let level =
+        |from: f32, to: f32| power_db(&output[(from * RATE) as usize..(to * RATE) as usize]);
+    let dip = level(0.21, 0.23) - level(0.8, 1.0);
+    assert!(dip > 1.0 && dip < 4.0, "gives way by {dip} dB");
+}
+
+#[test]
+fn amp_adds_no_aliasing() {
+    let mut settings = all_off();
+    settings.layers[0].amp = amp(AmpKind::HighGain, 30.0, 6.0);
+    let output = run(&settings, sine(5_000.0, 1.0).iter().map(|x| x * 0.3).collect());
+    // The harmonics at 5 kHz steps fold back onto multiples of 1 kHz between them.
+    for hz in [1_000.0, 2_000.0, 3_000.0, 4_000.0, 7_000.0, 8_000.0] {
+        let alias = tone_db(&output, hz) - tone_db(&output, 5_000.0);
+        assert!(alias < -50.0, "{alias} dB at {hz} Hz");
+    }
+}
+
+#[test]
+fn cabinet_takes_the_fizz_off_drive() {
+    let mut settings = all_off();
+    settings.layers[0].drive.0 = true;
+    settings.layers[0].drive.1.drive_db = 30.0;
+    let raw = run(&settings, sawtooth(110.0, 1.5));
+    settings.layers[0].cabinet.0 = true;
+    let cabbed = run(&settings, sawtooth(110.0, 1.5));
+    // Relative to the body of the note, the top above the speaker's range drops far.
+    let top = |output: &[f32]| tone_db(output, 9_900.0) - tone_db(output, 330.0);
+    assert!(top(&cabbed) < top(&raw) - 25.0, "{} vs {}", top(&cabbed), top(&raw));
+}
+
+#[test]
+fn sustainer_holds_quietly_played_notes_too() {
+    let mut settings = all_off();
+    settings.layers[0].sustainer.0 = true;
+    settings.layers[0].sustainer.1.sustain = 1.0;
+    // Played at -34 dB, as a guitar into an interface with modest gain, fading 15 dB a second.
+    let input: Vec<f32> = sine(196.0, 2.5)
+        .iter()
+        .enumerate()
+        .map(|(i, x)| 0.02 * x * 10f32.powf(-0.75 * i as f32 / RATE))
+        .collect();
+    let output = run(&settings, input);
+    let level =
+        |from: f32, to: f32| power_db(&output[(from * RATE) as usize..(to * RATE) as usize]);
+    assert_near(level(2.2, 2.4), level(0.1, 0.3), 3.0, "still held after two seconds");
+}
+
+#[test]
+fn sequencer_steps_the_pitch_in_time() {
+    let mut settings = all_off();
+    settings.layers[0].sequencer.0 = true;
+    // Octaves, half a second a step: up an octave from 0.5 s, back down from 1 s.
+    settings.layers[0].sequencer.1.steps = &[0, 12];
+    settings.layers[0].sequencer.1.rate_hz = 2.0;
+    let output = run(&settings, sine(220.0, 1.5));
+    let second = RATE as usize;
+    let up = &output[..second];
+    assert!(tone_db(up, 440.0) > tone_db(up, 220.0) + 20.0, "second step an octave up");
+    let back = &output[..output.len()];
+    assert!(tone_db(back, 220.0) > tone_db(back, 440.0) + 20.0, "back to the played note");
+}
+
+#[test]
+fn harmony_voices_play_beside_the_original() {
+    for poly in [false, true] {
+        let mut settings = all_off();
+        settings.layers[0].pitch =
+            (true, shifter(poly, &[(7.0, 1.0), (-12.0, 0.5), (12.0, 0.0)], 0.5));
+        let output = run(&settings, sine(220.0, 1.5));
+        let original = tone_db(&output, 220.0);
+        assert_near(tone_db(&output, 329.63) - original, 0.0, 2.5, "fifth beside the original");
+        assert_near(tone_db(&output, 110.0) - original, -6.0, 2.5, "octave down at half level");
+        assert!(tone_db(&output, 440.0) - original < -20.0, "a voice at level 0 is silent");
+    }
+}
+
+/// The host lines the track up by the latency the plugin reports, so it must be exact.
+#[test]
+fn poly_reports_the_delay_it_adds() {
+    let mut settings = all_off();
+    settings.layers[0].pitch = (true, shifter(true, &[(0.0, 1.0)], 1.0));
+    let input = noise(6, RATE as usize);
+    let mut chain = Chain::new(RATE);
+    let (mut left, mut right) = (input.clone(), input.clone());
+    chain.process(&settings, &mut left, &mut right, None);
+    let latency = chain.latency();
+    assert!(latency > latency_off() + 2_000, "latency {latency}");
+    // The vocoder rebuilds unshifted sound almost exactly.
+    let settled = RATE as usize / 4;
+    let error: Vec<f32> = left[settled..]
+        .iter()
+        .zip(&input[settled - latency..])
+        .map(|(output, input)| output - input)
+        .collect();
+    let difference = power_db(&error) - power_db(&input);
+    assert!(difference < -25.0, "differs from the delayed input by {difference} dB");
+}
+
+fn latency_off() -> usize {
+    latency()
+}
+
+#[test]
+fn swell_fades_each_note_in() {
+    let mut settings = all_off();
+    settings.layers[0].swell = (true, SwellSettings { threshold_db: -50.0, attack_ms: 150.0 });
+    let input = plucks(2.0);
+    let output = run(&settings, input.clone());
+    for note in 1..4 {
+        swell_check(&input, &output, note, true);
+    }
+
+    // Compression and drive even out the plucks, but the swell listens to them as played.
+    settings.layers[0].compressor.0 = true;
+    settings.layers[0].compressor.1.threshold_db = -40.0;
+    settings.layers[0].compressor.1.ratio = 20.0;
+    settings.layers[0].drive.0 = true;
+    let output = run(&settings, input.clone());
+    for note in 1..4 {
+        swell_check(&input, &output, note, false);
+    }
+
+    // Noise left when the notes have died away is shut out.
+    let mut input = plucks(1.0);
+    let noise = 0.0005; // -66 dB
+    input.extend((0..RATE as usize).map(|i| if i % 2 == 0 { noise } else { -noise }));
+    let output = run(&settings, input.clone());
+    let tail = output.len() - (0.2 * RATE) as usize;
+    let shut = power_db(&output[tail..]) - power_db(&input[tail..]);
+    assert!(shut < -40.0, "noise between notes only {shut} dB quieter");
+}
+
+#[test]
+fn swell_fades_the_last_note_out_before_the_next_pick() {
+    let mut settings = all_off();
+    settings.layers[0].swell = (true, SwellSettings { threshold_db: -50.0, attack_ms: 150.0 });
+    let input = plucks(1.0);
+    let output = run(&settings, input);
+    // Just before the second pick arrives the first note is already gone, without a jump.
+    let pick = RATE as usize / 2 + latency() + swell::lookahead(RATE);
+    let before = &output[pick - 10..pick];
+    let loudest = before.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!(loudest < 0.01, "the last note is still at {loudest} as the pick arrives");
+    let steps = output[pick - 300..pick].windows(2).map(|w| (w[1] - w[0]).abs());
+    let biggest = steps.fold(0.0f32, f32::max);
+    assert!(biggest < 0.05, "the fade jumps by {biggest}");
+}
+
+/// A rich guitar note with a voice on the sidechain.
+fn run_keyed(settings: &Settings, input: Vec<f32>, voice: &[f32]) -> Vec<f32> {
+    let (mut left, mut right) = (input.clone(), input);
+    Chain::new(RATE).process(settings, &mut left, &mut right, Some([voice, voice]));
+    left
+}
+
+fn sawtooth(hz: f32, seconds: f32) -> Vec<f32> {
+    let phase = |i: usize| (i as f64 * f64::from(hz) / f64::from(RATE)).fract() as f32;
+    (0..(seconds * RATE) as usize).map(|i| 0.5 * (2.0 * phase(i) - 1.0)).collect()
+}
+
+#[test]
+fn vocoder_gives_the_guitar_the_voice_s_shape() {
+    let mut settings = all_off();
+    settings.layers[0].vocoder =
+        (true, VocoderSettings { response_ms: 10.0, hiss: 0.0, gate_db: -60.0, mix: 1.0 });
+    let guitar = sawtooth(110.0, 1.5);
+
+    // A voice humming around 1 kHz brings out the guitar's harmonics there, at the guitar's
+    // pitch, not the voice's.
+    let voice: Vec<f32> = sine(1_000.0, 1.5).iter().map(|x| 0.3 * x).collect();
+    let output = run_keyed(&settings, guitar.clone(), &voice);
+    let near = tone_db(&output, 990.0);
+    assert!(near > -35.0, "harmonic near the voice at {near} dB");
+    let far = tone_db(&output, 220.0);
+    // Sixteen bands overlap a little, so two octaves away is about 20 dB down, not silent.
+    assert!(far < near - 20.0, "harmonic far from the voice at {far} dB, near at {near} dB");
+    assert!(tone_db(&output, 1_000.0) < near - 20.0, "the voice itself isn't heard");
+
+    // Without a voice it is silent, however loud the guitar.
+    let silent = run_keyed(&settings, guitar.clone(), &vec![0.0; guitar.len()]);
+    assert!(power_db(&silent[RATE as usize / 2..]) < -80.0, "talks without a voice");
+
+    // Nor with breath under the gate.
+    let breath: Vec<f32> = voice.iter().map(|x| x / 0.3 * 0.003).collect(); // -50 dB
+    settings.layers[0].vocoder.1.gate_db = -45.0;
+    let shut = run_keyed(&settings, guitar.clone(), &breath);
+    assert!(power_db(&shut[RATE as usize / 2..]) < -80.0, "talks with breath under the gate");
+}
+
+/// The pluck is gone and the note comes back as loud as played, or as the effects before make it.
+fn swell_check(input: &[f32], output: &[f32], note: usize, as_played: bool) {
+    let delay = latency() + swell::lookahead(RATE);
+    let start = note * RATE as usize / 2 + delay;
+    let early = start + (0.003 * RATE) as usize..start + (0.02 * RATE) as usize;
+    let late = start + (0.2 * RATE) as usize..start + (0.3 * RATE) as usize;
+    let shifted = |range: std::ops::Range<usize>| range.start - delay..range.end - delay;
+    let pluck = power_db(&output[early.clone()]) - power_db(&input[shifted(early)]);
+    assert!(pluck < -20.0, "note {note}: pluck only {pluck} dB quieter");
+    let held = power_db(&output[late.clone()]) - power_db(&input[shifted(late)]);
+    if as_played {
+        assert_near(held, 0.0, 0.5, &format!("note {note} once swelled"));
+    } else {
+        assert!(held - pluck > 20.0, "note {note} swells only {} dB", held - pluck);
+    }
+}
+
+#[test]
+fn flanger_and_phaser_cut_their_notches() {
+    // Half and half with a 0.5 ms echo cancels 1 kHz.
+    let mut settings = all_off();
+    settings.layers[0].flanger =
+        (true, FlangerSettings { rate_hz: 0.5, depth: 0.0, feedback: 0.0, mix: 0.5 });
+    assert!(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0) < -30.0, "flanger notch");
+    assert_near(tone_db(&run(&settings, sine(2_000.0, 1.0)), 2_000.0), 3.0, 0.3, "flanger peak");
+
+    // Six stages turn the centre half a turn, which cancels it.
+    let mut settings = all_off();
+    settings.layers[0].phaser = (
+        true,
+        PhaserSettings { rate_hz: 0.5, depth: 0.0, centre_hz: 1_000.0, feedback: 0.0, mix: 0.5 },
+    );
+    assert!(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0) < -30.0, "phaser notch");
+    assert!(tone_db(&run(&settings, sine(60.0, 1.0)), 60.0) > 2.0, "phaser below its notches");
+}
+
+#[test]
+fn tremolo_moves_the_volume_or_the_balance() {
+    let mut settings = all_off();
+    settings.layers[0].tremolo =
+        (true, TremoloSettings { rate_hz: 4.0, depth: 1.0, shape: 0.0, pan: false });
+    let steady = vec![0.5; RATE as usize];
+    let output = run(&settings, steady.clone());
+    let tail = &output[(0.25 * RATE) as usize..];
+    let (low, high) =
+        tail.iter().fold((1.0f32, 0.0f32), |(low, high), x| (low.min(*x), high.max(*x)));
+    assert!(low < 0.01 && high > 0.49, "{low} to {high}");
+
+    settings.layers[0].tremolo.1.pan = true;
+    let [left, right] = run_stereo(&settings, steady.clone(), steady);
+    let tail = (0.25 * RATE) as usize;
+    let moving_together: f32 = left[tail..]
+        .iter()
+        .zip(&right[tail..])
+        .map(|(left, right)| (left - 0.5) * (right - 0.5))
+        .sum();
+    assert!(moving_together < 0.0, "the sides should move in opposite directions");
+}
+
+#[test]
+fn trance_gate_opens_only_on_its_pattern_steps() {
+    let mut settings = all_off();
+    // One step every 6000 samples, open for the whole step on every other one.
+    let pattern = 0b1010_1010_1010_1010;
+    let gate =
+        TranceGateSettings { rate_hz: 8.0, pattern, depth: 1.0, length: 1.0, smooth_ms: 1.0 };
+    settings.layers[0].trance_gate = (true, gate);
+    let output = run(&settings, vec![0.5; RATE as usize]);
+    let middle = |step: usize| output[latency() + step * 6_000 + 3_000];
+    for step in 0..8 {
+        let expected = if step % 2 == 0 { 0.5 } else { 0.0 };
+        assert_near(middle(step), expected, 0.01, &format!("step {step}"));
+    }
+
+    settings.layers[0].trance_gate.1.depth = 0.5;
+    settings.layers[0].trance_gate.1.length = 0.25;
+    let output = run(&settings, vec![0.5; RATE as usize]);
+    assert_near(output[latency() + 12_000 + 750], 0.5, 0.01, "start of an open step");
+    assert_near(output[latency() + 12_000 + 3_000], 0.25, 0.01, "past its length");
+}
+
+#[test]
+fn pump_dips_on_every_beat_and_swells_back() {
+    let mut settings = all_off();
+    // Two beats a second, back up halfway through each.
+    settings.layers[0].pump =
+        (true, PumpSettings { rate_hz: 2.0, depth: 1.0, release: 0.5, curve: 0.0 });
+    let output = run(&settings, vec![0.5; 2 * RATE as usize]);
+    for beat in 1..4 {
+        let start = latency() + beat * 24_000;
+        assert!(output[start + 240] < 0.02, "beat {beat} dips");
+        assert_near(output[start + 6_000], 0.25, 0.01, &format!("beat {beat} on its way up"));
+        assert_near(output[start + 18_000], 0.5, 0.001, &format!("beat {beat} back up"));
+    }
+}
+
+#[test]
+fn synced_effects_follow_the_song() {
+    let mut settings = all_off();
+    settings.layers[0].pump =
+        (true, PumpSettings { rate_hz: 2.0, depth: 1.0, release: 0.5, curve: 0.0 });
+    let mut chain = Chain::new(RATE);
+    // Half a beat in, the pump is back up and dips again half a beat (12000 samples) later.
+    let mut cycles = [None; Stage::ALL.len()];
+    cycles[Stage::Pump as usize] = Some(1.0);
+    chain.align(&[cycles; LAYERS], 120.0, 10.5);
+    let mut left = vec![0.5; RATE as usize];
+    let mut right = left.clone();
+    chain.process(&settings, &mut left, &mut right, None);
+    assert_near(left[latency() + 6_000], 0.5, 0.001, "between beats");
+    assert!(left[latency() + 12_240] < 0.02, "on the next beat");
+}
+
+#[test]
+fn width_narrows_and_widens_but_keeps_the_bass_centred() {
+    let mut settings = all_off();
+    settings.layers[0].width = (true, WidthSettings { width: 0.0, mono_below_hz: 20.0 });
+    let [left, right] = run_stereo(&settings, noise(1, 9_600), noise(2, 9_600));
+    assert!(left.iter().zip(&right).all(|(left, right)| (left - right).abs() < 1e-6), "not mono");
+
+    // Opposite sides: all difference, no middle.
+    settings.layers[0].width.1 = WidthSettings { width: 2.0, mono_below_hz: 300.0 };
+    let opposite = |hz: f32| {
+        let tone = sine(hz, 1.0);
+        let inverted = tone.iter().map(|x| -x).collect();
+        tone_db(&run_stereo(&settings, tone, inverted)[0], hz)
+    };
+    assert_near(opposite(3_000.0), 6.0, 0.3, "doubled difference");
+    assert!(opposite(40.0) < -10.0, "bass difference stays");
+}
+
+#[test]
+fn trims_change_the_level_in_and_out() {
+    let mut settings = all_off();
+    settings.input_db = 6.0;
+    settings.output_db = -3.0;
+    assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), 3.0, 0.05, "trimmed");
 }
 
 #[test]
 fn saturation_adds_harmonics_but_no_aliasing() {
     let mut settings = all_off();
-    settings.saturation =
-        (true, SaturationSettings { drive_db: 30.0, tone_hz: 20_000.0, mix: 1.0 });
+    settings.layers[0].saturation = (true, SaturationSettings { drive_db: 30.0, ..SATURATION });
     let output = run(&settings, sine(7_000.0, 1.0));
     let fundamental = tone_db(&output, 7_000.0);
     // The fifth harmonic, 35 kHz, would fold back to 13 kHz. The seventh, 49 kHz, to 1 kHz.
@@ -138,7 +1215,7 @@ fn saturation_adds_harmonics_but_no_aliasing() {
     let low = run(&settings, sine(500.0, 1.0));
     assert!(tone_db(&low, 1_500.0) - tone_db(&low, 500.0) > -15.0, "no third harmonic");
 
-    settings.saturation.1.mix = 0.0;
+    settings.layers[0].saturation.1.mix = 0.0;
     for hz in [50.0, 1_000.0, 19_500.0] {
         assert_near(tone_db(&run(&settings, sine(hz, 1.0)), hz), 0.0, 0.1, "dry path");
     }
@@ -147,7 +1224,7 @@ fn saturation_adds_harmonics_but_no_aliasing() {
 #[test]
 fn echoes_arrive_on_time_and_swap_sides() {
     let mut settings = all_off();
-    settings.delay = (
+    settings.layers[0].delay = (
         true,
         DelaySettings {
             seconds: 0.25,
@@ -155,6 +1232,7 @@ fn echoes_arrive_on_time_and_swap_sides() {
             tone_hz: 20_000.0,
             mix: 1.0,
             ping_pong: false,
+            modulation: 0.0,
         },
     );
     let peak_at = |samples: &[f32], seconds: f32| {
@@ -169,18 +1247,38 @@ fn echoes_arrive_on_time_and_swap_sides() {
     assert_near(first_place, 0.0, 1.0, "first echo's place");
     assert!(first > 0.5 && second > 0.15 && second < 0.55 * first, "{first}, {second}");
 
-    settings.delay.1.ping_pong = true;
+    settings.layers[0].delay.1.ping_pong = true;
     let [left, right] = run_stereo(&settings, impulse(1.0), impulse(1.0));
     assert!(peak_at(&left, 0.25).0 > 0.5 && peak_at(&right, 0.25).0 < 1e-3);
     assert!(peak_at(&right, 0.5).0 > 0.15 && peak_at(&left, 0.5).0 < 1e-3);
+
+    // Modulation sways the echo by a few milliseconds at most.
+    settings.layers[0].delay.1.ping_pong = false;
+    settings.layers[0].delay.1.modulation = 1.0;
+    let output = run(&settings, impulse(1.0));
+    let (first, place) = peak_at(&output, 0.25);
+    assert!(first > 0.3 && (0.0..=0.003 * RATE).contains(&place), "{first} at {place}");
 }
+
+/// Only the tail, of medium size, with the knobs that shape it out of the way.
+const REVERB: ReverbSettings = ReverbSettings {
+    kind: ReverbKind::Natural,
+    pre_delay_seconds: 0.0,
+    size: 0.5,
+    decay_seconds: 2.0,
+    damping: 0.0,
+    low_cut_hz: 100.0,
+    high_cut_hz: HIGHEST_CUT_HZ,
+    modulation: 0.0,
+    shimmer: 0.0,
+    freeze: false,
+    ducking: 0.0,
+    mix: 1.0,
+};
 
 fn reverb(decay_seconds: f32, damping: f32) -> Settings {
     let mut settings = all_off();
-    settings.reverb = (
-        true,
-        ReverbSettings { pre_delay_seconds: 0.0, size: 0.5, decay_seconds, damping, mix: 1.0 },
-    );
+    settings.layers[0].reverb = (true, ReverbSettings { decay_seconds, damping, ..REVERB });
     settings
 }
 
@@ -234,11 +1332,308 @@ fn reverb_is_wide_smooth_and_keeps_its_loudness() {
     assert!(fourth / second.powi(2) < 4.5, "kurtosis {}", fourth / second.powi(2));
 }
 
+const REVERBS: [ReverbKind; 4] =
+    [ReverbKind::Natural, ReverbKind::Plate, ReverbKind::Spring, ReverbKind::Hall];
+
+fn with_reverb(settings: ReverbSettings) -> Settings {
+    let mut all = all_off();
+    all.layers[0].reverb = (true, settings);
+    all
+}
+
+/// Lets a band through, steeply enough that nothing else counts.
+fn band(samples: &[f32], low_hz: f32, high_hz: f32) -> Vec<f32> {
+    let high_pass = svf::Coefficients::high_pass(RATE, low_hz, svf::BUTTERWORTH_Q);
+    let low_pass = svf::Coefficients::low_pass(RATE, high_hz, svf::BUTTERWORTH_Q);
+    let mut filters = [svf::Svf::default(); 6];
+    let (highs, lows) = filters.split_at_mut(3);
+    let filter = |x: &f32| {
+        let x = highs.iter_mut().fold(*x, |x, filter| filter.process(&high_pass, x));
+        lows.iter_mut().fold(x, |x, filter| filter.process(&low_pass, x))
+    };
+    samples.iter().map(filter).collect()
+}
+
+/// The time to fall by 60 dB, from the line that fits the tail best once it is at its loudest.
+fn decay_time(tail: &[f32], expected: f32) -> f32 {
+    let window = (0.03 * RATE) as usize;
+    let levels: Vec<f32> = tail.chunks_exact(window).map(power_db).collect();
+    let loudest = levels.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+    let windows = |seconds: f32| (seconds * RATE) as usize / window;
+    let falling = &levels[loudest + windows(0.08 * expected)..][..windows(0.65 * expected)];
+    let middle = 0.5 * (falling.len() - 1) as f32;
+    let average = falling.iter().sum::<f32>() / falling.len() as f32;
+    let (mut rise, mut run) = (0.0, 0.0);
+    for (index, level) in falling.iter().enumerate() {
+        let along = index as f32 - middle;
+        rise += along * (level - average);
+        run += along * along;
+    }
+    -60.0 * run / rise * window as f32 / RATE
+}
+
+#[test]
+fn every_reverb_type_decays_in_time_at_every_size() {
+    for kind in REVERBS {
+        for size in [0.0, 0.5, 1.0] {
+            for decay_seconds in [0.8, 2.0, 6.0] {
+                let settings = with_reverb(ReverbSettings { kind, size, decay_seconds, ..REVERB });
+                let output = run(&settings, impulse(1.2 * decay_seconds + 0.3));
+                let measured = decay_time(&band(&output, 150.0, 3_000.0), decay_seconds);
+                let what = format!("{kind:?} of size {size} and {decay_seconds} s");
+                assert_near(measured / decay_seconds, 1.0, 0.15, &what);
+            }
+        }
+        // Damping shortens the treble and leaves the bass.
+        let settings = with_reverb(ReverbSettings { kind, damping: 0.7, ..REVERB });
+        let output = run(&settings, impulse(2.7));
+        let bass = decay_time(&band(&output, 100.0, 400.0), 2.0);
+        assert_near(bass, 2.0, 0.3, &format!("{kind:?}, damped bass"));
+        let treble = decay_time(&band(&output, 7_000.0, 12_000.0), 0.8);
+        assert!(treble < 1.2, "{kind:?}, damped treble: {treble} s");
+    }
+}
+
+#[test]
+fn reverb_types_are_as_loud_as_each_other_and_wide() {
+    for decay_seconds in [1.0, 2.0, 6.0] {
+        let play = |kind, input: Vec<f32>| {
+            let settings = with_reverb(ReverbSettings { kind, decay_seconds, ..REVERB });
+            run_stereo(&settings, input.clone(), input)
+        };
+        let natural = power_db(&play(ReverbKind::Natural, plucks(4.0))[0]);
+        for kind in REVERBS {
+            let what = format!("{kind:?} at {decay_seconds} s");
+            assert_near(power_db(&play(kind, plucks(4.0))[0]), natural, 3.0, &what);
+            let [left, right] = play(kind, noise(1, 4 * RATE as usize));
+            assert_near(power_db(&left), power_db(&right), 1.5, &format!("{what}, balance"));
+            let shared: f32 = left.iter().zip(&right).map(|(l, r)| l * r).sum();
+            let total: f32 = left.iter().map(|x| x * x).sum();
+            assert!((shared / total).abs() < 0.3, "{what}: sides correlate by {}", shared / total);
+        }
+    }
+}
+
+/// The power at every frequency up to half the rate, in steps that divide it evenly.
+fn spectrum(samples: &[f32]) -> Vec<f32> {
+    let mut bins: Vec<fft::Complex> = (0..1 << 16)
+        .map(|i| {
+            let share = i as f32 / samples.len() as f32;
+            let window = 0.5 - 0.5 * (share * TAU).cos();
+            fft::Complex::new(samples.get(i).map_or(0.0, |x| x * window), 0.0)
+        })
+        .collect();
+    fft::Fft::new(bins.len()).forward(&mut bins);
+    bins[..1 << 15].iter().map(|bin| bin.norm().powi(2)).collect()
+}
+
+/// How far the loudest frequency of a stretch of tail stands out from those around it, in dB. A
+/// metallic ring is one that outlasts the others. Noise has about 9.
+fn ringing_db(tail: &[f32]) -> f32 {
+    let powers = spectrum(tail);
+    let bin = |hz: f32| (2.0 * hz / RATE * powers.len() as f32) as usize;
+    (bin(150.0)..bin(6_000.0))
+        .map(|at| {
+            let around = &powers[at * 8 / 9..at * 9 / 8];
+            let average = around.iter().sum::<f32>() / around.len() as f32;
+            10.0 * (powers[at] / average).log10()
+        })
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn reverb_tails_are_dense_and_do_not_ring() {
+    let kurtosis = |samples: &[f32]| {
+        let average =
+            |power: i32| samples.iter().map(|x| x.powi(power)).sum::<f32>() / samples.len() as f32;
+        average(4) / average(2).powi(2)
+    };
+    let at = |seconds: f32| (seconds * RATE) as usize;
+    // Noise has a kurtosis of 3, and separate echoes far more. The plate is dense soonest, while
+    // the springs' first echoes should stand apart.
+    let dense_after = [0.06, 0.04, 0.25, 0.08];
+    for (kind, dense) in REVERBS.into_iter().zip(dense_after) {
+        let settings = with_reverb(ReverbSettings { kind, decay_seconds: 3.0, ..REVERB });
+        let output = run(&settings, impulse(3.0));
+        let early = kurtosis(&output[at(dense)..at(dense + 0.04)]);
+        assert!(early < 6.0, "{kind:?}: kurtosis {early} after {dense} s");
+        let late = kurtosis(&output[at(0.5)..at(0.6)]);
+        assert!(late < 4.5, "{kind:?}: kurtosis {late} later");
+        let ringing = ringing_db(&output[at(1.5)..at(2.0)]);
+        assert!(ringing < 18.0, "{kind:?}: a frequency {ringing} dB above the rest");
+    }
+}
+
+/// Where the energy of the first moments of a sound lies on average, in seconds.
+fn arrival(samples: &[f32], seconds: f32) -> f32 {
+    let first = &samples[..(seconds * RATE) as usize];
+    let total: f32 = first.iter().map(|x| x * x).sum();
+    first.iter().enumerate().map(|(i, x)| i as f32 * x * x).sum::<f32>() / total / RATE
+}
+
+#[test]
+fn springs_chirp_and_the_hall_builds_up_slowly() {
+    let play = |kind| run(&with_reverb(ReverbSettings { kind, ..REVERB }), impulse(1.0));
+    let spring = play(ReverbKind::Spring);
+    let chirp = arrival(&band(&spring, 2_800.0, 3_800.0), 0.05)
+        - arrival(&band(&spring, 300.0, 1_000.0), 0.05);
+    assert!(chirp > 0.004, "high notes only arrive {chirp} s later");
+    let top = power_db(&band(&spring, 8_000.0, 16_000.0)) - power_db(&spring);
+    assert!(top < -20.0, "springs pass highs at {top} dB");
+
+    let [plate, hall] = [ReverbKind::Plate, ReverbKind::Hall].map(|kind| arrival(&play(kind), 0.2));
+    assert!(hall > plate + 0.015, "the hall arrives after {hall} s, the plate after {plate} s");
+}
+
+#[test]
+fn reverb_cuts_take_off_what_lies_beyond_them() {
+    for kind in REVERBS {
+        let level = |hz: f32, low_cut_hz: f32, high_cut_hz: f32| {
+            let settings = ReverbSettings { kind, low_cut_hz, high_cut_hz, ..REVERB };
+            tone_db(&run(&with_reverb(settings), sine(hz, 2.0)), hz)
+        };
+        let open = |hz: f32| level(hz, 20.0, HIGHEST_CUT_HZ);
+        let what = |cut: &str| format!("{kind:?}, {cut}");
+        assert_near(level(400.0, 400.0, 20_000.0) - open(400.0), -3.0, 0.3, &what("low cut"));
+        assert_near(level(100.0, 400.0, 20_000.0) - open(100.0), -24.1, 0.5, &what("below it"));
+        assert_near(level(2_000.0, 20.0, 2_000.0) - open(2_000.0), -3.0, 0.3, &what("high cut"));
+        assert_near(level(300.0, 20.0, 2_000.0) - open(300.0), 0.0, 0.2, &what("between"));
+    }
+}
+
+#[test]
+fn reverb_modulation_sways_the_pitch_of_the_tail() {
+    for kind in REVERBS {
+        // How far a tone strays from its pitch on average, in cents.
+        let sway = |modulation: f32| {
+            let settings = ReverbSettings { kind, modulation, decay_seconds: 1.0, ..REVERB };
+            let output = run(&with_reverb(settings), sine(1_000.0, 3.0));
+            let powers = spectrum(&output[output.len() - RATE as usize / 2..]);
+            let hz = |bin: usize| bin as f32 * 0.5 * RATE / powers.len() as f32;
+            let near = (0..powers.len()).filter(|bin| (hz(*bin) - 1_000.0).abs() < 60.0);
+            let (mut strayed, mut total) = (0.0, 0.0);
+            for bin in near {
+                strayed += powers[bin] * (1_200.0 * (hz(bin) / 1_000.0).log2()).powi(2);
+                total += powers[bin];
+            }
+            (strayed / total).sqrt()
+        };
+        let (still, swaying) = (sway(0.0), sway(1.0));
+        assert!(still < 4.0, "{kind:?} sways by {still} cents on its own");
+        assert!(swaying > 1.7 * still, "{kind:?}: from {still} to {swaying} cents");
+        // The tail stays as loud.
+        let level = |modulation: f32| {
+            let settings = ReverbSettings { kind, modulation, ..REVERB };
+            power_db(&run(&with_reverb(settings), noise(6, 3 * RATE as usize)))
+        };
+        assert_near(level(1.0), level(0.0), 1.0, &format!("{kind:?}, swaying loudness"));
+    }
+}
+
+#[test]
+fn reverb_ducks_while_playing_and_returns_in_the_gaps() {
+    // A second of playing, then a gap. Also quiet instruments must duck it.
+    for loudness in [0.5, 0.01] {
+        let mut input: Vec<f32> = sine(220.0, 3.0).iter().map(|x| x * loudness).collect();
+        input[RATE as usize..].fill(0.0);
+        let play = |ducking: f32| {
+            let settings = ReverbSettings { ducking, decay_seconds: 6.0, ..REVERB };
+            run(&with_reverb(settings), input.clone())
+        };
+        let (plain, half, full) = (play(0.0), play(0.5), play(1.0));
+        let change = |ducked: &[f32], from: f32, to: f32| {
+            let stretch = (from * RATE) as usize..(to * RATE) as usize;
+            power_db(&ducked[stretch.clone()]) - power_db(&plain[stretch])
+        };
+        assert_near(change(&full, 0.5, 1.0), -24.0, 1.0, "fully ducked while playing");
+        assert_near(change(&half, 0.5, 1.0), -12.0, 1.0, "half ducked while playing");
+        assert_near(change(&full, 2.5, 3.0), 0.0, 1.0, "back in the gap");
+        assert!(change(&full, 1.0, 1.1) < -15.0, "comes back at once instead of rising");
+    }
+}
+
+#[test]
+fn every_reverb_type_freezes_and_shimmers() {
+    for kind in REVERBS {
+        let play = |input: &[f32], shimmer: f32, freeze_from: usize| {
+            let mut settings = with_reverb(ReverbSettings { kind, shimmer, ..REVERB });
+            let mut chain = Chain::new(RATE);
+            let (mut left, mut right) = (input.to_vec(), input.to_vec());
+            let (first_left, rest_left) = left.split_at_mut(freeze_from);
+            let (first_right, rest_right) = right.split_at_mut(freeze_from);
+            chain.process(&settings, first_left, first_right, None);
+            settings.layers[0].reverb.1.freeze = true;
+            chain.process(&settings, rest_left, rest_right, None);
+            left
+        };
+        let mut burst = band(&noise(2, RATE as usize / 3), 200.0, 2_000.0);
+        burst.resize(4 * RATE as usize, 0.0);
+        let frozen = play(&burst, 0.0, RATE as usize / 2);
+        let level =
+            |from: f32, to: f32| power_db(&frozen[(from * RATE) as usize..(to * RATE) as usize]);
+        assert_near(level(3.5, 4.0), level(0.7, 1.2), 3.0, &format!("{kind:?}, frozen"));
+
+        let mut note = sine(440.0, 0.3);
+        note.resize(RATE as usize, 0.0);
+        let octave = |shimmer: f32| tone_db(&play(&note, shimmer, note.len()), 880.0);
+        let (plain, risen) = (octave(0.0), octave(1.0));
+        assert!(risen > plain + 10.0, "{kind:?}: the octave at {plain}, then {risen} dB");
+
+        // Loud noise into a frozen shimmer can't build up without end.
+        let mut settings =
+            with_reverb(ReverbSettings { kind, shimmer: 1.0, decay_seconds: 20.0, ..REVERB });
+        let mut chain = Chain::new(RATE);
+        let loud = noise(3, 2 * RATE as usize);
+        chain.process(&settings, &mut loud.clone(), &mut loud.clone(), None);
+        settings.layers[0].reverb.1.freeze = true;
+        let mut silence = [vec![0.0; 10 * RATE as usize], vec![0.0; 10 * RATE as usize]];
+        let [left, right] = &mut silence;
+        chain.process(&settings, left, right, None);
+        let loudest = left.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+        assert!(loudest < 8.0, "{kind:?} built up to {loudest}");
+    }
+}
+
+#[test]
+fn changing_the_reverb_type_does_not_click_and_starts_afresh() {
+    let mut chain = Chain::new(RATE);
+    let mut output = Vec::new();
+    let mut kinds = REVERBS.iter().cycle();
+    for (step, block) in sine(100.0, 4.0).chunks(RATE as usize / 4).enumerate() {
+        let kind = *kinds.next().unwrap();
+        let high_cut_hz = if step % 3 == 0 { 3_000.0 } else { HIGHEST_CUT_HZ };
+        let ducking = if step % 5 == 0 { 1.0 } else { 0.0 };
+        let settings =
+            with_reverb(ReverbSettings { kind, high_cut_hz, ducking, mix: 0.5, ..REVERB });
+        let mut left: Vec<f32> = block.iter().map(|x| 0.25 * x).collect();
+        chain.process(&settings, &mut left.clone(), &mut left, None);
+        output.extend(left);
+    }
+    // The tone itself starts with a small click.
+    let clicks = &band(&output, 5_000.0, 20_000.0)[1_000..];
+    let loudest = clicks.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!(gain_to_db(loudest) < -60.0, "{} dB", gain_to_db(loudest));
+
+    // The tail of one type can't come back once another has played.
+    let mut chain = Chain::new(RATE);
+    let mut play = |kind, input: Vec<f32>| {
+        let settings = with_reverb(ReverbSettings { kind, decay_seconds: 20.0, ..REVERB });
+        let mut left = input;
+        chain.process(&settings, &mut left.clone(), &mut left, None);
+        left
+    };
+    play(ReverbKind::Hall, noise(8, RATE as usize));
+    let after = play(ReverbKind::Plate, vec![0.0; RATE as usize]);
+    assert!(after[RATE as usize / 10..].iter().all(|x| x.abs() < 1e-4), "the old tail plays on");
+}
+
+const LIMITER: LimiterSettings =
+    LimiterSettings { gain_db: 0.0, ceiling_db: -1.0, release_ms: 50.0, true_peak: false };
+
 #[test]
 fn limiter_never_passes_its_ceiling() {
     let mut settings = all_off();
-    settings.limiter =
-        (true, LimiterSettings { gain_db: 24.0, ceiling_db: -1.0, release_ms: 50.0 });
+    settings.limiter = (true, LimiterSettings { gain_db: 24.0, ceiling_db: -1.0, ..LIMITER });
     let output = run(&settings, noise(5, 96_000));
     let peak = output.iter().map(|x| x.abs()).fold(0.0, f32::max);
     assert!(peak <= db_to_gain(-1.0) * 1.0001, "peak {}", gain_to_db(peak));
@@ -253,6 +1648,82 @@ fn limiter_never_passes_its_ceiling() {
     }
 }
 
+/// The highest point of the wave the samples stand for, looked up sixteen times between each two
+/// with a far longer filter than the limiter has.
+fn true_peak(samples: &[f32]) -> f32 {
+    const REACH: usize = 64;
+    let mut most = 0.0f64;
+    for step in 0..16 {
+        let taps: Vec<f64> = (0..2 * REACH)
+            .map(|tap| {
+                let distance = tap as f64 - (REACH - 1) as f64 - f64::from(step) / 16.0;
+                let angle = std::f64::consts::PI * distance;
+                let window = 0.5 + 0.5 * (angle / REACH as f64).cos();
+                if distance == 0.0 { 1.0 } else { window * angle.sin() / angle }
+            })
+            .collect();
+        for around in samples.windows(2 * REACH) {
+            let point: f64 = around.iter().zip(&taps).map(|(x, tap)| f64::from(*x) * tap).sum();
+            most = most.max(point.abs());
+        }
+    }
+    most as f32
+}
+
+#[test]
+fn limiter_can_hold_the_peaks_between_samples() {
+    // A quarter of the rate, sampled halfway up its slopes: the wave goes 3 dB higher than any
+    // sample. And others whose samples drift past their peaks, up to the edge of hearing.
+    let between: Vec<f32> =
+        (0..24_000).map(|i| (TAU * (i % 4) as f32 / 4.0 + TAU / 8.0).sin()).collect();
+    let mut inputs = vec![(between, 0.05), (band(&noise(5, 24_000), 20.0, 10_000.0), 0.3)];
+    inputs.extend(
+        [(997.0, 0.05), (7_919.0, 0.05), (13_001.0, 0.2), (19_001.0, 0.5)]
+            .map(|(hz, tolerance)| (sine(hz, 0.5), tolerance)),
+    );
+    let mut settings = all_off();
+    for (index, (input, tolerance)) in inputs.into_iter().enumerate() {
+        let mut held = |true_peak: bool| {
+            settings.limiter = (true, LimiterSettings { gain_db: 12.0, true_peak, ..LIMITER });
+            gain_to_db(self::true_peak(&run(&settings, input.clone())[2_400..]))
+        };
+        let (samples, all) = (held(false), held(true));
+        assert!(all <= -1.0 + tolerance, "input {index} peaks at {all} dB");
+        assert!(all > -2.0, "input {index} is turned down to {all} dB");
+        if index == 0 {
+            assert_near(samples, 2.0, 0.1, "without true peaks");
+        }
+    }
+}
+
+#[test]
+fn true_peak_changes_neither_the_latency_nor_what_needs_no_limiting() {
+    let mut settings = all_off();
+    settings.limiter = (true, LimiterSettings { true_peak: true, ..LIMITER });
+    let mut chain = Chain::new(RATE);
+    let quiet: Vec<f32> = noise(6, 9_600).iter().map(|x| x * 0.4).collect();
+    let (mut left, mut right) = (quiet.clone(), quiet.clone());
+    chain.process(&settings, &mut left, &mut right, None);
+    assert_eq!(chain.latency(), latency());
+    for (output, input) in left[latency()..].iter().zip(&quiet) {
+        assert_near(*output, *input, 1e-5, "quiet sample");
+    }
+
+    // Switching it under a tone that it turns down fades instead of clicking.
+    let mut chain = Chain::new(RATE);
+    let mut output = Vec::new();
+    for (step, block) in sine(100.0, 2.0).chunks(RATE as usize / 4).enumerate() {
+        settings.limiter.1.true_peak = step % 2 == 1;
+        settings.limiter.1.gain_db = 6.0;
+        let (mut left, mut right) = (block.to_vec(), block.to_vec());
+        chain.process(&settings, &mut left, &mut right, None);
+        output.extend(left);
+    }
+    let clicks = &band(&output, 5_000.0, 20_000.0)[1_000..];
+    let loudest = clicks.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!(gain_to_db(loudest) < -60.0, "{} dB", gain_to_db(loudest));
+}
+
 /// A low tone has no treble, so whatever treble appears while effects switch and knobs jump is a
 /// click.
 #[test]
@@ -263,20 +1734,26 @@ fn switching_effects_does_not_click() {
     let mut output = Vec::new();
     for (step, block) in input.chunks(4_800).enumerate() {
         let mut settings = all_off();
-        settings.filter.0 = step % 2 == 1;
-        settings.eq.0 = step % 3 == 1;
-        settings.eq.1.low_db = if step % 2 == 0 { 6.0 } else { -6.0 };
-        settings.compressor.0 = step % 4 == 1;
-        settings.chorus.0 = step % 5 == 1;
-        settings.delay.0 = step % 7 > 2;
-        settings.delay.1.seconds = 0.05 + 0.03 * (step % 3) as f32;
-        settings.reverb.0 = step % 6 > 2;
-        settings.reverb.1.size = (step % 4) as f32 / 3.0;
+        settings.layers[0].filter.0 = step % 2 == 1;
+        settings.layers[0].eq.0 = step % 3 == 1;
+        settings.layers[0].eq.1.low_db = if step % 2 == 0 { 6.0 } else { -6.0 };
+        settings.layers[0].compressor.0 = step % 4 == 1;
+        settings.layers[0].chorus.0 = step % 5 == 1;
+        settings.layers[0].wah.0 = step % 4 == 2;
+        settings.layers[0].flanger.0 = step % 5 == 3;
+        settings.layers[0].phaser.0 = step % 3 == 2;
+        settings.layers[0].tremolo.0 = step % 6 == 1;
+        settings.layers[0].width.0 = step % 4 == 3;
+        settings.layers[0].gate.0 = step % 7 == 4;
+        settings.layers[0].delay.0 = step % 7 > 2;
+        settings.layers[0].delay.1.seconds = 0.05 + 0.03 * (step % 3) as f32;
+        settings.layers[0].reverb.0 = step % 6 > 2;
+        settings.layers[0].reverb.1.size = (step % 4) as f32 / 3.0;
         settings.limiter.0 = step % 5 > 2;
         settings.limiter.1.ceiling_db = -12.0 * (step % 2) as f32;
         settings.bypass = step % 11 == 10;
         let (mut left, mut right) = (block.to_vec(), block.to_vec());
-        chain.process(&settings, &mut left, &mut right);
+        chain.process(&settings, &mut left, &mut right, None);
         output.extend(left);
     }
     let high_pass = svf::Coefficients::high_pass(RATE, 5_000.0, svf::BUTTERWORTH_Q);
@@ -301,12 +1778,15 @@ fn switching_effects_does_not_click() {
 /// Every knob at random places, broken input and every usual sample rate.
 #[test]
 fn nothing_blows_up() {
+    const ROUNDS: u32 = 300;
     for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
         let params = EightfoldParams::default();
         let map = params.param_map();
         let mut chain = Chain::new(rate);
-        let mut random = noise(rate as u32, 100_000).into_iter().map(|x| 0.5 * x + 0.5);
-        for round in 0..300 {
+        let mut random = noise(rate as u32, ROUNDS as usize * (map.len() + 10))
+            .into_iter()
+            .map(|x| 0.5 * x + 0.5);
+        for round in 0..ROUNDS {
             let mut settings = params.settings(20.0 + 400.0 * random.next().unwrap());
             for (_, param, _) in &map {
                 let roll = random.next().unwrap();
@@ -324,17 +1804,1457 @@ fn nothing_blows_up() {
                 right[0] = f32::INFINITY;
             }
             settings.bypass &= round % 50 != 0;
-            let Levels { output_peak, .. } = chain.process(&settings, &mut left, &mut right);
+            let Levels { output_peak, .. } = chain.process(&settings, &mut left, &mut right, None);
             assert!(left.iter().chain(&right).all(|x| x.is_finite()), "{rate} Hz, round {round}");
             assert!(output_peak.iter().all(|peak| *peak < 2_000.0), "{output_peak:?}");
         }
         // After the sound stops, so does the output.
         let mut settings = all_off();
-        settings.reverb = reverb(0.5, 0.5).reverb;
-        settings.delay.0 = true;
+        [settings.layers[0], ..] = reverb(0.5, 0.5).layers;
+        settings.layers[0].delay.0 = true;
         let mut left = vec![0.0; 12 * rate as usize];
         let mut right = left.clone();
-        chain.process(&settings, &mut left, &mut right);
+        chain.process(&settings, &mut left, &mut right, None);
         assert!(left[11 * rate as usize..].iter().all(|x| x.abs() < 1e-5), "still ringing");
     }
+}
+
+/// Plucked 110 Hz notes, one every half second, peaking near -6 dB.
+fn plucks(seconds: f32) -> Vec<f32> {
+    (0..(seconds * RATE) as usize)
+        .map(|i| {
+            let t = (i % (RATE as usize / 2)) as f32 / RATE;
+            let tone: f32 = (1..8).map(|h| (TAU * 110.0 * h as f32 * t).sin() / h as f32).sum();
+            0.3 * tone * (-3.0 * t).exp()
+        })
+        .collect()
+}
+
+/// A wah in front narrows the sound to one quiet band. Every drive must still follow the notes as
+/// they die away instead of cutting them off, and stay clear of clipping.
+#[test]
+fn drives_follow_dying_notes_behind_a_wah() {
+    let input = plucks(3.0);
+    for kind in DRIVES {
+        let mut settings = all_off();
+        settings.layers[0].wah = (
+            true,
+            WahSettings {
+                envelope: true,
+                rate_hz: 1.0,
+                sensitivity: 0.5,
+                low_hz: 400.0,
+                high_hz: 2_500.0,
+                resonance: 10.0,
+                mix: 1.0,
+            },
+        );
+        settings.layers[0].drive = (true, DriveSettings { tone_hz: 3_000.0, ..drive(kind, 40.0) });
+        let output = run(&settings, input.clone());
+        let peak = output.iter().map(|x| x.abs()).fold(0.0, f32::max);
+        assert!(peak < db_to_gain(-1.0), "{}: peak at {} dB", kind as u8, gain_to_db(peak));
+        let silenced = output
+            .chunks(480)
+            .zip(input.chunks(480))
+            .skip(10)
+            .filter(|(output, input)| power_db(input) > -40.0 && power_db(output) < -40.0)
+            .count();
+        assert_eq!(silenced, 0, "{}: notes cut off", kind as u8);
+    }
+}
+
+/// Every effect on, at settings that make each one work.
+fn everything_on() -> Settings {
+    let mut s = EightfoldParams::default().settings(120.0);
+    s.layers[0].gate.0 = true;
+    s.layers[0].filter.0 = true;
+    s.layers[0].eq.0 = true;
+    s.layers[0].compressor.0 = true;
+    s.layers[0].wah.0 = true;
+    s.layers[0].drive.0 = true;
+    s.layers[0].saturation.0 = true;
+    s.layers[0].crusher.0 = true;
+    s.layers[0].pitch.0 = true;
+    s.layers[0].sequencer.0 = true;
+    s.layers[0].synth_filter.0 = true;
+    s.layers[0].synth_voice.0 = true;
+    s.layers[0].sustainer.0 = true;
+    s.layers[0].octaver.0 = true;
+    s.layers[0].ring_mod.0 = true;
+    s.layers[0].glitch.0 = true;
+    s.layers[0].rotary.0 = true;
+    s.layers[0].amp.0 = true;
+    s.layers[0].cabinet.0 = true;
+    s.layers[0].swell.0 = true;
+    s.layers[0].vocoder.0 = true;
+    s.layers[0].chorus.0 = true;
+    s.layers[0].flanger.0 = true;
+    s.layers[0].phaser.0 = true;
+    s.layers[0].tremolo.0 = true;
+    s.layers[0].trance_gate.0 = true;
+    s.layers[0].delay.0 = true;
+    s.layers[0].reverb.0 = true;
+    s.layers[0].pump.0 = true;
+    s.layers[0].width.0 = true;
+    s.limiter = (true, LimiterSettings { true_peak: true, ..s.limiter.1 });
+    s
+}
+
+/// Two recorded speakers, given as responses, in place of the built-in cabinet.
+fn recorded(responses: [Option<&[Frame]>; 2]) -> CabinetSettings {
+    let (_, settings) =
+        EightfoldParams::default().settings(120.0).layers.into_iter().next().unwrap().cabinet;
+    for (to, response) in settings.responses.iter().zip(responses) {
+        to.send(response.map(|response| Box::new(Convolver::new(response))));
+    }
+    settings
+}
+
+#[test]
+fn recorded_speakers_replace_the_built_in_one_without_delay() {
+    let play = |cabinet: CabinetSettings, input: &[f32]| {
+        let mut settings = all_off();
+        settings.layers[0].cabinet = (true, cabinet);
+        run(&settings, input.into())[latency()..].to_vec()
+    };
+    let input = noise(5, 24_000);
+    let expect = |output: &[f32], wanted: &dyn Fn(usize) -> f32, what: &str| {
+        // The switches glide at first.
+        for at in (5_000..output.len()).step_by(11) {
+            assert_near(output[at], wanted(at), 1e-3, what);
+        }
+    };
+    let (first, second) = ([[0.5; 2]], [[0.0; 2], [0.8; 2]]);
+    let both = || recorded([Some(&first), Some(&second)]);
+    let blend =
+        |a: f32, b: f32, input: &[f32], at: usize| a * 0.5 * input[at] + b * 0.8 * input[at - 1];
+    let alone = play(recorded([Some(&first), None]), &input);
+    expect(&alone, &|at| 0.5 * input[at], "only the first");
+    let alone = play(recorded([None, Some(&second)]), &input);
+    expect(&alone, &|at| 0.8 * input[at - 1], "only the second");
+    let output = play(CabinetSettings { blend: 0.25, ..both() }, &input);
+    expect(&output, &|at| blend(0.75, 0.25, &input, at), "blend");
+    let output = play(CabinetSettings { blend: 0.5, second_db: -6.0, ..both() }, &input);
+    expect(&output, &|at| blend(0.5, 0.5 * db_to_gain(-6.0), &input, at), "level");
+    for (align_ms, [a, b]) in [(1.0, [0, 48]), (-2.0, [96, 0])] {
+        let output = play(CabinetSettings { align_ms, ..both() }, &input);
+        let wanted = |at: usize| 0.25 * input[at - a] + 0.4 * input[at - b - 1];
+        expect(&output, &wanted, "alignment");
+    }
+
+    for hz in [100.0, 5_000.0] {
+        let cuts = CabinetSettings {
+            low_cut: 100.0,
+            high_cut: 5_000.0,
+            ..recorded([Some(&[[1.0; 2]]), None])
+        };
+        let mut settings = all_off();
+        settings.layers[0].cabinet = (true, cuts);
+        assert_near(tone_db(&run(&settings, sine(hz, 1.0)), hz), -3.0, 0.2, "cut");
+    }
+}
+
+#[test]
+fn changing_speakers_while_playing_neither_clicks_nor_allocates() {
+    let mut response = vec![[0.0; 2]; 3_000];
+    for (index, frame) in response.iter_mut().enumerate() {
+        *frame = [0.02 * (-(index as f32) / 500.0).exp(); 2];
+    }
+    let steps: [[Option<&[Frame]>; 2]; 5] = [
+        [Some(&response), None],
+        [Some(&response[..700]), Some(&response)],
+        [None, Some(&response[..20])],
+        [Some(&response[..1_500]), None],
+        [None, None],
+    ];
+    let mut settings = all_off();
+    settings.layers[0].cabinet = (true, recorded([None, None]));
+    let responses = settings.layers[0].cabinet.1.responses.clone();
+    let input: Vec<f32> = sine(110.0, 3.0).iter().map(|x| 0.3 * x).collect();
+    let step = input.len() / (steps.len() + 1);
+    let mut chain = Chain::new(RATE);
+    let (mut left, mut right) = (input.clone(), input.clone());
+    for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
+        if let Some(step) = round.checked_sub(1).and_then(|round| steps.get(round)) {
+            for (to, response) in responses.iter().zip(step) {
+                // The first gives way to the second, either before or after it was taken.
+                to.send(Some(Box::new(Convolver::new(&[[1.0; 2]]))));
+                if round % 2 == 0 {
+                    chain.process(&settings, &mut [0.0; 0], &mut [0.0; 0], None);
+                }
+                to.send(response.map(|response| Box::new(Convolver::new(response))));
+            }
+        }
+        COUNTING.with(|on| on.set(true));
+        for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
+            chain.process(&settings, left, right, None);
+        }
+        COUNTING.with(|on| on.set(false));
+    }
+    assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);
+    let bend = |part: &[f32]| {
+        part.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0f32, f32::max)
+    };
+    let (sharpest, loudest) =
+        (bend(&left[step / 2..]), left.iter().fold(0.0f32, |a, b| a.max(b.abs())));
+    // Any jump would bend the wave by a good part of its height.
+    assert!(sharpest < 0.003 * loudest, "bends by {sharpest}, {loudest} high");
+}
+
+/// How evenly long responses spread their work: the average and the worst time for 32 samples, as
+/// a share of the time they last. Run it like `cpu_cost`.
+#[test]
+#[ignore]
+fn speaker_spikes() {
+    for length in [2_048, 8_192, 24_000] {
+        for stereo in [false, true] {
+            let response: Vec<Frame> = noise(3, length)
+                .iter()
+                .enumerate()
+                .map(|(i, x)| [*x, if stereo && i % 2 == 0 { -x } else { *x }])
+                .collect();
+            let mut settings = all_off();
+            settings.layers.fill_with(|| {
+                let mut layer = plain_layer();
+                layer.cabinet = (true, recorded([Some(&response), Some(&response)]));
+                layer
+            });
+            let mut chain = Chain::new(RATE);
+            let input = noise(9, 4 * RATE as usize);
+            // The best of several runs for each block, since other programs get in the way.
+            let mut times = vec![f64::MAX; input.len() / BLOCK];
+            for _ in 0..8 {
+                chain.reset();
+                let (mut left, mut right) = (input.clone(), input.clone());
+                let blocks = left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK));
+                for ((left, right), time) in blocks.zip(&mut times) {
+                    let start = std::time::Instant::now();
+                    chain.process(&settings, left, right, None);
+                    *time = time.min(start.elapsed().as_secs_f64());
+                }
+            }
+            let percent = |time: f64| 100.0 * time * f64::from(RATE) / BLOCK as f64;
+            let mean = percent(times.iter().sum::<f64>() / times.len() as f64);
+            let worst = percent(times.iter().copied().fold(0.0, f64::max));
+            println!(
+                "six responses of {length}, stereo {stereo}: {mean:.2}% on average, {worst:.2}% at worst"
+            );
+        }
+    }
+}
+
+/// What each effect costs, in percent of one processor core. Run it with
+/// `cargo test --release -- --ignored --nocapture cpu_cost`.
+#[test]
+#[ignore]
+fn cpu_cost() {
+    let input = noise(9, 10 * RATE as usize);
+    let percent = |settings: &Settings| {
+        let mut chain = Chain::new(RATE);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        let start = std::time::Instant::now();
+        for (left, right) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+            chain.process(settings, left, right, None);
+        }
+        start.elapsed().as_secs_f64() * 10.0
+    };
+    println!("everything off: {:.2}%", percent(&all_off()));
+    println!("everything on: {:.2}%", percent(&everything_on()));
+    let mut layered = all_off();
+    layered.layers.fill_with(plain_layer);
+    println!("all layers on, their effects off: {:.2}%", percent(&layered));
+    for true_peak in [false, true] {
+        let mut limited = all_off();
+        limited.limiter = (true, LimiterSettings { true_peak, ..LIMITER });
+        println!("limiter, true peak {true_peak}: {:.2}%", percent(&limited));
+    }
+    for kind in REVERBS {
+        let load = percent(&with_reverb(ReverbSettings { kind, ..REVERB }));
+        println!("{kind:?} reverb: {load:.2}%");
+    }
+}
+
+/// Processors take many times longer to work with numbers this small, which some hosts send.
+#[test]
+fn inputs_too_small_to_be_sound_are_silence() {
+    let tiny = vec![1e-40f32; 4_800];
+    let mut settings = all_off();
+    settings.bypass = true;
+    assert!(run(&settings, tiny.clone()).iter().all(|x| *x == 0.0));
+    let least = vec![f32::MIN_POSITIVE; 4_800];
+    let output = run(&settings, least);
+    assert!(output[latency()..].iter().all(|x| *x == f32::MIN_POSITIVE), "all else gets through");
+
+    let with_voice = |level: f32| {
+        let mut settings = all_off();
+        settings.layers[0].vocoder.0 = true;
+        let (mut left, mut right) = (noise(3, 4_800), noise(4, 4_800));
+        let voice = vec![level; 4_800];
+        Chain::new(RATE).process(&settings, &mut left, &mut right, Some([&voice, &voice]));
+        left
+    };
+    assert!(with_voice(1e-40) == with_voice(0.0));
+}
+
+/// Whether long tails get slower to work out as they fade: the load while a note plays, in the
+/// thirtieth second of silence after it, and then with input too small to be sound. Run it like
+/// `cpu_cost`, with `EIGHTFOLD_CAPTURES` as for `capture_cost`. The plugin's wrapper has the
+/// processor round results that are too small to zero, so this does the same.
+#[test]
+#[ignore]
+#[cfg(target_arch = "x86_64")]
+fn tail_cost() {
+    let mut control = 0u32;
+    // SAFETY: only sets the bit for flushing to zero, which this thread keeps to its end.
+    unsafe {
+        std::arch::asm!("stmxcsr [{}]", in(reg) &mut control);
+        control |= 1 << 15;
+        std::arch::asm!("ldmxcsr [{}]", in(reg) &control);
+    }
+    let response: Vec<Frame> = noise(3, 24_000).iter().map(|x| [*x, -x]).collect();
+    let mut cases = vec![
+        ("nothing".to_owned(), all_off()),
+        ("speakers".to_owned(), all_off()),
+        ("delay".to_owned(), EightfoldParams::default().settings(120.0)),
+    ];
+    cases[1].1.layers[0].cabinet = (true, recorded([Some(&response), Some(&response)]));
+    cases[2].1.layers[0].delay.0 = true;
+    cases[2].1.layers[0].reverb.0 = false;
+    for kind in REVERBS {
+        cases.push((format!("{kind:?}"), with_reverb(ReverbSettings { kind, ..REVERB })));
+    }
+    for path in std::env::var("EIGHTFOLD_CAPTURES").unwrap_or_default().split_terminator(';') {
+        let mut settings = all_off();
+        settings.layers[0].amp = (true, captured(&std::fs::read(path).unwrap(), RATE));
+        cases.push((path.to_owned(), settings));
+    }
+    for (name, settings) in cases {
+        let mut chain = Chain::new(RATE);
+        let mut second = |level: f32| {
+            let mut left: Vec<f32> = plucks(1.0).iter().map(|x| level * x).collect();
+            let mut right: Vec<f32> = left.iter().map(|x| 0.5 * x).collect();
+            let start = std::time::Instant::now();
+            for (left, right) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
+                chain.process(&settings, left, right, None);
+            }
+            100.0 * start.elapsed().as_secs_f64()
+        };
+        let playing = (0..4).map(|_| second(1.0)).fold(f64::MAX, f64::min);
+        let silent: Vec<f64> = (0..30).map(|_| second(0.0)).collect();
+        let most = silent.iter().copied().fold(0.0, f64::max);
+        let (after, tiny) = (silent[29], second(1e-39));
+        println!(
+            "{name}: playing {playing:.2}%, after {after:.2}%, most {most:.2}%, tiny {tiny:.2}%"
+        );
+    }
+}
+
+/// What a copy of each effect costs, in percent of one processor core and in megabytes, for the
+/// numbers in `cost.rs` and the limits on copies. Run it like `cpu_cost`.
+#[test]
+#[ignore]
+fn copy_cost() {
+    let mut input = plucks(4.0);
+    input.iter_mut().for_each(|x| *x += 1e-4);
+    let percent = |params: &EightfoldParams, chain: &mut Chain| {
+        let (mut left, mut right) =
+            (input.clone(), input.iter().map(|x| 0.9 * x).collect::<Vec<_>>());
+        let start = std::time::Instant::now();
+        for (left, right) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
+            chain.process(&params.settings(120.0), left, right, None);
+        }
+        100.0 * start.elapsed().as_secs_f64() * f64::from(RATE) / input.len() as f64
+    };
+    let empty = || {
+        let params = EightfoldParams::default();
+        for stage in [Stage::Delay, Stage::Reverb] {
+            // SAFETY: the parameters are alive and used on one thread.
+            unsafe { params.layers[0].switch(stage).as_ptr()._internal_set_normalized_value(0.0) };
+        }
+        let chain = Chain::new(RATE);
+        params.attach(chain.publisher(RATE));
+        (params, chain)
+    };
+    let (params, mut chain) = empty();
+    let nothing = percent(&params, &mut chain);
+    println!("no effects: {nothing:.2}%");
+    const COUNT: usize = 4;
+    for stage in Stage::ALL {
+        let (params, mut chain) = empty();
+        let copies = (0..COUNT).map(|_| {
+            let Link::Copy(knobs) = Link::new_copy(stage) else { unreachable!() };
+            CopyParams::new(knobs, None)
+        });
+        let copies = copies.collect();
+        BYTES.with(|bytes| bytes.set(0));
+        COUNTING.with(|on| on.set(true));
+        params.set_copies(0, copies);
+        COUNTING.with(|on| on.set(false));
+        let megabytes = BYTES.with(std::cell::Cell::get) as f64 / COUNT as f64 / 1e6;
+        let load = (percent(&params, &mut chain) - nothing) / COUNT as f64;
+        println!("{stage:?}: {load:.2}%, {megabytes:.2} MB");
+    }
+}
+
+/// A bass note is slower than a quick release. The gain must not follow its single waves.
+#[test]
+fn compressor_leaves_bass_undistorted() {
+    let mut settings = all_off();
+    settings.layers[0].compressor = (
+        true,
+        CompressorSettings {
+            threshold_db: -30.0,
+            ratio: 8.0,
+            attack_ms: 1.0,
+            release_ms: 30.0,
+            makeup_db: 0.0,
+            mix: 1.0,
+            sidechain_filter: false,
+        },
+    );
+    let output = run(&settings, sine(50.0, 2.0).iter().map(|x| x * 0.5).collect());
+    let third = tone_db(&output, 150.0) - tone_db(&output, 50.0);
+    assert!(third < -60.0, "third harmonic at {third} dB");
+}
+
+/// Drive should change the sound, not mainly its loudness.
+#[test]
+fn drive_keeps_its_loudness() {
+    let input = plucks(2.0);
+    for kind in DRIVES {
+        for drive_db in [0.0, 20.0, 40.0] {
+            let mut settings = all_off();
+            settings.layers[0].drive = (true, drive(kind, drive_db));
+            let change = power_db(&run(&settings, input.clone())) - power_db(&input);
+            assert_near(change, 0.0, 4.5, &format!("{} at {drive_db} dB", kind as u8));
+        }
+    }
+}
+
+/// Counts what threads that ask for it allocate and free. Either on the audio thread can wait on
+/// a lock, which shows as rare dropouts, so processing must never do it.
+struct CountingAllocator;
+
+thread_local! {
+    static COUNTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How much of what was allocated is still there.
+    static BYTES: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+// SAFETY: hands everything on to the system allocator unchanged.
+unsafe impl std::alloc::GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        if COUNTING.try_with(std::cell::Cell::get).unwrap_or(false) {
+            ALLOCATIONS.with(|count| count.set(count.get() + 1));
+            BYTES.with(|bytes| bytes.set(bytes.get() + layout.size() as isize));
+        }
+        // SAFETY: the caller's promises about `layout` pass through.
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: std::alloc::Layout) {
+        if COUNTING.try_with(std::cell::Cell::get).unwrap_or(false) {
+            ALLOCATIONS.with(|count| count.set(count.get() + 1));
+            BYTES.with(|bytes| bytes.set(bytes.get() - layout.size() as isize));
+        }
+        // SAFETY: as in `alloc`.
+        unsafe { std::alloc::System.dealloc(pointer, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+#[test]
+fn processing_never_allocates() {
+    // Building parameters allocates their names, which happens once, outside processing.
+    let params = EightfoldParams::default();
+    let mut bypassed = all_off();
+    bypassed.bypass = true;
+    let mut reordered = everything_on();
+    reordered.layers[0].order.reverse();
+    let mut layered = everything_on();
+    layered.layers[1..].fill_with(|| {
+        let [layer, ..] = everything_on().layers;
+        layer
+    });
+    for (layer, kind) in layered.layers.iter_mut().zip(&REVERBS[1..]) {
+        layer.reverb.1.kind = *kind;
+        layer.reverb.1.high_cut_hz = 5_000.0;
+        layer.reverb.1.ducking = 0.5;
+    }
+    let choices = [layered, reordered, all_off(), bypassed];
+    let mut chain = Chain::new(RATE);
+    let of_each = Stage::ALL
+        .map(|stage| CopyParams::new(std::sync::Arc::new(EffectParams::new(stage)), Some(stage)));
+    for (_, param, _) in of_each.iter().flat_map(|copy| copy.knobs.params().param_map()) {
+        // SAFETY: the copies are alive, and nothing else uses them yet.
+        unsafe { param._internal_set_normalized_value(1.0) };
+    }
+    params.set_copies(0, of_each.into());
+    // Every source moves something, in every effect and every copy.
+    let targets = params.copies(0).into_iter().flat_map(|copy| {
+        let knobs = copy.knobs.params().param_map().into_iter();
+        knobs.flat_map(move |(id, ..)| {
+            [None, Some(copy.number())].map(|copy| Target { copy, id: id.clone() })
+        })
+    });
+    for (target, source) in targets.zip(modulation::Source::ALL.into_iter().cycle()) {
+        params.assign(0, Assignment::new(source, target, 0.3));
+    }
+    // Everything that plays files has some.
+    let folder = crate::library::tests::Folder::new("playing");
+    std::fs::create_dir_all(&folder.0).unwrap();
+    let (capture, speaker) = (folder.0.join("amp.nam"), folder.0.join("speaker.wav"));
+    std::fs::write(&capture, capture_files::wavenet(44_100, "")).unwrap();
+    std::fs::write(&speaker, crate::wav::tests::mono(44_100, &noise(9, 3_000))).unwrap();
+    let copies = params.copies(0);
+    let copied = copies.iter().flat_map(|copy| copy.knobs.files());
+    let files: Vec<_> = params.layers[0].files().into_iter().chain(copied).collect();
+    let choose = || {
+        for file in &files {
+            let path = if file.extension == "nam" { &capture } else { &speaker };
+            file.choose(path.to_str().unwrap());
+        }
+    };
+    choose();
+    for stage in [Stage::Amp, Stage::Cabinet] {
+        // SAFETY: the parameters are alive and used on one thread.
+        unsafe { params.layers[0].switch(stage).as_ptr()._internal_set_normalized_value(1.0) };
+    }
+    params.attach(chain.publisher(RATE));
+    assert!(files.len() == 6 && files.iter().all(|file| file.is_ready()));
+    let mut left = noise(4, 4_096);
+    let mut right = noise(5, 4_096);
+    let left_voice = noise(7, 4_096);
+    for (round, size) in [1, 7, 32, 33, 512, 4_096].into_iter().cycle().take(60).enumerate() {
+        // Meanwhile, files come and go, and so do copies that play them and what moves them.
+        match round {
+            20 => files.iter().for_each(|file| file.choose("")),
+            30 => choose(),
+            40 => params.set_chain(0, Vec::new(), Vec::new()),
+            50 => params.set_copies(0, copies.clone()),
+            _ => {}
+        }
+        files.iter().for_each(|file| file.load());
+        COUNTING.with(|on| on.set(true));
+        // As the plugin does for every buffer.
+        let from_knobs = params.settings(90.0);
+        let settings = if round % 5 == 4 { &from_knobs } else { &choices[round % 5] };
+        let voice = &left_voice[..size];
+        chain.process(settings, &mut left[..size], &mut right[..size], Some([voice, voice]));
+        chain.align(&params.cycles(90.0), 90.0, 7.25);
+        // What the plugin itself holds on to goes with the settings of the buffer.
+        drop(from_knobs);
+        COUNTING.with(|on| on.set(false));
+    }
+    assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);
+}
+
+#[test]
+fn tuner_reads_the_note_within_a_cent() {
+    for hz in [41.2, 82.41, 196.0, 440.0, 1_046.5] {
+        let mut tuner = tuner::Tuner::new(RATE);
+        // A loud second harmonic, as a bridge pickup gives.
+        let note: Vec<f32> =
+            sine(hz, 0.5).iter().zip(sine(2.0 * hz, 0.5)).map(|(a, b)| 0.2 * a + 0.3 * b).collect();
+        let heard = tuner.listen(&note, &note).expect("a note");
+        let cents = 1_200.0 * (heard / hz).log2();
+        assert!(cents.abs() < 1.0, "{hz} Hz read {cents:.2} cents off");
+    }
+    let mut tuner = tuner::Tuner::new(RATE);
+    let hiss: Vec<f32> = noise(7, RATE as usize).iter().map(|x| 0.3 * x).collect();
+    assert_eq!(tuner.listen(&hiss, &hiss), None, "noise has no note");
+    let silence = vec![0.0; RATE as usize / 10];
+    assert_eq!(tuner.listen(&silence, &silence), None, "silence has no note");
+}
+
+/// Counts, over real playing, how often the tracker loses a note that is still ringing loudly
+/// and how often it jumps by an octave between two estimates.
+#[test]
+#[ignore]
+fn tracker_report() {
+    let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+    for path in paths.split(';') {
+        let take = crate::presets::report::read_wav(path);
+        let mut tracker = pitch::tracker::Tracker::new(RATE);
+        let mut estimates = Vec::new();
+        for chunk in take.chunks(384) {
+            for x in chunk {
+                tracker.push(*x);
+            }
+            let power = chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32;
+            estimates.push((power > 1e-5, tracker.period()));
+        }
+        let same = |a: f32, b: f32| (12.0 * (a / b).log2()).abs() < 0.5;
+        let octave = |a: f32, b: f32| ((12.0 * (a / b).log2()).abs() - 12.0).abs() < 0.8;
+        let loud = estimates.iter().filter(|e| e.0).count();
+        // A note that flips an octave for under 50 ms and comes back.
+        let mut flips = 0;
+        // A note lost for under 50 ms while loud, then found again.
+        let mut gaps = 0;
+        for i in 1..estimates.len() {
+            let Some(before) = estimates[i - 1].1 else { continue };
+            for len in 1..=6 {
+                let Some(&(_, Some(after))) = estimates.get(i + len) else { continue };
+                if !same(before, after) {
+                    continue;
+                }
+                let middle = &estimates[i..i + len];
+                if middle.iter().all(|e| e.0 && e.1.is_none()) {
+                    gaps += 1;
+                }
+                if middle.iter().all(|e| e.1.is_some_and(|p| octave(p, before))) {
+                    flips += 1;
+                }
+                break;
+            }
+        }
+        let name = path.rsplit(std::path::is_separator).next().unwrap();
+        println!("{name:24} loud {loud:6} short gaps {gaps:5} octave flips {flips:5}");
+    }
+}
+
+#[test]
+fn sustainer_lets_a_note_go_once_it_has_faded_past_its_hold() {
+    let mut settings = all_off();
+    settings.layers[0].sustainer.0 = true;
+    settings.layers[0].sustainer.1.sustain = 0.7;
+    // A note left to ring out, never muted, over hum and hiss at -60 dB.
+    let input: Vec<f32> = sine(110.0, 6.0)
+        .iter()
+        .zip(noise(3, (6.0 * RATE) as usize))
+        .enumerate()
+        .map(|(i, (x, n))| {
+            let t = i as f32 / RATE;
+            0.3 * x * (-2.3 * t).exp() + 1e-3 * n
+        })
+        .collect();
+    let output = run(&settings, input.clone());
+    // Within its range the note is held up...
+    let early = latency() + (1.0 * RATE) as usize..latency() + (1.2 * RATE) as usize;
+    assert!(power_db(&output[early.clone()]) > power_db(&input[early]) + 6.0, "holds the note");
+    // ...but once it has died away past it, the hiss is not raised in its place.
+    let tail = (5.5 * RATE) as usize..;
+    let raised = power_db(&output[tail.clone()]) - power_db(&input[tail]);
+    assert!(raised < 3.0, "the faded note's noise raised by {raised:.1} dB");
+}
+
+#[test]
+fn tracker_keeps_a_note_through_a_moment_of_doubt_and_still_follows_an_octave_jump() {
+    let mut tracker = pitch::tracker::Tracker::new(RATE);
+    let note =
+        |hz: f32, seconds: f32| -> Vec<f32> { sine(hz, seconds).iter().map(|x| 0.3 * x).collect() };
+    // A scrape of the pick, with no period at all.
+    let doubt: Vec<f32> = noise(5, (0.03 * RATE) as usize).iter().map(|x| 0.5 * x).collect();
+    let mut periods = Vec::new();
+    for part in [note(110.0, 0.3), doubt, note(110.0, 0.1), note(220.0, 0.2)] {
+        for chunk in part.chunks(64) {
+            for x in chunk {
+                tracker.push(*x);
+            }
+            periods.push(tracker.period());
+        }
+    }
+    let hz = |period: Option<f32>| period.map(|period| RATE / period);
+    let start = (0.1 * RATE) as usize / 64;
+    let jump = (0.43 * RATE) as usize / 64;
+    for (index, period) in periods[start..jump].iter().enumerate() {
+        let heard = hz(*period).expect("the note is kept");
+        assert!((heard - 110.0).abs() < 6.0, "{heard} Hz at chunk {}", start + index);
+    }
+    let settled = hz(*periods.last().unwrap()).expect("the new note");
+    assert!((settled - 220.0).abs() < 2.0, "moved to {settled} Hz");
+}
+
+/// The default order with one effect moved to another place.
+fn order_with(stage: Stage, place: usize) -> Order {
+    let mut order: Vec<Stage> = Stage::ALL.into_iter().filter(|other| *other != stage).collect();
+    order.insert(place, stage);
+    order.try_into().unwrap()
+}
+
+#[test]
+fn effects_run_in_the_chosen_order() {
+    let mut settings = all_off();
+    settings.layers[0].filter.0 = true;
+    settings.layers[0].filter.1.high_cut = 500.0;
+    settings.layers[0].drive.0 = true;
+    let input: Vec<f32> = sine(440.0, 1.0).iter().map(|x| 0.5 * x).collect();
+    let third = |settings: &Settings| {
+        let output = run(settings, input.clone());
+        tone_db(&output, 1_320.0) - tone_db(&output, 440.0)
+    };
+    let filter_first = third(&settings);
+    settings.layers[0].order = order_with(Stage::Filter, Stage::ALL.len() - 1);
+    let filter_last = third(&settings);
+    assert!(filter_last < filter_first - 10.0, "{filter_last} dB after, {filter_first} dB before");
+}
+
+/// Poly pitch and the swell both delay the sound. What listens to the playing must hear it as
+/// late as the sound that reaches it, on either side of them.
+#[test]
+fn listeners_stay_in_time_wherever_they_sit() {
+    let input = plucks(2.0);
+    let places = [order_with(Stage::Pitch, 0), order_with(Stage::Pitch, Stage::ALL.len() - 1)];
+    for order in places {
+        let mut settings = all_off();
+        settings.layers[0].order = order;
+        settings.layers[0].pitch = (true, shifter(true, &[(0.0, 1.0)], 1.0));
+        settings.layers[0].swell = (true, SwellSettings { threshold_db: -50.0, attack_ms: 150.0 });
+        let mut chain = Chain::new(RATE);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        chain.process(&settings, &mut left, &mut right, None);
+        for note in 1..3 {
+            let pick = note * RATE as usize / 2 + chain.latency();
+            let ms = RATE as usize / 1_000;
+            let pluck = power_db(&left[pick + 3 * ms..pick + 20 * ms]);
+            let held = power_db(&left[pick + 200 * ms..pick + 300 * ms]);
+            assert!(held - pluck > 15.0, "note {note} swells only {} dB", held - pluck);
+        }
+
+        // The synth voice alone, starting with the note rather than a frame early or late.
+        settings.layers[0].swell.0 = false;
+        settings.layers[0].synth_voice.0 = true;
+        settings.layers[0].synth_voice.1.mix = 1.0;
+        let mut chain = Chain::new(RATE);
+        let mut left = vec![0.0; RATE as usize / 2];
+        left.extend(sine(220.0, 0.5).iter().map(|x| 0.3 * x));
+        let mut right = left.clone();
+        chain.process(&settings, &mut left, &mut right, None);
+        let start = left.iter().position(|x| x.abs() > 0.02).expect("the voice plays");
+        let late = (start as f32 - (RATE / 2.0 + chain.latency() as f32)) / RATE;
+        assert!((-0.045..0.06).contains(&late), "the voice starts {late} s after the note");
+    }
+}
+
+#[test]
+fn reordering_while_playing_does_not_click() {
+    let mut settings = all_off();
+    settings.layers[0].eq.0 = true;
+    settings.layers[0].swell = (true, SwellSettings { threshold_db: -60.0, attack_ms: 20.0 });
+    settings.layers[0].chorus.0 = true;
+    settings.layers[0].delay.0 = true;
+    settings.layers[0].width.0 = true;
+    let last = Stage::ALL.len() - 1;
+    let mut reversed = Stage::ALL;
+    reversed.reverse();
+    for order in [
+        order_with(Stage::Swell, 0),
+        order_with(Stage::Eq, last),
+        order_with(Stage::Delay, 0),
+        order_with(Stage::Chorus, last),
+        reversed,
+    ] {
+        let input: Vec<f32> = sine(220.0, 3.0).iter().map(|x| 0.3 * x).collect();
+        let mut chain = Chain::new(RATE);
+        let (mut left, mut right) = (input.clone(), input);
+        let second = RATE as usize;
+        settings.layers[0].order = Stage::ALL;
+        chain.process(&settings, &mut left[..second], &mut right[..second], None);
+        settings.layers[0].order = order;
+        chain.process(&settings, &mut left[second..], &mut right[second..], None);
+        // A click bends the wave far more sharply than anything in the steady sound.
+        let bend = |part: &[f32]| {
+            part.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0f32, f32::max)
+        };
+        let steady = bend(&left[second / 2..second]);
+        let changed = bend(&left[second..]);
+        assert!(changed < 3.0 * steady, "{order:?} bends by {changed}, steady {steady}");
+    }
+}
+
+#[test]
+fn reordering_only_interrupts_what_has_to_move() {
+    let mut settings = all_off();
+    settings.layers[0].drive.0 = true;
+    let moved = |to: &Order, settings: &Settings| -> Vec<Stage> {
+        let is_on =
+            |node| matches!(node, run::Node::First(stage) if settings.layers[0].is_on(stage));
+        let mut moves = Vec::new();
+        let [from, to] = [&Stage::ALL, to].map(|order| order.map(run::Node::First));
+        run::find_moves(&from, &to, is_on, &mut moves);
+        let moves = Stage::ALL.into_iter().zip(moves);
+        moves.filter(|(_, to)| to.held).map(|(stage, _)| stage).collect()
+    };
+    assert_eq!(moved(&Stage::ALL, &settings), []);
+    assert_eq!(moved(&order_with(Stage::Reverb, 0), &settings), [Stage::Reverb]);
+    // The drive plays, so whatever it changes places with moves around it instead.
+    let mut swapped = Stage::ALL;
+    swapped.swap(Stage::Drive as usize, Stage::Saturation as usize);
+    assert_eq!(moved(&swapped, &settings), [Stage::Saturation]);
+}
+
+fn plain_layer() -> LayerSettings {
+    let [layer, ..] = all_off().layers;
+    layer
+}
+
+/// A layer that only delays the sound, by the Poly pitch shifter's frame.
+fn late_layer() -> LayerSettings {
+    let mut layer = plain_layer();
+    layer.pitch = (true, shifter(true, &[(0.0, 1.0)], 0.0));
+    layer
+}
+
+#[test]
+fn layers_wait_for_the_slowest() {
+    let input = noise(11, RATE as usize);
+    let mut settings = all_off();
+    settings.layers[1] = late_layer();
+    let mut chain = Chain::new(RATE);
+    let (mut left, mut right) = (input.clone(), input.clone());
+    chain.process(&settings, &mut left, &mut right, None);
+    let latency = chain.latency();
+    assert!(latency > latency_off() + 1_000, "the Poly layer adds its delay");
+    for (output, input) in left[latency..].iter().zip(&input) {
+        assert_near(*output, 2.0 * input, 0.01, "both layers at once");
+    }
+
+    // A layer that is off has no say in it.
+    settings.layers[1].on = false;
+    chain.process(&settings, &mut left, &mut right, None);
+    assert_eq!(chain.latency(), latency_off());
+}
+
+#[test]
+fn layers_mix_by_their_level_pan_mute_and_solo() {
+    let input = noise(12, 9_600);
+    let sides = |change: &dyn Fn(&mut [LayerSettings; LAYERS])| {
+        let mut settings = all_off();
+        settings.layers[1] = LayerSettings { level_db: -6.0206, pan: 1.0, ..plain_layer() };
+        change(&mut settings.layers);
+        let output = run_stereo(&settings, input.clone(), input.clone());
+        output.map(|side| side[latency() + 100] / input[100])
+    };
+    let check = |sides: [f32; 2], expected: [f32; 2], what: &str| {
+        assert_near(sides[0], expected[0], 0.001, what);
+        assert_near(sides[1], expected[1], 0.001, what);
+    };
+    check(sides(&|_| {}), [1.0, 1.5], "the second to the right at half");
+    check(sides(&|layers| layers[1].on = false), [1.0, 1.0], "the second off");
+    check(sides(&|layers| layers[0].mute = true), [0.0, 0.5], "the first muted");
+    check(sides(&|layers| layers[1].solo = true), [0.0, 0.5], "the second solo");
+    let off_solo = sides(&|layers| {
+        layers[1].solo = true;
+        layers[1].on = false;
+    });
+    check(off_solo, [1.0, 1.0], "solo counts for nothing while off");
+}
+
+#[test]
+fn switching_layers_does_not_click() {
+    // The sharpest bend of the wave, which a click exceeds by far.
+    let bend = |samples: &[f32]| {
+        samples.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f32::max)
+    };
+    let step = RATE as usize / 2;
+    let input = sine(220.0, 4.0);
+    let mut chain = Chain::new(RATE);
+    let (mut left, mut right) = (input.clone(), input);
+    let mut settings = all_off();
+    settings.layers[1] = late_layer();
+    let steady = 2.0 * bend(&left);
+    for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
+        settings.layers[1].on = matches!(round, 1 | 2 | 5);
+        settings.layers[1].mute = round == 2;
+        settings.layers[1].pan = if round == 5 { -1.0 } else { 0.0 };
+        settings.layers[0].solo = round == 4;
+        settings.layers[0].on = round != 6;
+        chain.process(&settings, left, right, None);
+    }
+    let sharpest = bend(&left[step / 2..]);
+    assert!(sharpest < 3.0 * steady, "bends by {sharpest}, steady {steady}");
+}
+
+/// A steady 220 Hz played through the synth voice with this wave, after `before` played first.
+fn synth_wave(before: Option<Wave>, wave: Wave) -> Vec<f32> {
+    let mut settings = all_off();
+    settings.layers[0].synth_voice.0 = true;
+    let mut chain = Chain::new(RATE);
+    let input: Vec<f32> = sine(220.0, 4.0).iter().map(|x| 0.3 * x).collect();
+    let mut output = vec![];
+    // An odd length, so the first wave stops partway through a cycle.
+    for (wave, count) in [(before.unwrap_or(wave), 48_077), (wave, input.len() - 48_077)] {
+        let voice = &mut settings.layers[0].synth_voice.1;
+        voice.wave = wave;
+        (voice.sub, voice.detune_cents, voice.vibrato_cents) = (0.0, 0.0, 0.0);
+        (voice.breath, voice.chiff, voice.mix) = (0.0, 0.0, 1.0);
+        voice.decay_seconds = f32::INFINITY;
+        let start = output.len();
+        let (mut left, mut right) =
+            (input[start..start + count].to_vec(), input[start..start + count].to_vec());
+        chain.process(&settings, &mut left, &mut right, None);
+        output.extend(left);
+    }
+    output
+}
+
+#[test]
+fn synth_waves_have_their_harmonics_and_no_others() {
+    // The level of each harmonic against the first: 1/k for a saw, only the odd ones for a square,
+    // and every fourth missing from a quarter-wide pulse.
+    let pulse = |k: f32| (k * TAU / 8.0).sin().abs() / (TAU / 8.0).sin() / k;
+    type Share = fn(f32) -> f32;
+    let expected: [(Wave, &str, Share); 4] = [
+        (Wave::Saw, "saw", |k| 1.0 / k),
+        (Wave::Square, "square", |k| (k % 2.0) / k),
+        (Wave::Pulse, "pulse", pulse),
+        (Wave::Sine, "sine", |k| if k == 1.0 { 1.0 } else { 0.0 }),
+    ];
+    for (wave, name, share) in expected {
+        let output = synth_wave(None, wave);
+        let first = tone_db(&output, 220.0);
+        for k in 2..=12 {
+            let level = tone_db(&output, 220.0 * k as f32) - first;
+            let wanted = gain_to_db(share(k as f32));
+            if wanted < -60.0 {
+                assert!(level < -45.0, "{name}: harmonic {k} at {level} dB");
+            } else {
+                assert_near(level, wanted, 0.7, &format!("{name}: harmonic {k}"));
+            }
+        }
+        assert!(tone_db(&output, 330.0) - first < -45.0, "{name}: between its harmonics");
+        // The 440 periods of the last two seconds.
+        let tail = &output[output.len() - 2 * RATE as usize..];
+        let offset = tail.iter().sum::<f32>() / tail.len() as f32;
+        assert!(offset.abs() < 0.002, "{name}: off centre by {offset}");
+    }
+}
+
+/// The tine's tone depends on how its two sines line up, which must not depend on the past.
+#[test]
+fn tine_sounds_the_same_whatever_played_before() {
+    let fresh = synth_wave(None, Wave::Tine);
+    for before in [Wave::Saw, Wave::Bell] {
+        let output = synth_wave(Some(before), Wave::Tine);
+        for k in 1..=3 {
+            let hz = 220.0 * k as f32;
+            assert_near(tone_db(&output, hz), tone_db(&fresh, hz), 0.3, &format!("harmonic {k}"));
+        }
+        let tail = &output[output.len() - 2 * RATE as usize..];
+        let offset = tail.iter().sum::<f32>() / tail.len() as f32;
+        assert!(offset.abs() < 0.002, "off centre by {offset}");
+    }
+}
+
+/// How far each harmonic of a 220 Hz note, from the second on, stands from the note, in dB.
+fn harmonics(settings: &Settings, level: f32) -> [f32; 5] {
+    let output = run(settings, sine(220.0, 1.0).iter().map(|x| x * level).collect());
+    std::array::from_fn(|i| tone_db(&output, 220.0 * (i + 2) as f32) - tone_db(&output, 220.0))
+}
+
+fn with_drive(settings: DriveSettings) -> Settings {
+    let mut all = all_off();
+    all.layers[0].drive = (true, settings);
+    all
+}
+
+fn with_saturation(settings: SaturationSettings) -> Settings {
+    let mut all = all_off();
+    all.layers[0].saturation = (true, settings);
+    all
+}
+
+#[test]
+fn drive_types_differ_as_promised() {
+    let [octave, ..] = harmonics(&with_drive(drive(DriveKind::Octave, 24.0)), 0.15);
+    assert!(octave > 6.0, "octave at {octave} dB");
+    // One stage each, driven equally far past its bend: rounding makes fewer high harmonics than a hard edge.
+    let [.., soft, _] = harmonics(&with_drive(drive(DriveKind::Screamer, 13.5)), 0.15);
+    let [.., hard, _] = harmonics(&with_drive(drive(DriveKind::Hard, 10.0)), 0.15);
+    assert!(hard > soft, "fifth harmonic at {hard} dB hard, {soft} dB soft");
+    // Folding keeps changing with the level, where clipping has long settled.
+    let folded = |level| harmonics(&with_drive(drive(DriveKind::Folder, 34.0)), level)[1];
+    assert!((folded(0.05) - folded(0.1)).abs() > 3.0, "{} and {}", folded(0.05), folded(0.1));
+}
+
+#[test]
+fn drive_types_stay_clear_of_aliasing() {
+    for kind in DRIVES {
+        let input = sine(5_000.0, 1.0).iter().map(|x| x * 0.15).collect();
+        let settings = DriveSettings { tone_hz: 12_000.0, ..drive(kind, 24.0) };
+        let output = run(&with_drive(settings), input);
+        let loudest = tone_db(&output, 5_000.0).max(tone_db(&output, 10_000.0));
+        for hz in [1_000.0, 2_000.0, 3_000.0, 4_000.0, 7_000.0, 8_000.0] {
+            let alias = tone_db(&output, hz) - loudest;
+            assert!(alias < -40.0, "{}: {alias} dB at {hz} Hz", kind as u8);
+        }
+    }
+}
+
+#[test]
+fn drive_knobs_shape_the_clipping() {
+    for kind in [DriveKind::Overdrive, DriveKind::Distortion, DriveKind::Hard] {
+        let second =
+            |bias| harmonics(&with_drive(DriveSettings { bias, ..drive(kind, 24.0) }), 0.15)[0];
+        assert!(second(-1.0) < -40.0, "{}: {} dB when even", kind as u8, second(-1.0));
+        assert!(second(1.0) > -20.0, "{}: {} dB when lopsided", kind as u8, second(1.0));
+    }
+    // Too quiet to clip.
+    let level = |hz: f32, change: fn(&mut DriveSettings)| {
+        let mut settings = drive(DriveKind::Overdrive, 0.0);
+        change(&mut settings);
+        let input = sine(hz, 1.0).iter().map(|x| x * 0.005).collect();
+        tone_db(&run(&with_drive(settings), input), hz)
+    };
+    let gained = |hz, change| level(hz, change) - level(hz, |_| ());
+    assert_near(gained(700.0, |drive| drive.mid_db = 6.0), 6.0, 0.3, "mid");
+    // From 100 to 400 Hz: a twelve dB per octave slope starts four times higher.
+    assert!(gained(60.0, |drive| drive.low_cut_octaves = 2.0) < -20.0, "low cut up");
+    assert!(gained(60.0, |drive| drive.low_cut_octaves = -2.0) > 6.0, "low cut down");
+}
+
+#[test]
+fn saturation_knobs_add_even_harmonics_and_drive_the_lows() {
+    let base = SaturationSettings { drive_db: 18.0, ..SATURATION };
+    let even = |even| harmonics(&with_saturation(SaturationSettings { even, ..base }), 0.3)[0];
+    assert!(even(0.0) < -60.0 && even(1.0) > -20.0, "{} and {} dB", even(0.0), even(1.0));
+
+    let measure = |lows_db, level: f32| {
+        let settings = with_saturation(SaturationSettings { lows_db, ..base });
+        let output = run(&settings, sine(60.0, 1.0).iter().map(|x| x * level).collect());
+        [tone_db(&output, 60.0), tone_db(&output, 180.0)]
+    };
+    let [quiet, harder] = [measure(0.0, 0.001), measure(18.0, 0.001)];
+    assert_near(harder[0], quiet[0], 0.5, "level of the lows");
+    let third = |lows_db| {
+        let [note, third] = measure(lows_db, 0.05);
+        third - note
+    };
+    assert!(third(-18.0) < third(0.0) - 15.0, "lows still driven");
+    assert!(third(18.0) > third(0.0) + 5.0, "lows not driven harder");
+}
+
+#[test]
+fn crusher_follows_quiet_playing_and_softens_its_top() {
+    let crushed = |settings: CrusherSettings, input: Vec<f32>| {
+        let mut all = all_off();
+        all.layers[0].crusher = (true, settings);
+        run(&all, input)
+    };
+    let quiet: Vec<f32> = sine(220.0, 1.0).iter().map(|x| x * 0.02).collect();
+    let coarse = |follow| CrusherSettings { bits: 2.0, follow, ..CRUSHER };
+    let fixed = crushed(coarse(0.0), quiet.clone());
+    assert!(power_db(&fixed[RATE as usize / 2..]) < -80.0, "fixed steps swallow it");
+    let followed = crushed(coarse(1.0), quiet.clone());
+    assert_near(power_db(&followed) - power_db(&quiet), 0.0, 3.0, "loudness");
+    // Below the quietest playing it follows, noise is still swallowed.
+    let hiss = noise(5, RATE as usize).iter().map(|x| x * 1e-4).collect();
+    let hiss = crushed(coarse(1.0), hiss);
+    assert!(power_db(&hiss[RATE as usize / 2..]) < -100.0, "crushes the noise loud");
+
+    let top = |tone_hz| {
+        let settings = CrusherSettings { bits: 16.0, tone_hz, ..CRUSHER };
+        tone_db(&crushed(settings, sine(8_000.0, 1.0)), 8_000.0)
+    };
+    assert_near(top(20_000.0), 0.0, 0.1, "open");
+    assert_near(top(4_000.0), -12.0, 3.0, "tone");
+}
+
+#[test]
+fn amp_knobs_shape_its_clipping_and_blend_in_the_dry_sound() {
+    let with = |settings: AmpSettings| {
+        let mut all = all_off();
+        all.layers[0].amp = (true, settings);
+        all
+    };
+    let crunch = || amp(AmpKind::Crunch, 24.0, 0.0).1;
+    let second = |bias| harmonics(&with(AmpSettings { bias, ..crunch() }), 0.15)[0];
+    assert!(second(-1.0) < -50.0, "{} dB when even", second(-1.0));
+    assert!(second(1.0) > second(0.0), "{} dB, {} dB as it was", second(1.0), second(0.0));
+
+    let clean = || amp(AmpKind::Clean, 0.0, 0.0).1;
+    let low = |low_cut_octaves| {
+        let settings = with(AmpSettings { low_cut_octaves, ..clean() });
+        tone_db(&run(&settings, sine(60.0, 1.0).iter().map(|x| x * 0.01).collect()), 60.0)
+    };
+    assert!(low(2.0) < low(0.0) - 12.0 && low(-2.0) > low(0.0) + 2.0, "low cut");
+
+    let pushed = || amp(AmpKind::Crunch, 30.0, 18.0).1;
+    let dip = |sag| {
+        let mut input = vec![0.0; (0.2 * RATE) as usize];
+        input.extend(sine(220.0, 1.0).iter().map(|x| x * 0.3));
+        let output = run(&with(AmpSettings { sag, ..pushed() }), input);
+        let level =
+            |from: f32, to: f32| power_db(&output[(from * RATE) as usize..(to * RATE) as usize]);
+        level(0.21, 0.23) - level(0.8, 1.0)
+    };
+    assert!(dip(0.0) < 0.5 && dip(2.0) > dip(1.0) + 1.0, "{} {} {}", dip(0.0), dip(1.0), dip(2.0));
+
+    let dry = run(&with(AmpSettings { mix: 0.0, ..pushed() }), sine(1_000.0, 1.0));
+    assert_near(tone_db(&dry, 1_000.0), 0.0, 0.1, "dry path");
+}
+
+/// An amp with its knobs in the middle and a capture in it.
+fn captured(file: &[u8], sample_rate: f32) -> AmpSettings {
+    let (_, settings) = amp(AmpKind::Crunch, 18.0, 6.0);
+    settings.capture.send(Some(Box::new(Capture::new(file, sample_rate).unwrap())));
+    settings
+}
+
+#[test]
+fn a_capture_replaces_the_amp_at_any_sample_rate() {
+    for (rate, made_at) in [(48_000.0, 48_000), (44_100.0, 48_000), (96_000.0, 44_100)] {
+        let play = |settings: AmpSettings, input: &[f32]| {
+            let mut all = all_off();
+            all.layers[0].amp = (true, settings);
+            let mut chain = Chain::new(rate);
+            let (mut left, mut right) = (input.to_vec(), input.to_vec());
+            chain.process(&all, &mut left, &mut right, None);
+            assert_eq!(left, right);
+            (left, chain.latency())
+        };
+        let wire = || captured(&capture_files::wire(made_at, ""), rate);
+        let low = |i: usize| 0.2 * (i as f32 * TAU * 800.0 / rate).sin();
+        let input: Vec<f32> = (0..rate as usize).map(low).collect();
+        let without = Chain::new(rate).latency();
+        for mix in [0.0, 0.5, 1.0] {
+            let (output, late) = play(AmpSettings { mix, ..wire() }, &input);
+            assert_eq!(late > without, rate != made_at as f32, "reports what the rates cost");
+            for at in rate as usize / 2..input.len() {
+                assert_near(output[at], input[at - late], 3e-3, "passed on");
+            }
+        }
+        // It comes out as loud as it goes in, however hard it is driven, until Level says so.
+        for gain_db in [0.0, 18.0, 40.0] {
+            let file = capture_files::wavenet(made_at, "");
+            let settings = || AmpSettings { gain_db, ..captured(&file, rate) };
+            let level = |settings| power_db(&play(settings, &input).0) - power_db(&input);
+            assert_near(level(settings()), 0.0, 6.0, "loudness");
+            let louder = level(AmpSettings { level_db: 6.0, ..settings() });
+            assert_near(louder - level(settings()), 6.0, 0.1, "level");
+        }
+    }
+}
+
+#[test]
+fn a_capture_follows_its_input_level_and_the_knobs() {
+    // How much of the sound its clipping adds.
+    let dirt = |more: &str, gain_db: f32| {
+        let mut all = all_off();
+        let file = capture_files::wavenet(48_000, more);
+        all.layers[0].amp = (true, AmpSettings { gain_db, ..captured(&file, RATE) });
+        let output = run(&all, sine(220.0, 1.0).iter().map(|x| 0.3 * x).collect());
+        tone_db(&output, 660.0) - tone_db(&output, 220.0)
+    };
+    let plain = dirt("", 18.0);
+    assert!(dirt("", 34.0) > plain + 6.0, "gain drives it");
+    // Made for a level 12 dB hotter than an interface's, so it gets that much less.
+    let calibrated = dirt(r#", "metadata": {"input_level_dbu": 24.0}"#, 30.0);
+    assert_near(calibrated, plain, 0.5, "calibration");
+
+    let level = |hz: f32, change: fn(&mut AmpSettings)| {
+        let mut all = all_off();
+        let mut settings = captured(&capture_files::wire(48_000, ""), RATE);
+        change(&mut settings);
+        all.layers[0].amp = (true, settings);
+        tone_db(&run(&all, sine(hz, 1.0)), hz)
+    };
+    assert_near(level(40.0, |amp| amp.bass_db = 6.0), 6.0, 1.0, "bass");
+    assert_near(level(650.0, |amp| amp.mid_db = 6.0), 6.0, 0.5, "mid");
+    assert_near(level(9_000.0, |amp| amp.treble_db = 6.0), 6.0, 1.0, "treble");
+}
+
+/// The second side is only worked out while it differs, and must then sound as if it always were.
+#[test]
+fn a_capture_plays_both_sides_when_they_differ() {
+    let mut all = all_off();
+    all.layers[0].amp = (true, captured(&capture_files::wire(44_100, ""), RATE));
+    let mut chain = Chain::new(RATE);
+    let input: Vec<f32> = sine(220.0, 4.0).iter().map(|x| 0.3 * x).collect();
+    let (mut left, mut right) = (input.clone(), input.clone());
+    let second = RATE as usize;
+    // The second second is upside down on the right.
+    for (at, sample) in right[second..2 * second].iter_mut().enumerate() {
+        *sample *= (1.0 - at as f32 / 480.0).max(-1.0);
+    }
+    // As it is behind the filter that takes out offsets.
+    let filtered = |sound: &[f32]| -> Vec<f32> {
+        let high_pass = svf::Coefficients::high_pass(RATE, amp::OFFSET_HZ, svf::BUTTERWORTH_Q);
+        let mut filter = svf::Svf::default();
+        sound.iter().map(|x| filter.process(&high_pass, *x)).collect()
+    };
+    let wanted = [&left, &right].map(|side| filtered(side));
+    for (left, right) in left.chunks_mut(300).zip(right.chunks_mut(300)) {
+        chain.process(&all, left, right, None);
+    }
+    let late = chain.latency();
+    for at in 5_000..input.len() {
+        assert_near(left[at], wanted[0][at - late], 3e-3, "left");
+        // It takes a moment to come in.
+        if !(second..second + 6_000).contains(&at) {
+            assert_near(right[at], wanted[1][at - late], 3e-3, "right");
+        }
+    }
+}
+
+#[test]
+fn changing_captures_while_playing_neither_clicks_nor_allocates() {
+    let mut all = all_off();
+    let (_, settings) = amp(AmpKind::Clean, 0.0, 0.0);
+    let to = settings.capture.clone();
+    all.layers[0].amp = (true, settings);
+    let build = |file: Vec<u8>| Some(Box::new(Capture::new(&file, RATE).unwrap()));
+    let steps = [
+        build(capture_files::wavenet(48_000, "")),
+        build(capture_files::wire(48_000, "")),
+        build(capture_files::wavenet(44_100, "")),
+        None,
+    ];
+    let input: Vec<f32> = sine(110.0, 2.5).iter().map(|x| 0.05 * x).collect();
+    let (mut left, mut right) = (input.clone(), input.iter().map(|x| -x).collect::<Vec<_>>());
+    let step = input.len() / (steps.len() + 1);
+    let mut chain = Chain::new(RATE);
+    let mut steps = steps.into_iter();
+    for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
+        if round > 0
+            && let Some(step) = steps.next()
+        {
+            to.send(step);
+        }
+        COUNTING.with(|on| on.set(true));
+        for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
+            chain.process(&all, left, right, None);
+        }
+        COUNTING.with(|on| on.set(false));
+    }
+    assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);
+    let sharpest = left[step / 2..].windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs());
+    let sharpest = sharpest.fold(0.0f32, f32::max);
+    let loudest = left.iter().fold(0.0f32, |a, b| a.max(b.abs()));
+    assert!(sharpest < 0.01 * loudest, "bends by {sharpest}, {loudest} high");
+}
+
+/// What captures cost. Run it like `cpu_cost`, with `EIGHTFOLD_CAPTURES` listing files,
+/// `;`-separated.
+#[test]
+#[ignore]
+fn capture_cost() {
+    let files = std::env::var("EIGHTFOLD_CAPTURES").expect("EIGHTFOLD_CAPTURES lists captures");
+    for (path, rate) in files.split(';').flat_map(|path| [(path, 48_000.0), (path, 44_100.0)]) {
+        let file = std::fs::read(path).unwrap();
+        let start = std::time::Instant::now();
+        let mut all = all_off();
+        all.layers[0].amp = (true, captured(&file, rate));
+        let load = start.elapsed().as_secs_f64() * 1e3;
+        let mut chain = Chain::new(rate);
+        for stereo in [false, true] {
+            let mut left: Vec<f32> = plucks(4.0);
+            let mut right: Vec<f32> =
+                left.iter().map(|x| if stereo { 0.5 * x } else { *x }).collect();
+            let before = power_db(&left);
+            let seconds = left.len() as f64 / f64::from(rate);
+            let start = std::time::Instant::now();
+            for (left, right) in left.chunks_mut(64).zip(right.chunks_mut(64)) {
+                chain.process(&all, left, right, None);
+            }
+            let percent = 100.0 * start.elapsed().as_secs_f64() / seconds;
+            println!(
+                "{path} at {rate} Hz, stereo {stereo}: {percent:.1}%, loaded in {load:.0} ms, {:+.1} dB",
+                power_db(&left) - before
+            );
+        }
+    }
+}
+
+type ReadKnobs = dyn Fn() -> (bool, EffectSettings) + Send + Sync;
+
+/// A copy whose knobs stay as they are.
+struct Fixed(Stage, Box<ReadKnobs>);
+
+impl copies::Knobs for Fixed {
+    fn stage(&self) -> Stage {
+        self.0
+    }
+
+    fn read(&self, _tempo: f32) -> (bool, EffectSettings) {
+        (self.1)()
+    }
+
+    fn cycle(&self, _tempo: f32) -> Option<f64> {
+        None
+    }
+}
+
+fn copy(
+    stage: Stage,
+    after: Option<Stage>,
+    settings: impl Fn() -> EffectSettings + Send + Sync + 'static,
+) -> copies::Placed {
+    let read = Box::new(move || (true, settings()));
+    copies::Placed { knobs: std::sync::Arc::new(Fixed(stage, read)), after }
+}
+
+fn poly_copy(after: Option<Stage>) -> copies::Placed {
+    copy(Stage::Pitch, after, || EffectSettings::Pitch(shifter(true, &[(0.0, 1.0)], 0.0)))
+}
+
+fn low_pass_copy(after: Option<Stage>, high_cut: f32) -> copies::Placed {
+    copy(Stage::Filter, after, move || {
+        EffectSettings::Filter(FilterSettings { low_cut: 20.0, high_cut, resonance: 0.7 })
+    })
+}
+
+fn chain_with(copies: Vec<copies::Placed>) -> Chain {
+    let chain = Chain::new(RATE);
+    chain.publisher(RATE).publish(&[copies, Vec::new(), Vec::new()], Default::default());
+    chain
+}
+
+#[test]
+fn copies_play_in_their_place_beside_the_first() {
+    let mut settings = all_off();
+    settings.layers[0].drive.0 = true;
+    let input: Vec<f32> = sine(440.0, 1.0).iter().map(|x| 0.5 * x).collect();
+    let third = |copies: Vec<copies::Placed>| {
+        let (mut left, mut right) = (input.clone(), input.clone());
+        chain_with(copies).process(&settings, &mut left, &mut right, None);
+        tone_db(&left, 1_320.0) - tone_db(&left, 440.0)
+    };
+    let none = third(Vec::new());
+    let before = third(vec![low_pass_copy(None, 500.0)]);
+    let once = third(vec![low_pass_copy(Some(Stage::Drive), 500.0)]);
+    let twice = third(vec![
+        low_pass_copy(Some(Stage::Drive), 500.0),
+        low_pass_copy(Some(Stage::Drive), 500.0),
+    ]);
+    assert!(once < before - 10.0, "{once} dB behind the drive, {before} dB in front");
+    assert_near(twice - once, once - none, 0.5, "the second copy cuts as much as the first");
+}
+
+/// Every Poly shifter adds its frame, and the lines grow for it while the sound goes on.
+#[test]
+fn latencies_of_copies_add_up_and_layers_still_line_up() {
+    let input = noise(21, 3 * RATE as usize);
+    let mut settings = all_off();
+    settings.layers[1] = plain_layer();
+    let mut chain = Chain::new(RATE);
+    let mut publisher = chain.publisher(RATE);
+    let (mut left, mut right) = (input.clone(), input.clone());
+    let second = RATE as usize;
+    chain.process(&settings, &mut left[..second], &mut right[..second], None);
+    let polys = || [poly_copy(None), poly_copy(Some(Stage::Eq)), poly_copy(Some(Stage::Width))];
+    publisher.publish(&[polys().into(), Vec::new(), Vec::new()], Default::default());
+    for (left, right) in left[second..].chunks_mut(480).zip(right[second..].chunks_mut(480)) {
+        chain.process(&settings, left, right, None);
+    }
+    let frame = shifter_frame();
+    assert_eq!(chain.latency(), latency_off() + 3 * frame);
+    let start = 2 * second;
+    for (output, input) in left[start..].iter().zip(&input[start - chain.latency()..]) {
+        assert_near(*output, 2.0 * input, 0.01, "both layers at once");
+    }
+
+    settings.bypass = true;
+    let (mut left, mut right) = (input.clone(), input.clone());
+    chain.process(&settings, &mut left, &mut right, None);
+    for (output, input) in left[second..].iter().zip(&input[second - chain.latency()..]) {
+        assert_near(*output, *input, 1e-6, "bypassed");
+    }
+}
+
+/// What a Poly shifter adds to the latency.
+fn shifter_frame() -> usize {
+    let mut settings = all_off();
+    settings.layers[0].pitch = (true, shifter(true, &[(0.0, 1.0)], 0.0));
+    let mut chain = Chain::new(RATE);
+    chain.process(&settings, &mut [0.0; 64], &mut [0.0; 64], None);
+    chain.latency() - latency_off()
+}
+
+#[test]
+fn listeners_hear_in_time_behind_copies() {
+    let mut settings = all_off();
+    settings.layers[0].synth_voice.0 = true;
+    settings.layers[0].synth_voice.1.mix = 1.0;
+    let mut chain = chain_with(vec![poly_copy(None), poly_copy(None)]);
+    let mut left = vec![0.0; RATE as usize / 2];
+    left.extend(sine(220.0, 0.5).iter().map(|x| 0.3 * x));
+    let mut right = left.clone();
+    chain.process(&settings, &mut left, &mut right, None);
+    let start = left.iter().position(|x| x.abs() > 0.02).expect("the voice plays");
+    let late = (start as f32 - (RATE / 2.0 + chain.latency() as f32)) / RATE;
+    assert!((-0.045..0.06).contains(&late), "the voice starts {late} s after the note");
+}
+
+#[test]
+fn changing_copies_while_playing_neither_clicks_nor_allocates() {
+    let boost = |after| {
+        copy(Stage::Eq, after, || EffectSettings::Eq(EqSettings { low_db: 6.0, ..all_off_eq() }))
+    };
+    let (first, second) = (boost(None), boost(Some(Stage::Drive)));
+    let moved = copies::Placed { after: Some(Stage::Width), ..first.clone() };
+    let steps = [
+        vec![first.clone()],
+        vec![first.clone(), second.clone()],
+        vec![second.clone(), moved.clone()],
+        vec![moved.clone(), poly_copy(None)],
+        Vec::new(),
+        vec![first, second],
+    ];
+    let step = RATE as usize / 4;
+    let input: Vec<f32> = sine(220.0, 2.0).iter().map(|x| 0.2 * x).collect();
+    let bend = |part: &[f32]| {
+        part.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0f32, f32::max)
+    };
+    // As loud as it gets with both boosts.
+    let steady = 4.0 * bend(&input);
+    let settings = all_off();
+    let mut chain = Chain::new(RATE);
+    let mut publisher = chain.publisher(RATE);
+    let (mut left, mut right) = (input.clone(), input);
+    for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
+        if let Some(copies) = round.checked_sub(1).and_then(|round| steps.get(round)) {
+            // Twice in a row, so the second replaces a plan nobody has taken yet.
+            publisher.publish(&[copies.clone(), Vec::new(), Vec::new()], Default::default());
+            publisher.publish(&[copies.clone(), copies.clone(), Vec::new()], Default::default());
+        }
+        COUNTING.with(|on| on.set(true));
+        for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
+            chain.process(&settings, left, right, None);
+        }
+        COUNTING.with(|on| on.set(false));
+    }
+    assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);
+    let sharpest = bend(&left[step / 2..]);
+    assert!(sharpest < 1.5 * steady, "bends by {sharpest}, steady {steady}");
+}
+
+fn all_off_eq() -> EqSettings {
+    EqSettings {
+        low_db: 0.0,
+        low_hz: 100.0,
+        mid_db: 0.0,
+        mid_hz: 1_000.0,
+        mid_q: 0.7,
+        high_db: 0.0,
+        high_hz: 8_000.0,
+    }
+}
+
+/// A copy that is removed and brought back before the audio thread noticed must still play once.
+#[test]
+fn copies_brought_back_play_once() {
+    let settings = all_off();
+    let cut = low_pass_copy(None, 500.0);
+    let level = |plans: &[Vec<copies::Placed>]| {
+        let mut chain = Chain::new(RATE);
+        let mut publisher = chain.publisher(RATE);
+        let (mut left, mut right) = (sine(2_000.0, 0.1), sine(2_000.0, 0.1));
+        publisher.publish(&[vec![cut.clone()], Vec::new(), Vec::new()], Default::default());
+        chain.process(&settings, &mut left, &mut right, None);
+        for plan in plans {
+            publisher.publish(&[plan.clone(), Vec::new(), Vec::new()], Default::default());
+        }
+        let (mut left, mut right) = (sine(2_000.0, 1.0), sine(2_000.0, 1.0));
+        for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
+            chain.process(&settings, left, right, None);
+        }
+        tone_db(&left, 2_000.0)
+    };
+    let steady = level(&[]);
+    assert_near(level(&[Vec::new(), vec![cut.clone()]]), steady, 0.1, "brought back");
+    assert!(level(&[Vec::new()]) > steady + 10.0, "removed");
 }

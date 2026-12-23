@@ -1,36 +1,105 @@
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{Align2, Rect, Ui, pos2, vec2};
 use nice_plug::prelude::AtomicF32;
 
 use super::theme;
+use crate::cost;
 use crate::dsp::chain::Levels;
-use crate::dsp::gain_to_db;
+use crate::dsp::{LAYERS, Reduction, Stage, gain_to_db};
+use crate::guard::MOST_LOAD;
+use crate::params::{EightfoldParams, Link};
 
 const FLOOR_DB: f32 = -60.0;
 const REDUCTION_RANGE_DB: f32 = 20.0;
 /// How fast the bars fall back.
 const FALL_DB_PER_SECOND: f32 = 40.0;
+/// How long the processor load takes to settle, so that it can be read.
+const LOAD_SECONDS: f32 = 0.5;
+/// How long a stretch of sound that took too long stays in sight.
+const WORST_SECONDS: f32 = 2.0;
+/// Hosts need the rest for everything else in the project.
+const HIGH_LOAD: f32 = 0.6;
 
 /// Peaks on their way from the audio thread to the window.
 #[derive(Default)]
 pub struct Meters {
     output: [AtomicF32; 2],
-    compressor: AtomicF32,
     limiter: AtomicF32,
+    /// The gate and the compressor of each layer.
+    layers: [[AtomicF32; 2]; LAYERS],
+    /// The latest note in hertz, or zero for none.
+    pub(super) pitch: AtomicF32,
+    tuning: AtomicBool,
+    /// Whether the effects are stopped for taking too long. See [`Guard`](crate::guard::Guard).
+    pub stopped: AtomicBool,
+    /// The share of the time there is that the audio thread needs, on average and at most.
+    load: AtomicF32,
+    worst_load: AtomicF32,
+    listening: AtomicBool,
+    /// The loudest sample that came in since the window began to listen for one.
+    loudest: AtomicF32,
 }
 
 impl Meters {
+    /// Whether the tuner is switched on. It starts off, and costs nothing while it is.
+    pub fn is_tuning(&self) -> bool {
+        self.tuning.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn toggle_tuner(&self) {
+        self.tuning.fetch_xor(true, Ordering::Relaxed);
+    }
+
+    pub fn show_pitch(&self, hz: Option<f32>) {
+        self.pitch.store(hz.unwrap_or(0.0), Ordering::Relaxed);
+    }
+
+    /// For the audio thread, which is the only one to call it: how many seconds it took to make so
+    /// many seconds of sound.
+    pub fn measure_load(&self, taken: f32, sound: f32) {
+        let load = taken / sound;
+        let before = self.load.load(Ordering::Relaxed);
+        let settled = 1.0 - (-sound / LOAD_SECONDS).exp();
+        self.load.store(before + (load - before) * settled, Ordering::Relaxed);
+        self.worst_load.fetch_max(load, Ordering::Relaxed);
+    }
+
+    /// Whether the window wants to know how loud the input gets. That costs nothing otherwise.
+    pub fn is_listening(&self) -> bool {
+        self.listening.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn listen(&self, on: bool) {
+        self.loudest.store(0.0, Ordering::Relaxed);
+        self.listening.store(on, Ordering::Relaxed);
+    }
+
+    /// Takes in what the instrument sends, before any gain.
+    pub fn hear(&self, left: &[f32], right: &[f32]) {
+        let samples = left.iter().chain(right).map(|sample| sample.abs());
+        let peak = samples.filter(|sample| sample.is_finite()).fold(0.0, f32::max);
+        self.loudest.fetch_max(peak, Ordering::Relaxed);
+    }
+
+    pub(super) fn loudest(&self) -> f32 {
+        self.loudest.load(Ordering::Relaxed)
+    }
+
     /// Keeps the highest value until the window has shown it.
     pub fn raise(&self, levels: &Levels) {
         let [left, right] = &self.output;
         for (meter, value) in [
             (left, levels.output_peak[0]),
             (right, levels.output_peak[1]),
-            (&self.compressor, levels.compressor_db),
             (&self.limiter, levels.limiter_db),
         ] {
             meter.fetch_max(value, Ordering::Relaxed);
+        }
+        for ([gate, compressor], most) in self.layers.iter().zip(&levels.layers) {
+            gate.fetch_max(most.gate_db, Ordering::Relaxed);
+            compressor.fetch_max(most.compressor_db, Ordering::Relaxed);
         }
     }
 }
@@ -38,31 +107,110 @@ impl Meters {
 /// The bars as currently drawn.
 pub struct Bars {
     output_db: [f32; 2],
-    pub compressor_db: f32,
     pub limiter_db: f32,
+    layers: [Reduction; LAYERS],
+    /// By where the copy is in memory.
+    copies: Vec<(usize, f32)>,
+    load: f32,
+    /// Zero while no sound is being made.
+    worst_load: f32,
+    pub is_stopped: bool,
 }
 
 impl Default for Bars {
     fn default() -> Self {
-        Self { output_db: [FLOOR_DB; 2], compressor_db: 0.0, limiter_db: 0.0 }
+        Self {
+            output_db: [FLOOR_DB; 2],
+            limiter_db: 0.0,
+            layers: Default::default(),
+            copies: Vec::new(),
+            load: 0.0,
+            worst_load: 0.0,
+            is_stopped: false,
+        }
     }
 }
 
 impl Bars {
-    pub fn update(&mut self, meters: &Meters, seconds: f32) {
+    pub fn update(&mut self, meters: &Meters, params: &EightfoldParams, seconds: f32) {
         let fall = FALL_DB_PER_SECOND * seconds;
         let take = |meter: &AtomicF32| meter.swap(0.0, Ordering::Relaxed);
         for (bar, meter) in self.output_db.iter_mut().zip(&meters.output) {
             *bar = gain_to_db(take(meter)).max(*bar - fall).max(FLOOR_DB);
         }
-        self.compressor_db = take(&meters.compressor).max(self.compressor_db - fall).max(0.0);
+        for (bar, [gate, compressor]) in self.layers.iter_mut().zip(&meters.layers) {
+            bar.gate_db = take(gate).max(bar.gate_db - fall).max(0.0);
+            bar.compressor_db = take(compressor).max(bar.compressor_db - fall).max(0.0);
+        }
         self.limiter_db = take(&meters.limiter).max(self.limiter_db - fall).max(0.0);
+        let before = std::mem::take(&mut self.copies);
+        for copy in (0..LAYERS).flat_map(|layer| params.copies(layer)) {
+            if let Some(most) = copy.knobs.reduction_db() {
+                let key = Arc::as_ptr(&copy.knobs) as usize;
+                let shown = before.iter().find(|(of, _)| *of == key).map_or(0.0, |(_, db)| *db);
+                self.copies.push((key, take(most).max(shown - fall).max(0.0)));
+            }
+        }
+        self.is_stopped = meters.stopped.load(Ordering::Relaxed);
+        self.load = meters.load.load(Ordering::Relaxed);
+        self.worst_load =
+            take(&meters.worst_load).max(self.worst_load - seconds / WORST_SECONDS).max(0.0);
+    }
+
+    /// How far an effect turns the sound down, if it is one that does.
+    pub fn reduction(&self, layer: usize, link: &Link) -> Option<f32> {
+        match link {
+            Link::First(Stage::Gate) => Some(self.layers[layer].gate_db),
+            Link::First(Stage::Compressor) => Some(self.layers[layer].compressor_db),
+            Link::First(_) => None,
+            Link::Copy(knobs) => {
+                let key = Arc::as_ptr(knobs) as usize;
+                self.copies.iter().find(|(of, _)| *of == key).map(|(_, db)| *db)
+            }
+        }
+    }
+
+    /// Whether something that costs this much most likely fits on top of all that plays, going by the
+    /// load it causes now.
+    pub fn has_room_for(&self, params: &EightfoldParams, more: f32) -> bool {
+        if self.is_stopped {
+            return false;
+        }
+        let playing = cost::of_all(params);
+        let load = if self.worst_load > 0.0 && !params.bypass.value() {
+            // Small loads vary too much to tell more than this about how fast the computer is.
+            let speed = (100.0 * self.load / playing).clamp(0.3, 10.0);
+            100.0 * self.load + more * speed
+        } else {
+            // Without sound there is no telling, so it counts as the one the costs are from.
+            playing + more
+        };
+        load < 100.0 * MOST_LOAD
+    }
+
+    /// The processor load, red when a stretch of sound took dangerously long.
+    pub fn draw_load(&self, ui: &Ui, rect: Rect) {
+        let playing = self.worst_load > 0.0;
+        let text = if playing { format!("CPU {:.0}%", 100.0 * self.load) } else { "CPU -".into() };
+        let high = self.worst_load.max(self.load) > HIGH_LOAD;
+        let color = if high { theme::WARNING } else { theme::TEXT_WEAK };
+        let place = rect.right_center();
+        ui.painter().text(place, Align2::RIGHT_CENTER, text, theme::small(), color);
+        let bar =
+            Rect::from_center_size(pos2(rect.left() + 25.0, rect.center().y), vec2(50.0, 5.0));
+        ui.painter().rect_filled(bar, 1.0, theme::TRACK);
+        if playing {
+            let filled = vec2(bar.width() * self.load.min(1.0), bar.height());
+            ui.painter().rect_filled(Rect::from_min_size(bar.min, filled), 1.0, color);
+        }
     }
 
     pub fn are_moving(&self) -> bool {
         self.output_db.iter().any(|db| *db > FLOOR_DB)
-            || self.compressor_db > 0.0
             || self.limiter_db > 0.0
+            || self.worst_load > 0.0
+            || self.copies.iter().any(|(_, db)| *db > 0.0)
+            || self.layers.iter().any(|layer| layer.gate_db > 0.0 || layer.compressor_db > 0.0)
     }
 
     /// Left above right, turning red once the output would clip.
@@ -82,17 +230,21 @@ impl Bars {
     }
 }
 
-/// Grows from the right, the way gain reduction pulls a level down.
-pub fn draw_reduction(ui: &Ui, rect: Rect, db: f32) {
-    let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), 5.0));
+pub fn fill_reduction(ui: &Ui, bar: Rect, db: f32) {
     ui.painter().rect_filled(bar, 1.0, theme::TRACK);
     let share = (db / REDUCTION_RANGE_DB).min(1.0);
     let filled =
         Rect::from_min_max(pos2(bar.right() - bar.width() * share, bar.top()), bar.right_bottom());
     ui.painter().rect_filled(filled, 1.0, theme::WARNING);
+}
+
+/// Grows from the right, the way gain reduction pulls a level down.
+pub fn draw_reduction(ui: &Ui, rect: Rect, db: f32) {
+    let (text, bar) = rect.split_left_right_at_fraction(0.6);
+    fill_reduction(ui, Rect::from_center_size(bar.center(), vec2(bar.width(), 5.0)), db);
     if db >= 0.1 {
         ui.painter().text(
-            pos2(bar.left() - 6.0, rect.center().y),
+            text.right_center() - vec2(5.0, 0.0),
             Align2::RIGHT_CENTER,
             format!("-{db:.1} dB"),
             theme::small(),

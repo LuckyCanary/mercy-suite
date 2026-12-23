@@ -13,6 +13,7 @@ const MAX_DETUNE: f32 = 0.02;
 /// Two voices per side, spread around the cycle so left and right never move together.
 const PHASES: [[f32; 2]; 2] = [[0.0, 0.5], [0.25, 0.75]];
 
+#[derive(Clone)]
 pub struct ChorusSettings {
     pub rate_hz: f32,
     pub depth: f32,

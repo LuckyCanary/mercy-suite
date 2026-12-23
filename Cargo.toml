@@ -10,11 +10,13 @@ crate-type = ["cdylib"]
 
 [dependencies]
 egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
+nam-rs = "0.5.1"
 nice-plug = "0.4.2"
 nice-plug-egui = "0.6.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
+    "Win32_Storage_FileSystem",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
@@ -23,9 +25,14 @@ windows-sys = { version = "0.61", features = [
 # Aborts a debug build when the audio thread allocates.
 check-allocs = ["nice-plug/assert_process_allocs"]
 
-# The tests push minutes of sound through the effects.
-[profile.test.package.eightfold]
+# The tests push minutes of sound through the effects, and unoptimised, building the parameters
+# overflows a host's 1 MB stack, so a `check-allocs` build wouldn't load. Tests inherit this.
+[profile.dev.package.eightfold]
 opt-level = 2
+
+# So do the captures, sample by sample.
+[profile.test.package.nam-rs]
+opt-level = 3
 
 [profile.release]
 lto = true

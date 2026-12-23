@@ -1,4 +1,5 @@
-use super::oversample::Oversampler;
+use super::oversample::Times4;
+use super::shaper::{Curve, Shape};
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
@@ -6,9 +7,20 @@ use super::{Frame, db_to_gain, lerp};
 
 /// The level at which Drive leaves the loudness alone, about -9 dB.
 const REFERENCE: f32 = 0.35;
+/// Below this the Lows knob works.
+const LOWS_HZ: f32 = 200.0;
+/// How low the negative half clips with Even all the way up.
+const MOST_LOPSIDED: f32 = 0.3;
+/// Lopsided clipping leaves an offset that would eat headroom further on.
+const DC_HZ: f32 = 10.0;
 
+#[derive(Clone)]
 pub struct SaturationSettings {
     pub drive_db: f32,
+    /// How much harder the lows are driven than the rest. Their level stays.
+    pub lows_db: f32,
+    /// Even harmonics, from none to 1.
+    pub even: f32,
     pub tone_hz: f32,
     pub mix: f32,
 }
@@ -22,48 +34,31 @@ pub struct Saturation {
     /// In octaves.
     tone: Smooth,
     tone_filter: Glide,
+    lows: Smooth,
+    /// Raises the lows before the curve, then lowers them again.
+    shelves: [Glide; 2],
+    even: Smooth,
+    dc: Coefficients,
     mix: Smooth,
     channels: [Channel; 2],
 }
 
 #[derive(Clone)]
 struct Channel {
-    outer: Oversampler<10>,
-    inner: Oversampler<4>,
+    oversampled: Times4,
     tone: Svf,
+    shelves: [Svf; 2],
+    dc: Svf,
     curve: Curve,
-}
-
-/// `tanh`, averaged over the straight line from the previous input to the current one.
-#[derive(Clone, Default)]
-struct Curve {
-    previous: f64,
-    previous_integral: f64,
-}
-
-impl Curve {
-    fn process(&mut self, input: f32) -> f32 {
-        let input = f64::from(input);
-        let integral = input.abs() + (-2.0 * input.abs()).exp().ln_1p() - std::f64::consts::LN_2;
-        let step = input - self.previous;
-        let output = if step.abs() < 1e-6 {
-            (0.5 * (input + self.previous)).tanh()
-        } else {
-            (integral - self.previous_integral) / step
-        };
-        (self.previous, self.previous_integral) = (input, integral);
-        output as f32
-    }
 }
 
 impl Saturation {
     pub fn new(sample_rate: f32) -> Self {
-        // Only what lies above 20 kHz may be lost, which leaves the first doubling a narrow gap.
-        let transition = f64::from((0.5 * sample_rate - 20_000.0) / (2.0 * sample_rate));
         let channel = Channel {
-            outer: Oversampler::new(transition.clamp(0.01, 0.12)),
-            inner: Oversampler::new(0.12),
+            oversampled: Times4::new(sample_rate),
             tone: Svf::default(),
+            shelves: Default::default(),
+            dc: Svf::default(),
             curve: Curve::default(),
         };
         Self {
@@ -71,6 +66,10 @@ impl Saturation {
             drive: Smooth::new(sample_rate, 20.0),
             tone: Smooth::new(sample_rate, 20.0),
             tone_filter: Glide::default(),
+            lows: Smooth::new(sample_rate, 20.0),
+            shelves: Default::default(),
+            even: Smooth::new(sample_rate, 20.0),
+            dc: Coefficients::high_pass(4.0 * sample_rate, DC_HZ, BUTTERWORTH_Q),
             mix: Smooth::new(sample_rate, 20.0),
             channels: [channel.clone(), channel],
         }
@@ -83,27 +82,41 @@ impl Effect for Saturation {
     fn process(&mut self, settings: &SaturationSettings, frames: &mut [Frame]) {
         self.drive.set(db_to_gain(settings.drive_db));
         self.tone.set(settings.tone_hz.log2());
+        self.lows.set(settings.lows_db);
+        self.even.set(settings.even);
         self.mix.set(settings.mix);
         let tone_hz = self.tone.advance(frames.len()).exp2();
         let tone = Coefficients::low_pass(4.0 * self.sample_rate, tone_hz, BUTTERWORTH_Q);
 
         self.tone_filter.aim(tone, frames.len());
+        let lows_db = self.lows.advance(frames.len());
+        for (glide, db) in self.shelves.iter_mut().zip([lows_db, -lows_db]) {
+            let shelf = Coefficients::low_shelf(4.0 * self.sample_rate, LOWS_HZ, BUTTERWORTH_Q, db);
+            glide.aim(shelf, frames.len());
+        }
+        let dc = self.dc;
 
         for frame in frames {
             let tone = self.tone_filter.next();
+            let [raise, lower] = self.shelves.each_mut().map(Glide::next);
+            let even = self.even.next();
+            let lopsided = lerp(1.0, MOST_LOPSIDED, even);
+            // Without even harmonics there is no offset, and the sound is left alone.
+            let centred = (10.0 * even).min(1.0);
             let drive = self.drive.next();
             let mix = self.mix.next();
-            let level = REFERENCE / (REFERENCE * drive).tanh();
+            let driven = REFERENCE * drive;
+            let swing = 0.5 * (driven.tanh() + lopsided * (driven / lopsided).tanh());
+            let level = REFERENCE / swing;
             for (sample, channel) in frame.iter_mut().zip(&mut self.channels) {
-                let doubled = channel.outer.up(*sample).map(|sample| {
-                    let quadrupled = channel.inner.up(sample).map(|dry| {
-                        let wet =
-                            channel.tone.process(&tone, level * channel.curve.process(dry * drive));
-                        lerp(dry, wet, mix)
-                    });
-                    channel.inner.down(quadrupled)
+                let Channel { oversampled, tone: filter, shelves, dc: offsets, curve } = channel;
+                *sample = oversampled.process(*sample, |dry| {
+                    let input = shelves[0].process(&raise, dry) * drive;
+                    let bent = level * curve.process_lopsided(Shape::Soft, input, lopsided);
+                    let wet = filter.process(&tone, shelves[1].process(&lower, bent));
+                    let wet = lerp(wet, offsets.process(&dc, wet), centred);
+                    lerp(dry, wet, mix)
                 });
-                *sample = channel.outer.down(doubled);
             }
         }
     }
@@ -112,11 +125,15 @@ impl Effect for Saturation {
         self.drive.reset();
         self.tone.reset();
         self.tone_filter.reset();
+        self.lows.reset();
+        self.shelves.iter_mut().for_each(Glide::reset);
+        self.even.reset();
         self.mix.reset();
         for channel in &mut self.channels {
-            channel.outer.reset();
-            channel.inner.reset();
+            channel.oversampled.reset();
             channel.tone = Svf::default();
+            channel.shelves = Default::default();
+            channel.dc = Svf::default();
             channel.curve = Curve::default();
         }
     }

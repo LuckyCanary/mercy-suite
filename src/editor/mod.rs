@@ -1,44 +1,198 @@
+mod browser;
+mod cards;
+mod chain;
 mod controls;
+mod faces;
+mod files;
+mod help;
+mod level;
 mod meters;
+mod modulation;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod tuner;
+mod zoom;
 
+use std::cell::RefCell;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use egui::{self, Align2, Rect, Ui, UiBuilder, Vec2, Visuals, pos2, vec2};
+use egui::{self, Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
-use nice_plug::prelude::*;
 use nice_plug_egui::{
     EguiEditor, EguiEditorState, EguiNiceSettings, Frame, NiceEguiApp, RepaintNotifier, baseview,
     create_egui_editor,
 };
 
-use crate::params::EightfoldParams;
-use crate::presets::PRESETS;
-use controls::{KNOB_SIZE, Origin, chip, knob, power_switch};
+use crate::cost;
+use crate::dsp::{LAYERS, Stage};
+use crate::library::{self, Library};
+use crate::params::{EightfoldParams, LayerParams, Link, stage_name};
+use browser::{Browser, EffectMenus, Request};
+use cards::{CARD_HEIGHT, Card};
+use chain::Chain;
+use controls::{Control, GENERAL_HINT, Hand, Notes, Origin, Panel, arrow, cut_text, text_button};
+use files::Picker;
+use meters::Bars;
 pub use meters::Meters;
-use meters::{Bars, draw_reduction};
+use tuner::Needle;
 
 const MARGIN: f32 = 12.0;
-const GAP: f32 = 8.0;
-const HEADER_HEIGHT: f32 = 36.0;
-const TITLE_HEIGHT: f32 = 28.0;
-const COLUMNS: usize = 2;
-const ROWS: usize = 4;
-/// The largest effects have five knobs.
-const CARD: Vec2 = vec2(5.0 * KNOB_SIZE.x + 10.0, TITLE_HEIGHT + KNOB_SIZE.y);
+const GAP: f32 = 10.0;
+const HEADER_HEIGHT: f32 = 40.0;
+/// The strip with every layer's place in the mix, below the header.
+const LAYERS_HEIGHT: f32 = 34.0;
+/// Explains what the pointer rests on, below the page.
+const FOOTER_HEIGHT: f32 = 24.0;
+const ROW_WIDTH: f32 = 1120.0;
+/// Room for three rows of cards.
+const PAGE_HEIGHT: f32 = 3.0 * CARD_HEIGHT + 2.0 * GAP;
+/// Around the name on a tab.
+const TAB_SPACE: f32 = 26.0;
 
 pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(
-    2.0 * MARGIN + COLUMNS as f32 * CARD.x + (COLUMNS - 1) as f32 * GAP,
-    2.0 * MARGIN + HEADER_HEIGHT + ROWS as f32 * (CARD.y + GAP),
+    2.0 * MARGIN + ROW_WIDTH,
+    MARGIN + HEADER_HEIGHT + LAYERS_HEIGHT + GAP + PAGE_HEIGHT + GAP + FOOTER_HEIGHT,
 );
+
+/// The effects are grouped the same way wherever they are listed, each group in its own colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Page {
+    #[default]
+    Chain,
+    Dynamics,
+    Drive,
+    Modulation,
+    Rhythm,
+    Space,
+    Synth,
+    Motion,
+}
+
+/// What a card can be about.
+#[derive(Clone, Copy)]
+enum Item {
+    Trim,
+    Limiter,
+    Effect(Stage),
+    /// The first or second LFO.
+    Lfo(usize),
+    Envelope,
+    Note,
+    Macros,
+}
+
+impl Page {
+    const ALL: [Page; 8] = [
+        Page::Chain,
+        Page::Dynamics,
+        Page::Drive,
+        Page::Modulation,
+        Page::Rhythm,
+        Page::Space,
+        Page::Synth,
+        Page::Motion,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Page::Chain => "Chain",
+            Page::Dynamics => "Dynamics",
+            Page::Drive => "Drive",
+            Page::Modulation => "Modulation",
+            Page::Rhythm => "Rhythm",
+            Page::Space => "Space",
+            Page::Synth => "Synth",
+            Page::Motion => "Motion",
+        }
+    }
+
+    fn color(self) -> Color32 {
+        match self {
+            Page::Chain => theme::ACCENT,
+            Page::Dynamics => Color32::from_rgb(0x4f, 0xc8, 0xcc),
+            Page::Drive => Color32::from_rgb(0xf5, 0x9e, 0x4c),
+            Page::Modulation => Color32::from_rgb(0xb0, 0x8c, 0xf5),
+            Page::Rhythm => Color32::from_rgb(0xec, 0xcb, 0x55),
+            Page::Space => Color32::from_rgb(0x69, 0xa8, 0xf8),
+            Page::Synth => Color32::from_rgb(0x73, 0xd1, 0x7e),
+            Page::Motion => theme::MOTION,
+        }
+    }
+
+    /// The page's cards, row by row. Reading order is about the default order of the sound, as far
+    /// as the knobs fit the rows.
+    fn rows(self) -> &'static [&'static [Item]] {
+        use Item::{Effect, Envelope, Lfo, Limiter, Macros, Note, Trim};
+        use Stage::*;
+        match self {
+            // It has tiles of its own.
+            Page::Chain => &[],
+            Page::Dynamics => &[
+                &[Trim, Effect(Gate)],
+                &[Effect(Eq), Effect(Compressor)],
+                &[Effect(Filter), Effect(Sustainer), Limiter],
+            ],
+            Page::Drive => &[
+                &[Effect(Drive), Effect(Saturation)],
+                &[Effect(Octaver), Effect(Amp)],
+                &[Effect(Crusher), Effect(Cabinet)],
+            ],
+            Page::Modulation => &[
+                &[Effect(Wah), Effect(RingMod), Effect(Chorus)],
+                &[Effect(Flanger), Effect(Phaser)],
+                &[Effect(Tremolo), Effect(Rotary)],
+            ],
+            Page::Rhythm => {
+                &[&[Effect(Sequencer), Effect(TranceGate)], &[Effect(Glitch), Effect(Pump)]]
+            }
+            Page::Space => &[&[Effect(Delay)], &[Effect(Reverb)], &[Effect(Width)]],
+            Page::Synth => &[
+                &[Effect(Pitch), Effect(Swell)],
+                &[Effect(SynthVoice)],
+                &[Effect(Vocoder), Effect(SynthFilter)],
+            ],
+            // What they move goes below them.
+            Page::Motion => &[&[Lfo(0), Lfo(1), Envelope, Note], &[Macros]],
+        }
+    }
+
+    fn stages(self) -> impl Iterator<Item = Stage> {
+        self.rows().iter().copied().flatten().filter_map(|item| match item {
+            Item::Effect(stage) => Some(*stage),
+            _ => None,
+        })
+    }
+
+    /// Whether an effect on the page is switched on, so it can't be forgotten behind another tab.
+    fn any_on(self, params: &EightfoldParams, layer: &LayerParams) -> bool {
+        self.rows().iter().copied().flatten().any(|item| match item {
+            Item::Limiter => params.limiter.on.value(),
+            Item::Effect(stage) => layer.switch(*stage).value(),
+            _ => false,
+        })
+    }
+}
 
 pub struct EightfoldEditor {
     params: Arc<EightfoldParams>,
     meters: Arc<Meters>,
     bars: Bars,
+    needle: Needle,
+    page: Page,
+    chain: Chain,
+    notes: Notes,
+    /// The layer whose effects the pages show.
+    layer: usize,
+    library: Library,
+    browser: Browser,
+    picker: Picker,
+    /// What the effects cost when they were stopped, and the parameter that counts edits then.
+    stopped_at: Option<(f32, i32)>,
+    /// Why the last sound could not be saved or deleted, or empty.
+    notice: String,
     /// Only there while the window is open.
     host: Option<GuiContext>,
 }
@@ -49,7 +203,22 @@ pub fn create(
     state: Arc<EguiEditorState>,
     repaint: RepaintNotifier,
 ) -> Option<EguiEditor<EightfoldEditor>> {
-    let editor = EightfoldEditor { params, meters, bars: Bars::default(), host: None };
+    let editor = EightfoldEditor {
+        params,
+        meters,
+        bars: Bars::default(),
+        needle: Needle::default(),
+        page: Page::default(),
+        chain: Chain::default(),
+        notes: Notes::default(),
+        layer: 0,
+        library: Library::open(library::default_folder()),
+        browser: Browser::default(),
+        picker: Picker::default(),
+        stopped_at: None,
+        notice: String::new(),
+        host: None,
+    };
     create_egui_editor(state, repaint, EguiNiceSettings::new().with_tile("Eightfold"), editor)
 }
 
@@ -60,8 +229,12 @@ impl NiceEguiApp for EightfoldEditor {
         host: GuiContext,
         _frame: &mut Frame,
     ) -> Result<(), baseview::HandlerError> {
-        context.set_visuals(Visuals::dark());
+        theme::apply(&context);
+        // Only the sizes in the footer's menu fit the window to them.
+        context.options_mut(|options| options.zoom_with_keyboard = false);
+        context.set_zoom_factor(zoom::read());
         self.host = Some(host);
+        self.library.refresh();
         Ok(())
     }
 
@@ -69,18 +242,22 @@ impl NiceEguiApp for EightfoldEditor {
         if let Some(host) = self.host.clone() {
             self.draw(ui, &host);
         }
-        if frame.baseview_window().has_focus() && !ui.input(|input| input.pointer.any_down()) {
+        if frame.baseview_window().has_focus()
+            && !ui.input(|input| input.pointer.any_down())
+            && !ui.ctx().egui_wants_keyboard_input()
+        {
             return_keyboard_focus();
         }
     }
 
     fn editor_closed(&mut self) {
+        self.meters.listen(false);
         self.host = None;
     }
 }
 
 /// The window framework takes the keyboard on every click and then swallows all keys, so the space
-/// bar would no longer start and stop the DAW. Nothing here needs the keyboard.
+/// bar would no longer start and stop the DAW. Only the text fields need the keyboard, while in use.
 #[cfg(windows)]
 fn return_keyboard_focus() {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
@@ -101,95 +278,356 @@ fn return_keyboard_focus() {}
 
 impl EightfoldEditor {
     fn draw(&mut self, ui: &mut Ui, host: &GuiContext) {
-        self.bars.update(&self.meters, ui.input(|input| input.stable_dt));
-        if self.bars.are_moving() {
+        let seconds = ui.input(|input| input.stable_dt);
+        self.bars.update(&self.meters, &self.params, seconds);
+        self.needle.update(&self.meters, seconds);
+        self.resume_if_lighter();
+        if self.bars.are_moving() || self.needle.is_showing() {
             ui.request_repaint();
         }
+        self.chain.track(&self.params, ui.input(|input| input.time));
+        self.notes.hint.set(GENERAL_HINT);
 
         let window = ui.max_rect();
         ui.painter().rect_filled(window, 0.0, theme::BACKGROUND);
         self.draw_header(ui, host, window.min + Vec2::splat(MARGIN));
 
-        let setter = &host.param_setter();
-        let params = &*self.params;
-        let top_left = window.min + vec2(MARGIN, MARGIN + HEADER_HEIGHT + GAP);
-        let mut cards = (0..COLUMNS * ROWS).map(|index| {
-            let cell = vec2((index % COLUMNS) as f32, (index / COLUMNS) as f32);
-            Rect::from_min_size(top_left + cell * (CARD + Vec2::splat(GAP)), CARD)
-        });
-        let mut card = |name, power: &BoolParam| {
-            Card::new(ui, setter, cards.next().expect("a cell for every effect"), name, power)
-        };
+        let strip = window.min + vec2(MARGIN, MARGIN + HEADER_HEIGHT);
+        self.draw_layers(ui, host, strip);
 
-        let filter = &params.filter;
-        card("Filter", &filter.on)
-            .knob("Low cut", &filter.low_cut)
-            .knob("High cut", &filter.high_cut)
-            .knob("Resonance", &filter.resonance);
-
-        let eq = &params.eq;
-        card("EQ", &eq.on)
-            .centred_knob("Low", &eq.low)
-            .centred_knob("Mid", &eq.mid)
-            .knob("Mid freq", &eq.mid_frequency)
-            .centred_knob("High", &eq.high);
-
-        let compressor = &params.compressor;
-        card("Compressor", &compressor.on)
-            .reduction(self.bars.compressor_db)
-            .knob("Threshold", &compressor.threshold)
-            .knob("Ratio", &compressor.ratio)
-            .knob("Attack", &compressor.attack)
-            .knob("Release", &compressor.release)
-            .knob("Makeup", &compressor.makeup);
-
-        let saturation = &params.saturation;
-        card("Saturation", &saturation.on)
-            .knob("Drive", &saturation.drive)
-            .knob("Tone", &saturation.tone)
-            .knob("Mix", &saturation.mix);
-
-        let chorus = &params.chorus;
-        card("Chorus", &chorus.on)
-            .knob("Rate", &chorus.rate)
-            .knob("Depth", &chorus.depth)
-            .knob("Mix", &chorus.mix);
-
-        let delay = &params.delay;
-        let delay_card = card("Delay", &delay.on).chip("Ping-pong", 62.0, &delay.ping_pong).chip(
-            "Sync",
-            38.0,
-            &delay.sync,
-        );
-        let delay_card = if delay.sync.value() {
-            delay_card.knob("Time", &delay.division)
+        let top_left = strip + vec2(0.0, LAYERS_HEIGHT + GAP);
+        let request = if self.browser.is_open {
+            let (library, notice) = (&self.library, &self.notice);
+            let bars = &self.bars;
+            self.browser.draw(ui, library, &self.params, self.layer, bars, notice, top_left)
         } else {
-            delay_card.knob("Time", &delay.time)
+            self.draw_page(ui, host, top_left)
         };
-        delay_card
-            .knob("Feedback", &delay.feedback)
-            .knob("Tone", &delay.tone)
-            .knob("Mix", &delay.mix);
-
-        let reverb = &params.reverb;
-        card("Reverb", &reverb.on)
-            .knob("Pre-delay", &reverb.pre_delay)
-            .knob("Size", &reverb.size)
-            .knob("Decay", &reverb.decay)
-            .knob("Damping", &reverb.damping)
-            .knob("Mix", &reverb.mix);
-
-        let limiter = &params.limiter;
-        card("Limiter", &limiter.on)
-            .reduction(self.bars.limiter_db)
-            .knob("Gain", &limiter.gain)
-            .knob("Ceiling", &limiter.ceiling)
-            .knob("Release", &limiter.release);
+        self.draw_footer(ui, top_left + vec2(0.0, PAGE_HEIGHT + GAP / 2.0));
+        self.handle(request, host);
     }
 
-    fn draw_header(&self, ui: &mut Ui, host: &GuiContext, top_left: egui::Pos2) {
-        let width = COLUMNS as f32 * CARD.x + (COLUMNS - 1) as f32 * GAP;
-        let header = Rect::from_min_size(top_left, vec2(width, HEADER_HEIGHT));
+    /// Lets stopped effects play again once someone has made the chain lighter than it was. What
+    /// automation does to it doesn't count, or it could stop and start them over and over.
+    fn resume_if_lighter(&mut self) {
+        if !self.bars.is_stopped {
+            self.stopped_at = None;
+            return;
+        }
+        let (cost, edits) = (cost::of_all(&self.params), self.params.edits.value());
+        let Some((before, edits_before)) = self.stopped_at else {
+            self.stopped_at = Some((cost, edits));
+            self.notes.edited.set(false);
+            return;
+        };
+        // The host's undo sets an older count of edits.
+        if cost < before - 0.01 && (self.notes.edited.get() || edits != edits_before) {
+            self.meters.stopped.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn draw_page(
+        &mut self,
+        ui: &mut Ui,
+        host: &GuiContext,
+        top_left: egui::Pos2,
+    ) -> Option<Request> {
+        let params = &*self.params;
+        let hand = Hand { host, params, notes: &self.notes, for_copy: false };
+        let menus = EffectMenus {
+            library: &self.library,
+            layer: &params.layers[self.layer],
+            notice: &self.notice,
+            request: RefCell::new(None),
+        };
+        if self.picker.is_open() {
+            self.picker.draw(ui, hand, top_left);
+            return None;
+        }
+        if self.page == Page::Chain {
+            self.chain.draw(ui, hand, self.layer, &menus, &self.bars, top_left);
+            return menus.request.into_inner();
+        }
+
+        for (index, row) in self.page.rows().iter().enumerate() {
+            let links = row.iter().map(|item| match item {
+                Item::Effect(stage) => Some(Link::First(*stage)),
+                _ => None,
+            });
+            let links: Vec<Option<Link>> = links.collect();
+            let cards: Vec<Card> =
+                row.iter().zip(&links).map(|(item, link)| self.card(*item, link, &menus)).collect();
+            // Every row fills the page, shared out by how much each card has to show.
+            let total: usize = cards.iter().map(Card::places).sum();
+            let room = ROW_WIDTH - (cards.len() - 1) as f32 * GAP;
+            let mut corner = top_left + vec2(0.0, index as f32 * (CARD_HEIGHT + GAP));
+            for (item, card) in row.iter().zip(cards) {
+                let width = room * card.places() as f32 / total as f32;
+                let rect = Rect::from_min_size(corner, vec2(width, CARD_HEIGHT));
+                card.draw(ui, hand, rect, 1);
+                if matches!(item, Item::Trim) {
+                    level::draw(ui, hand, card.aside(rect), &self.meters, &params.trim.gain);
+                }
+                corner.x += width + GAP;
+            }
+        }
+        let request = menus.request.into_inner();
+        if self.page == Page::Motion {
+            let below = top_left + vec2(0.0, 2.0 * (CARD_HEIGHT + GAP));
+            modulation::draw_list(ui, hand, self.layer, below);
+        }
+        request
+    }
+
+    fn card<'a>(
+        &'a self,
+        item: Item,
+        link: &'a Option<Link>,
+        menus: &'a EffectMenus<'a>,
+    ) -> Card<'a> {
+        let params = &*self.params;
+        let color = self.page.color();
+        match (item, link) {
+            (Item::Effect(stage), Some(link)) => Card {
+                name: stage_name(stage).to_owned(),
+                color,
+                help: help::of(stage),
+                power: Some(self.shown().switch(stage)),
+                face: link.face(self.shown()),
+                moves: params.moves(self.layer, link),
+                reduction_db: self.bars.reduction(self.layer, link),
+                menu: Some((menus, link.clone())),
+            },
+            (Item::Limiter, _) => Card::limiter(&params.limiter, self.bars.limiter_db),
+            _ => {
+                let sources = &self.shown().sources;
+                let (name, help, face) = match item {
+                    Item::Lfo(0) => ("LFO 1", &help::LFO, faces::lfo(&sources.lfo1)),
+                    Item::Lfo(_) => ("LFO 2", &help::LFO, faces::lfo(&sources.lfo2)),
+                    Item::Envelope => {
+                        ("Envelope", &help::ENVELOPE, faces::follower(&sources.follower))
+                    }
+                    Item::Note => ("Note", &help::NOTE, faces::note(&sources.note)),
+                    Item::Macros => ("Macros", &help::MACROS, faces::macros(&params.macros)),
+                    _ => ("Trim", &help::TRIM, faces::trim(&params.trim)),
+                };
+                Card {
+                    name: name.to_owned(),
+                    color,
+                    help,
+                    power: None,
+                    face,
+                    moves: Vec::new(),
+                    reduction_db: None,
+                    menu: None,
+                }
+            }
+        }
+    }
+
+    fn draw_footer(&self, ui: &Ui, top_left: egui::Pos2) {
+        let footer = Rect::from_min_size(top_left, vec2(ROW_WIDTH, FOOTER_HEIGHT));
+        let load = Rect::from_min_size(
+            pos2(footer.right() - 190.0, footer.top()),
+            vec2(110.0, FOOTER_HEIGHT),
+        );
+        let size = Rect::from_min_max(pos2(footer.right() - 70.0, footer.top()), footer.max);
+        self.bars.draw_load(ui, load);
+        if ui.rect_contains_pointer(load) {
+            self.notes.hint.set(
+                "How much of the time it has the plugin needs to make its sound. Turns red when \
+                 it risks dropouts.",
+            );
+        }
+        if zoom::draw(ui, size) {
+            self.notes.hint.set("How large the window is.");
+        }
+        if self.bars.is_stopped {
+            self.draw_stop(
+                ui,
+                Rect::from_min_max(footer.min, pos2(load.left() - 12.0, footer.max.y)),
+            );
+            return;
+        }
+        let text = footer.min + vec2(2.0, 4.0);
+        cut_text(ui, text, load.left() - text.x - 12.0, self.notes.hint.get(), theme::TEXT_WEAK);
+    }
+
+    /// Says that the effects are stopped, instead of any hint, and what to do about it.
+    fn draw_stop(&self, ui: &Ui, rect: Rect) {
+        ui.painter().rect_filled(rect, 4.0, theme::WARNING.gamma_multiply(0.25));
+        ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, theme::WARNING), StrokeKind::Inside);
+        let heaviest = cost::playing(&self.params).into_iter().take(3).map(|(layer, link, _)| {
+            let names = chain::all_names(&self.params, layer);
+            let name = names.into_iter().find(|(other, _)| *other == link).map(|(_, name)| name);
+            format!("{} (layer {})", name.unwrap_or_default(), layer + 1)
+        });
+        let text = format!(
+            "Effects stopped: they need more than this computer has. Heaviest: {}.",
+            heaviest.collect::<Vec<_>>().join(", ")
+        );
+        let resume =
+            Rect::from_min_max(pos2(rect.right() - 74.0, rect.top()), rect.max).shrink(2.0);
+        let place = rect.min + vec2(8.0, 4.0);
+        cut_text(ui, place, resume.left() - place.x - 8.0, &text, theme::TEXT);
+        if text_button(ui, resume, egui::Id::unique("resume"), "Resume").clicked() {
+            self.meters.stopped.store(false, Ordering::Relaxed);
+        }
+    }
+
+    fn handle(&mut self, request: Option<Request>, host: &GuiContext) {
+        let Some(request) = request else { return };
+        self.notes.edited.set(true);
+        self.notice.clear();
+        let params = &*self.params;
+        let hand = Hand { host, params, notes: &self.notes, for_copy: false };
+        let layer = &params.layers[self.layer];
+        match request {
+            Request::Load(index) => {
+                let sound = &self.library.sounds[index];
+                self.chain.keep_only(params, self.layer, &sound.effects(layer));
+                let (copies, assignments) = (sound.copies(), sound.assignments());
+                let targets = sound.targets(params, self.layer);
+                let changes_chain = targets.changes_files()
+                    || !(copies.is_empty()
+                        && assignments.is_empty()
+                        && params.copies(self.layer).is_empty()
+                        && params.assignments(self.layer).is_empty());
+                params.set_chain(self.layer, copies, assignments);
+                params.set_sound_name(self.layer, sound.name.clone());
+                library::apply(&targets, host);
+                if changes_chain {
+                    hand.mark_edit();
+                }
+            }
+            Request::Add(index) => {
+                let sound = &self.library.sounds[index];
+                let sources = sound.added_sources(params, self.layer);
+                let targets = sound.added_targets(layer);
+                let changes_chain = targets.changes_files()
+                    || !(sound.copies().is_empty() && sound.assignments().is_empty());
+                sound.add_chain(params, self.layer);
+                let name = match params.sound_name(self.layer) {
+                    before if before.is_empty() => sound.name.clone(),
+                    before if before.split(" + ").any(|part| part == sound.name) => before,
+                    before => format!("{before} + {}", sound.name),
+                };
+                params.set_sound_name(self.layer, name);
+                library::apply(&targets, host);
+                library::apply(&sources, host);
+                if changes_chain {
+                    hand.mark_edit();
+                }
+            }
+            Request::SetEffect(Link::First(_), targets) => {
+                let changes_files = targets.changes_files();
+                library::apply(&targets, host);
+                if changes_files {
+                    hand.mark_edit();
+                }
+            }
+            Request::SetEffect(Link::Copy(_), targets) => hand.change_copy(&targets),
+            Request::Save(link, name) => {
+                match self.library.save(params, self.layer, link.as_ref(), &name) {
+                    Ok(()) if link.is_none() => {
+                        self.browser.name.clear();
+                        params.set_sound_name(self.layer, name);
+                    }
+                    Ok(()) => {}
+                    Err(error) => self.notice = format!("Could not save {name}: {error}"),
+                }
+            }
+            Request::Delete(stage, name) => {
+                if let Err(error) = self.library.delete(stage, &name) {
+                    self.notice = format!("Could not delete {name}: {error}");
+                }
+            }
+            Request::Refresh => self.library.refresh(),
+            Request::PickFile(slot, purpose) => self.picker.open(slot, purpose),
+        }
+        self.params.load_files();
+    }
+
+    /// Loads the sound before or after the current one among those the browser lists.
+    fn step(&mut self, forward: bool, host: &GuiContext) {
+        let listed = self.browser.listed(&self.library);
+        let name = self.params.sound_name(self.layer);
+        // A stack goes on from the sound it started with.
+        let current = self
+            .library
+            .find(&name)
+            .or_else(|| self.library.find(name.split(" + ").next()?))
+            .and_then(|current| listed.iter().position(|index| *index == current));
+        let count = listed.len();
+        let next = match (current, forward) {
+            _ if count == 0 => return,
+            (Some(place), true) => (place + 1) % count,
+            (Some(place), false) => (place + count - 1) % count,
+            (None, true) => 0,
+            (None, false) => count - 1,
+        };
+        self.handle(Some(Request::Load(listed[next])), host);
+    }
+
+    fn shown(&self) -> &LayerParams {
+        &self.params.layers[self.layer]
+    }
+
+    /// Clicking a layer shows its effects on the pages below.
+    fn draw_layers(&mut self, ui: &Ui, host: &GuiContext, top_left: egui::Pos2) {
+        let hand = Hand { host, params: &self.params, notes: &self.notes, for_copy: false };
+        let width = (ROW_WIDTH - (LAYERS - 1) as f32 * GAP) / LAYERS as f32;
+        for (index, layer) in self.params.layers.iter().enumerate() {
+            let left = top_left.x + index as f32 * (width + GAP);
+            let strip = Rect::from_min_size(pos2(left, top_left.y), vec2(width, LAYERS_HEIGHT));
+            let response = ui.interact(strip, egui::Id::unique(("layer", index)), Sense::click());
+            hand.explain(
+                &response,
+                "Layers are whole chains side by side. Click one to see its effects, its light to \
+                 hear it.",
+            );
+            if response.clicked() {
+                self.layer = index;
+                self.picker.close();
+            }
+            let selected = self.layer == index;
+            let body = if selected { theme::RAISED } else { theme::CARD };
+            ui.painter().rect_filled(strip, theme::CORNER, body);
+            if selected {
+                let outline = Stroke::new(1.0, theme::ACCENT);
+                ui.painter().rect_stroke(strip, theme::CORNER, outline, StrokeKind::Inside);
+            }
+
+            let mix = &layer.mix;
+            let on = mix.on.value();
+            let at = |from: f32, width: f32, height: f32| {
+                let top = strip.center().y - height / 2.0;
+                Rect::from_min_size(pos2(strip.left() + from, top), vec2(width, height))
+            };
+            let panel = Panel { ui, hand, color: theme::ACCENT, on };
+            let light = panel.light(at(6.0, 20.0, 24.0), (&mix.on).into());
+            hand.explain(&light, "Switches the whole layer on or off.");
+            ui.painter().text(
+                pos2(strip.left() + 32.0, strip.center().y),
+                Align2::LEFT_CENTER,
+                format!("Layer {}", index + 1),
+                theme::heading(),
+                if selected || response.hovered() { theme::TEXT } else { theme::TEXT_WEAK },
+            );
+            let minimum = Origin::Minimum;
+            let mute = Control { label: "M", setting: (&mix.mute).into(), origin: minimum };
+            let solo = Control { label: "S", setting: (&mix.solo).into(), origin: minimum };
+            let level = Control { label: "Level", setting: (&mix.level).into(), origin: minimum };
+            let pan = Control { label: "Pan", setting: (&mix.pan).into(), origin: Origin::Centre };
+            panel.chip(at(98.0, 22.0, 20.0), mute, help::MUTE, None);
+            panel.chip(at(124.0, 22.0, 20.0), solo, help::SOLO, None);
+            panel.slider(at(156.0, 112.0, 22.0), level, help::LEVEL);
+            panel.slider(at(274.0, 86.0, 22.0), pan, help::PAN);
+        }
+    }
+
+    fn draw_header(&mut self, ui: &mut Ui, host: &GuiContext, top_left: egui::Pos2) {
+        let header = Rect::from_min_size(top_left, vec2(ROW_WIDTH, HEADER_HEIGHT));
         ui.painter().text(
             header.left_center(),
             Align2::LEFT_CENTER,
@@ -198,20 +636,85 @@ impl EightfoldEditor {
             theme::TEXT,
         );
 
-        let menu = Rect::from_center_size(header.center(), vec2(80.0, 24.0));
-        ui.scope_builder(UiBuilder::new().max_rect(menu), |ui| {
-            ui.menu_button("Presets", |ui| {
-                for preset in PRESETS {
-                    if ui.button(preset.name).clicked() {
-                        preset.apply(&self.params, host);
-                        ui.close();
-                    }
-                }
-            });
-        });
+        let mut left = header.left() + 92.0;
+        for (index, page) in Page::ALL.into_iter().enumerate() {
+            let name = page.name().to_owned();
+            let name = ui.painter().layout_no_wrap(name, theme::heading(), theme::TEXT);
+            let size = vec2(name.size().x + TAB_SPACE, 30.0);
+            let tab = Rect::from_min_size(pos2(left, header.top() + 4.0), size);
+            left = tab.right() + 2.0;
+            let response = ui.interact(tab, egui::Id::unique(("page", index)), Sense::click());
+            if page == Page::Motion && response.hovered() {
+                self.notes.hint.set("What moves knobs for you: waves, your playing and macros.");
+            }
+            if response.clicked() {
+                self.page = page;
+                self.browser.is_open = false;
+                self.picker.close();
+            }
+            let selected = self.page == page && !self.browser.is_open;
+            if selected || response.hovered() {
+                ui.painter().rect_filled(tab, 6.0, theme::CARD);
+            }
+            if selected {
+                let line = Rect::from_min_max(
+                    tab.left_bottom() - vec2(-8.0, 2.0),
+                    tab.right_bottom() - vec2(8.0, 0.0),
+                );
+                ui.painter().rect_filled(line, 1.0, page.color());
+            }
+            let name = ui.painter().text(
+                tab.center(),
+                Align2::CENTER_CENTER,
+                page.name(),
+                theme::heading(),
+                if selected || response.hovered() { theme::TEXT } else { theme::TEXT_WEAK },
+            );
+            let moves = page == Page::Motion && !self.params.assignments(self.layer).is_empty();
+            if moves || page.any_on(&self.params, self.shown()) {
+                ui.painter().circle_filled(name.right_top() + vec2(3.0, 3.0), 2.5, page.color());
+            }
+        }
+
+        let tuner = Rect::from_min_size(
+            pos2(header.left() + 718.0, header.top()),
+            vec2(88.0, HEADER_HEIGHT),
+        );
+        if ui.interact(tuner, egui::Id::unique("tuner"), Sense::click()).clicked() {
+            self.meters.toggle_tuner();
+        }
+        if self.meters.is_tuning() {
+            self.needle.draw(ui, tuner);
+        } else {
+            tuner::draw_button(ui, tuner);
+        }
+
+        let middle = header.center().y;
+        let place = |left: f32, width: f32| {
+            Rect::from_min_size(pos2(header.left() + left, middle - 12.0), vec2(width, 24.0))
+        };
+        if arrow(ui, place(810.0, 20.0), egui::Id::unique("previous sound"), Vec2::LEFT).clicked() {
+            self.step(false, host);
+        }
+        if arrow(ui, place(954.0, 20.0), egui::Id::unique("next sound"), Vec2::RIGHT).clicked() {
+            self.step(true, host);
+        }
+        let name = self.params.sound_name(self.layer);
+        let sound = self.library.find(&name).map(|index| &self.library.sounds[index]);
+        let changed = sound.is_some_and(|sound| !sound.is_set(&self.params, self.layer));
+        let label = match (name.is_empty(), changed) {
+            (true, _) => "Presets".to_owned(),
+            (false, true) => format!("* {name}"),
+            (false, false) => name,
+        };
+        let button = egui::Button::selectable(self.browser.is_open, label).truncate();
+        if ui.put(place(832.0, 120.0), button.frame_when_inactive(true)).clicked() {
+            self.browser.is_open = !self.browser.is_open;
+            self.library.refresh();
+        }
 
         let output = Rect::from_min_max(
-            pos2(header.right() - 160.0, header.center().y - 6.0),
+            pos2(header.right() - 100.0, header.center().y - 6.0),
             pos2(header.right(), header.center().y + 6.0),
         );
         ui.painter().text(
@@ -222,66 +725,5 @@ impl EightfoldEditor {
             theme::TEXT_WEAK,
         );
         self.bars.draw_output(ui, output);
-    }
-}
-
-/// One effect's panel, filled from the left with knobs and from the right of the title with extras.
-struct Card<'a> {
-    ui: &'a Ui,
-    setter: &'a ParamSetter<'a>,
-    rect: Rect,
-    on: bool,
-    knobs: usize,
-    extras_left: f32,
-}
-
-impl<'a> Card<'a> {
-    fn new(
-        ui: &'a Ui,
-        setter: &'a ParamSetter<'a>,
-        rect: Rect,
-        name: &str,
-        power: &BoolParam,
-    ) -> Self {
-        ui.painter().rect_filled(rect, 6.0, theme::CARD);
-        let switch =
-            Rect::from_min_size(rect.min + vec2(4.0, 2.0), vec2(120.0, TITLE_HEIGHT - 2.0));
-        power_switch(ui, setter, switch, name, power);
-        Self { ui, setter, rect, on: power.value(), knobs: 0, extras_left: rect.right() - 10.0 }
-    }
-
-    fn knob<P: Param>(self, label: &str, param: &P) -> Self {
-        self.place_knob(label, param, Origin::Minimum)
-    }
-
-    fn centred_knob<P: Param>(self, label: &str, param: &P) -> Self {
-        self.place_knob(label, param, Origin::Centre)
-    }
-
-    fn place_knob<P: Param>(mut self, label: &str, param: &P, origin: Origin) -> Self {
-        let offset = vec2(5.0 + self.knobs as f32 * KNOB_SIZE.x, TITLE_HEIGHT);
-        let rect = Rect::from_min_size(self.rect.min + offset, KNOB_SIZE);
-        knob(self.ui, self.setter, rect, label, param, origin, self.on);
-        self.knobs += 1;
-        self
-    }
-
-    fn extra(&mut self, size: Vec2) -> Rect {
-        let centre = self.rect.top() + 2.0 + TITLE_HEIGHT / 2.0;
-        let right = self.extras_left;
-        self.extras_left -= size.x + 6.0;
-        Rect::from_min_size(pos2(right - size.x, centre - size.y / 2.0), size)
-    }
-
-    fn chip(mut self, name: &str, width: f32, param: &BoolParam) -> Self {
-        let rect = self.extra(vec2(width, 18.0));
-        chip(self.ui, self.setter, rect, name, param, self.on);
-        self
-    }
-
-    fn reduction(mut self, db: f32) -> Self {
-        let rect = self.extra(vec2(90.0, 18.0));
-        draw_reduction(self.ui, rect, db);
-        self
     }
 }

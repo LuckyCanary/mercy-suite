@@ -24,6 +24,12 @@ impl Coefficients {
         Self::new(warp(sample_rate, frequency), k, [1.0, -k, -1.0])
     }
 
+    /// Passes its own frequency at full level, and less the further away.
+    pub fn band_pass(sample_rate: f32, frequency: f32, q: f32) -> Self {
+        let k = 1.0 / q;
+        Self::new(warp(sample_rate, frequency), k, [0.0, k, 0.0])
+    }
+
     pub fn bell(sample_rate: f32, frequency: f32, q: f32, db: f32) -> Self {
         let a = 10f32.powf(db / 40.0);
         let k = 1.0 / (q * a);

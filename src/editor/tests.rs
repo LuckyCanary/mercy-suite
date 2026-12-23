@@ -1,24 +1,35 @@
 //! Runs the window without a display.
 
+mod canvas;
+
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{
-    Context, Event, FullOutput, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2,
-    RawInput, Shape, TouchPhase,
+    Context, Event, FullOutput, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton,
+    Pos2, RawInput, Shape, TouchPhase,
 };
 use nice_plug::context::gui::GuiContextInner;
+use nice_plug::prelude::*;
 
 use super::*;
+use crate::dsp::modulation::Source;
+use crate::modulation::{Assignment, KnobMoves};
+use crate::params::{CopyParams, EffectParams};
+use canvas::Canvas;
 
-/// Records what the window asks of the host and applies nothing.
+/// Records what the window asks of the host, and applies it only if told to.
 #[derive(Default)]
-struct FakeHost(Mutex<Vec<(&'static str, String, f32)>>);
+struct FakeHost {
+    requests: Mutex<Vec<(&'static str, String, f32)>>,
+    applies: AtomicBool,
+}
 
 impl FakeHost {
     fn record(&self, action: &'static str, param: ParamPtr, value: f32) {
         // SAFETY: the test keeps the parameters alive.
         let name = unsafe { param.name() }.to_owned();
-        self.0.lock().unwrap().push((action, name, value));
+        self.requests.lock().unwrap().push((action, name, value));
     }
 }
 
@@ -33,6 +44,10 @@ impl GuiContextInner for FakeHost {
 
     unsafe fn raw_set_parameter_normalized(&self, param: ParamPtr, normalized: f32) {
         self.record("set", param, normalized);
+        if self.applies.load(Ordering::Relaxed) {
+            // SAFETY: the test keeps the parameters alive and uses them on one thread.
+            unsafe { param._internal_set_normalized_value(normalized) };
+        }
     }
 
     unsafe fn raw_end_set_parameter(&self, param: ParamPtr) {
@@ -55,6 +70,7 @@ struct Window {
     editor: EightfoldEditor,
     host: Arc<FakeHost>,
     time: f64,
+    canvas: Canvas,
 }
 
 impl Window {
@@ -63,12 +79,84 @@ impl Window {
             params: Arc::default(),
             meters: Arc::default(),
             bars: Bars::default(),
+            needle: Needle::default(),
+            page: Page::default(),
+            chain: Chain::default(),
+            notes: Notes::default(),
+            layer: 0,
+            library: Library::open(None),
+            browser: Browser::default(),
+            picker: Picker::default(),
+            stopped_at: None,
+            notice: String::new(),
             host: None,
         };
-        let mut window =
-            Self { context: Context::default(), editor, host: Arc::default(), time: 0.0 };
+        let mut window = Self {
+            context: Context::default(),
+            editor,
+            host: Arc::default(),
+            time: 0.0,
+            canvas: Canvas::default(),
+        };
+        theme::apply(&window.context);
         window.frame(vec![]);
         window
+    }
+
+    /// One whose host does as it is asked.
+    fn with_host() -> Self {
+        let window = Self::new();
+        window.host.applies.store(true, Ordering::Relaxed);
+        window
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.frame(vec![Event::PointerMoved(from)]);
+        self.frame(vec![button(from, true)]);
+        self.frame(vec![Event::PointerMoved(from + vec2(20.0, 0.0))]);
+        self.frame(vec![Event::PointerMoved(to)]);
+        self.frame(vec![button(to, false)]);
+        self.frame(vec![Event::PointerMoved(Pos2::ZERO)]);
+    }
+
+    fn press(&mut self, key: Key) {
+        for pressed in [true, false] {
+            let modifiers = Modifiers::default();
+            let event = Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+            self.frame(vec![event]);
+        }
+    }
+
+    /// The names on the tiles of the chain, in order.
+    fn chain(&mut self) -> Vec<String> {
+        assert_eq!(self.editor.page, Page::Chain);
+        let area = self.chain_area();
+        let mut tiles: Vec<_> =
+            self.texts().into_iter().filter(|(_, rect)| area.contains_rect(*rect)).collect();
+        tiles.sort_by_key(|(_, rect)| ((rect.center().y / 20.0) as i32, rect.center().x as i32));
+        tiles.into_iter().map(|(text, _)| text).collect()
+    }
+
+    /// Where the tiles are.
+    fn chain_area(&self) -> Rect {
+        let top = MARGIN + HEADER_HEIGHT + LAYERS_HEIGHT + GAP + 34.0;
+        Rect::from_min_size(pos2(MARGIN + 246.0, top), vec2(880.0, 206.0))
+    }
+
+    /// A name on a tile rather than on the card below or in the list beside.
+    fn tile(&mut self, name: &str) -> Pos2 {
+        let area = self.chain_area();
+        let texts = self.texts();
+        let found = texts.iter().find(|(text, at)| text == name && area.contains_rect(*at));
+        found.unwrap_or_else(|| panic!("no tile {name}")).1.center()
+    }
+
+    /// A name in the list of all effects.
+    fn entry(&mut self, name: &str) -> Pos2 {
+        let texts = self.texts();
+        // The last, as some groups are called like one of their effects.
+        let found = texts.iter().rfind(|(text, at)| text == name && at.right() < 246.0);
+        found.unwrap_or_else(|| panic!("no entry {name}")).1.center()
     }
 
     fn frame(&mut self, events: Vec<Event>) -> FullOutput {
@@ -82,8 +170,7 @@ impl Window {
         };
         let host = GuiContext::new(self.host.clone());
         let mut output = self.context.run_ui(input, |ui| self.editor.draw(ui, &host));
-        // Nothing here draws the textures, and egui panics when they are dropped unused.
-        output.textures_delta.clear();
+        self.canvas.take(&mut output.textures_delta);
         output
     }
 
@@ -92,8 +179,10 @@ impl Window {
             .shapes
             .iter()
             .filter_map(|clipped| match &clipped.shape {
-                Shape::Text(text) => {
-                    Some((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                Shape::Text(text) if !text.galley.text().is_empty() => {
+                    // Only what can be seen, as lists go on beyond what they show.
+                    let seen = text.visual_bounding_rect().intersect(clipped.clip_rect);
+                    seen.is_positive().then(|| (text.galley.text().to_owned(), seen))
                 }
                 _ => None,
             })
@@ -111,8 +200,24 @@ impl Window {
         }
     }
 
+    fn right_click(&mut self, pos: Pos2) {
+        for pressed in [true, false] {
+            let button = PointerButton::Secondary;
+            let modifiers = Modifiers::default();
+            let event = Event::PointerButton { pos, button, pressed, modifiers };
+            self.frame(vec![Event::PointerMoved(pos), event]);
+        }
+        self.frame(vec![]);
+    }
+
+    fn show(&mut self, page: Page) {
+        let tab = self.centre_of(page.name());
+        self.click(tab);
+        assert_eq!(self.editor.page, page);
+    }
+
     fn requests(&self) -> Vec<(&'static str, String, f32)> {
-        std::mem::take(&mut self.host.0.lock().unwrap())
+        std::mem::take(&mut self.host.requests.lock().unwrap())
     }
 }
 
@@ -128,29 +233,83 @@ fn button(pos: Pos2, pressed: bool) -> Event {
 #[test]
 fn every_text_fits_the_window_and_touches_no_other() {
     let mut window = Window::new();
-    let loud =
-        crate::dsp::chain::Levels { output_peak: [1.5; 2], compressor_db: 40.0, limiter_db: 40.0 };
+    let stages = Stage::ALL.map(|stage| {
+        window.editor.params.show(0, stage, !(stage as usize).is_multiple_of(4));
+        stage
+    });
+    let copies = [Stage::SynthVoice, Stage::SynthVoice, Stage::Compressor];
+    window.editor.params.set_copies(0, copies.map(|stage| copy(stage, Some(stages[2]))).into());
+    let loud = crate::dsp::chain::Levels {
+        output_peak: [1.5; 2],
+        limiter_db: 40.0,
+        layers: [crate::dsp::Reduction { gate_db: 40.0, compressor_db: 40.0 }; LAYERS],
+    };
     window.editor.meters.raise(&loud);
-    let texts = window.texts();
-    assert!(texts.len() > 60, "only {} texts drawn", texts.len());
-
     let bounds = Rect::from_min_size(Pos2::ZERO, vec2(WINDOW_SIZE.width, WINDOW_SIZE.height));
+    let mut drawn = 0;
+    for page in Page::ALL {
+        window.editor.page = page;
+        let texts = window.texts();
+        drawn += texts.len();
+        for (index, (text, rect)) in texts.iter().enumerate() {
+            assert!(bounds.contains_rect(*rect), "{text:?} leaves the window at {rect:?}");
+            for (other, other_rect) in &texts[index + 1..] {
+                let overlap = rect.intersect(*other_rect);
+                assert!(
+                    overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                    "{text:?} overlaps {other:?} on {page:?}"
+                );
+            }
+        }
+    }
+    window.editor.page = Page::Dynamics;
+    window.editor.meters.listen(true);
+    window.editor.meters.hear(&[1e-3], &[0.0]);
+    let texts = window.texts();
+    for (index, (text, rect)) in texts.iter().enumerate() {
+        for (other, other_rect) in &texts[index + 1..] {
+            assert!(!rect.shrink(0.1).intersects(*other_rect), "{text:?} overlaps {other:?}");
+        }
+    }
+    window.editor.browser.is_open = true;
+    window
+        .editor
+        .params
+        .set_sound_name(0, "A name far too long to fit between the arrows".to_owned());
+    let texts = window.texts();
+    assert!(texts.len() > 100, "only {} texts in the browser", texts.len());
     for (index, (text, rect)) in texts.iter().enumerate() {
         assert!(bounds.contains_rect(*rect), "{text:?} leaves the window at {rect:?}");
         for (other, other_rect) in &texts[index + 1..] {
             let overlap = rect.intersect(*other_rect);
             assert!(
                 overlap.width() <= 0.0 || overlap.height() <= 0.0,
-                "{text:?} overlaps {other:?}"
+                "{text:?} overlaps {other:?} in the browser"
             );
         }
     }
+    assert!(drawn > 100, "only {drawn} texts drawn");
+}
+
+#[test]
+fn clicking_a_tab_shows_its_page() {
+    let mut window = Window::new();
+    let has =
+        |window: &mut Window, text: &str| window.texts().iter().any(|(found, _)| found == text);
+    window.show(Page::Dynamics);
+    assert!(has(&mut window, "Gate"));
+    assert!(!has(&mut window, "Reverb"));
+    window.show(Page::Space);
+    assert!(has(&mut window, "Reverb"));
+    assert!(!has(&mut window, "Gate"));
+    assert!(window.requests().is_empty(), "switching pages changes no setting");
 }
 
 #[test]
 fn dragging_a_knob_up_raises_its_value_as_one_change() {
     let mut window = Window::new();
-    let at = window.centre_of("Size") - vec2(0.0, 25.0);
+    window.show(Page::Space);
+    let at = window.centre_of("Size") - vec2(0.0, 35.0);
     window.frame(vec![Event::PointerMoved(at)]);
     window.frame(vec![button(at, true)]);
     window.frame(vec![Event::PointerMoved(at - vec2(0.0, 20.0))]);
@@ -170,6 +329,7 @@ fn dragging_a_knob_up_raises_its_value_as_one_change() {
 #[test]
 fn clicking_an_effects_name_switches_it() {
     let mut window = Window::new();
+    window.show(Page::Modulation);
     let name = window.centre_of("Chorus");
     window.click(name);
     let requests = window.requests();
@@ -181,7 +341,6 @@ fn choosing_a_preset_sets_what_differs() {
     let mut window = Window::new();
     let menu = window.centre_of("Presets");
     window.click(menu);
-    window.frame(vec![]);
     let preset = window.centre_of("Slapback");
     window.click(preset);
     let requests = window.requests();
@@ -199,7 +358,8 @@ fn choosing_a_preset_sets_what_differs() {
 #[test]
 fn small_touchpad_scrolls_add_up_to_single_steps() {
     let mut window = Window::new();
-    let at = window.centre_of("Size") - vec2(0.0, 25.0);
+    window.show(Page::Space);
+    let at = window.centre_of("Size") - vec2(0.0, 35.0);
     window.frame(vec![Event::PointerMoved(at)]);
     let scroll = Event::MouseWheel {
         unit: MouseWheelUnit::Line,
@@ -213,4 +373,994 @@ fn small_touchpad_scrolls_add_up_to_single_steps() {
     }
     let sets = window.requests().iter().filter(|(action, ..)| *action == "set").count();
     assert_eq!(sets, 2);
+}
+
+#[test]
+fn tuner_names_the_nearest_note_and_its_cents() {
+    let semitones = |hz: f32| 69.0 + 12.0 * (hz / 440.0).log2();
+    let (name, octave, cents) = tuner::note(semitones(440.0));
+    assert_eq!((name, octave), ("A", 4));
+    assert!(cents.abs() < 0.01);
+    let (name, octave, cents) = tuner::note(semitones(82.0));
+    assert_eq!((name, octave), ("E", 2));
+    assert!((cents + 8.6).abs() < 0.1, "{cents}");
+    let (name, octave, _) = tuner::note(semitones(30.87));
+    assert_eq!((name, octave), ("B", 0));
+    let (name, octave, cents) = tuner::note(semitones(270.0));
+    assert_eq!((name, octave), ("C#", 4));
+    assert!((cents + 45.5).abs() < 0.2, "{cents}");
+}
+
+#[test]
+fn tuner_shows_the_note_heard_and_lets_it_go_after_a_while() {
+    let mut window = Window::new();
+    window.editor.meters.show_pitch(Some(110.0));
+    window.frame(vec![]);
+    assert!(window.editor.needle.is_showing());
+    for _ in 0..60 {
+        window.editor.meters.show_pitch(None);
+        window.frame(vec![]);
+    }
+    assert!(!window.editor.needle.is_showing());
+}
+
+fn copy(stage: Stage, after: Option<Stage>) -> CopyParams {
+    let Link::Copy(knobs) = Link::new_copy(stage) else { unreachable!() };
+    CopyParams::new(knobs, after)
+}
+
+#[test]
+fn dragging_a_tile_moves_the_effect_and_its_light_switches_it() {
+    let mut window = Window::new();
+    for stage in [Stage::Gate, Stage::Filter, Stage::Eq] {
+        window.editor.params.show(0, stage, true);
+    }
+    assert_eq!(window.chain(), ["Gate", "Filter", "EQ", "Delay", "Reverb", "Limiter"]);
+    let gate = window.tile("Gate");
+    window.click(gate);
+    assert!(window.requests().is_empty(), "a click only shows its knobs");
+    window.click(gate - vec2(45.0, 25.0));
+    assert_eq!(window.requests()[1], ("set", "Gate On".to_owned(), 1.0));
+
+    let eq = window.tile("EQ");
+    window.frame(vec![Event::PointerMoved(gate)]);
+    window.frame(vec![button(gate, true)]);
+    window.frame(vec![Event::PointerMoved(gate + vec2(40.0, 0.0))]);
+    window.frame(vec![Event::PointerMoved(eq)]);
+    assert!(window.requests().is_empty(), "nothing changes before the tile is dropped");
+    window.frame(vec![button(eq, false)]);
+    let last = Stage::ALL.len() as f32 - 1.0;
+    let set: Vec<_> =
+        window.requests().into_iter().filter(|(action, ..)| *action == "set").collect();
+    assert_eq!(
+        set,
+        [("Filter Place", 0.0), ("EQ Place", 1.0), ("Gate Place", 2.0)].map(|(name, place)| (
+            "set",
+            name.to_owned(),
+            place / last
+        ))
+    );
+}
+
+#[test]
+fn effects_are_added_behind_the_selected_one_as_often_as_wanted() {
+    let mut window = Window::with_host();
+    assert_eq!(window.chain(), ["Delay", "Reverb", "Limiter"]);
+    let drive = window.entry("Drive");
+    window.click(drive);
+    assert_eq!(window.chain(), ["Delay", "Drive", "Reverb", "Limiter"]);
+    let params = window.editor.params.clone();
+    assert!(params.layers[0].drive.on.value(), "the first one is the host's");
+    assert!(params.copies(0).is_empty());
+
+    window.click(drive);
+    window.click(drive);
+    assert_eq!(window.chain(), ["Delay", "Drive 1", "Drive 2", "Drive 3", "Reverb", "Limiter"]);
+    let copies = params.copies(0);
+    assert_eq!(copies.len(), 2);
+    assert!(copies.iter().all(|copy| copy.after == Some(Stage::Drive)));
+    assert!(copies.iter().all(|copy| copy.knobs.switch().value()));
+}
+
+#[test]
+fn the_search_adds_the_first_effect_it_finds() {
+    let mut window = Window::with_host();
+    let search = window.centre_of("Add effect");
+    window.click(search);
+    window.frame(vec![Event::Text("FLAN".to_owned())]);
+    window.press(Key::Enter);
+    assert_eq!(window.chain(), ["Delay", "Flanger", "Reverb", "Limiter"]);
+    assert!(!window.context.egui_wants_keyboard_input());
+}
+
+#[test]
+fn a_dragged_copy_keeps_its_place_and_leaves_the_others_theirs() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let copies = vec![copy(Stage::Eq, Some(Stage::Delay)), copy(Stage::Drive, Some(Stage::Delay))];
+    params.set_copies(0, copies);
+    assert_eq!(window.chain(), ["Delay", "EQ", "Drive", "Reverb", "Limiter"]);
+
+    let (drive, delay) = (window.tile("Drive"), window.tile("Delay"));
+    window.drag(drive, delay);
+    assert_eq!(window.chain(), ["Drive", "Delay", "EQ", "Reverb", "Limiter"]);
+    // Moving the first of an effect doesn't take the copies behind it along.
+    let (delay, reverb) = (window.tile("Delay"), window.tile("Reverb"));
+    window.drag(delay, reverb);
+    assert_eq!(window.chain(), ["Drive", "EQ", "Reverb", "Delay", "Limiter"]);
+    let order = params.layers[0].order();
+    let rest = |order: &[Stage]| -> Vec<Stage> {
+        order.iter().copied().filter(|stage| *stage != Stage::Delay).collect()
+    };
+    assert_eq!(rest(&order), rest(&Stage::ALL), "effects that aren't in use stay in order");
+
+    // One from the list goes where it is dropped.
+    let (chorus, eq) = (window.entry("Chorus"), window.tile("EQ"));
+    window.drag(chorus, eq);
+    assert_eq!(window.chain(), ["Drive", "Chorus", "EQ", "Reverb", "Delay", "Limiter"]);
+}
+
+#[test]
+fn an_effect_switched_off_stays_until_it_is_removed() {
+    let mut window = Window::with_host();
+    window.frame(vec![]);
+    let delay = window.tile("Delay");
+    window.click(delay - vec2(45.0, 25.0));
+    assert!(!window.editor.params.layers[0].delay.on.value());
+    assert_eq!(window.chain(), ["Delay", "Reverb", "Limiter"]);
+
+    let remove = |window: &mut Window, name: &str| {
+        let tile = window.tile(name);
+        window.click(tile + vec2(43.0, -25.0));
+    };
+    remove(&mut window, "Delay");
+    remove(&mut window, "Reverb");
+    assert_eq!(window.chain(), ["Limiter"]);
+    assert!(!window.editor.params.layers[0].reverb.on.value());
+
+    // Also while the host hasn't switched it off yet.
+    window.host.applies.store(false, Ordering::Relaxed);
+    let switch = window.editor.params.layers[0].chorus.on.as_ptr();
+    // SAFETY: the parameters are alive and used on one thread.
+    unsafe { switch._internal_set_normalized_value(1.0) };
+    window.frame(vec![]);
+    remove(&mut window, "Chorus");
+    assert_eq!(window.chain(), ["Limiter"]);
+    // Something else holds it on, and what is heard must be seen.
+    for _ in 0..12 {
+        window.frame(vec![]);
+    }
+    assert_eq!(window.chain(), ["Chorus", "Limiter"]);
+}
+
+#[test]
+fn a_duplicate_has_the_same_settings_and_knobs_of_its_own() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let delay = &params.layers[0].delay;
+    // SAFETY: the parameters are alive and used on one thread.
+    unsafe { delay.feedback.as_ptr()._internal_set_normalized_value(0.8) };
+    let tile = window.tile("Delay");
+    window.click(tile);
+    let duplicate = window.centre_of("Duplicate");
+    window.click(duplicate);
+    assert_eq!(window.chain(), ["Delay 1", "Delay 2", "Reverb", "Limiter"]);
+    let copies = params.copies(0);
+    let EffectParams::Delay(copied) = &*copies[0].knobs else { panic!("another effect") };
+    assert_eq!(copied.feedback.value(), delay.feedback.value());
+    assert!(copied.on.value());
+
+    // The new one is selected. Turning its knob is a change the host hears about, but not one of
+    // the first delay's.
+    window.requests();
+    let knob = window.centre_of("Feedback") - vec2(0.0, 35.0);
+    window.drag(knob, knob + vec2(20.0, 40.0));
+    assert!(copied.feedback.value() < delay.feedback.value() - 0.1);
+    let requests = window.requests();
+    let actions: Vec<_> = requests.iter().map(|(action, ..)| *action).collect();
+    assert_eq!(actions, ["begin", "set", "end"], "one step to undo");
+    assert!(requests.iter().all(|(_, name, _)| name == "Chain Edits"), "{requests:?}");
+}
+
+#[test]
+fn undoing_brings_back_the_chain_and_keeps_what_plays() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let drive = window.entry("Drive");
+    window.click(drive);
+    window.click(drive);
+    window.requests();
+    let playing = params.copies(0)[0].knobs.clone();
+    let before = params.serialize_fields();
+
+    let EffectParams::Drive(knobs) = &*playing else { panic!("another effect") };
+    // SAFETY: the parameters are alive and used on one thread.
+    unsafe { knobs.drive.as_ptr()._internal_set_normalized_value(0.9) };
+    let undo = || {
+        assert_ne!(params.serialize_fields(), before);
+        params.deserialize_fields(&before);
+        assert_eq!(params.serialize_fields(), before);
+        assert_eq!(params.copies(0).len(), 1);
+        assert!(Arc::ptr_eq(&params.copies(0)[0].knobs, &playing), "it would fade out and in");
+    };
+    undo();
+    window.click(drive);
+    assert_eq!(params.copies(0).len(), 2);
+    undo();
+}
+
+#[test]
+fn a_copy_shows_how_far_it_turns_the_sound_down() {
+    let mut window = Window::new();
+    let params = window.editor.params.clone();
+    params.set_copies(0, vec![copy(Stage::Gate, None), copy(Stage::Chorus, None)]);
+    let mut chain = crate::dsp::chain::Chain::new(48_000.0);
+    params.attach(chain.publisher(48_000.0));
+    let (mut left, mut right) = (vec![1e-4; 24_000], vec![1e-4; 24_000]);
+    chain.process(&params.settings(120.0), &mut left, &mut right, None);
+    window.frame(vec![]);
+    let [gate, chorus] = [0, 1].map(|index| Link::Copy(params.copies(0)[index].knobs.clone()));
+    let shown = window.editor.bars.reduction(0, &gate).unwrap();
+    assert!((shown - 40.0).abs() < 1.0, "the gate's range, not {shown}");
+    assert_eq!(window.editor.bars.reduction(0, &chorus), None);
+    for _ in 0..12 {
+        window.frame(vec![]);
+    }
+    assert_eq!(window.editor.bars.reduction(0, &gate), Some(0.0), "it falls back");
+}
+
+#[test]
+fn the_processor_load_is_shown_while_sound_is_made() {
+    let mut window = Window::new();
+    let has =
+        |window: &mut Window, text: &str| window.texts().iter().any(|(found, _)| found == text);
+    assert!(has(&mut window, "CPU -"));
+    for _ in 0..500 {
+        window.editor.meters.measure_load(0.002, 0.01);
+    }
+    assert!(has(&mut window, "CPU 20%"));
+    for _ in 0..30 {
+        window.frame(vec![]);
+    }
+    assert!(has(&mut window, "CPU -"));
+}
+
+#[test]
+fn a_value_can_be_typed_and_the_keyboard_is_given_back() {
+    let mut window = Window::with_host();
+    window.show(Page::Space);
+    let params = window.editor.params.clone();
+    let value = window.centre_of("Size") + vec2(0.0, 18.0);
+    let type_in = |window: &mut Window, text: &str, key: Key| {
+        window.click(value);
+        assert!(window.context.egui_wants_keyboard_input(), "right from the click");
+        window.frame(vec![]);
+        window.frame(vec![Event::Text(text.to_owned())]);
+        window.press(key);
+        window.frame(vec![]);
+        assert!(!window.context.egui_wants_keyboard_input());
+    };
+    type_in(&mut window, "73", Key::Enter);
+    assert!((params.layers[0].reverb.size.value() - 0.73).abs() < 1e-4);
+    type_in(&mut window, "20", Key::Escape);
+    type_in(&mut window, "loud", Key::Enter);
+    assert!((params.layers[0].reverb.size.value() - 0.73).abs() < 1e-4);
+}
+
+#[test]
+fn choices_open_as_a_list() {
+    let mut window = Window::with_host();
+    window.show(Page::Drive);
+    let kinds = window.centre_of("Overdrive");
+    window.click(kinds);
+    window.frame(vec![]);
+    let fuzz = window.centre_of("Big fuzz");
+    window.click(fuzz);
+    let kind = &window.editor.params.layers[0].drive.kind;
+    assert_eq!(kind.to_string(), "Big fuzz");
+}
+
+/// Typing what a knob shows must lead back to about the same value.
+#[test]
+fn every_value_shown_can_be_typed() {
+    let params = EightfoldParams::default();
+    let map = params.param_map().into_iter();
+    for (id, param, _) in map.filter(|(_, param, _)| !matches!(param, ParamPtr::BoolParam(_))) {
+        for value in [0.0, 0.3, 0.5, 0.8, 1.0] {
+            // SAFETY: `params` is alive.
+            let (text, typed) = unsafe {
+                let value = param.preview_normalized(param.preview_plain(value));
+                let text = param.normalized_value_to_string(value, true);
+                let typed = param.string_to_normalized_value(&text);
+                (text, typed.map(|typed| (typed, value)))
+            };
+            let (typed, value) = typed.unwrap_or_else(|| panic!("{id} can't read {text}"));
+            assert!((typed - value).abs() < 0.06, "{id}: {text} became {typed}, not {value}");
+        }
+    }
+}
+
+#[test]
+fn every_control_is_explained() {
+    let layer = &EightfoldParams::default().layers[0];
+    let explained = |help: &help::Help, face: faces::Face, name: &str| {
+        for control in face.knobs.iter().chain(&face.chips) {
+            assert!(!help.control(control.label).is_empty(), "{name}: {}", control.label);
+        }
+    };
+    // These show other knobs once they are on.
+    let switches = [&layer.wah.envelope, &layer.tremolo.sync, &layer.delay.sync];
+    for value in [0.0, 1.0] {
+        for switch in switches {
+            // SAFETY: `layer` is alive and used on one thread.
+            unsafe { switch.as_ptr()._internal_set_normalized_value(value) };
+        }
+        for stage in Stage::ALL {
+            explained(help::of(stage), Link::First(stage).face(layer), stage_name(stage));
+        }
+    }
+    let params = EightfoldParams::default();
+    for lfo in [&layer.sources.lfo1, &layer.sources.lfo2] {
+        // SAFETY: as above.
+        unsafe { lfo.sync.as_ptr()._internal_set_normalized_value(1.0) };
+        explained(&help::LFO, faces::lfo(lfo), "LFO");
+        // SAFETY: as above.
+        unsafe { lfo.sync.as_ptr()._internal_set_normalized_value(0.0) };
+        explained(&help::LFO, faces::lfo(lfo), "LFO");
+    }
+    explained(&help::ENVELOPE, faces::follower(&layer.sources.follower), "Envelope");
+    explained(&help::NOTE, faces::note(&layer.sources.note), "Note");
+    explained(&help::MACROS, faces::macros(&params.macros), "Macros");
+    explained(&help::TRIM, faces::trim(&params.trim), "Trim");
+    explained(&help::LIMITER, faces::limiter(&params.limiter), "Limiter");
+}
+
+#[test]
+fn every_effect_is_on_one_page_with_all_its_settings() {
+    let layer = &EightfoldParams::default().layers[0];
+    let mut stages: Vec<Stage> = Page::ALL.into_iter().flat_map(Page::stages).collect();
+    assert_eq!(stages.len(), Stage::ALL.len());
+    stages.sort_by_key(|stage| *stage as usize);
+    assert_eq!(stages, Stage::ALL);
+    for stage in Stage::ALL {
+        let link = Link::First(stage);
+        let face = link.face(layer);
+        // Some knobs take turns, such as a delay's time in milliseconds or in beats.
+        let hidden = match stage {
+            Stage::Wah | Stage::Tremolo | Stage::Delay => 1,
+            _ => 0,
+        };
+        assert_eq!(
+            face.knobs.len() + face.chips.len() + hidden,
+            link.knobs(layer).len(),
+            "{}",
+            stage_name(stage)
+        );
+    }
+}
+
+#[test]
+fn the_tuner_only_shows_once_clicked() {
+    let mut window = Window::new();
+    let shows_note = |window: &mut Window| {
+        window.editor.meters.show_pitch(Some(110.0));
+        window.frame(vec![]);
+        window.texts().iter().any(|(text, _)| text == "A2")
+    };
+    assert!(!shows_note(&mut window));
+    let tuner = window.centre_of("Tuner");
+    window.click(tuner);
+    assert!(shows_note(&mut window));
+    window.click(tuner);
+    assert!(!shows_note(&mut window));
+    assert!(window.requests().is_empty(), "the tuner is no setting of the sound");
+}
+
+#[test]
+fn playing_sets_the_input_gain_once_it_is_accepted() {
+    let mut window = Window::new();
+    window.show(Page::Dynamics);
+    let play = |window: &Window, loudness: f32| {
+        // As the plugin does for every buffer.
+        if window.editor.meters.is_listening() {
+            window.editor.meters.hear(&[0.0, -loudness, 0.5 * loudness], &[f32::NAN, 0.0, 0.0]);
+        }
+    };
+    play(&window, 1.0);
+    let start = window.centre_of("Set gain by playing");
+    window.click(start);
+    let ask = window.centre_of("Play as hard as you ever do");
+    let apply = window.centre_of("Apply");
+    window.click(apply);
+    assert!(window.requests().is_empty(), "nothing to apply before anything was played");
+    assert_eq!(window.centre_of("Play as hard as you ever do"), ask);
+
+    // The loudest counts, however it goes on: -40 dB is 28 dB short of the -12 dB it aims for.
+    for loudness in [0.002, 0.01, 0.005] {
+        play(&window, loudness);
+    }
+    window.centre_of("Loudest -40.0 dB");
+    window.centre_of("Gain +28.0 dB");
+    assert!(window.requests().is_empty(), "the result shows before it applies");
+    window.click(apply);
+    let gain = &window.editor.params.trim.gain;
+    let requests = window.requests();
+    assert_eq!(requests.len(), 3, "{requests:?}");
+    assert_eq!(requests[1].1, "Input Gain");
+    assert!((gain.preview_plain(requests[1].2) - 28.0).abs() < 0.01, "{requests:?}");
+    assert!(!window.editor.meters.is_listening());
+
+    // Cancelling changes nothing, and closing the window stops listening.
+    window.frame(vec![]);
+    window.click(start);
+    play(&window, 0.1);
+    let cancel = window.centre_of("Cancel");
+    window.click(cancel);
+    assert!(window.requests().is_empty() && !window.editor.meters.is_listening());
+    window.click(start);
+    window.editor.editor_closed();
+    assert!(!window.editor.meters.is_listening());
+}
+
+#[test]
+fn clicking_a_layer_shows_its_effects_and_only_its_light_switches_it() {
+    let mut window = Window::new();
+    let name = window.centre_of("Layer 2");
+    window.click(name);
+    assert_eq!(window.editor.layer, 1);
+    assert!(window.requests().is_empty(), "showing a layer changes no setting");
+    window.show(Page::Dynamics);
+    let gate = window.centre_of("Gate");
+    window.click(gate);
+    assert_eq!(window.requests()[1], ("set", "Layer 2 Gate On".to_owned(), 1.0));
+    window.click(pos2(name.x - 40.0, name.y));
+    assert_eq!(window.requests()[1], ("set", "Layer 2 On".to_owned(), 1.0));
+}
+
+#[test]
+fn a_preset_fills_the_layer_shown_and_leaves_the_others_alone() {
+    let mut window = Window::new();
+    window.editor.layer = 1;
+    let index = window.editor.library.find("Slapback").unwrap();
+    let host = GuiContext::new(window.host.clone());
+    window.editor.handle(Some(Request::Load(index)), &host);
+    let requests = window.requests();
+    assert!(requests.iter().all(|(_, name, _)| name.starts_with("Layer 2 ")), "{requests:?}");
+    assert!(requests.contains(&("set", "Layer 2 On".to_owned(), 1.0)));
+}
+
+#[test]
+fn the_arrows_go_through_the_sounds_the_browser_lists() {
+    let mut window = Window::new();
+    let host = GuiContext::new(window.host.clone());
+    let listed = window.editor.browser.listed(&window.editor.library);
+    let name = |window: &Window, index: usize| window.editor.library.sounds[index].name.clone();
+    window.editor.step(true, &host);
+    assert_eq!(window.editor.params.sound_name(0), name(&window, listed[0]));
+    window.editor.step(false, &host);
+    assert_eq!(window.editor.params.sound_name(0), name(&window, listed[listed.len() - 1]));
+}
+
+#[test]
+fn searching_narrows_the_sounds() {
+    let mut window = Window::new();
+    let menu = window.centre_of("Presets");
+    window.click(menu);
+    let search = window.centre_of("Search");
+    window.click(search);
+    window.frame(vec![Event::Text("SLAP".to_owned())]);
+    let listed = window.editor.browser.listed(&window.editor.library);
+    assert!(!listed.is_empty());
+    for index in listed {
+        assert!(window.editor.library.sounds[index].name.to_lowercase().contains("slap"));
+    }
+}
+
+#[test]
+fn an_effects_menu_sets_only_that_effect() {
+    let mut window = Window::new();
+    window.show(Page::Drive);
+    // At the right end of its title, before the next card.
+    let texts = window.texts();
+    let next = texts.iter().find(|(text, _)| text == "Saturation").unwrap().1;
+    // The page and a knob are called the same, but aren't beside it.
+    let beside = |at: &Rect| (at.center().y - next.center().y).abs() < 2.0;
+    let own = texts.iter().find(|(text, at)| text == "Drive" && beside(at)).unwrap().1;
+    let right = MARGIN + next.left() - own.left() - GAP;
+    window.click(pos2(right - 20.0, own.center().y));
+    window.frame(vec![]);
+    let layer = &window.editor.params.layers[0];
+    let first =
+        window.editor.library.for_effect(layer, &Link::First(Stage::Drive))[0].0.name.clone();
+    let entry = window.centre_of(&first);
+    window.click(entry);
+    let requests = window.requests();
+    assert!(requests.contains(&("set", "Drive On".to_owned(), 1.0)), "{requests:?}");
+    assert!(requests.iter().all(|(_, name, _)| name.starts_with("Drive ")), "{requests:?}");
+}
+
+#[test]
+fn a_stack_is_named_after_its_sounds() {
+    let mut window = Window::new();
+    let host = GuiContext::new(window.host.clone());
+    for name in ["Slapback", "Large Hall", "Large Hall"] {
+        let index = window.editor.library.find(name).unwrap();
+        window.editor.handle(Some(Request::Add(index)), &host);
+    }
+    assert_eq!(window.editor.params.sound_name(0), "Slapback + Large Hall");
+}
+
+#[test]
+fn the_names_of_the_sounds_are_saved_with_the_project() {
+    let window = Window::new();
+    window.editor.params.set_sound_name(0, "Slapback".to_owned());
+    let saved = window.editor.params.serialize_fields();
+    let params = EightfoldParams::default();
+    params.deserialize_fields(&saved);
+    assert_eq!(params.sound_name(0), "Slapback");
+    params.deserialize_fields(&Default::default());
+    assert_eq!(params.sound_name(0), "");
+}
+
+fn moves(window: &Window, link: &Link, id: &str) -> KnobMoves {
+    let moves = window.editor.params.moves(0, link);
+    moves.into_iter().find(|moves| moves.target.id == id).unwrap()
+}
+
+#[test]
+fn the_menu_of_a_knob_lets_a_source_move_it() {
+    let mut window = Window::new();
+    window.show(Page::Dynamics);
+    let there = |window: &Window| moves(window, &Link::First(Stage::Filter), "fl_hc").pulls;
+    let marks = |window: &Window| {
+        let requests = window.requests();
+        assert!(requests.iter().all(|(_, name, _)| name == "Chain Edits"), "{requests:?}");
+        requests.len() / 3
+    };
+    let knob = window.centre_of("High cut") - vec2(0.0, 35.0);
+    window.right_click(knob);
+    let lfo = window.centre_of("LFO 2");
+    window.click(lfo);
+    assert_eq!(there(&window), [(Source::Lfo2, 0.5)]);
+    assert_eq!(marks(&window), 1, "one step to undo, and the knob stays where it was set");
+
+    // The menu stays open to set how far.
+    let amount = window.centre_of("+50%");
+    window.drag(amount, amount - vec2(60.0, 0.0));
+    let [(_, now)] = there(&window)[..] else { panic!("it should still move") };
+    assert!((-0.35..-0.15).contains(&now), "dragged to {now}");
+    assert_eq!(marks(&window), 1, "a drag is one step");
+
+    let amount = window.centre_of(&format!("{:+.0}%", 100.0 * now));
+    window.click(pos2(amount.x + 87.0, amount.y));
+    assert!(there(&window).is_empty());
+    assert_eq!(marks(&window), 1);
+}
+
+#[test]
+fn switches_can_be_moved_and_what_all_layers_share_cannot() {
+    let mut window = Window::new();
+    window.show(Page::Dynamics);
+    let has = |window: &mut Window| window.texts().iter().any(|(text, _)| text == "Move with");
+    for (name, up, can) in
+        [("Ceiling", 35.0, false), ("Input", 35.0, false), ("HPF", 0.0, true), ("EQ", 0.0, true)]
+    {
+        let at = window.centre_of(name) - vec2(0.0, up);
+        window.right_click(at);
+        assert_eq!(has(&mut window), can, "{name}");
+        window.click(pos2(5.0, 5.0));
+        window.frame(vec![]);
+        assert!(!has(&mut window), "a click elsewhere closes it");
+    }
+    let level = window.centre_of("Pan C");
+    window.right_click(level);
+    assert!(!has(&mut window));
+}
+
+fn is_stopped(window: &Window) -> bool {
+    window.editor.meters.stopped.load(Ordering::Relaxed)
+}
+
+#[test]
+fn stopped_effects_wait_for_resume_or_a_lighter_chain() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let stop = |window: &mut Window| {
+        window.editor.meters.stopped.store(true, Ordering::Relaxed);
+        window.frame(vec![]);
+    };
+    let set = |stage: Stage, on: f32| {
+        // SAFETY: the parameters are alive and used on one thread.
+        unsafe { params.layers[0].switch(stage).as_ptr()._internal_set_normalized_value(on) };
+    };
+    set(Stage::Amp, 1.0);
+    window.frame(vec![]);
+    let told = |window: &mut Window| {
+        window.texts().iter().any(|(text, _)| text.starts_with("Effects stopped"))
+    };
+    assert!(!told(&mut window));
+    stop(&mut window);
+    for page in Page::ALL {
+        window.show(page);
+        assert!(told(&mut window), "{}", page.name());
+    }
+    let text = window.texts().into_iter().find(|(text, _)| text.starts_with("Effects")).unwrap().0;
+    assert!(text.contains("Amp (layer 1), Reverb (layer 1)"), "{text}");
+    let resume = window.centre_of("Resume");
+    window.click(resume);
+    assert!(!is_stopped(&window) && !told(&mut window));
+
+    // Automation makes it lighter and heavier, which must not start and stop it over and over.
+    stop(&mut window);
+    set(Stage::Amp, 0.0);
+    window.frame(vec![]);
+    window.frame(vec![]);
+    assert!(is_stopped(&window));
+    set(Stage::Amp, 1.0);
+
+    // Something else changed by hand isn't lighter, and taking the amp out is.
+    window.show(Page::Chain);
+    let knob = window.centre_of("Feedback") - vec2(0.0, 35.0);
+    window.drag(knob, knob + vec2(0.0, 40.0));
+    let chorus = window.entry("Chorus");
+    window.click(chorus);
+    window.frame(vec![]);
+    assert!(is_stopped(&window));
+    let amp = window.tile("Amp");
+    window.frame(vec![Event::PointerMoved(amp)]);
+    window.click(amp + vec2(43.0, -25.0));
+    window.frame(vec![]);
+    assert!(!is_stopped(&window));
+
+    // A copy taken back by an undo of the host.
+    let before = params.serialize_fields();
+    let delay = window.entry("Delay");
+    window.click(delay);
+    stop(&mut window);
+    params.deserialize_fields(&before);
+    // SAFETY: as above.
+    unsafe { params.edits.as_ptr()._internal_set_normalized_value(0.5) };
+    window.frame(vec![]);
+    assert!(!is_stopped(&window));
+}
+
+#[test]
+fn the_window_says_when_no_more_fits() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let hint = |window: &mut Window, at: Pos2| {
+        window.frame(vec![Event::PointerMoved(at)]);
+        window.editor.notes.hint.get()
+    };
+    let reverb = window.entry("Reverb");
+    let usual = hint(&mut window, reverb);
+    assert_ne!(usual, chain::TOO_HEAVY);
+    // While what plays takes nearly all there is.
+    for _ in 0..100 {
+        window.editor.meters.measure_load(0.0080, 0.01);
+        window.frame(vec![]);
+    }
+    assert_eq!(hint(&mut window, reverb), chain::TOO_HEAVY);
+    window.editor.browser.is_open = true;
+    let sound = window.centre_of("+");
+    window.frame(vec![Event::PointerMoved(sound)]);
+    assert!(window.texts().iter().any(|(text, _)| text.contains(chain::TOO_HEAVY)));
+    window.editor.browser.is_open = false;
+
+    while params.has_room(0) {
+        let mut copies = params.copies(0);
+        copies.push(copy(Stage::Width, None));
+        params.set_copies(0, copies);
+    }
+    let count = params.copies(0).len();
+    window.click(reverb);
+    assert_eq!(params.copies(0).len(), count);
+    let full = "There is no room for another copy. Remove one first.";
+    assert!(window.texts().iter().any(|(text, _)| text == full));
+    // The first of an effect always has a place.
+    let chorus = window.entry("Chorus");
+    window.click(chorus);
+    assert!(params.is_shown(0, Stage::Chorus));
+    // A project may come with more.
+    let mut copies = params.copies(0);
+    copies.push(copy(Stage::Width, None));
+    params.set_copies(0, copies);
+    assert!(window.texts().iter().any(|(text, _)| text.contains("more copies than can play")));
+}
+
+/// Whatever makes an effect from another one or from a preset brings the files.
+#[test]
+fn files_go_along_with_effects_and_sounds() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let folder = crate::library::tests::Folder::new("carried");
+    window.editor.library = Library::open(Some(folder.0.clone()));
+    let host = GuiContext::new(window.host.clone());
+    let request = |window: &mut Window, request| {
+        window.requests();
+        window.editor.handle(Some(request), &host);
+        window
+            .requests()
+            .iter()
+            .filter(|(action, name, _)| *action == "set" && name == "Chain Edits")
+            .count()
+    };
+    let paths = |link: &Link| -> Vec<String> {
+        link.files(&params.layers[0]).iter().map(|file| file.path()).collect()
+    };
+    let first = Link::First(Stage::Cabinet);
+    params.show(0, Stage::Cabinet, true);
+    // SAFETY: the parameters are alive and used on one thread.
+    unsafe { params.layers[0].cabinet.on.as_ptr()._internal_set_normalized_value(1.0) };
+    let files = first.files(&params.layers[0]);
+    files[1].choose("kept.wav");
+    let tile = window.tile("Cabinet");
+    window.click(tile);
+    let duplicate = window.centre_of("Duplicate");
+    window.click(duplicate);
+    let copy = Link::Copy(params.copies(0)[0].knobs.clone());
+    assert_eq!(paths(&copy), ["", "kept.wav"]);
+
+    // As a preset of the effect, for the first and a copy, and as a whole sound, replacing or added.
+    request(&mut window, Request::Save(Some(first.clone()), "Speakers".to_owned()));
+    request(&mut window, Request::Save(None, "Whole".to_owned()));
+    let find = |window: &Window, name: &str| window.editor.library.find(name).unwrap();
+    for link in [&first, &copy] {
+        link.files(&params.layers[0])[1].choose("other.wav");
+        let targets = {
+            let presets = window.editor.library.for_effect(&params.layers[0], link);
+            presets.into_iter().find(|(sound, _)| sound.name == "Speakers").unwrap().1
+        };
+        assert_eq!(request(&mut window, Request::SetEffect(link.clone(), targets)), 1, "one step");
+        assert_eq!(paths(link), ["", "kept.wav"]);
+    }
+    files[1].choose("");
+    let whole = find(&window, "Whole");
+    assert!(request(&mut window, Request::Load(whole)) > 0);
+    let all = || -> Vec<Vec<String>> {
+        let links = params.links(0).into_iter().filter(|link| link.stage() == Stage::Cabinet);
+        links.map(|link| paths(&link)).collect()
+    };
+    assert_eq!(all(), [["", "kept.wav"], ["", "kept.wav"]]);
+    files[1].choose("");
+    params.set_copies(0, Vec::new());
+    let whole = find(&window, "Whole");
+    assert!(request(&mut window, Request::Add(whole)) > 0);
+    assert_eq!(all(), [["", "kept.wav"], ["", "kept.wav"]]);
+}
+
+#[test]
+fn a_duplicate_moves_alike_and_takes_its_moves_along_when_removed() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let tile = window.tile("Delay");
+    window.click(tile);
+    let knob = window.centre_of("Feedback") - vec2(0.0, 35.0);
+    window.right_click(knob);
+    let envelope = window.centre_of("Envelope");
+    window.click(envelope);
+    window.click(pos2(5.0, 5.0));
+    let first = Link::First(Stage::Delay);
+    assert_eq!(moves(&window, &first, "dl_fb").pulls, [(Source::Envelope, 0.5)]);
+
+    let duplicate = window.centre_of("Duplicate");
+    window.click(duplicate);
+    // One of a copy, which has more copies made of it in turn.
+    window.click(duplicate);
+    let copies = params.copies(0);
+    let links: Vec<Link> = copies.iter().map(|copy| Link::Copy(copy.knobs.clone())).collect();
+    assert_eq!(links.len(), 2);
+    for link in &links {
+        assert_eq!(moves(&window, link, "dl_fb").pulls, [(Source::Envelope, 0.5)]);
+    }
+    let saved = params.serialize_fields();
+
+    params
+        .assign(0, Assignment::new(Source::Pitch, moves(&window, &links[0], "dl_tn").target, 0.2));
+    let tile = window.tile("Delay 2");
+    window.frame(vec![Event::PointerMoved(tile)]);
+    window.click(tile + vec2(43.0, -25.0));
+    assert_eq!(params.assignments(0).len(), 2, "only those of the one removed are gone");
+    let removed = &links[0];
+    assert!(params.moves(0, removed).is_empty());
+
+    // An undo brings back the copy, its number and what moves it, and the other plays on.
+    params.deserialize_fields(&saved);
+    assert_eq!(params.serialize_fields(), saved);
+    let numbers = |copies: &[CopyParams]| copies.iter().map(CopyParams::number).collect::<Vec<_>>();
+    assert_eq!(numbers(&params.copies(0)), numbers(&copies));
+    assert!(Arc::ptr_eq(&params.copies(0)[1].knobs, &copies[1].knobs));
+}
+
+#[test]
+fn a_knob_shows_how_far_it_moves_and_where_it_is() {
+    let params = EightfoldParams::default();
+    let mut chain = crate::dsp::chain::Chain::new(48_000.0);
+    params.attach(chain.publisher(48_000.0));
+    let link = Link::First(Stage::Delay);
+    let knob = |params: &EightfoldParams| {
+        params.moves(0, &link).into_iter().find(|moves| moves.target.id == "dl_mx").unwrap()
+    };
+    assert_eq!(knob(&params).now, None);
+    for (source, amount) in [(Source::Macro1, 0.5), (Source::Lfo1, -0.1)] {
+        params.assign(0, Assignment::new(source, knob(&params).target, amount));
+    }
+    let (low, high) = knob(&params).range(0.2);
+    assert!((low - 0.1).abs() < 1e-5 && (high - 0.8).abs() < 1e-5, "{low} to {high}");
+    assert_eq!(knob(&params).range(0.9).1, 1.0);
+
+    params.unassign(0, Source::Lfo1, &knob(&params).target);
+    // SAFETY: the parameters are alive and used on one thread.
+    unsafe { params.macros.all()[0].as_ptr()._internal_set_normalized_value(1.0) };
+    let (mut left, mut right) = (vec![0.0; 4_800], vec![0.0; 4_800]);
+    chain.process(&params.settings(120.0), &mut left, &mut right, None);
+    let now = knob(&params).now.unwrap();
+    assert!((now - 0.7).abs() < 0.01, "at {now}");
+    assert!((params.layers[0].delay.mix.value() - 0.2).abs() < 1e-5, "the knob itself stays");
+}
+
+#[test]
+fn many_assignments_stay_inside_the_window() {
+    let mut window = Window::new();
+    let sound = "c0 dr_ -\nc1 dr_ -\n";
+    window.editor.params.set_copies(0, crate::params::read_copies(sound));
+    for source in crate::dsp::modulation::Source::ALL {
+        for id in ["sv_vr", "dr_dr"] {
+            for copy in [None, Some(1), Some(9)] {
+                let target = crate::modulation::Target { copy, id: id.to_owned() };
+                let assignment = crate::modulation::Assignment::new(source, target, -1.0);
+                window.editor.params.assign(0, assignment);
+            }
+        }
+    }
+    window.editor.page = Page::Motion;
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(WINDOW_SIZE.width, WINDOW_SIZE.height));
+    let texts = window.texts();
+    assert!(texts.iter().any(|(text, _)| text == "LFO 1: Drive 2 Drive"));
+    for (text, rect) in texts {
+        assert!(bounds.contains_rect(rect), "{text:?} leaves the window at {rect:?}");
+    }
+}
+
+/// Draws every page into `target/window` for looking at, as PPM files.
+#[test]
+#[ignore = "writes files"]
+fn draw_pages() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/window");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let index = window
+        .editor
+        .library
+        .sounds
+        .iter()
+        .position(|sound| sound.effects(&params.layers[0]).len() > 6);
+    let host = GuiContext::new(window.host.clone());
+    window.editor.handle(index.map(Request::Load), &host);
+    window.editor.meters.toggle_tuner();
+    let save = |window: &mut Window, name: &str| {
+        window.editor.meters.show_pitch(Some(111.0));
+        window.editor.meters.measure_load(0.012, 0.1);
+        window.editor.meters.raise(&crate::dsp::chain::Levels {
+            output_peak: [0.5, 0.4],
+            limiter_db: 3.0,
+            layers: [crate::dsp::Reduction { gate_db: 12.0, compressor_db: 5.0 }; LAYERS],
+        });
+        let output = window.frame(vec![]);
+        let shapes = window.context.tessellate(output.shapes, output.pixels_per_point);
+        let size = [WINDOW_SIZE.width as usize, WINDOW_SIZE.height as usize];
+        let image = window.canvas.paint(size, &shapes);
+        std::fs::write(folder.join(name).with_extension("ppm"), image).unwrap();
+    };
+    let folder_of_files = crate::library::tests::Folder::new("drawn");
+    std::fs::create_dir_all(&folder_of_files.0).unwrap();
+    let file = folder_of_files.0.join("Greenback SM57.wav");
+    std::fs::write(&file, crate::wav::tests::mono(48_000, &[0.5, 0.2])).unwrap();
+    let chain = crate::dsp::chain::Chain::new(48_000.0);
+    params.attach(chain.publisher(48_000.0));
+    params.layers[0].cabinet.responses[0].file.choose(file.to_str().unwrap());
+    params.layers[0].cabinet.responses[1].file.choose("gone.wav");
+    let capture = folder_of_files.0.join("Deluxe crunch.nam");
+    std::fs::write(&capture, crate::dsp::capture_files::wire(48_000, "")).unwrap();
+    params.layers[0].amp.capture.file.choose(capture.to_str().unwrap());
+    for stage in [Stage::Amp, Stage::Cabinet] {
+        // SAFETY: the parameters are alive and used on one thread.
+        unsafe { params.layers[0].switch(stage).as_ptr()._internal_set_normalized_value(1.0) };
+    }
+    params.layers[0].files().iter().for_each(|file| file.load());
+    let copies = [Stage::Compressor, Stage::Drive, Stage::Delay];
+    params.set_copies(0, copies.map(|stage| copy(stage, Some(Stage::Drive))).into());
+    save(&mut window, "chain");
+    for stage in [Stage::Amp, Stage::Cabinet] {
+        params.show(0, stage, true);
+        let tile = window.tile(stage_name(stage));
+        window.click(tile);
+        save(&mut window, &format!("chain-{}", stage_name(stage)));
+    }
+    let voice = window.entry("Synth Voice");
+    window.click(voice);
+    save(&mut window, "chain-voice");
+    let tile = window.tile("Reverb");
+    window.frame(vec![Event::PointerMoved(tile)]);
+    window.frame(vec![button(tile, true)]);
+    window.frame(vec![Event::PointerMoved(tile - vec2(300.0, 60.0))]);
+    save(&mut window, "chain-drag");
+    window.frame(vec![button(tile - vec2(300.0, 60.0), false)]);
+    for page in Page::ALL.into_iter().skip(1) {
+        window.show(page);
+        save(&mut window, page.name());
+    }
+    window.show(Page::Drive);
+    window.editor.meters.stopped.store(true, Ordering::Relaxed);
+    save(&mut window, "stopped");
+    window.editor.meters.stopped.store(false, Ordering::Relaxed);
+    window.editor.picker = Picker::starting_in(folder_of_files.0.clone());
+    let speaker = window.centre_of("Speaker 1: Greenback SM57");
+    window.click(speaker);
+    save(&mut window, "files");
+    let done = window.centre_of("Done");
+    window.click(done);
+    let kind = window.centre_of("Overdrive");
+    window.click(kind);
+    window.frame(vec![]);
+    save(&mut window, "choices");
+    window.click(pos2(5.0, 5.0));
+    let drive = moves(&window, &Link::First(Stage::Saturation), "st_dr").target;
+    params.assign(0, Assignment::new(Source::Envelope, drive.clone(), 0.4));
+    params.assign(0, Assignment::new(Source::Lfo1, drive, -0.1));
+    let knob = window.centre_of("Lows") - vec2(96.0, 35.0);
+    window.right_click(knob);
+    save(&mut window, "menu");
+    window.click(pos2(5.0, 5.0));
+    window.show(Page::Motion);
+    save(&mut window, "motion-list");
+    window.editor.browser.is_open = true;
+    save(&mut window, "browser");
+}
+
+#[test]
+fn a_speaker_file_is_chosen_from_the_list() {
+    let temporary = crate::library::tests::Folder::new("picker");
+    let folder = &temporary.0;
+    std::fs::create_dir_all(folder.join("More")).unwrap();
+    std::fs::write(folder.join("Speaker.WAV"), b"no sound").unwrap();
+    std::fs::write(folder.join("notes.txt"), b"").unwrap();
+    let mut window = Window::new();
+    window.show(Page::Drive);
+    window.editor.picker = Picker::starting_in(folder.join("More"));
+    let button = window.centre_of("Speaker 1: no file");
+    window.click(button);
+    assert!(window.editor.picker.is_open());
+    let up = window.centre_of("Up");
+    window.click(up);
+    let texts = window.texts();
+    assert!(!texts.iter().any(|(text, _)| text == "notes.txt"));
+    let more = window.centre_of("More/");
+    window.click(more);
+    let up = window.centre_of("Up");
+    window.click(up);
+    let file = window.centre_of("Speaker.WAV");
+    window.click(file);
+    let slot = window.editor.params.layers[0].cabinet.responses[0].file.clone();
+    assert_eq!(slot.path(), folder.join("Speaker.WAV").to_str().unwrap());
+
+    // Once it plays, or here fails to, the window says so.
+    slot.renew(48_000.0);
+    slot.load();
+    let told = |window: &mut Window, part: &str| {
+        window.texts().iter().any(|(text, _)| text.contains(part))
+    };
+    assert!(told(&mut window, "not a WAV file"));
+    let done = window.centre_of("Done");
+    window.click(done);
+    assert!(!window.editor.picker.is_open() && told(&mut window, "not a WAV file"));
+    window.click(button);
+    let none = window.centre_of("No file");
+    window.click(none);
+    assert_eq!(slot.path(), "");
+    // The files are no parameters, but the host has to save them and gets a step to undo for each.
+    let requests = window.requests();
+    assert!(requests.iter().all(|(_, name, _)| name == "Chain Edits"), "{requests:?}");
+    assert_eq!(requests.iter().filter(|(action, ..)| *action == "set").count(), 2);
 }

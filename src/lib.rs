@@ -1,20 +1,32 @@
+mod cost;
 mod dsp;
 mod editor;
+mod files;
+mod guard;
+mod library;
+mod modulation;
 mod params;
 mod presets;
+mod wav;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use nice_plug::prelude::*;
 use nice_plug_egui::{EguiEditor, EguiEditorState, RepaintNotifier};
 
 use dsp::chain::Chain;
+use dsp::tuner::Tuner;
 use editor::{EightfoldEditor, Meters};
+use guard::Guard;
 use params::EightfoldParams;
 
 const DEFAULT_TEMPO: f64 = 120.0;
-/// Longer than the chorus holds on to sound.
-const SHORT_TAIL_SECONDS: f32 = 0.02;
+/// Longer than the chorus, pitch shifter, flanger and phaser hold on to sound, with their
+/// feedback all the way up.
+const SHORT_TAIL_SECONDS: f32 = 1.0;
+const SIDECHAIN_NAMES: PortNames =
+    PortNames { aux_inputs: &["Vocoder Voice"], ..PortNames::const_default() };
 
 struct Eightfold {
     params: Arc<EightfoldParams>,
@@ -22,6 +34,11 @@ struct Eightfold {
     editor_state: Arc<EguiEditorState>,
     repaint: RepaintNotifier,
     chain: Chain,
+    tuner: Tuner,
+    guard: Guard,
+    mono_input: bool,
+    /// The latency the host was last told, in samples.
+    latency: usize,
 }
 
 impl Default for Eightfold {
@@ -33,6 +50,10 @@ impl Default for Eightfold {
             repaint: RepaintNotifier::new(),
             // The host's sample rate replaces this one in `activate`.
             chain: Chain::new(48_000.0),
+            tuner: Tuner::new(48_000.0),
+            guard: Guard::new(ProcessMode::Realtime),
+            mono_input: false,
+            latency: 0,
         }
     }
 }
@@ -44,11 +65,24 @@ impl Plugin for Eightfold {
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
-        main_input_channels: NonZeroU32::new(2),
-        main_output_channels: NonZeroU32::new(2),
-        ..AudioIOLayout::const_default()
-    }];
+    // Mono in, stereo out suits guitar tracks in hosts that keep them mono, and the stereo effects
+    // still spread the sound. The sidechain carries the voice the vocoder talks with.
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(2),
+            main_output_channels: NonZeroU32::new(2),
+            aux_input_ports: &[new_nonzero_u32(2)],
+            names: SIDECHAIN_NAMES,
+            ..AudioIOLayout::const_default()
+        },
+        AudioIOLayout {
+            main_input_channels: NonZeroU32::new(1),
+            main_output_channels: NonZeroU32::new(2),
+            aux_input_ports: &[new_nonzero_u32(2)],
+            names: SIDECHAIN_NAMES,
+            ..AudioIOLayout::const_default()
+        },
+    ];
 
     const SAMPLE_ACCURATE_AUTOMATION: bool = true;
 
@@ -58,6 +92,10 @@ impl Plugin for Eightfold {
 
     fn params(&self) -> Arc<dyn Params> {
         self.params.clone()
+    }
+
+    fn filter_state(state: &mut PluginState) {
+        params::add_missing(&mut state.params);
     }
 
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
@@ -71,40 +109,81 @@ impl Plugin for Eightfold {
 
     fn activate(
         &mut self,
-        _audio_io_layout: &AudioIOLayout,
+        audio_io_layout: &AudioIOLayout,
         buffer_config: &BufferConfig,
         context: &mut impl ActivateContext<Self>,
     ) -> bool {
+        self.mono_input = audio_io_layout.main_input_channels == NonZeroU32::new(1);
         self.chain = Chain::new(buffer_config.sample_rate);
-        context.set_latency_samples(self.chain.latency() as u32);
+        self.params.attach(self.chain.publisher(buffer_config.sample_rate));
+        self.tuner = Tuner::new(buffer_config.sample_rate);
+        self.guard = Guard::new(buffer_config.process_mode);
+        self.latency = self.chain.latency();
+        context.set_latency_samples(self.latency as u32);
         true
     }
 
     fn reset(&mut self) {
         self.chain.reset();
+        self.tuner.reset();
     }
 
     fn process(
         &mut self,
         buffer: &mut Buffer,
-        _aux: &mut AuxiliaryBuffers,
+        aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        let started = Instant::now();
+        let transport = context.transport();
         // Some hosts report a tempo of zero while stopped.
-        let tempo = context.transport().tempo.filter(|tempo| *tempo > 0.0);
-        let settings = self.params.settings(tempo.unwrap_or(DEFAULT_TEMPO) as f32);
+        let tempo = transport.tempo.filter(|tempo| *tempo > 0.0).unwrap_or(DEFAULT_TEMPO);
+        let mut settings = self.params.settings(tempo as f32);
+        settings.bypass |= self.guard.holds(&self.meters.stopped);
+        // While the song plays, synced effects follow its beats instead of only their speed.
+        if let (true, Some(beats)) = (transport.playing, transport.pos_beats()) {
+            self.chain.align(&self.params.cycles(tempo as f32), tempo as f32, beats);
+        }
 
         let [left, right] = buffer.as_slice() else {
-            return ProcessStatus::Error("Eightfold needs a stereo track");
+            return ProcessStatus::Error("Eightfold needs a stereo output");
         };
-        let levels = self.chain.process(&settings, left, right);
+        // The host only fills the first channel.
+        if self.mono_input {
+            right.copy_from_slice(left);
+        }
+        let sidechain = aux.inputs.first().and_then(|voice| match voice.as_slice_immutable() {
+            [left, right] => Some([&**left, &**right]),
+            [mono] => Some([&**mono, &**mono]),
+            _ => None,
+        });
+        // Only while someone can see it, and even with everything bypassed.
+        let editor_open = self.editor_state.is_open();
+        if editor_open && self.meters.is_tuning() {
+            self.meters.show_pitch(self.tuner.listen(left, right));
+        }
+        if editor_open && self.meters.is_listening() {
+            self.meters.hear(left, right);
+        }
+        let levels = self.chain.process(&settings, left, right, sidechain);
+        // Switching the pitch shifter to Poly delays the sound by its frame.
+        if self.chain.latency() != self.latency {
+            self.latency = self.chain.latency();
+            context.set_latency_samples(self.latency as u32);
+        }
 
-        if self.editor_state.is_open() {
+        let taken = started.elapsed().as_secs_f32();
+        let sound = left.len() as f32 / context.transport().sample_rate;
+        self.guard.measure(taken, sound, &self.meters.stopped);
+        if editor_open {
+            if sound > 0.0 {
+                self.meters.measure_load(taken, sound);
+            }
             self.meters.raise(&levels);
             self.repaint.request_repaint();
         }
 
-        if settings.delay.0 || settings.reverb.0 {
+        if self.chain.rings(&settings) {
             ProcessStatus::KeepAlive
         } else {
             let tail = (SHORT_TAIL_SECONDS * context.transport().sample_rate) as usize;
@@ -115,18 +194,34 @@ impl Plugin for Eightfold {
 
 impl ClapPlugin for Eightfold {
     const CLAP_ID: &'static str = "eightfold.multi-effect";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("Eight clean effects in one window");
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("A full effects chain in one window");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
-    const CLAP_FEATURES: &'static [ClapFeature] =
-        &[ClapFeature::AudioEffect, ClapFeature::Stereo, ClapFeature::MultiEffects];
+    const CLAP_FEATURES: &'static [ClapFeature] = &[
+        ClapFeature::AudioEffect,
+        ClapFeature::Stereo,
+        ClapFeature::MultiEffects,
+        ClapFeature::Distortion,
+        ClapFeature::Chorus,
+        ClapFeature::Flanger,
+        ClapFeature::Phaser,
+        ClapFeature::Tremolo,
+        ClapFeature::PitchShifter,
+        ClapFeature::Delay,
+        ClapFeature::Reverb,
+    ];
 }
 
 impl Vst3Plugin for Eightfold {
     // Projects find the plugin by this id, so it must never change.
     const VST3_CLASS_ID: [u8; 16] = *b"EightfoldMultiFx";
-    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] =
-        &[Vst3SubCategory::Fx, Vst3SubCategory::Reverb, Vst3SubCategory::Delay];
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[
+        Vst3SubCategory::Fx,
+        Vst3SubCategory::Distortion,
+        Vst3SubCategory::Modulation,
+        Vst3SubCategory::Delay,
+        Vst3SubCategory::Reverb,
+    ];
 }
 
 nice_export_clap!(Eightfold);

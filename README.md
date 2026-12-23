@@ -1,9 +1,132 @@
 # Eightfold
 
-A VST3 (and CLAP) multi-effect: filter, EQ, compressor, saturation, chorus, delay, reverb and
-limiter, always in that order.
+A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver, wah,
+drive, saturation, bitcrusher, amp, cabinet, pitch shifter with harmony voices, pitch sequencer,
+synth voice, swell, vocoder, synth filter, ring mod, chorus, flanger, phaser, tremolo, rotary,
+trance gate, delay, reverb, pump, width, limiter and output trim. That is the default order: the
+trance gate comes before the delay so its echoes fill the gaps, and the pump after the reverb so the
+tail ducks with the beat. Everything between the trims except the limiter can be moved on the Chain
+page. Three such chains, the layers, can play the same input side by side, each with its own
+effects, order, level and pan. A layer can also hold any number of copies of each effect, anywhere
+in it, which the Chain page adds. The vocoder
+talks with the voice on the sidechain input. The pitch shifter's Poly mode delays the whole plugin
+by its 85 ms frame, and the swell by its 5 ms lookahead, and tells the host; faster layers wait for
+the slowest that is on, muted or not; the bypass path is delayed to match, and the swell, synth
+voice and vocoder listen as late as the sound that reaches them (`run_effects` in `layer.rs`).
+Copies that delay the sound add to that without a limit. The name predates all but eight of them.
 
-- Test: `cargo test`. The tests measure the sound and run the window without a display.
+- Adding an effect: a `dsp` module implementing `Effect`, its settings in `layer.rs`, its line in
+  `stages.rs` (which sets its default place), a params struct with new ids, its `EffectKnobs`, a
+  line in `effects!` and an entry in `PLACES` in `params.rs`, its knobs in `editor/faces.rs`, what
+  they do in `editor/help.rs`, its page in `Page::rows` in `editor/mod.rs`, and a test in
+  `dsp/tests.rs` that measures what its knobs promise. New settings must default to the sound
+  without them, so existing projects keep sounding the same.
+
+- Presets: `PRESETS` in `presets.rs` are whole sounds, by the parameter ids of the first layer, and
+  `EFFECT_PRESETS` settings of a single effect. The menu on an effect's card also offers what each
+  whole sound does with that effect, so an effect only needs its own where that is little. What
+  users save are text files in `%APPDATA%\Eightfold\Presets`, single effects in a folder of the
+  effect's name (`library.rs`). They hold only what differs from the defaults, one more reason not
+  to change a default. The name of the sound each layer plays is saved with the project.
+
+- The order is one parameter per effect, its place. When it changes, only the effects that have to
+  move fade out and in again; the others play on (`find_moves` in `run.rs`).
+
+- Copies: the first of each effect in a layer has host parameters, whose list can't grow after
+  loading. Copies (`EffectParams` in `params.rs`) keep the same knobs in the saved state instead,
+  under `l1_copies` and so on, and in presets as lines starting with `c0`, which older versions
+  skip. Each names the first effect it comes after and moves along with it. `Publisher` in
+  `dsp/copies.rs` builds them off the audio thread and hands over a plan for all layers with room
+  for everything; the audio thread swaps it in, lets what leaves fade out, and hands the old one
+  back to be freed at the next change.
+
+- Modulation: each layer has two LFOs, an envelope and a note envelope that follow the input as
+  played, and the pitch of the note (`dsp/modulation.rs`); the plugin has eight macros for the
+  host's automation, which also reach the knobs of copies. Any of them can move any knob of the
+  layer's effects by an amount either way, in shares of the knob's range (`modulation.rs`, the
+  Motion page and the right-click menu of every effect's knob or switch).
+  - A knob is addressed by its layer, the copy it is on or none for the first of an effect, and its
+    parameter id in the first layer. Copies have a number for that, the one in `c0`, which they keep
+    when saved, moved, or when others go (`Copies::set` in `params.rs`). Older versions numbered
+    them by their place, so their copies keep that as their number.
+  - An assignment is saved like a setting: `env>dr_dr 0.5` or `lfo1>c2_dr_dr -0.3`, in the state
+    under `l1_moves` and so on, and as such lines in presets, where older versions skip them as
+    unknown. Those to knobs that aren't there do nothing.
+  - The parameters stay where they were set. An effect with assignments plays with a second set of
+    its knobs that follows the first, moved, for every block of 32 frames (`MovedEffect`), so a new
+    knob or effect needs nothing extra. Without assignments none of this runs.
+  - The sources hear the input without the delay of slower effects before the one they move: behind
+    a Poly pitch shifter they come its 85 ms early. Moving a switch that changes the latency (the
+    pitch shifter's Poly and On, the swell's On) makes the host adjust every time, so it isn't for
+    LFOs.
+
+- The window: each effect's knobs are listed once, in `editor/faces.rs`, for the first of its kind
+  and its copies alike, and `Hand` in `editor/controls.rs` changes either. The host doesn't know what
+  copies are set to, so every change to them or to the chain also moves the parameter `Chain Edits`,
+  which does nothing else: the framework can't tell the host that the state changed, but hosts such
+  as Reaper should save the whole state for their undo when a parameter moves. Loading a state puts it
+  into the copies already playing where it can, so an undo doesn't interrupt the sound. The first
+  effects a layer's chain shows while they are switched off are saved as `l1_shown` and so on. A knob's
+  outer ring shows how far sources can move it, and the dot on it where it is now. That comes from
+  `EightfoldParams::moves`, once per effect and frame. Removing an effect from the chain also removes
+  what moves its knobs, and a duplicate gets the same.
+  The window's size is kept for all projects in `%APPDATA%\Eightfold\zoom`.
+  `cargo test draw_pages -- --ignored` draws every page into `target/window`.
+
+- Files: an effect can play what is in a file: the cabinet recorded speaker responses (WAV), and the
+  amp captures of real amps made with Neural Amp Modeler (`.nam`). A `FileSlot` (`files.rs`) beside
+  the effect's knobs keeps the path, which goes into the saved state (`l1_files`) and into presets
+  as a line older versions skip, and says why a file can't be used; the effect then plays its
+  built-in sound. Files are read, prepared and built off the audio thread, on a thread of their own
+  when chosen in the window, and handed over by `dsp/handover.rs` with a fade. An effect that plays
+  files lists its slots in `EffectKnobs::files`, shows them through `Face::files`, and shares them
+  with the second set of knobs it plays from while a source moves it (`EffectKnobs::follower`), so
+  assignments never load anything again. Choosing a file marks an edit like a change to a copy.
+  Never commit recordings made by others; the tests make their own.
+- Overload: `guard.rs` times every buffer. Once the effects have needed over 90% of the time there is
+  for half a second, or buffers in a row were late, they stop and the input passes as with bypass,
+  at the same latency. Only Resume in the window or a chain made lighter by hand starts them again;
+  automation doesn't, or they could stop and start forever. Renders to a file never stop. The stop
+  is neither saved nor a parameter.
+- `cost.rs` has rough costs of the effects, from `copy_cost` and `capture_cost`. With the load
+  measured they tell what most likely still fits, and which effects are the heaviest. Update them
+  when an effect gets much slower or faster.
+- 32 copies play in a layer and 64 in all, and 8 captures are loaded at once (`params.rs`). What a
+  project or sound has beyond that stays in it and in sight, but silent.
+- Speaker responses play without latency. The long part of a response is worked on in blocks whose
+  work is spread over the time they last (`dsp/convolver.rs`); `speaker_spikes` (run like
+  `cpu_cost`) prints the worst 32 samples beside the average.
+- Captures run in the `nam-rs` crate, one for each side, but only one while both sides are the same.
+  `dsp/capture.rs` measures how loud a capture gets at each gain when it is loaded, so Gain drives
+  it without changing the loudness; at the knob's default it plays as it was made. If the project
+  has another sample rate than the capture, the amp resamples and reports the delay (about 1 ms).
+  `INTERFACE_DBU` there stands in for the level of the player's interface, which the input gain says
+  nothing about. `capture_cost` (run like `cpu_cost`) prints the load and loudness of the captures
+  listed in `EIGHTFOLD_CAPTURES`. The example models of
+  [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore) are free to try.
+- The trims, the limiter, the macros and the bypass are shared by all layers (`EightfoldParams`), the rest
+  belongs to each (`LayerParams`). The first layer has the ids from before there were others; the
+  others prefix them with `l2_`, `l3_`. A preset fills the layer shown, and sets what is shared only
+  while no other layer is on, so its loudness belongs in `ly_lv` rather than the output trim. The
+  input gain (`tm_gn`) belongs to the instrument, so no preset sets or keeps it. Set gain by
+  playing (`editor/level.rs`) picks it so that the hardest picking peaks at -12 dB.
+
+- The reverb types (`dsp/reverb/`) all work in the same delay lines, whose lengths come from the
+  natural type, so a new one costs no memory and no time while another plays. Changing the type
+  drops the old tail with a short fade. Without Modulation, cuts and Ducking the natural type must
+  sound exactly as it did before there were others.
+
+- Test: `cargo test`. The tests measure the sound, run the window without a display, and fail if
+  processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints
+  the processor load. `tail_cost` (same way) compares it while playing, in the silence after and
+  with input too small to be sound. `preset_report` (same flags, with `EIGHTFOLD_AUDIO` listing WAV takes,
+  `;`-separated) runs every preset over real playing and prints level, noise between phrases,
+  hiss, peaks, clicks and load, for evening out the presets; `EIGHTFOLD_PRESETS` limits it to
+  names containing one of its `;`-separated parts. `tracker_report` (same way) counts
+  how often the pitch tracker briefly loses a ringing note or flips an octave over those takes.
+- Pull requests and pushes to `main` run `.github/workflows/ci.yml` on Windows: formatting,
+  clippy with warnings as errors, the tests, then pluginval (VST3) and clap-validator (CLAP) on a
+  `check-allocs` build.
 - Build for Windows from Linux: `cargo xwin build --release --target x86_64-pc-windows-msvc`
   (on Windows itself, `cargo build --release`). Then copy `eightfold.dll` from
   `target/x86_64-pc-windows-msvc/release` (`target/release` on Windows) to
