@@ -211,6 +211,20 @@ fn toggle(ui: &Ui, setter: &ParamSetter, rect: Rect, param: &BoolParam) -> Respo
     response
 }
 
+/// A small triangle that points the way it goes.
+pub fn arrow(ui: &Ui, rect: Rect, id: Id, direction: Vec2) -> Response {
+    let response = ui.interact(rect, id, Sense::click());
+    let color = if response.hovered() { theme::TEXT } else { theme::TEXT_WEAK };
+    let (centre, side) = (rect.center(), direction.rot90());
+    let points = vec![
+        centre + 4.0 * direction,
+        centre - 3.0 * direction + 5.0 * side,
+        centre - 3.0 * direction - 5.0 * side,
+    ];
+    ui.painter().add(Shape::convex_polygon(points, color, Stroke::NONE));
+    response
+}
+
 /// An on/off light at the left of the area that switches it.
 pub fn light(ui: &Ui, setter: &ParamSetter, rect: Rect, param: &BoolParam) -> Response {
     let response = toggle(ui, setter, rect, param);

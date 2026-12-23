@@ -20,6 +20,13 @@ them (`run_effects` in `layer.rs`). The name predates all but eight of them.
   what its knobs promise. New settings must default to the sound without them, so existing
   projects keep sounding the same.
 
+- Presets: `PRESETS` in `presets.rs` are whole sounds, by the parameter ids of the first layer, and
+  `EFFECT_PRESETS` settings of a single effect. The menu on an effect's card also offers what each
+  whole sound does with that effect, so an effect only needs its own where that is little. What
+  users save are text files in `%APPDATA%\Eightfold\Presets`, single effects in a folder of the
+  effect's name (`library.rs`). They hold only what differs from the defaults, one more reason not
+  to change a default. The name of the sound each layer plays is saved with the project.
+
 - The order is one parameter per effect, its place. When it changes, only the effects that have to
   move fade out and in again; the others play on (`moving` in `stages.rs`).
 

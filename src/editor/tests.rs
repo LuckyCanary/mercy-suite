@@ -67,6 +67,9 @@ impl Window {
             needle: Needle::default(),
             page: Page::default(),
             layer: 0,
+            library: Library::open(None),
+            browser: Browser::default(),
+            notice: String::new(),
             host: None,
         };
         let mut window =
@@ -96,7 +99,7 @@ impl Window {
             .shapes
             .iter()
             .filter_map(|clipped| match &clipped.shape {
-                Shape::Text(text) => {
+                Shape::Text(text) if !text.galley.text().is_empty() => {
                     Some((text.galley.text().to_owned(), text.visual_bounding_rect()))
                 }
                 _ => None,
@@ -161,6 +164,23 @@ fn every_text_fits_the_window_and_touches_no_other() {
             }
         }
     }
+    window.editor.browser.is_open = true;
+    window
+        .editor
+        .params
+        .set_sound_name(0, "A name far too long to fit between the arrows".to_owned());
+    let texts = window.texts();
+    assert!(texts.len() > 100, "only {} texts in the browser", texts.len());
+    for (index, (text, rect)) in texts.iter().enumerate() {
+        assert!(bounds.contains_rect(*rect), "{text:?} leaves the window at {rect:?}");
+        for (other, other_rect) in &texts[index + 1..] {
+            let overlap = rect.intersect(*other_rect);
+            assert!(
+                overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                "{text:?} overlaps {other:?} in the browser"
+            );
+        }
+    }
     assert!(drawn > 100, "only {drawn} texts drawn");
 }
 
@@ -213,11 +233,6 @@ fn choosing_a_preset_sets_what_differs() {
     let mut window = Window::new();
     let menu = window.centre_of("Presets");
     window.click(menu);
-    window.frame(vec![]);
-    // Each bank opens its own list when the pointer rests on it.
-    let bank = window.centre_of("Clean & Space");
-    window.frame(vec![Event::PointerMoved(bank)]);
-    window.frame(vec![]);
     let preset = window.centre_of("Slapback");
     window.click(preset);
     let requests = window.requests();
@@ -342,11 +357,83 @@ fn clicking_a_layer_shows_its_effects_and_only_its_light_switches_it() {
 
 #[test]
 fn a_preset_fills_the_layer_shown_and_leaves_the_others_alone() {
-    let window = Window::new();
-    let preset = PRESETS.iter().find(|preset| preset.name == "Slapback").unwrap();
+    let mut window = Window::new();
+    window.editor.layer = 1;
+    let index = window.editor.library.find("Slapback").unwrap();
     let host = GuiContext::new(window.host.clone());
-    preset.apply(&window.editor.params, 1, &host);
+    window.editor.handle(Some(Request::Load(index)), &host);
     let requests = window.requests();
     assert!(requests.iter().all(|(_, name, _)| name.starts_with("Layer 2 ")), "{requests:?}");
     assert!(requests.contains(&("set", "Layer 2 On".to_owned(), 1.0)));
+}
+
+#[test]
+fn the_arrows_go_through_the_sounds_the_browser_lists() {
+    let mut window = Window::new();
+    let host = GuiContext::new(window.host.clone());
+    let listed = window.editor.browser.listed(&window.editor.library);
+    let name = |window: &Window, index: usize| window.editor.library.sounds[index].name.clone();
+    window.editor.step(true, &host);
+    assert_eq!(window.editor.params.sound_name(0), name(&window, listed[0]));
+    window.editor.step(false, &host);
+    assert_eq!(window.editor.params.sound_name(0), name(&window, listed[listed.len() - 1]));
+}
+
+#[test]
+fn searching_narrows_the_sounds() {
+    let mut window = Window::new();
+    let menu = window.centre_of("Presets");
+    window.click(menu);
+    let search = window.centre_of("Search");
+    window.click(search);
+    window.frame(vec![Event::Text("SLAP".to_owned())]);
+    let listed = window.editor.browser.listed(&window.editor.library);
+    assert!(!listed.is_empty());
+    for index in listed {
+        assert!(window.editor.library.sounds[index].name.to_lowercase().contains("slap"));
+    }
+}
+
+#[test]
+fn an_effects_menu_sets_only_that_effect() {
+    let mut window = Window::new();
+    window.show(Page::Drive);
+    let (rect, _) = cells(
+        pos2(MARGIN, 2.0 * GAP + MARGIN - GAP + HEADER_HEIGHT + LAYERS_HEIGHT),
+        Page::Drive.layout(),
+    )
+    .nth(1)
+    .unwrap();
+    window.click(pos2(rect.right() - 20.0, rect.top() + 16.0));
+    window.frame(vec![]);
+    let layer = &window.editor.params.layers[0];
+    let first = window.editor.library.for_effect(layer, Stage::Drive)[0].0.name.clone();
+    let entry = window.centre_of(&first);
+    window.click(entry);
+    let requests = window.requests();
+    assert!(requests.contains(&("set", "Drive On".to_owned(), 1.0)), "{requests:?}");
+    assert!(requests.iter().all(|(_, name, _)| name.starts_with("Drive ")), "{requests:?}");
+}
+
+#[test]
+fn a_stack_is_named_after_its_sounds() {
+    let mut window = Window::new();
+    let host = GuiContext::new(window.host.clone());
+    for name in ["Slapback", "Large Hall", "Large Hall"] {
+        let index = window.editor.library.find(name).unwrap();
+        window.editor.handle(Some(Request::Add(index)), &host);
+    }
+    assert_eq!(window.editor.params.sound_name(0), "Slapback + Large Hall");
+}
+
+#[test]
+fn the_names_of_the_sounds_are_saved_with_the_project() {
+    let window = Window::new();
+    window.editor.params.set_sound_name(0, "Slapback".to_owned());
+    let saved = window.editor.params.serialize_fields();
+    let params = EightfoldParams::default();
+    params.deserialize_fields(&saved);
+    assert_eq!(params.sound_name(0), "Slapback");
+    params.deserialize_fields(&Default::default());
+    assert_eq!(params.sound_name(0), "");
 }

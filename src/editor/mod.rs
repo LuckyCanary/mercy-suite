@@ -1,3 +1,4 @@
+mod browser;
 mod controls;
 mod meters;
 mod order;
@@ -6,11 +7,10 @@ mod tests;
 mod theme;
 mod tuner;
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
-use egui::{
-    self, Align2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, Visuals, pos2, vec2,
-};
+use egui::{self, Align2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, Visuals, pos2, vec2};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
 use nice_plug::prelude::*;
@@ -19,10 +19,11 @@ use nice_plug_egui::{
     create_egui_editor,
 };
 
-use crate::dsp::LAYERS;
+use crate::dsp::{LAYERS, Stage};
+use crate::library::{self, Library};
 use crate::params::{EightfoldParams, LayerParams};
-use crate::presets::{Bank, PRESETS};
-use controls::{KNOB_SIZE, Origin, chip, knob, light, power_switch, slider};
+use browser::{Browser, EffectMenus, Request};
+use controls::{KNOB_SIZE, Origin, arrow, chip, knob, light, power_switch, slider};
 pub use meters::Meters;
 use meters::{Bars, draw_reduction};
 use tuner::Needle;
@@ -142,6 +143,10 @@ pub struct EightfoldEditor {
     page: Page,
     /// The layer whose effects the pages show.
     layer: usize,
+    library: Library,
+    browser: Browser,
+    /// Why the last sound could not be saved or deleted, or empty.
+    notice: String,
     /// Only there while the window is open.
     host: Option<GuiContext>,
 }
@@ -159,6 +164,9 @@ pub fn create(
         needle: Needle::default(),
         page: Page::default(),
         layer: 0,
+        library: Library::open(library::default_folder()),
+        browser: Browser::default(),
+        notice: String::new(),
         host: None,
     };
     create_egui_editor(state, repaint, EguiNiceSettings::new().with_tile("Eightfold"), editor)
@@ -173,6 +181,7 @@ impl NiceEguiApp for EightfoldEditor {
     ) -> Result<(), baseview::HandlerError> {
         context.set_visuals(Visuals::dark());
         self.host = Some(host);
+        self.library.refresh();
         Ok(())
     }
 
@@ -180,7 +189,10 @@ impl NiceEguiApp for EightfoldEditor {
         if let Some(host) = self.host.clone() {
             self.draw(ui, &host);
         }
-        if frame.baseview_window().has_focus() && !ui.input(|input| input.pointer.any_down()) {
+        if frame.baseview_window().has_focus()
+            && !ui.input(|input| input.pointer.any_down())
+            && !ui.ctx().egui_wants_keyboard_input()
+        {
             return_keyboard_focus();
         }
     }
@@ -191,7 +203,7 @@ impl NiceEguiApp for EightfoldEditor {
 }
 
 /// The window framework takes the keyboard on every click and then swallows all keys, so the space
-/// bar would no longer start and stop the DAW. Nothing here needs the keyboard.
+/// bar would no longer start and stop the DAW. Only the text fields need the keyboard, while in use.
 #[cfg(windows)]
 fn return_keyboard_focus() {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
@@ -227,8 +239,26 @@ impl EightfoldEditor {
         self.draw_layers(ui, &host.param_setter(), strip);
 
         let top_left = strip + vec2(0.0, LAYERS_HEIGHT + GAP);
-        let mut board =
-            Board { ui, setter: &host.param_setter(), cells: cells(top_left, self.page.layout()) };
+        if self.browser.is_open {
+            let (library, notice) = (&self.library, &self.notice);
+            let request =
+                self.browser.draw(ui, library, &self.params, self.layer, notice, top_left);
+            self.handle(request, host);
+            return;
+        }
+
+        let menus = EffectMenus {
+            library: &self.library,
+            layer: self.shown(),
+            notice: &self.notice,
+            request: RefCell::new(None),
+        };
+        let mut board = Board {
+            ui,
+            setter: &host.param_setter(),
+            menus: &menus,
+            cells: cells(top_left, self.page.layout()),
+        };
         match self.page {
             Page::Dynamics => self.draw_dynamics(&mut board),
             Page::Drive => self.draw_drive(&mut board),
@@ -242,6 +272,69 @@ impl EightfoldEditor {
             }
         }
         debug_assert!(board.cells.next().is_none(), "a card for every place in the layout");
+        let request = menus.request.into_inner();
+        self.handle(request, host);
+    }
+
+    fn handle(&mut self, request: Option<Request>, host: &GuiContext) {
+        let Some(request) = request else { return };
+        self.notice.clear();
+        match request {
+            Request::Load(index) => {
+                let sound = &self.library.sounds[index];
+                library::apply(&sound.targets(&self.params, self.layer), host);
+                let name = sound.name.clone();
+                self.params.set_sound_name(self.layer, name);
+            }
+            Request::Add(index) => {
+                let sound = &self.library.sounds[index];
+                library::apply(&sound.added_targets(self.shown()), host);
+                let name = match self.params.sound_name(self.layer) {
+                    before if before.is_empty() => sound.name.clone(),
+                    before if before.split(" + ").any(|part| part == sound.name) => before,
+                    before => format!("{before} + {}", sound.name),
+                };
+                self.params.set_sound_name(self.layer, name);
+            }
+            Request::SetEffect(targets) => library::apply(&targets, host),
+            Request::Save(stage, name) => {
+                match self.library.save(&self.params, self.layer, stage, &name) {
+                    Ok(()) if stage.is_none() => {
+                        self.browser.name.clear();
+                        self.params.set_sound_name(self.layer, name);
+                    }
+                    Ok(()) => {}
+                    Err(error) => self.notice = format!("Could not save {name}: {error}"),
+                }
+            }
+            Request::Delete(stage, name) => {
+                if let Err(error) = self.library.delete(stage, &name) {
+                    self.notice = format!("Could not delete {name}: {error}");
+                }
+            }
+            Request::Refresh => self.library.refresh(),
+        }
+    }
+
+    /// Loads the sound before or after the current one among those the browser lists.
+    fn step(&mut self, forward: bool, host: &GuiContext) {
+        let listed = self.browser.listed(&self.library);
+        let name = self.params.sound_name(self.layer);
+        // A stack goes on from the sound it started with.
+        let current = self
+            .library
+            .find(&name)
+            .or_else(|| self.library.find(name.split(" + ").next()?))
+            .and_then(|current| listed.iter().position(|index| *index == current));
+        let count = listed.len();
+        let next = match (current, forward) {
+            _ if count == 0 => return,
+            (Some(place), true) => (place + 1) % count,
+            (Some(place), false) => (place + count - 1) % count,
+            (None, true) => 0,
+            (None, false) => count - 1,
+        };
+        self.handle(Some(Request::Load(listed[next])), host);
     }
 
     fn shown(&self) -> &LayerParams {
@@ -624,8 +717,9 @@ impl EightfoldEditor {
             let response = ui.interact(tab, egui::Id::unique(("page", index)), Sense::click());
             if response.clicked() {
                 self.page = page;
+                self.browser.is_open = false;
             }
-            let selected = self.page == page;
+            let selected = self.page == page && !self.browser.is_open;
             if selected || response.hovered() {
                 ui.painter().rect_filled(tab, 6.0, theme::CARD);
             }
@@ -665,27 +759,33 @@ impl EightfoldEditor {
             tuner::draw_button(ui, tuner);
         }
 
-        let menu = Rect::from_min_size(
-            pos2(header.right() - 300.0, header.center().y - 12.0),
-            vec2(80.0, 24.0),
-        );
-        ui.scope_builder(UiBuilder::new().max_rect(menu), |ui| {
-            ui.menu_button("Presets", |ui| {
-                for bank in Bank::ALL {
-                    ui.menu_button(bank.name(), |ui| {
-                        for preset in PRESETS.iter().filter(|preset| preset.bank == bank) {
-                            if ui.button(preset.name).clicked() {
-                                preset.apply(&self.params, self.layer, host);
-                                ui.close();
-                            }
-                        }
-                    });
-                }
-            });
-        });
+        let middle = header.center().y;
+        let place = |left: f32, width: f32| {
+            Rect::from_min_size(pos2(header.left() + left, middle - 12.0), vec2(width, 24.0))
+        };
+        if arrow(ui, place(810.0, 20.0), egui::Id::unique("previous sound"), Vec2::LEFT).clicked() {
+            self.step(false, host);
+        }
+        if arrow(ui, place(954.0, 20.0), egui::Id::unique("next sound"), Vec2::RIGHT).clicked() {
+            self.step(true, host);
+        }
+        let name = self.params.sound_name(self.layer);
+        let sound = self.library.find(&name).map(|index| &self.library.sounds[index]);
+        let changed =
+            sound.is_some_and(|sound| !library::are_set(&sound.targets(&self.params, self.layer)));
+        let label = match (name.is_empty(), changed) {
+            (true, _) => "Presets".to_owned(),
+            (false, true) => format!("* {name}"),
+            (false, false) => name,
+        };
+        let button = egui::Button::selectable(self.browser.is_open, label).truncate();
+        if ui.put(place(832.0, 120.0), button.frame_when_inactive(true)).clicked() {
+            self.browser.is_open = !self.browser.is_open;
+            self.library.refresh();
+        }
 
         let output = Rect::from_min_max(
-            pos2(header.right() - 160.0, header.center().y - 6.0),
+            pos2(header.right() - 100.0, header.center().y - 6.0),
             pos2(header.right(), header.center().y + 6.0),
         );
         ui.painter().text(
@@ -733,13 +833,23 @@ fn cells(top_left: egui::Pos2, layout: &'static [&'static [usize]]) -> impl Cell
 struct Board<'a, Cells> {
     ui: &'a Ui,
     setter: &'a ParamSetter<'a>,
+    menus: &'a EffectMenus<'a>,
     cells: Cells,
 }
 
 impl<'a, C: Cells> Board<'a, C> {
     fn card(&mut self, name: &str, power: &BoolParam) -> Card<'a> {
         let (rect, place) = self.cells.next().expect("a place in the layout for every card");
-        Card::new(self.ui, self.setter, rect, place, name, Some(power))
+        let mut card = Card::new(self.ui, self.setter, rect, place, name, Some(power));
+        let layer = self.menus.layer;
+        // The limiter is no layer's effect, and has no presets of its own.
+        if let Some(stage) =
+            Stage::ALL.into_iter().find(|stage| std::ptr::eq(layer.switch(*stage), power))
+        {
+            let button = card.extra(vec2(20.0, 20.0));
+            self.menus.draw(self.ui, button, stage);
+        }
+        card
     }
 
     /// A card that is always on, so it has no switch.

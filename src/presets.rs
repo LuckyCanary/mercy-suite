@@ -1,7 +1,4 @@
-use nice_plug::context::gui::GuiContext;
-use nice_plug::prelude::*;
-
-use crate::params::EightfoldParams;
+use crate::dsp::Stage;
 
 /// Groups of presets, each its own list in the menu.
 #[derive(Clone, Copy, PartialEq)]
@@ -53,10 +50,12 @@ impl Bank {
 
 /// Settings that differ from the defaults, by the parameter ids of the first layer, in the units of the knob
 /// (percentages from 0 to 1, switches 0 or 1).
+pub type Values = &'static [(&'static str, f32)];
+
 pub struct Preset {
     pub name: &'static str,
     pub bank: Bank,
-    values: &'static [(&'static str, f32)],
+    pub values: Values,
 }
 
 pub const PRESETS: &[Preset] = &[
@@ -1950,68 +1949,128 @@ pub const PRESETS: &[Preset] = &[
     },
 ];
 
-impl Preset {
-    /// The normalized value under this preset of everything it sets: one layer's effects, level and
-    /// switch, but not where or whether it is heard beside the others. What the layers share is
-    /// only set while no other layer is on.
-    fn targets(&self, params: &EightfoldParams, layer: usize) -> Vec<(ParamPtr, f32)> {
-        let mut others = params.layers.iter().enumerate().filter(|(index, _)| *index != layer);
-        let mut map = params.layers[layer].param_map();
-        if others.all(|(_, other)| !other.mix.on.value()) {
-            map.extend(params.trim.param_map());
-            map.extend(params.limiter.param_map());
-        }
-        map.into_iter()
-            .filter(|(id, ..)| !["ly_pn", "ly_mt", "ly_so"].contains(&id.as_str()))
-            .map(|(id, param, _)| {
-                let value = self.values.iter().find(|(name, _)| *name == id);
-                // SAFETY: the pointers stay valid as long as `params`, which outlives this call.
-                let target = unsafe {
-                    match value {
-                        _ if id == "ly_on" => 1.0,
-                        Some((_, value)) => param.preview_normalized(*value),
-                        None => param.default_normalized_value(),
-                    }
-                };
-                (param, target)
-            })
-            .collect()
-    }
-
-    pub fn apply(&self, params: &EightfoldParams, layer: usize, host: &GuiContext) {
-        for (param, target) in self.targets(params, layer) {
-            // SAFETY: as in `targets`, and each change is wrapped in its own begin and end.
-            unsafe {
-                if param.unmodulated_normalized_value() != target {
-                    host.raw_begin_set_parameter(param);
-                    host.raw_set_parameter_normalized(param, target);
-                    host.raw_end_set_parameter(param);
-                }
-            }
-        }
-    }
-}
+/// Settings for a single effect that no whole sound shows off. The menu on its card lists them
+/// before what the whole sounds do with it.
+pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
+    (
+        Stage::Gate,
+        "Light Cleanup",
+        &[("gt_th", -60.0), ("gt_ra", 3.0), ("gt_rg", 15.0), ("gt_re", 250.0)],
+    ),
+    (
+        Stage::Gate,
+        "Tight Metal",
+        &[("gt_th", -42.0), ("gt_ra", 20.0), ("gt_rg", 60.0), ("gt_at", 0.5), ("gt_re", 40.0)],
+    ),
+    (
+        Stage::Gate,
+        "Slow Fade",
+        &[("gt_th", -55.0), ("gt_ra", 4.0), ("gt_rg", 30.0), ("gt_at", 5.0), ("gt_re", 600.0)],
+    ),
+    (Stage::Sustainer, "Gentle Hold", &[("su_su", 0.4)]),
+    (Stage::Sustainer, "Blooming Octave", &[("su_su", 0.8), ("su_bl", 0.5), ("su_bt", 3.0)]),
+    (
+        Stage::Sustainer,
+        "Quick Twelfth",
+        &[("su_su", 0.8), ("su_bl", 0.6), ("su_hm", 1.0), ("su_bt", 1.0)],
+    ),
+    (Stage::Octaver, "Bass Double", &[("oc_o1", 0.8), ("oc_tn", 400.0)]),
+    (Stage::Octaver, "Two Down", &[("oc_o1", 0.5), ("oc_o2", 0.6), ("oc_tn", 500.0)]),
+    (Stage::Octaver, "Octave Only", &[("oc_o1", 1.0), ("oc_dr", 0.0), ("oc_tn", 1_000.0)]),
+    (Stage::Wah, "Slow Sweep", &[("wh_rt", 0.4)]),
+    (Stage::Wah, "Auto-Wah Funk", &[("wh_ev", 1.0), ("wh_sn", 0.6), ("wh_rs", 5.0)]),
+    (
+        Stage::Wah,
+        "Bass Envelope",
+        &[("wh_ev", 1.0), ("wh_lo", 150.0), ("wh_hi", 1_200.0), ("wh_rs", 2.5), ("wh_mx", 0.7)],
+    ),
+    (Stage::Saturation, "Warm Touch", &[("st_dr", 5.0), ("st_tn", 12_000.0)]),
+    (Stage::Saturation, "Thick Tape", &[("st_dr", 15.0), ("st_tn", 7_000.0)]),
+    (Stage::Saturation, "Parallel Grit", &[("st_dr", 26.0), ("st_tn", 6_000.0), ("st_mx", 0.35)]),
+    (Stage::Crusher, "Old Sampler", &[("cr_bt", 12.0), ("cr_ds", 2.0)]),
+    (Stage::Crusher, "Game Console", &[("cr_bt", 4.0), ("cr_ds", 6.0)]),
+    (Stage::Crusher, "Dust", &[("cr_bt", 6.0), ("cr_ds", 3.0), ("cr_mx", 0.3)]),
+    (Stage::Amp, "Glassy Clean", &[("am_ty", 0.0), ("am_gn", 12.0), ("am_tr", 3.0)]),
+    (Stage::Amp, "Edge of Breakup", &[("am_ty", 1.0), ("am_gn", 9.0)]),
+    (
+        Stage::Amp,
+        "Tight Rhythm",
+        &[("am_ty", 2.0), ("am_gn", 14.0), ("am_bs", -2.0), ("am_md", 2.0)],
+    ),
+    (Stage::Amp, "Bass Growl", &[("am_ty", 3.0), ("am_gn", 24.0), ("am_md", 3.0)]),
+    (Stage::Cabinet, "Small Combo", &[("cb_ty", 0.0)]),
+    (Stage::Cabinet, "Dark British", &[("cb_ty", 1.0), ("cb_pr", -4.0)]),
+    (Stage::Cabinet, "Bright American", &[("cb_ty", 2.0), ("cb_pr", 3.0)]),
+    (Stage::Cabinet, "Bass Cabinet", &[("cb_ty", 3.0)]),
+    (Stage::Sequencer, "Slow Eighths", &[("sq_dv", 5.0)]),
+    (Stage::Sequencer, "Gliding Triplets", &[("sq_dv", 3.0), ("sq_gl", 0.5)]),
+    (Stage::Sequencer, "Shadow Steps", &[("sq_mx", 0.4)]),
+    (Stage::Swell, "Quick Violin", &[("sw_at", 120.0)]),
+    (Stage::Swell, "Slow Pad", &[("sw_at", 1_200.0)]),
+    (Stage::Vocoder, "Clear Words", &[("vc_rs", 5.0), ("vc_hs", 0.5)]),
+    (Stage::Vocoder, "Smooth Robot", &[("vc_rs", 40.0), ("vc_hs", 0.15)]),
+    (Stage::Vocoder, "Voice and Guitar", &[("vc_mx", 0.5)]),
+    (Stage::RingMod, "Metal Bell", &[("rm_fq", 640.0), ("rm_mx", 0.5)]),
+    (Stage::RingMod, "Slow Barber Pole", &[("rm_md", 1.0), ("rm_fq", 2.0), ("rm_mx", 0.5)]),
+    (Stage::RingMod, "Sinking Shift", &[("rm_md", 2.0), ("rm_fq", 30.0)]),
+    (Stage::Flanger, "Slow Jet", &[("fg_rt", 0.08), ("fg_dp", 0.9), ("fg_fb", 0.75)]),
+    (Stage::Flanger, "Hollow", &[("fg_rt", 0.15), ("fg_fb", -0.7)]),
+    (Stage::Flanger, "Fast Shimmer", &[("fg_rt", 1.5), ("fg_dp", 0.25), ("fg_fb", 0.2)]),
+    (Stage::Flanger, "Subtle Motion", &[("fg_dp", 0.4), ("fg_fb", 0.1), ("fg_mx", 0.3)]),
+    (Stage::Phaser, "Slow Swirl", &[("ph_rt", 0.12), ("ph_dp", 0.8)]),
+    (Stage::Phaser, "Vintage Chew", &[("ph_rt", 0.8), ("ph_dp", 0.7), ("ph_fb", 0.65)]),
+    (Stage::Phaser, "Fast Wobble", &[("ph_rt", 4.0), ("ph_dp", 0.4), ("ph_fb", 0.2)]),
+    (Stage::Tremolo, "Gentle Pulse", &[("tr_rt", 3.5), ("tr_dp", 0.35)]),
+    (Stage::Tremolo, "Choppy Eighths", &[("tr_sy", 1.0), ("tr_dp", 1.0), ("tr_sh", 0.9)]),
+    (Stage::Tremolo, "Slow Pan", &[("tr_rt", 0.5), ("tr_dp", 0.8), ("tr_pn", 1.0)]),
+    (Stage::Rotary, "Fast Horn", &[("ro_fs", 1.0)]),
+    (Stage::Rotary, "Slow Drift", &[("ro_dp", 0.5), ("ro_mx", 0.7)]),
+    (Stage::Rotary, "Full Spin", &[("ro_fs", 1.0), ("ro_dp", 1.0)]),
+    (Stage::TranceGate, "Offbeats", &[("tg_pt", 2.0)]),
+    (Stage::TranceGate, "Gallop", &[("tg_pt", 4.0), ("tg_ln", 0.6)]),
+    (Stage::TranceGate, "Three Three Two", &[("tg_pt", 5.0), ("tg_ln", 0.9)]),
+    (Stage::TranceGate, "Soft Pulse", &[("tg_pt", 1.0), ("tg_dp", 0.6), ("tg_sm", 20.0)]),
+    (Stage::Glitch, "Fast Stutter", &[("gl_dv", 0.0)]),
+    (Stage::Glitch, "Reverse Eighths", &[("gl_md", 1.0), ("gl_dv", 5.0)]),
+    (Stage::Glitch, "Long Tape Stop", &[("gl_md", 2.0), ("gl_st", 1_500.0)]),
+    (Stage::Pump, "Gentle Breath", &[("pu_dp", 0.35), ("pu_re", 0.8)]),
+    (Stage::Pump, "Hard Sidechain", &[("pu_dp", 1.0), ("pu_re", 0.5)]),
+    (Stage::Pump, "Half-Note Heave", &[("pu_dv", 11.0), ("pu_dp", 0.7), ("pu_re", 0.8)]),
+    (Stage::Pump, "Eighth Chop", &[("pu_dv", 5.0), ("pu_dp", 0.9), ("pu_re", 0.4)]),
+    (Stage::Width, "Mono", &[("wd_wd", 0.0)]),
+    (Stage::Width, "Slightly Wider", &[("wd_wd", 1.15), ("wd_mn", 100.0)]),
+    (Stage::Width, "Very Wide", &[("wd_wd", 1.8), ("wd_mn", 200.0)]),
+];
 
 #[cfg(test)]
 mod tests {
+    use nice_plug::prelude::*;
+
     use super::*;
+    use crate::params::{EightfoldParams, stage_prefix};
 
     #[test]
     fn presets_only_use_known_settings_within_their_range() {
         let params = EightfoldParams::default();
         let map = params.param_map();
-        for preset in PRESETS {
-            for (id, value) in preset.values {
+        let whole = PRESETS.iter().map(|preset| (preset.name, preset.values));
+        let single = EFFECT_PRESETS.iter().map(|(stage, name, values)| {
+            let prefix = stage_prefix(*stage);
+            assert!(values.iter().all(|(id, _)| id.starts_with(prefix)), "{name}: other effects");
+            (*name, *values)
+        });
+        for (name, values) in whole.chain(single) {
+            for (id, value) in values {
                 let (_, param, _) = map
                     .iter()
                     .find(|(known, ..)| known == id)
-                    .unwrap_or_else(|| panic!("{}: no parameter {id}", preset.name));
+                    .unwrap_or_else(|| panic!("{}: no parameter {id}", name));
                 // SAFETY: `params` is still alive.
                 let stored = unsafe { param.preview_plain(param.preview_normalized(*value)) };
                 assert!(
                     (stored - value).abs() <= 1e-3 * value.abs().max(1.0),
                     "{}: {id} = {value} becomes {stored}",
-                    preset.name
+                    name
                 );
             }
         }
@@ -2030,6 +2089,8 @@ pub(crate) mod report {
 
     use super::*;
     use crate::dsp::chain::Chain;
+    use crate::library::Sound;
+    use crate::params::EightfoldParams;
 
     const RATE: f32 = 48_000.0;
     /// Seconds of each recording used.
@@ -2101,7 +2162,7 @@ pub(crate) mod report {
     }
 
     fn set(params: &EightfoldParams, preset: &Preset) {
-        for (param, target) in preset.targets(params, 0) {
+        for (param, target) in Sound::from(preset).targets(params, 0) {
             // SAFETY: `params` is alive and nothing else uses it.
             unsafe {
                 param._internal_set_normalized_value(target);

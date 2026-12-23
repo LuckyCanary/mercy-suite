@@ -108,12 +108,20 @@ USE
   monitoring live. A single string can't be retuned in software, so for
   drop tunings tune your low E to D yourself and use Drop C, B or A (from
   Drop D).
-- "Presets" at the top has starting points in banks: Clean & Space,
-  Drive & Sustain, Modulation, Pitch & Harmony, Strings, Brass & Winds,
-  Keys, Synths, Bass & Tunings, and Mixing (for vocals, drums and the
-  master). The instruments in Strings, Brass & Winds and Synths play
-  single notes through the synth voice. To save your own in Reaper, use
-  the + button at the top of the FX window.
+- "Presets" at the top opens every sound: search, or pick a bank on the
+  left. Click one to load it into the layer you have selected. The arrows
+  beside the name go through the sounds listed. A * means you have changed
+  something since.
+- To stack sounds, click the + beside one: it brings its own effects and
+  leaves the others you already have alone.
+- The small arrow on each effect's title has presets for that effect only,
+  so you can build a sound one effect at a time. The list stays open while
+  you try them.
+- To save your own, type a name at the top right of the Presets page, or at
+  the bottom of an effect's list. They are kept in %APPDATA%\Eightfold\Presets
+  and appear in every project.
+- The instruments in Strings, Brass & Winds and Synths play single notes
+  through the synth voice.
 
 UNINSTALL
 Delete the "Eightfold.vst3" folder again.

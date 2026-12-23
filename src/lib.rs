@@ -1,5 +1,6 @@
 mod dsp;
 mod editor;
+mod library;
 mod params;
 mod presets;
 

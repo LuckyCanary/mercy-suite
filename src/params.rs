@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use nice_plug::plugin::ParamValue;
 use nice_plug::prelude::*;
@@ -22,6 +23,23 @@ pub struct EightfoldParams {
     pub trim: TrimParams,
     pub limiter: LimiterParams,
     pub layers: [LayerParams; LAYERS],
+    /// The sound each layer was last given, by name, or empty. Only the window uses it.
+    sounds: Mutex<[String; LAYERS]>,
+}
+
+impl EightfoldParams {
+    pub fn sound_name(&self, layer: usize) -> String {
+        self.sounds.lock().unwrap_or_else(|error| error.into_inner())[layer].clone()
+    }
+
+    pub fn set_sound_name(&self, layer: usize, name: String) {
+        self.sounds.lock().unwrap_or_else(|error| error.into_inner())[layer] = name;
+    }
+}
+
+/// Where a layer's sound is kept in a saved state.
+fn sound_key(layer: usize) -> String {
+    format!("l{}_sound", layer + 1)
 }
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -50,6 +68,19 @@ unsafe impl Params for EightfoldParams {
             map.extend(params);
         }
         map
+    }
+
+    fn serialize_fields(&self) -> BTreeMap<String, String> {
+        let sounds = self.sounds.lock().unwrap_or_else(|error| error.into_inner());
+        sounds.iter().enumerate().map(|(layer, name)| (sound_key(layer), name.clone())).collect()
+    }
+
+    /// States from before the names were kept have none.
+    fn deserialize_fields(&self, saved: &BTreeMap<String, String>) {
+        let mut sounds = self.sounds.lock().unwrap_or_else(|error| error.into_inner());
+        for (layer, name) in sounds.iter_mut().enumerate() {
+            *name = saved.get(&sound_key(layer)).cloned().unwrap_or_default();
+        }
     }
 }
 
@@ -174,6 +205,11 @@ const PLACES: [(&str, &str); Stage::ALL.len()] = [
 
 pub fn stage_name(stage: Stage) -> &'static str {
     PLACES[stage as usize].1
+}
+
+/// What the ids of an effect's settings start with.
+pub fn stage_prefix(stage: Stage) -> &'static str {
+    PLACES[stage as usize].0.trim_end_matches("pl")
 }
 
 /// Where each effect sits in the chain, counted from 0. Effects with the same place keep their
@@ -1645,6 +1681,7 @@ impl Default for EightfoldParams {
                 0 => LayerParams::new("", true),
                 _ => LayerParams::new(&format!("Layer {} ", index + 1), false),
             }),
+            sounds: Mutex::default(),
         }
     }
 }
