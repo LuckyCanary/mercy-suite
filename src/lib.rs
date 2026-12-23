@@ -1,9 +1,11 @@
 mod dsp;
 mod editor;
+mod files;
 mod library;
 mod modulation;
 mod params;
 mod presets;
+mod wav;
 
 use std::sync::Arc;
 use std::time::Instant;

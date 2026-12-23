@@ -3,6 +3,7 @@ mod cards;
 mod chain;
 mod controls;
 mod faces;
+mod files;
 mod help;
 mod level;
 mod meters;
@@ -31,6 +32,7 @@ use browser::{Browser, EffectMenus, Request};
 use cards::{CARD_HEIGHT, Card};
 use chain::Chain;
 use controls::{Control, GENERAL_HINT, Hand, Notes, Origin, Panel, arrow, cut_text};
+use files::Picker;
 use meters::Bars;
 pub use meters::Meters;
 use tuner::Needle;
@@ -118,7 +120,8 @@ impl Page {
         }
     }
 
-    /// The page's cards, row by row. Reading order is the default order of the sound.
+    /// The page's cards, row by row. Reading order is about the default order of the sound, as far
+    /// as the knobs fit the rows.
     fn rows(self) -> &'static [&'static [Item]] {
         use Item::{Effect, Envelope, Lfo, Limiter, Macros, Note, Trim};
         use Stage::*;
@@ -131,9 +134,9 @@ impl Page {
                 &[Effect(Filter), Effect(Sustainer), Limiter],
             ],
             Page::Drive => &[
-                &[Effect(Octaver), Effect(Drive)],
-                &[Effect(Saturation), Effect(Crusher)],
-                &[Effect(Amp), Effect(Cabinet)],
+                &[Effect(Drive), Effect(Saturation)],
+                &[Effect(Octaver), Effect(Amp)],
+                &[Effect(Crusher), Effect(Cabinet)],
             ],
             Page::Modulation => &[
                 &[Effect(Wah), Effect(RingMod), Effect(Chorus)],
@@ -183,6 +186,7 @@ pub struct EightfoldEditor {
     layer: usize,
     library: Library,
     browser: Browser,
+    picker: Picker,
     /// Why the last sound could not be saved or deleted, or empty.
     notice: String,
     /// Only there while the window is open.
@@ -206,6 +210,7 @@ pub fn create(
         layer: 0,
         library: Library::open(library::default_folder()),
         browser: Browser::default(),
+        picker: Picker::default(),
         notice: String::new(),
         host: None,
     };
@@ -309,6 +314,10 @@ impl EightfoldEditor {
             notice: &self.notice,
             request: RefCell::new(None),
         };
+        if self.picker.is_open() {
+            self.picker.draw(ui, hand, top_left);
+            return None;
+        }
         if self.page == Page::Chain {
             self.chain.draw(ui, hand, self.layer, &menus, &self.bars, top_left);
             return menus.request.into_inner();
@@ -422,13 +431,15 @@ impl EightfoldEditor {
                 let sound = &self.library.sounds[index];
                 self.chain.keep_only(params, self.layer, &sound.effects(layer));
                 let (copies, assignments) = (sound.copies(), sound.assignments());
-                let changes_chain = !(copies.is_empty()
-                    && assignments.is_empty()
-                    && params.copies(self.layer).is_empty()
-                    && params.assignments(self.layer).is_empty());
+                let targets = sound.targets(params, self.layer);
+                let changes_chain = targets.changes_files()
+                    || !(copies.is_empty()
+                        && assignments.is_empty()
+                        && params.copies(self.layer).is_empty()
+                        && params.assignments(self.layer).is_empty());
                 params.set_chain(self.layer, copies, assignments);
                 params.set_sound_name(self.layer, sound.name.clone());
-                library::apply(&sound.targets(params, self.layer), host);
+                library::apply(&targets, host);
                 if changes_chain {
                     hand.mark_edit();
                 }
@@ -436,7 +447,9 @@ impl EightfoldEditor {
             Request::Add(index) => {
                 let sound = &self.library.sounds[index];
                 let sources = sound.added_sources(params, self.layer);
-                let changes_chain = !(sound.copies().is_empty() && sound.assignments().is_empty());
+                let targets = sound.added_targets(layer);
+                let changes_chain = targets.changes_files()
+                    || !(sound.copies().is_empty() && sound.assignments().is_empty());
                 sound.add_chain(params, self.layer);
                 let name = match params.sound_name(self.layer) {
                     before if before.is_empty() => sound.name.clone(),
@@ -444,13 +457,19 @@ impl EightfoldEditor {
                     before => format!("{before} + {}", sound.name),
                 };
                 params.set_sound_name(self.layer, name);
-                library::apply(&sound.added_targets(layer), host);
+                library::apply(&targets, host);
                 library::apply(&sources, host);
                 if changes_chain {
                     hand.mark_edit();
                 }
             }
-            Request::SetEffect(Link::First(_), targets) => library::apply(&targets, host),
+            Request::SetEffect(Link::First(_), targets) => {
+                let changes_files = targets.changes_files();
+                library::apply(&targets, host);
+                if changes_files {
+                    hand.mark_edit();
+                }
+            }
             Request::SetEffect(Link::Copy(_), targets) => hand.change_copy(&targets),
             Request::Save(link, name) => {
                 match self.library.save(params, self.layer, link.as_ref(), &name) {
@@ -468,7 +487,9 @@ impl EightfoldEditor {
                 }
             }
             Request::Refresh => self.library.refresh(),
+            Request::PickFile(slot, purpose) => self.picker.open(slot, purpose),
         }
+        self.params.load_files();
     }
 
     /// Loads the sound before or after the current one among those the browser lists.
@@ -511,6 +532,7 @@ impl EightfoldEditor {
             );
             if response.clicked() {
                 self.layer = index;
+                self.picker.close();
             }
             let selected = self.layer == index;
             let body = if selected { theme::RAISED } else { theme::CARD };
@@ -572,6 +594,7 @@ impl EightfoldEditor {
             if response.clicked() {
                 self.page = page;
                 self.browser.is_open = false;
+                self.picker.close();
             }
             let selected = self.page == page && !self.browser.is_open;
             if selected || response.hovered() {

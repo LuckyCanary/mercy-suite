@@ -233,6 +233,10 @@ pub fn of(stage: Stage) -> &'static Help {
                     "How far the power stage gives way under loud chords. 100% is as the amp does.",
                 ),
                 ("Level", "How loud the amp is, without changing its tone."),
+                (
+                    "Capture",
+                    "Plays a capture of a real amp, a .nam file, instead of the built-in ones. Gain at 18 dB plays it as it was made.",
+                ),
             ],
         },
         Stage::Cabinet => &Help {
@@ -240,6 +244,19 @@ pub fn of(stage: Stage) -> &'static Help {
             controls: &[
                 ("Type", "The speakers in the cabinet."),
                 ("Presence", "Lifts or cuts the bite of the pick."),
+                ("Low cut", "Takes out rumble and boom below it."),
+                ("High cut", "Takes out fizz above it."),
+                ("Blend 1-2", "From only the first speaker file to only the second."),
+                ("Level 2", "How loud the second speaker file is beside the first."),
+                (
+                    "Align 2",
+                    "Moves the second speaker file later, or earlier to the left, which changes how the two add up.",
+                ),
+                (
+                    "Speaker 1",
+                    "Plays the recorded response of a real speaker, a WAV file, instead of the built-in cabinets.",
+                ),
+                ("Speaker 2", "Plays the recorded response of another speaker beside the first."),
             ],
         },
         Stage::Pitch => &Help {

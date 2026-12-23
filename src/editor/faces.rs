@@ -1,10 +1,13 @@
 //! Which knobs and chips each effect shows, the same for the first of its kind and its copies.
 
+use std::sync::Arc;
+
 use nice_plug::prelude::{BoolParam, Param};
 
 use super::controls::{Control, Origin};
 use crate::dsp::Stage;
 use crate::dsp::modulation::Source;
+use crate::files::FileSlot;
 use crate::modulation::{FollowerParams, LfoParams, MacroParams, NoteParams, source_name};
 use crate::params::*;
 
@@ -16,6 +19,10 @@ pub struct Face<'a> {
     pub chips: Vec<Control<'a>>,
     /// How many places behind the knobs stay free for something else.
     pub aside: usize,
+    /// The files the effect plays, by what each is.
+    pub files: Vec<(&'static str, &'a Arc<FileSlot>)>,
+    /// Knobs that do nothing as things are, by their labels.
+    pub idle: Vec<&'static str>,
 }
 
 impl<'a> Face<'a> {
@@ -224,7 +231,7 @@ fn crusher(p: &CrusherParams) -> Face<'_> {
 }
 
 fn amp(p: &AmpParams) -> Face<'_> {
-    Face::default()
+    let face = Face::default()
         .knob("Type", &p.kind)
         .knob("Gain", &p.gain)
         .centred_knob("Low cut", &p.low_cut)
@@ -235,11 +242,35 @@ fn amp(p: &AmpParams) -> Face<'_> {
         .knob("Master", &p.master)
         .knob("Sag", &p.sag)
         .centred_knob("Level", &p.level)
-        .knob("Mix", &p.mix)
+        .knob("Mix", &p.mix);
+    // A capture has the rest of the real amp built in.
+    let idle = if p.capture.file.is_ready() {
+        vec!["Type", "Low cut", "Bias", "Master", "Sag"]
+    } else {
+        Vec::new()
+    };
+    Face { files: vec![("Capture", &p.capture.file)], idle, ..face }
 }
 
 fn cabinet(p: &CabinetParams) -> Face<'_> {
-    Face::default().knob("Type", &p.kind).centred_knob("Presence", &p.presence).knob("Mix", &p.mix)
+    let face = Face::default()
+        .knob("Type", &p.kind)
+        .centred_knob("Presence", &p.presence)
+        .knob("Low cut", &p.low_cut)
+        .knob("High cut", &p.high_cut)
+        .knob("Blend 1-2", &p.blend)
+        .centred_knob("Level 2", &p.second)
+        .centred_knob("Align 2", &p.align)
+        .knob("Mix", &p.mix);
+    let [first, second] = p.responses.each_ref().map(|response| &response.file);
+    let idle = match (first.is_ready(), second.is_ready()) {
+        (true, true) => vec!["Type"],
+        (false, false) => vec!["Blend 1-2", "Level 2", "Align 2"],
+        // The first alone takes no notice of the second's level.
+        (true, false) => vec!["Type", "Blend 1-2", "Level 2", "Align 2"],
+        (false, true) => vec!["Type", "Blend 1-2", "Align 2"],
+    };
+    Face { files: vec![("Speaker 1", first), ("Speaker 2", second)], idle, ..face }
 }
 
 fn pitch(p: &PitchParams) -> Face<'_> {

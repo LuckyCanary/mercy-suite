@@ -168,12 +168,13 @@ impl Hand<'_> {
         self.end(setting);
     }
 
-    /// Changes many settings of a copy as one step.
+    /// Changes many settings of a copy, and its files, as one step.
     pub fn change_copy(&self, targets: &Targets) {
-        for (param, value) in targets {
+        for (param, value) in &targets.knobs {
             // SAFETY: targets are used up while the parameters they were made from are borrowed.
             unsafe { param._internal_set_normalized_value(*value) };
         }
+        targets.choose_files();
         self.mark_edit();
     }
 

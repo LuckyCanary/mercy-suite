@@ -86,6 +86,7 @@ impl Window {
             layer: 0,
             library: Library::open(None),
             browser: Browser::default(),
+            picker: Picker::default(),
             notice: String::new(),
             host: None,
         };
@@ -858,8 +859,14 @@ fn searching_narrows_the_sounds() {
 fn an_effects_menu_sets_only_that_effect() {
     let mut window = Window::new();
     window.show(Page::Drive);
-    let top = MARGIN + HEADER_HEIGHT + LAYERS_HEIGHT + GAP;
-    window.click(pos2(MARGIN + ROW_WIDTH - 20.0, top + 19.0));
+    // At the right end of its title, before the next card.
+    let texts = window.texts();
+    let next = texts.iter().find(|(text, _)| text == "Saturation").unwrap().1;
+    // The page and a knob are called the same, but aren't beside it.
+    let beside = |at: &Rect| (at.center().y - next.center().y).abs() < 2.0;
+    let own = texts.iter().find(|(text, at)| text == "Drive" && beside(at)).unwrap().1;
+    let right = MARGIN + next.left() - own.left() - GAP;
+    window.click(pos2(right - 20.0, own.center().y));
     window.frame(vec![]);
     let layer = &window.editor.params.layers[0];
     let first =
@@ -947,6 +954,67 @@ fn switches_can_be_moved_and_what_all_layers_share_cannot() {
     let level = window.centre_of("Pan C");
     window.right_click(level);
     assert!(!has(&mut window));
+}
+
+/// Whatever makes an effect from another one or from a preset brings the files.
+#[test]
+fn files_go_along_with_effects_and_sounds() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let folder = crate::library::tests::Folder::new("carried");
+    window.editor.library = Library::open(Some(folder.0.clone()));
+    let host = GuiContext::new(window.host.clone());
+    let request = |window: &mut Window, request| {
+        window.requests();
+        window.editor.handle(Some(request), &host);
+        window
+            .requests()
+            .iter()
+            .filter(|(action, name, _)| *action == "set" && name == "Chain Edits")
+            .count()
+    };
+    let paths = |link: &Link| -> Vec<String> {
+        link.files(&params.layers[0]).iter().map(|file| file.path()).collect()
+    };
+    let first = Link::First(Stage::Cabinet);
+    params.show(0, Stage::Cabinet, true);
+    // SAFETY: the parameters are alive and used on one thread.
+    unsafe { params.layers[0].cabinet.on.as_ptr()._internal_set_normalized_value(1.0) };
+    let files = first.files(&params.layers[0]);
+    files[1].choose("kept.wav");
+    let tile = window.tile("Cabinet");
+    window.click(tile);
+    let duplicate = window.centre_of("Duplicate");
+    window.click(duplicate);
+    let copy = Link::Copy(params.copies(0)[0].knobs.clone());
+    assert_eq!(paths(&copy), ["", "kept.wav"]);
+
+    // As a preset of the effect, for the first and a copy, and as a whole sound, replacing or added.
+    request(&mut window, Request::Save(Some(first.clone()), "Speakers".to_owned()));
+    request(&mut window, Request::Save(None, "Whole".to_owned()));
+    let find = |window: &Window, name: &str| window.editor.library.find(name).unwrap();
+    for link in [&first, &copy] {
+        link.files(&params.layers[0])[1].choose("other.wav");
+        let targets = {
+            let presets = window.editor.library.for_effect(&params.layers[0], link);
+            presets.into_iter().find(|(sound, _)| sound.name == "Speakers").unwrap().1
+        };
+        assert_eq!(request(&mut window, Request::SetEffect(link.clone(), targets)), 1, "one step");
+        assert_eq!(paths(link), ["", "kept.wav"]);
+    }
+    files[1].choose("");
+    let whole = find(&window, "Whole");
+    assert!(request(&mut window, Request::Load(whole)) > 0);
+    let all = || -> Vec<Vec<String>> {
+        let links = params.links(0).into_iter().filter(|link| link.stage() == Stage::Cabinet);
+        links.map(|link| paths(&link)).collect()
+    };
+    assert_eq!(all(), [["", "kept.wav"], ["", "kept.wav"]]);
+    files[1].choose("");
+    params.set_copies(0, Vec::new());
+    let whole = find(&window, "Whole");
+    assert!(request(&mut window, Request::Add(whole)) > 0);
+    assert_eq!(all(), [["", "kept.wav"], ["", "kept.wav"]]);
 }
 
 #[test]
@@ -1073,9 +1141,31 @@ fn draw_pages() {
         let image = window.canvas.paint(size, &shapes);
         std::fs::write(folder.join(name).with_extension("ppm"), image).unwrap();
     };
+    let folder_of_files = crate::library::tests::Folder::new("drawn");
+    std::fs::create_dir_all(&folder_of_files.0).unwrap();
+    let file = folder_of_files.0.join("Greenback SM57.wav");
+    std::fs::write(&file, crate::wav::tests::mono(48_000, &[0.5, 0.2])).unwrap();
+    let chain = crate::dsp::chain::Chain::new(48_000.0);
+    params.attach(chain.publisher(48_000.0));
+    params.layers[0].cabinet.responses[0].file.choose(file.to_str().unwrap());
+    params.layers[0].cabinet.responses[1].file.choose("gone.wav");
+    let capture = folder_of_files.0.join("Deluxe crunch.nam");
+    std::fs::write(&capture, crate::dsp::capture_files::wire(48_000, "")).unwrap();
+    params.layers[0].amp.capture.file.choose(capture.to_str().unwrap());
+    for stage in [Stage::Amp, Stage::Cabinet] {
+        // SAFETY: the parameters are alive and used on one thread.
+        unsafe { params.layers[0].switch(stage).as_ptr()._internal_set_normalized_value(1.0) };
+    }
+    params.layers[0].files().iter().for_each(|file| file.load());
     let copies = [Stage::Compressor, Stage::Drive, Stage::Delay];
     params.set_copies(0, copies.map(|stage| copy(stage, Some(Stage::Drive))).into());
     save(&mut window, "chain");
+    for stage in [Stage::Amp, Stage::Cabinet] {
+        params.show(0, stage, true);
+        let tile = window.tile(stage_name(stage));
+        window.click(tile);
+        save(&mut window, &format!("chain-{}", stage_name(stage)));
+    }
     let voice = window.entry("Synth Voice");
     window.click(voice);
     save(&mut window, "chain-voice");
@@ -1090,6 +1180,12 @@ fn draw_pages() {
         save(&mut window, page.name());
     }
     window.show(Page::Drive);
+    window.editor.picker = Picker::starting_in(folder_of_files.0.clone());
+    let speaker = window.centre_of("Speaker 1: Greenback SM57");
+    window.click(speaker);
+    save(&mut window, "files");
+    let done = window.centre_of("Done");
+    window.click(done);
     let kind = window.centre_of("Overdrive");
     window.click(kind);
     window.frame(vec![]);
@@ -1106,4 +1202,50 @@ fn draw_pages() {
     save(&mut window, "motion-list");
     window.editor.browser.is_open = true;
     save(&mut window, "browser");
+}
+
+#[test]
+fn a_speaker_file_is_chosen_from_the_list() {
+    let temporary = crate::library::tests::Folder::new("picker");
+    let folder = &temporary.0;
+    std::fs::create_dir_all(folder.join("More")).unwrap();
+    std::fs::write(folder.join("Speaker.WAV"), b"no sound").unwrap();
+    std::fs::write(folder.join("notes.txt"), b"").unwrap();
+    let mut window = Window::new();
+    window.show(Page::Drive);
+    window.editor.picker = Picker::starting_in(folder.join("More"));
+    let button = window.centre_of("Speaker 1: no file");
+    window.click(button);
+    assert!(window.editor.picker.is_open());
+    let up = window.centre_of("Up");
+    window.click(up);
+    let texts = window.texts();
+    assert!(!texts.iter().any(|(text, _)| text == "notes.txt"));
+    let more = window.centre_of("More/");
+    window.click(more);
+    let up = window.centre_of("Up");
+    window.click(up);
+    let file = window.centre_of("Speaker.WAV");
+    window.click(file);
+    let slot = window.editor.params.layers[0].cabinet.responses[0].file.clone();
+    assert_eq!(slot.path(), folder.join("Speaker.WAV").to_str().unwrap());
+
+    // Once it plays, or here fails to, the window says so.
+    slot.renew(48_000.0);
+    slot.load();
+    let told = |window: &mut Window, part: &str| {
+        window.texts().iter().any(|(text, _)| text.contains(part))
+    };
+    assert!(told(&mut window, "not a WAV file"));
+    let done = window.centre_of("Done");
+    window.click(done);
+    assert!(!window.editor.picker.is_open() && told(&mut window, "not a WAV file"));
+    window.click(button);
+    let none = window.centre_of("No file");
+    window.click(none);
+    assert_eq!(slot.path(), "");
+    // The files are no parameters, but the host has to save them and gets a step to undo for each.
+    let requests = window.requests();
+    assert!(requests.iter().all(|(_, name, _)| name == "Chain Edits"), "{requests:?}");
+    assert_eq!(requests.iter().filter(|(action, ..)| *action == "set").count(), 2);
 }

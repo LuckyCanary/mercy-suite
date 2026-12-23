@@ -2393,7 +2393,7 @@ pub(crate) mod report {
 
     fn set(params: &EightfoldParams, preset: &Preset) {
         let sound = Sound::from(preset);
-        for (param, target) in sound.targets(params, 0) {
+        for (param, target) in sound.targets(params, 0).knobs {
             // SAFETY: `params` is alive and nothing else uses it.
             unsafe {
                 param._internal_set_normalized_value(target);

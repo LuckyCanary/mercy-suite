@@ -4,11 +4,13 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use nice_plug::context::gui::GuiContext;
 use nice_plug::prelude::*;
 
 use crate::dsp::Stage;
+use crate::files::{self, FileSlot};
 use crate::modulation::{Assignment, Target, source_prefix, write_assignments};
 use crate::params::{
     CopyParams, EightfoldParams, LayerParams, Link, read_copies, stage_name, stage_prefix,
@@ -24,8 +26,27 @@ const MIX_IDS: [&str; 4] = ["ly_on", "ly_pn", "ly_mt", "ly_so"];
 /// What belongs to the instrument that is plugged in and not to any sound.
 const INSTRUMENT_ID: &str = "tm_gn";
 
-/// Settings and the normalized values they should get.
-pub type Targets = Vec<(ParamPtr, f32)>;
+/// What a sound sets.
+pub struct Targets {
+    /// Settings and the normalized values they should get.
+    pub knobs: Vec<(ParamPtr, f32)>,
+    /// The paths of the files, empty for none.
+    files: Vec<(Arc<FileSlot>, String)>,
+}
+
+impl Targets {
+    /// Whether a file isn't the one chosen now.
+    pub fn changes_files(&self) -> bool {
+        self.files.iter().any(|(slot, path)| slot.path() != *path)
+    }
+
+    /// Only chooses them: [`EightfoldParams::load_files`] loads them.
+    pub fn choose_files(&self) {
+        for (slot, path) in &self.files {
+            slot.choose(path);
+        }
+    }
+}
 
 /// Whatever a sound doesn't name is at its default.
 pub struct Sound {
@@ -35,6 +56,8 @@ pub struct Sound {
     /// In the units of the knobs, by the parameter ids of the first layer, and the amounts of
     /// assignments, by ids as [`Assignment::read`] takes them.
     values: BTreeMap<String, f32>,
+    /// The paths of its files, by the ids of their slots.
+    files: BTreeMap<String, String>,
     /// Its copies of effects, as [`read_copies`] takes them.
     copies: String,
 }
@@ -46,6 +69,7 @@ impl From<&Preset> for Sound {
             name: preset.name.to_owned(),
             bank: Some(preset.bank),
             values,
+            files: BTreeMap::new(),
             copies: String::new(),
         }
     }
@@ -62,17 +86,22 @@ impl Sound {
         }
     }
 
+    fn file_targets(&self, slots: Vec<Arc<FileSlot>>) -> Vec<(Arc<FileSlot>, String)> {
+        let path = |slot: &FileSlot| self.files.get(slot.id).cloned().unwrap_or_default();
+        slots.into_iter().map(|slot| (slot.clone(), path(&slot))).collect()
+    }
+
     /// Everything the sound sets: one layer's effects, level and switch, but not where or whether
     /// it is heard beside the others. What the layers share is only set while no other layer is on.
     pub fn targets(&self, params: &EightfoldParams, layer: usize) -> Targets {
         let mut others = params.layers.iter().enumerate().filter(|(index, _)| *index != layer);
         let alone = others.all(|(_, other)| !other.mix.on.value());
-        let mut targets: Targets = sound_params(params, layer, alone)
+        let mut knobs: Vec<_> = sound_params(params, layer, alone)
             .into_iter()
             .map(|(id, param)| (param, self.target(&id, param)))
             .collect();
-        targets.push((params.layers[layer].mix.on.as_ptr(), 1.0));
-        targets
+        knobs.push((params.layers[layer].mix.on.as_ptr(), 1.0));
+        Targets { knobs, files: self.file_targets(params.layers[layer].files()) }
     }
 
     /// The copies the sound brings, new each time.
@@ -127,32 +156,38 @@ impl Sound {
             .filter_map(|own| source_prefix(own.source))
             .collect();
         let settings = params.layers[layer].sources.param_map().into_iter();
-        settings
+        let knobs = settings
             .filter(|(id, ..)| added.iter().any(|prefix| id.starts_with(prefix)))
             .map(|(id, param, _)| (param, self.target(&id, param)))
-            .collect()
+            .collect();
+        Targets { knobs, files: Vec::new() }
     }
 
     /// Only the settings of one effect, which is switched on.
     pub fn effect_targets(&self, layer: &LayerParams, link: &Link) -> Targets {
-        self.effect_values(&link.knobs(layer), link.switch(layer))
+        self.effect_values(&link.knobs(layer), link.switch(layer), link.files(layer))
     }
 
-    fn effect_values(&self, settings: &[(String, ParamPtr)], switch: &BoolParam) -> Targets {
-        let mut targets: Targets =
+    fn effect_values(
+        &self,
+        settings: &[(String, ParamPtr)],
+        switch: &BoolParam,
+        files: Vec<Arc<FileSlot>>,
+    ) -> Targets {
+        let mut knobs: Vec<_> =
             settings.iter().map(|(id, param)| (*param, self.target(id, *param))).collect();
-        targets.push((switch.as_ptr(), 1.0));
-        targets
+        knobs.push((switch.as_ptr(), 1.0));
+        Targets { knobs, files: self.file_targets(files) }
     }
 
     /// The effects the sound switches on, for adding them to what a layer already plays.
     pub fn added_targets(&self, layer: &LayerParams) -> Targets {
-        let mut targets: Targets = self
-            .effects(layer)
-            .into_iter()
-            .flat_map(|stage| self.effect_targets(layer, &Link::First(stage)))
-            .collect();
-        targets.push((layer.mix.on.as_ptr(), 1.0));
+        let mut targets = Targets { knobs: vec![(layer.mix.on.as_ptr(), 1.0)], files: Vec::new() };
+        for stage in self.effects(layer) {
+            let effect = self.effect_targets(layer, &Link::First(stage));
+            targets.knobs.extend(effect.knobs);
+            targets.files.extend(effect.files);
+        }
         targets
     }
 
@@ -177,7 +212,8 @@ impl Sound {
                 value.is_finite().then(|| (id.to_owned(), value))
             })
             .collect();
-        Some(Self { name, bank: None, values, copies: write_copies(&read_copies(&text)) })
+        let copies = write_copies(&read_copies(&text));
+        Some(Self { name, bank: None, values, files: files::parse(&text), copies })
     }
 }
 
@@ -200,14 +236,15 @@ fn same(a: f32, b: f32) -> bool {
 }
 
 pub fn are_set(targets: &Targets) -> bool {
-    targets.iter().all(|(param, target)| {
+    targets.knobs.iter().all(|(param, target)| {
         // SAFETY: targets are used up while the parameters they were made from are borrowed.
         same(unsafe { param.unmodulated_normalized_value() }, *target)
-    })
+    }) && !targets.changes_files()
 }
 
 pub fn apply(targets: &Targets, host: &GuiContext) {
-    for (param, target) in targets {
+    targets.choose_files();
+    for (param, target) in &targets.knobs {
         // SAFETY: as in `are_set`, and each change is wrapped in its own begin and end.
         unsafe {
             if param.unmodulated_normalized_value() != *target {
@@ -245,7 +282,13 @@ impl Library {
                 let values = values.iter().map(|(id, value)| ((*id).to_owned(), *value)).collect();
                 (
                     *stage,
-                    Sound { name: (*name).to_owned(), bank: None, values, copies: String::new() },
+                    Sound {
+                        name: (*name).to_owned(),
+                        bank: None,
+                        values,
+                        files: BTreeMap::new(),
+                        copies: String::new(),
+                    },
                 )
             })
             .collect();
@@ -321,20 +364,23 @@ impl Library {
     /// leaving out repeats and the defaults.
     pub fn for_effect(&self, layer: &LayerParams, link: &Link) -> Vec<(&Sound, Targets)> {
         let stage = link.stage();
-        let (settings, switch) = (link.knobs(layer), link.switch(layer));
+        let (settings, switch, files) = (link.knobs(layer), link.switch(layer), link.files(layer));
         let mut found: Vec<(&Sound, Targets)> = self
             .effects
             .iter()
             .filter(|(of, _)| *of == stage)
-            .map(|(_, sound)| (sound, sound.effect_values(&settings, switch)))
+            .map(|(_, sound)| (sound, sound.effect_values(&settings, switch, files.clone())))
             .collect();
         let own = found.len();
         let plain = default_effect(layer, link);
-        let equal = |a: &Targets, b: &Targets| a.iter().zip(b).all(|(a, b)| same(a.1, b.1));
+        let equal = |a: &Targets, b: &Targets| {
+            a.knobs.iter().zip(&b.knobs).all(|(a, b)| same(a.1, b.1))
+                && a.files.iter().zip(&b.files).all(|(a, b)| a.1 == b.1)
+        };
         let built_in = self.built_in.iter().filter(|(of, _)| *of == stage).map(|(_, sound)| sound);
         let whole = self.sounds.iter().filter(|sound| sound.uses(layer, stage));
         for sound in built_in.chain(whole) {
-            let targets = sound.effect_values(&settings, switch);
+            let targets = sound.effect_values(&settings, switch, files.clone());
             let known = found[own..].iter().any(|(_, other)| equal(other, &targets));
             if !known && !equal(&plain, &targets) {
                 found.push((sound, targets));
@@ -355,9 +401,10 @@ impl Library {
         link: Option<&Link>,
         name: &str,
     ) -> io::Result<()> {
-        let settings = match link {
-            Some(link) => link.knobs(&params.layers[layer]),
-            None => sound_params(params, layer, true),
+        let shown = &params.layers[layer];
+        let (settings, files) = match link {
+            Some(link) => (link.knobs(shown), link.files(shown)),
+            None => (sound_params(params, layer, true), shown.files()),
         };
         let mut text = String::new();
         for (id, param) in settings {
@@ -373,6 +420,7 @@ impl Library {
                 text += &format!("{id} {value}\n");
             }
         }
+        text += &files::write(files.iter().map(Arc::as_ref));
         if link.is_none() {
             text += &write_copies(&params.copies(layer));
             text += &write_assignments(&params.assignments(layer));
@@ -403,8 +451,13 @@ impl Library {
 
 /// The effect switched on with all its knobs at their defaults.
 pub fn default_effect(layer: &LayerParams, link: &Link) -> Targets {
-    let sound =
-        Sound { name: String::new(), bank: None, values: BTreeMap::new(), copies: String::new() };
+    let sound = Sound {
+        name: String::new(),
+        bank: None,
+        values: BTreeMap::new(),
+        files: BTreeMap::new(),
+        copies: String::new(),
+    };
     sound.effect_targets(layer, link)
 }
 
@@ -424,14 +477,14 @@ pub fn default_folder() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A folder of its own for each test, removed at the end.
     pub(crate) struct Folder(pub PathBuf);
 
     impl Folder {
-        fn new(name: &str) -> Self {
+        pub fn new(name: &str) -> Self {
             let path =
                 std::env::temp_dir().join(format!("eightfold-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
@@ -445,8 +498,8 @@ mod tests {
         }
     }
 
-    fn set(targets: &Targets) {
-        for (param, target) in targets {
+    fn set(knobs: &[(ParamPtr, f32)]) {
+        for (param, target) in knobs {
             // SAFETY: the tests keep the parameters alive and use them on one thread.
             unsafe { param._internal_set_normalized_value(*target) };
         }
@@ -462,7 +515,7 @@ mod tests {
         let mut library = Library::open(Some(folder.0.clone()));
         for index in 0..library.sounds.len() {
             let params = EightfoldParams::default();
-            set(&library.sounds[index].targets(&params, 0));
+            set(&library.sounds[index].targets(&params, 0).knobs);
             let name = format!("Copy {index}");
             library.save(&params, 0, None, &name).unwrap();
             let copy = sound(&library, &name).targets(&params, 0);
@@ -478,12 +531,12 @@ mod tests {
         let mut library = Library::open(Some(folder.0.clone()));
         let params = EightfoldParams::default();
         let gain = &params.trim.gain;
-        set(&vec![(gain.as_ptr(), gain.preview_normalized(30.0))]);
+        set(&[(gain.as_ptr(), gain.preview_normalized(30.0))]);
         library.save(&params, 0, None, "Mine").unwrap();
         let text = std::fs::read_to_string(folder.0.join("Mine.preset")).unwrap();
         assert!(!text.contains(INSTRUMENT_ID), "{text}");
         for name in ["Default", "Jet Flanger", "Mine"] {
-            set(&sound(&library, name).targets(&params, 0));
+            set(&sound(&library, name).targets(&params, 0).knobs);
             assert!((gain.value() - 30.0).abs() < 0.01, "{name} set it to {}", gain.value());
             assert!(sound(&library, name).is_set(&params, 0), "{name} counts it as a change");
         }
@@ -495,7 +548,7 @@ mod tests {
         let mut library = Library::open(Some(folder.0.clone()));
         let params = EightfoldParams::default();
         let layer = &params.layers[0];
-        set(&vec![(layer.drive.drive.as_ptr(), 0.9), (layer.delay.mix.as_ptr(), 0.8)]);
+        set(&[(layer.drive.drive.as_ptr(), 0.9), (layer.delay.mix.as_ptr(), 0.8)]);
         library.save(&params, 0, Some(&Link::First(Stage::Drive)), "Hot").unwrap();
 
         assert!(library.replaces(Some(Stage::Drive), "hot"));
@@ -505,7 +558,7 @@ mod tests {
         let other = EightfoldParams::default();
         let (hot, targets) = &library.for_effect(&other.layers[0], &Link::First(Stage::Drive))[0];
         assert!(hot.name == "Hot" && library.is_saved(Stage::Drive, hot));
-        set(targets);
+        set(&targets.knobs);
         assert!(other.layers[0].drive.on.value());
         assert!(same(other.layers[0].drive.drive.unmodulated_normalized_value(), 0.9));
         assert!(!same(other.layers[0].delay.mix.unmodulated_normalized_value(), 0.8));
@@ -516,13 +569,13 @@ mod tests {
         let library = Library::open(None);
         let params = EightfoldParams::default();
         let layer = &params.layers[0];
-        set(&vec![(layer.gate.on.as_ptr(), 1.0), (layer.gate.threshold.as_ptr(), 0.3)]);
+        set(&[(layer.gate.on.as_ptr(), 1.0), (layer.gate.threshold.as_ptr(), 0.3)]);
         let added = library
             .sounds
             .iter()
             .find(|sound| sound.uses(layer, Stage::Drive) && !sound.uses(layer, Stage::Gate))
             .unwrap();
-        set(&added.added_targets(layer));
+        set(&added.added_targets(layer).knobs);
         assert!(layer.drive.on.value() && layer.gate.on.value());
         assert!(same(layer.gate.threshold.unmodulated_normalized_value(), 0.3));
     }
@@ -553,7 +606,7 @@ mod tests {
         std::fs::write(folder.0.join("Odd.preset"), text).unwrap();
         let library = Library::open(Some(folder.0.clone()));
         let params = EightfoldParams::default();
-        set(&sound(&library, "Odd").targets(&params, 0));
+        set(&sound(&library, "Odd").targets(&params, 0).knobs);
         assert!(params.layers[0].drive.on.value());
         assert!(params.settings(120.0).layers[0].drive.1.tone_hz <= 12_000.0);
     }
@@ -569,7 +622,7 @@ mod tests {
         let library = Library::open(Some(folder.0.clone()));
         let two = sound(&library, "Two drives");
         let other = EightfoldParams::default();
-        set(&two.targets(&other, 0));
+        set(&two.targets(&other, 0).knobs);
         assert!(!two.is_set(&other, 0), "the copies are still missing");
         other.set_copies(0, two.copies());
         assert!(two.is_set(&other, 0));
@@ -583,7 +636,7 @@ mod tests {
         let mut library = Library::open(Some(folder.0.clone()));
         let params = EightfoldParams::default();
         params.set_copies(0, read_copies("c3 dr_ -\n"));
-        set(&vec![(params.layers[0].sources.lfo1.rate.as_ptr(), 0.9)]);
+        set(&[(params.layers[0].sources.lfo1.rate.as_ptr(), 0.9)]);
         for (id, amount) in [("lfo1>c3_dr_dr", 0.3), ("m1>dl_mx", -0.4)] {
             params.assign(0, Assignment::read(id, amount).unwrap());
         }
@@ -592,7 +645,7 @@ mod tests {
         let library = Library::open(Some(folder.0.clone()));
         let moving = sound(&library, "Moving");
         let other = EightfoldParams::default();
-        set(&moving.targets(&other, 0));
+        set(&moving.targets(&other, 0).knobs);
         assert!(!moving.is_set(&other, 0), "nothing moves yet");
         other.set_chain(0, moving.copies(), moving.assignments());
         assert!(moving.is_set(&other, 0));
@@ -600,7 +653,7 @@ mod tests {
         // Added to a layer that has a copy with the same number.
         let other = EightfoldParams::default();
         other.set_copies(1, read_copies("c3 eq_ -\n"));
-        set(&moving.added_sources(&other, 1));
+        set(&moving.added_sources(&other, 1).knobs);
         moving.add_chain(&other, 1);
         let lfo = |layer: usize| other.layers[layer].sources.lfo1.rate.as_ptr();
         // SAFETY: `other` is still alive.
@@ -609,7 +662,45 @@ mod tests {
         let copies = other.copies(1);
         let copy = copies.iter().find(|copy| copy.number() == target).unwrap();
         assert_eq!((copies.len(), copy.stage()), (2, Stage::Drive));
-        set(&vec![(lfo(1), 0.2)]);
-        assert!(moving.added_sources(&other, 1).is_empty(), "it already moves something");
+        set(&[(lfo(1), 0.2)]);
+        assert!(moving.added_sources(&other, 1).knobs.is_empty(), "it already moves something");
+    }
+
+    #[test]
+    fn a_saved_sound_keeps_its_files_where_older_versions_skip_them() {
+        let folder = Folder::new("files");
+        let mut library = Library::open(Some(folder.0.clone()));
+        let params = EightfoldParams::default();
+        let paths = [r"D:\My speakers\dr_ 4x12.wav", "/home/me/2.wav"];
+        for (slot, path) in params.layers[0].files_of(Stage::Cabinet).iter().zip(paths) {
+            slot.choose(path);
+        }
+        let copy = format!("c0 cb_ -\nc0_cb_on 1\nc0_cb_f2 {}\n", paths[0]);
+        params.set_copies(0, read_copies(&copy));
+        library.save(&params, 0, None, "Mine").unwrap();
+        library.save(&params, 0, Some(&Link::First(Stage::Cabinet)), "Speakers").unwrap();
+
+        let library = Library::open(Some(folder.0.clone()));
+        let other = EightfoldParams::default();
+        let mine = sound(&library, "Mine");
+        assert!(!are_set(&mine.targets(&other, 0)));
+        mine.targets(&other, 0).choose_files();
+        assert!(are_set(&mine.targets(&other, 0)));
+        assert_eq!(other.layers[0].files_of(Stage::Cabinet)[1].path(), paths[1]);
+        assert_eq!(write_copies(&mine.copies()), copy);
+        let (speakers, targets) =
+            &library.for_effect(&other.layers[0], &Link::First(Stage::Cabinet))[0];
+        assert!(speakers.name == "Speakers" && !targets.changes_files());
+        let plain = default_effect(&other.layers[0], &Link::First(Stage::Cabinet));
+        assert!(plain.files.len() == 2 && plain.changes_files(), "it takes the files away");
+
+        // Older versions take the part behind the first space for a number, or for a copy's place.
+        let text = std::fs::read_to_string(folder.0.join("Mine.preset")).unwrap();
+        for line in text.lines().filter(|line| line.contains("_f")) {
+            let (_, value) = line.split_once(' ').unwrap();
+            let place = value.split_once(' ').map(|(effect, _)| effect);
+            assert!(value.parse::<f32>().is_err(), "{line}");
+            assert!(Stage::ALL.iter().all(|stage| Some(stage_prefix(*stage)) != place), "{line}");
+        }
     }
 }

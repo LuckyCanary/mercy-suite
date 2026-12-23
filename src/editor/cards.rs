@@ -3,9 +3,10 @@
 use egui::{Align2, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use nice_plug::prelude::BoolParam;
 
-use super::browser::EffectMenus;
+use super::browser::{EffectMenus, Request};
 use super::controls::{Hand, KNOB_SIZE, Panel, Setting, chip_width, cut_text};
 use super::faces::{self, Face};
+use super::files::file_button;
 use super::help::{self, Help};
 use super::meters::draw_reduction;
 use super::{Page, theme};
@@ -15,6 +16,7 @@ use crate::params::{LimiterParams, Link};
 const TITLE_HEIGHT: f32 = 34.0;
 const ABOUT_HEIGHT: f32 = 20.0;
 const PADDING: f32 = 10.0;
+const FILE_WIDTH: f32 = 170.0;
 /// Between two rows of knobs.
 const ROW_GAP: f32 = 6.0;
 /// Keeps the knobs of a sparse card from drifting apart.
@@ -140,7 +142,19 @@ impl<'a> Card<'a> {
             Rect::from_min_max(pos2(title.right() + 8.0, title.top()), pos2(right, title.bottom()));
 
         let about = pos2(rect.left() + 14.0, rect.top() + TITLE_HEIGHT);
-        cut_text(ui, about, rect.width() - 24.0, self.help.about, theme::TEXT_WEAK);
+        let files = self.face.files.len() as f32 * (FILE_WIDTH + 6.0);
+        cut_text(ui, about, rect.width() - 24.0 - files, self.help.about, theme::TEXT_WEAK);
+        let mut left = rect.right() - PADDING + 6.0 - files;
+        for (purpose, slot) in &self.face.files {
+            let place = Rect::from_min_size(pos2(left, about.y - 1.0), vec2(FILE_WIDTH, 20.0));
+            left = place.right() + 6.0;
+            let response = file_button(ui, place, purpose, slot, on);
+            hand.explain(&response, self.help.control(purpose));
+            if let Some((menus, _)) = self.menu.as_ref().filter(|_| response.clicked()) {
+                let request = Request::PickFile((*slot).clone(), (*purpose).to_owned());
+                menus.request.replace(Some(request));
+            }
+        }
 
         let columns = self.face.knobs.len().div_ceil(rows).max(1);
         let aside = self.aside_width(rect);
@@ -155,6 +169,7 @@ impl<'a> Card<'a> {
                 + (rect.height() - height(rows)) / 2.0,
         );
         for (index, knob) in self.face.knobs.iter().enumerate() {
+            let panel = Panel { on: on && !self.face.idle.contains(&knob.label), ..panel };
             let cell = vec2(
                 (index % columns) as f32 * place,
                 (index / columns) as f32 * (KNOB_SIZE.y + ROW_GAP),
