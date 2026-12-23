@@ -40,6 +40,9 @@ USE
 - Sequencer (Rhythm page): steps a held note through a pattern in time
   with the song, such as an arpeggio, octaves or a trill. Rate is the
   length of each step, Glide slides between them. Single notes only.
+- Rotary (Modulation page): a spinning-speaker cabinet with a horn for the
+  highs and a drum for the lows. Fast switches between slow (chorale) and
+  fast (tremolo); the horn changes speed quickly, the drum slowly.
 - Glitch (Rhythm page): while Hold is on, Stutter repeats the last Slice
   (in time with the song), Reverse plays it backwards, and Tape stop winds
   the sound down to a halt over Stop time, spinning back up when you let

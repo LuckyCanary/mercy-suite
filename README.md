@@ -1,8 +1,8 @@
 # Eightfold
 
-A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver,
-wah, drive, saturation, bitcrusher, pitch shifter with harmony voices, pitch sequencer, synth
-voice, swell, vocoder, synth filter, ring mod, chorus, flanger, phaser, tremolo, trance gate,
+A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver, wah,
+drive, saturation, bitcrusher, pitch shifter with harmony voices, pitch sequencer, synth voice,
+swell, vocoder, synth filter, ring mod, chorus, flanger, phaser, tremolo, rotary, trance gate,
 delay, reverb, pump, width, limiter and output trim, always in that order. The trance gate comes
 before the delay so its echoes fill the gaps, and the pump after the reverb so the tail ducks
 with the beat. The vocoder talks with the voice on the sidechain input. The pitch shifter's

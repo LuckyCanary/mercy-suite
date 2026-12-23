@@ -16,6 +16,7 @@ use super::pitch::{PitchSettings, PitchShifter};
 use super::pump::{Pump, PumpSettings};
 use super::reverb::{Reverb, ReverbSettings};
 use super::ring_mod::{RingMod, RingModSettings};
+use super::rotary::{Rotary, RotarySettings};
 use super::saturation::{Saturation, SaturationSettings};
 use super::sequencer::{Sequencer, SequencerSettings};
 use super::slot::{Fader, Slot};
@@ -60,6 +61,7 @@ pub struct Settings {
     pub flanger: (bool, FlangerSettings),
     pub phaser: (bool, PhaserSettings),
     pub tremolo: (bool, TremoloSettings),
+    pub rotary: (bool, RotarySettings),
     pub trance_gate: (bool, TranceGateSettings),
     pub glitch: (bool, GlitchSettings),
     pub delay: (bool, DelaySettings),
@@ -93,6 +95,7 @@ pub struct Chain {
     flanger: Slot<Flanger>,
     phaser: Slot<Phaser>,
     tremolo: Slot<Tremolo>,
+    rotary: Slot<Rotary>,
     trance_gate: Slot<TranceGate>,
     glitch: Slot<Glitch>,
     delay: Slot<Delay>,
@@ -171,6 +174,7 @@ impl Chain {
             flanger: Slot::new(sample_rate, Flanger::new(sample_rate)),
             phaser: Slot::new(sample_rate, Phaser::new(sample_rate)),
             tremolo: Slot::new(sample_rate, Tremolo::new(sample_rate)),
+            rotary: Slot::new(sample_rate, Rotary::new(sample_rate)),
             trance_gate: Slot::new(sample_rate, TranceGate::new(sample_rate)),
             glitch: Slot::new(sample_rate, Glitch::new(sample_rate)),
             delay: Slot::new(sample_rate, Delay::new(sample_rate)),
@@ -298,6 +302,7 @@ impl Chain {
             self.flanger.switch_off();
             self.phaser.switch_off();
             self.tremolo.switch_off();
+            self.rotary.switch_off();
             self.trance_gate.switch_off();
             self.glitch.switch_off();
             self.delay.switch_off();
@@ -354,6 +359,7 @@ impl Chain {
         self.flanger.process(settings.flanger.0, &settings.flanger.1, frames);
         self.phaser.process(settings.phaser.0, &settings.phaser.1, frames);
         self.tremolo.process(settings.tremolo.0, &settings.tremolo.1, frames);
+        self.rotary.process(settings.rotary.0, &settings.rotary.1, frames);
         self.trance_gate.process(settings.trance_gate.0, &settings.trance_gate.1, frames);
         self.glitch.process(settings.glitch.0, &settings.glitch.1, frames);
         self.delay.process(settings.delay.0, &settings.delay.1, frames);
@@ -395,6 +401,7 @@ impl Chain {
         self.flanger.reset();
         self.phaser.reset();
         self.tremolo.reset();
+        self.rotary.reset();
         self.trance_gate.reset();
         self.glitch.reset();
         self.delay.reset();

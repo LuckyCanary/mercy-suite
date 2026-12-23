@@ -5,7 +5,7 @@ use crate::dsp::{
     ChorusSettings, CompressorSettings, CrusherSettings, DelaySettings, DriveKind, DriveSettings,
     EqSettings, FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode,
     GlitchSettings, Harmonic, LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, PhaserSettings,
-    PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode, STEPS,
+    PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS,
     SaturationSettings, Scale, SequencerSettings, SustainerSettings, SwellSettings,
     SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings,
     Voice, WahSettings, Wave, WidthSettings,
@@ -61,6 +61,8 @@ pub struct EightfoldParams {
     pub phaser: PhaserParams,
     #[nested(group = "Tremolo")]
     pub tremolo: TremoloParams,
+    #[nested(group = "Rotary")]
+    pub rotary: RotaryParams,
     #[nested(group = "Trance Gate")]
     pub trance_gate: TranceGateParams,
     #[nested(group = "Glitch")]
@@ -429,6 +431,18 @@ pub struct TremoloParams {
     pub shape: FloatParam,
     #[id = "tr_pn"]
     pub pan: BoolParam,
+}
+
+#[derive(Params)]
+pub struct RotaryParams {
+    #[id = "ro_on"]
+    pub on: BoolParam,
+    #[id = "ro_fs"]
+    pub fast: BoolParam,
+    #[id = "ro_dp"]
+    pub depth: FloatParam,
+    #[id = "ro_mx"]
+    pub mix: FloatParam,
 }
 
 #[derive(Params)]
@@ -956,6 +970,7 @@ impl EightfoldParams {
             flanger,
             phaser,
             tremolo,
+            rotary,
             trance_gate,
             glitch,
             delay,
@@ -1195,6 +1210,14 @@ impl EightfoldParams {
                     depth: tremolo.depth.value(),
                     shape: tremolo.shape.value(),
                     pan: tremolo.pan.value(),
+                },
+            ),
+            rotary: (
+                rotary.on.value(),
+                RotarySettings {
+                    fast: rotary.fast.value(),
+                    depth: rotary.depth.value(),
+                    mix: rotary.mix.value(),
                 },
             ),
             trance_gate: (
@@ -1493,6 +1516,12 @@ impl Default for EightfoldParams {
                 depth: percent("Tremolo Depth", 0.6),
                 shape: percent("Tremolo Shape", 0.0),
                 pan: BoolParam::new("Tremolo Pan", false),
+            },
+            rotary: RotaryParams {
+                on: switch("Rotary", false),
+                fast: BoolParam::new("Rotary Fast", false),
+                depth: percent("Rotary Depth", 0.7),
+                mix: percent("Rotary Mix", 1.0),
             },
             trance_gate: TranceGateParams {
                 on: switch("Trance Gate", false),

@@ -73,7 +73,7 @@ impl Page {
         match self {
             Page::Dynamics => &[&[2, 5, 3, 7], &[6, 5, 4]],
             Page::Drive => &[&[4, 5, 3, 3]],
-            Page::Modulation => &[&[5, 3, 3, 4], &[5, 4]],
+            Page::Modulation => &[&[5, 3, 3, 4], &[5, 4, 2]],
             Page::Rhythm => &[&[4, 5, 3, 4]],
             Page::Space => &[&[5, 6, 3]],
             Page::Synth => &[&[9], &[10, 2], &[4, 8]],
@@ -99,6 +99,7 @@ impl Page {
                 &p.flanger.on,
                 &p.phaser.on,
                 &p.tremolo.on,
+                &p.rotary.on,
             ],
             Page::Rhythm => &[&p.sequencer.on, &p.trance_gate.on, &p.glitch.on, &p.pump.on],
             Page::Space => &[&p.delay.on, &p.reverb.on, &p.width.on],
@@ -363,6 +364,13 @@ impl EightfoldEditor {
             tremolo_card.knob("Rate", &tremolo.rate)
         };
         tremolo_card.knob("Depth", &tremolo.depth).knob("Shape", &tremolo.shape);
+
+        let rotary = &params.rotary;
+        board
+            .card("Rotary", &rotary.on)
+            .chip("Fast", 36.0, &rotary.fast)
+            .knob("Depth", &rotary.depth)
+            .knob("Mix", &rotary.mix);
     }
 
     fn draw_rhythm(&self, board: &mut Board<'_, impl Cells>) {

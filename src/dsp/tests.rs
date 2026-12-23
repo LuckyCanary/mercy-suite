@@ -635,6 +635,45 @@ fn harmony_keeps_to_the_key() {
 }
 
 #[test]
+fn rotary_swirls_the_highs_more_than_the_lows_and_speeds_up() {
+    let mut settings = all_off();
+    settings.rotary = (true, RotarySettings { fast: true, depth: 1.0, mix: 1.0 });
+    // Loudness in 5 ms steps over the last two seconds.
+    let envelope = |samples: &[f32]| -> Vec<f32> {
+        samples[samples.len() - 2 * RATE as usize..]
+            .chunks(240)
+            .map(|chunk| (chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32).sqrt())
+            .collect()
+    };
+    let swing = |envelope: &[f32]| {
+        let (low, high) =
+            envelope.iter().fold((f32::MAX, 0.0f32), |(l, h), x| (l.min(*x), h.max(*x)));
+        high / low
+    };
+    // How often the loudness rises through its average, a second.
+    let turns = |envelope: &[f32]| {
+        let mean = envelope.iter().sum::<f32>() / envelope.len() as f32;
+        envelope.windows(2).filter(|w| w[0] < mean && w[1] >= mean).count() as f32 / 2.0
+    };
+
+    let [left, right] = run_stereo(&settings, sine(2_000.0, 3.0), sine(2_000.0, 3.0));
+    let (left, right) = (envelope(&left), envelope(&right));
+    assert!(swing(&left) > 2.0, "horn swirl {}", swing(&left));
+    // Ripple near the average adds the odd extra crossing.
+    assert_near(turns(&left), 6.7, 1.5, "horn turns fast");
+    let together: f32 = left.iter().zip(&right).map(|(l, r)| l * r).sum::<f32>();
+    let apart: f32 = left.iter().map(|l| l * l).sum::<f32>();
+    assert!(together < apart, "the sides swirl against each other");
+
+    let [lows, _] = run_stereo(&settings, sine(100.0, 3.0), sine(100.0, 3.0));
+    assert!(swing(&envelope(&lows)) < swing(&left), "drum swirls less than horn");
+
+    settings.rotary.1.fast = false;
+    let [slow, _] = run_stereo(&settings, sine(2_000.0, 3.0), sine(2_000.0, 3.0));
+    assert!(turns(&envelope(&slow)) < 1.5, "slow turns {}", turns(&envelope(&slow)));
+}
+
+#[test]
 fn sequencer_steps_the_pitch_in_time() {
     let mut settings = all_off();
     settings.sequencer.0 = true;
@@ -1216,6 +1255,7 @@ fn everything_on() -> Settings {
     s.octaver.0 = true;
     s.ring_mod.0 = true;
     s.glitch.0 = true;
+    s.rotary.0 = true;
     s.swell.0 = true;
     s.vocoder.0 = true;
     s.chorus.0 = true;
