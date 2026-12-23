@@ -247,7 +247,9 @@ impl Chain {
             let gain = self.output.next();
             let amount = self.bypass.next();
             for (sample, dry) in frame.iter_mut().zip(dry) {
-                *sample = lerp(*sample * gain, *dry, amount);
+                let mixed = lerp(*sample * gain, *dry, amount);
+                // Fades end in denormal numbers, which would slow down whatever comes next.
+                *sample = if mixed.is_subnormal() { 0.0 } else { mixed };
             }
         }
     }

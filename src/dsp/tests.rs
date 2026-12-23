@@ -3258,3 +3258,13 @@ fn copies_brought_back_play_once() {
     assert_near(level(&[Vec::new(), vec![cut.clone()]]), steady, 0.1, "brought back");
     assert!(level(&[Vec::new()]) > steady + 10.0, "removed");
 }
+
+#[test]
+fn nothing_too_small_to_be_a_normal_number_comes_out() {
+    let mut settings = all_off();
+    settings.output_db = -24.0;
+    let mut left = vec![2.0 * f32::MIN_POSITIVE; 4_096];
+    let mut right = left.clone();
+    Chain::new(RATE).process(&settings, &mut left, &mut right, None);
+    assert!(left.iter().chain(&right).all(|sample| !sample.is_subnormal()));
+}
