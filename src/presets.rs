@@ -35,6 +35,20 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        // A huge hall whose tail climbs an octave on every pass, like a choir above the guitar.
+        name: "Shimmer Hall",
+        values: &[
+            ("dl_fb", 0.4),
+            ("dl_mx", 0.2),
+            ("rv_pd", 40.0),
+            ("rv_sz", 0.9),
+            ("rv_dc", 6.0),
+            ("rv_dm", 0.3),
+            ("rv_sh", 0.8),
+            ("rv_mx", 0.4),
+        ],
+    },
+    Preset {
         name: "Ambient Wash",
         values: &[
             ("ch_on", 1.0),

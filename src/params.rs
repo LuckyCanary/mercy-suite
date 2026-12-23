@@ -474,6 +474,10 @@ pub struct ReverbParams {
     pub decay: FloatParam,
     #[id = "rv_dm"]
     pub damping: FloatParam,
+    #[id = "rv_sh"]
+    pub shimmer: FloatParam,
+    #[id = "rv_fz"]
+    pub freeze: BoolParam,
     #[id = "rv_mx"]
     pub mix: FloatParam,
 }
@@ -1098,6 +1102,8 @@ impl EightfoldParams {
                     size: reverb.size.value(),
                     decay_seconds: reverb.decay.value(),
                     damping: reverb.damping.value(),
+                    shimmer: reverb.shimmer.value(),
+                    freeze: reverb.freeze.value(),
                     mix: reverb.mix.value(),
                 },
             ),
@@ -1379,6 +1385,8 @@ impl Default for EightfoldParams {
                     .with_unit(" s")
                     .with_value_to_string(formatters::v2s_f32_rounded(1)),
                 damping: percent("Reverb Damping", 0.4),
+                shimmer: percent("Reverb Shimmer", 0.0),
+                freeze: BoolParam::new("Reverb Freeze", false),
                 mix: percent("Reverb Mix", 0.25),
             },
             pump: PumpParams {

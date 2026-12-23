@@ -74,6 +74,9 @@ USE
   Without a voice it stays silent. Play chords or drive the guitar for the
   clearest words. Hiss adds the voice's s and t sounds. Raise Gate if
   breathing or room noise makes the guitar hiss between words.
+- Reverb Shimmer feeds the tail back an octave up so it rises as it
+  fades. Freeze holds the tail forever and lets no new sound in, so you
+  can play over it.
 - Output Trim above 0 dB can push the sound past the limiter's ceiling.
 - If the knobs seem stuck, the plugin is bypassed in the DAW: Reaper stops
   running a bypassed plugin.

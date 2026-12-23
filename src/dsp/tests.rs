@@ -497,6 +497,67 @@ fn ring_mod_makes_sum_and_difference_and_the_shifter_moves_by_hertz() {
 }
 
 #[test]
+fn reverb_freeze_holds_the_tail_and_shimmer_raises_it_an_octave() {
+    let mut settings = all_off();
+    settings.reverb = (
+        true,
+        ReverbSettings {
+            pre_delay_seconds: 0.0,
+            size: 0.5,
+            decay_seconds: 3.0,
+            damping: 0.3,
+            shimmer: 0.0,
+            freeze: false,
+            mix: 1.0,
+        },
+    );
+    let note: Vec<f32> = sine(440.0, 0.3).iter().map(|x| 0.3 * x).collect();
+    let tail_after = |settings: &mut Settings, freeze_from: Option<usize>| {
+        let mut chain = Chain::new(RATE);
+        let mut left = note.clone();
+        left.resize(4 * RATE as usize, 0.0);
+        let mut right = left.clone();
+        let split = freeze_from.unwrap_or(left.len());
+        let (first_left, rest_left) = left.split_at_mut(split);
+        let (first_right, rest_right) = right.split_at_mut(split);
+        chain.process(settings, first_left, first_right, None);
+        settings.reverb.1.freeze = freeze_from.is_some();
+        chain.process(settings, rest_left, rest_right, None);
+        settings.reverb.1.freeze = false;
+        left
+    };
+
+    // Frozen half a second in, the tail is as loud three seconds later.
+    let frozen = tail_after(&mut settings, Some(RATE as usize / 2));
+    let level =
+        |from: f32, to: f32| power_db(&frozen[(from * RATE) as usize..(to * RATE) as usize]);
+    assert_near(level(3.5, 4.0), level(0.6, 1.1), 3.0, "frozen tail");
+
+    // With shimmer the tail holds the octave above the note.
+    let plain = tail_after(&mut settings, None);
+    settings.reverb.1.shimmer = 1.0;
+    let shimmered = tail_after(&mut settings, None);
+    let octave = |output: &[f32]| tone_db(&output[..2 * RATE as usize], 880.0);
+    assert!(
+        octave(&shimmered) > octave(&plain) + 10.0,
+        "{} vs {}",
+        octave(&shimmered),
+        octave(&plain)
+    );
+
+    // Frozen with full shimmer, loud noise still can't build up without end.
+    settings.reverb.1.decay_seconds = 20.0;
+    let mut chain = Chain::new(RATE);
+    let (mut left, mut right) = (noise(5, RATE as usize), noise(6, RATE as usize));
+    chain.process(&settings, &mut left, &mut right, None);
+    settings.reverb.1.freeze = true;
+    let (mut left, mut right) = (vec![0.0; 10 * RATE as usize], vec![0.0; 10 * RATE as usize]);
+    chain.process(&settings, &mut left, &mut right, None);
+    let loudest = left.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!(loudest.is_finite() && loudest < 4.0, "built up to {loudest}");
+}
+
+#[test]
 fn sequencer_steps_the_pitch_in_time() {
     let mut settings = all_off();
     settings.sequencer.0 = true;
@@ -838,7 +899,15 @@ fn reverb(decay_seconds: f32, damping: f32) -> Settings {
     let mut settings = all_off();
     settings.reverb = (
         true,
-        ReverbSettings { pre_delay_seconds: 0.0, size: 0.5, decay_seconds, damping, mix: 1.0 },
+        ReverbSettings {
+            pre_delay_seconds: 0.0,
+            size: 0.5,
+            decay_seconds,
+            damping,
+            shimmer: 0.0,
+            freeze: false,
+            mix: 1.0,
+        },
     );
     settings
 }

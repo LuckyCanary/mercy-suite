@@ -1,7 +1,7 @@
 //! A feedback delay network behind a diffuser: the diffuser smears the input into thousands of
 //! echoes, the network makes them decay at the requested rate.
 
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 use super::delay_line::{DelayLine, Tap};
 use super::slot::Effect;
@@ -45,6 +45,16 @@ const DIFFUSER_SIGNS: [[f32; LINES]; DIFFUSERS] = [
 
 const MIN_SCALE: f32 = 0.25;
 const MAX_SCALE: f32 = 2.0;
+/// Frozen, the tail is held this long, which is forever to the ear.
+const FROZEN_DECAY_SECONDS: f32 = 10_000.0;
+/// The shimmer's pitch shifter crossfades between two reads of a line this long.
+const SHIMMER_GRAIN_SECONDS: f32 = 0.06;
+/// At full shimmer, how much of each pass comes back an octave up as well. Each octave climbs
+/// further into the damping, which takes it away again.
+const SHIMMER_SHARE: f32 = 0.4;
+/// The shimmer is taken from above this. An octave up leaves the lowest sound where it is, so
+/// it would only pile up there.
+const SHIMMER_LOW_CUT_HZ: f32 = 200.0;
 
 pub struct ReverbSettings {
     pub pre_delay_seconds: f32,
@@ -52,7 +62,44 @@ pub struct ReverbSettings {
     /// Time for the tail to fall by 60 dB.
     pub decay_seconds: f32,
     pub damping: f32,
+    /// How much of the tail is fed back an octave up, from 0 to 1, so it rises as it fades.
+    pub shimmer: f32,
+    /// Holds the tail forever and lets no new sound in.
+    pub freeze: bool,
     pub mix: f32,
+}
+
+/// An octave up: two reads of a delay line sweep through it twice as fast as it fills, each
+/// faded out where it jumps back while the other is loudest.
+struct Shimmer {
+    low_cut: Coefficients,
+    filter: Svf,
+    line: DelayLine,
+    grain: f32,
+    phase: f32,
+}
+
+impl Shimmer {
+    fn new(sample_rate: f32) -> Self {
+        let grain = SHIMMER_GRAIN_SECONDS * sample_rate;
+        Self {
+            low_cut: Coefficients::high_pass(sample_rate, SHIMMER_LOW_CUT_HZ, BUTTERWORTH_Q),
+            filter: Svf::default(),
+            line: DelayLine::new(grain as usize + 2),
+            grain,
+            phase: 0.0,
+        }
+    }
+
+    fn process(&mut self, input: f32) -> f32 {
+        self.line.push(self.filter.process(&self.low_cut, input));
+        self.phase = (self.phase + 1.0 / self.grain).fract();
+        let read = |phase: f32| {
+            let weight = (PI * phase).sin();
+            weight * weight * self.line.read_between(1.0 + (1.0 - phase) * self.grain)
+        };
+        read(self.phase) + read((self.phase + 0.5).fract())
+    }
 }
 
 /// A delay line whose length moves in a straight line across each run of frames.
@@ -123,6 +170,10 @@ pub struct Reverb {
     damping: Smooth,
     mix: Smooth,
     level: Smooth,
+    shimmer: Shimmer,
+    shimmer_amount: Smooth,
+    /// Falls to 0 while frozen.
+    input_gain: Smooth,
 }
 
 impl Reverb {
@@ -148,13 +199,23 @@ impl Reverb {
             damping: Smooth::new(sample_rate, 50.0),
             mix: Smooth::new(sample_rate, 20.0),
             level: Smooth::new(sample_rate, 50.0),
+            shimmer: Shimmer::new(sample_rate),
+            shimmer_amount: Smooth::new(sample_rate, 50.0),
+            input_gain: Smooth::new(sample_rate, 50.0),
         }
     }
 
     fn aim(&mut self, settings: &ReverbSettings, frames: usize) {
         self.size.set(settings.size);
-        self.decay.set(settings.decay_seconds.log2());
-        self.damping.set(settings.damping);
+        let (decay, damping) = if settings.freeze {
+            (FROZEN_DECAY_SECONDS, 0.0)
+        } else {
+            (settings.decay_seconds, settings.damping)
+        };
+        self.decay.set(decay.log2());
+        self.damping.set(damping);
+        self.shimmer_amount.set(settings.shimmer);
+        self.input_gain.set(if settings.freeze { 0.0 } else { 1.0 });
         self.mix.set(settings.mix);
 
         let scale = MIN_SCALE * (MAX_SCALE / MIN_SCALE).powf(self.size.advance(frames));
@@ -184,7 +245,10 @@ impl Reverb {
         // the tail and not mainly its loudness.
         let average_loop = LOOP_SECONDS.iter().sum::<f32>() / LINES as f32 * scale;
         let survives = 10f32.powf(-6.0 * average_loop / decay);
-        self.level.set((1.0 - survives).powf(0.4));
+        // Frozen, the level stays where it was, or the endless decay would turn it down to nothing.
+        if !settings.freeze {
+            self.level.set((1.0 - survives).powf(0.4));
+        }
     }
 }
 
@@ -220,10 +284,11 @@ impl Effect for Reverb {
         for frame in frames {
             self.pre_delay_tap.advance(pre_delay);
             let mut input = [0.0; 2];
+            let input_gain = self.input_gain.next();
             for channel in 0..2 {
                 let line = &mut self.pre_delay[channel];
                 line.push(self.low_cut_filters[channel].process(&self.low_cut, frame[channel]));
-                input[channel] = self.pre_delay_tap.read(line);
+                input[channel] = input_gain * self.pre_delay_tap.read(line);
             }
 
             let mut spread: [f32; LINES] = std::array::from_fn(|line| input[line % 2]);
@@ -245,8 +310,21 @@ impl Effect for Reverb {
                 *tail = damper.process(line.read(), self.damper_follow);
             }
             let shared = tails.iter().sum::<f32>() * 2.0 / LINES as f32;
-            for ((line, tail), fresh) in self.loops.iter_mut().zip(&tails).zip(&spread) {
-                line.line.push(fresh + tail - shared);
+            let share = SHIMMER_SHARE * self.shimmer_amount.next();
+            let risen = if share > 0.0 {
+                let mono = (tails[0] - tails[1] + tails[2] - tails[3]) * 0.5;
+                share * self.shimmer.process(mono)
+            } else {
+                0.0
+            };
+            for (index, ((line, tail), fresh)) in
+                self.loops.iter_mut().zip(&tails).zip(&spread).enumerate()
+            {
+                let sign = if index % 2 == 0 { 1.0 } else { -1.0 };
+                let next = fresh + tail - shared + sign * risen;
+                // Frozen, nothing takes the octaves away. Rounding off the loudest peaks then stops
+                // them building up, without touching normal levels.
+                line.line.push(if share > 0.0 { next / (1.0 + 0.1 * next.abs()) } else { next });
             }
 
             let level = 0.5 * self.level.next();
@@ -267,9 +345,17 @@ impl Effect for Reverb {
             line.reset();
         }
         self.dampers = Default::default();
-        for smooth in
-            [&mut self.size, &mut self.decay, &mut self.damping, &mut self.mix, &mut self.level]
-        {
+        self.shimmer.line.clear();
+        self.shimmer.filter = Svf::default();
+        for smooth in [
+            &mut self.size,
+            &mut self.decay,
+            &mut self.damping,
+            &mut self.mix,
+            &mut self.level,
+            &mut self.shimmer_amount,
+            &mut self.input_gain,
+        ] {
             smooth.reset();
         }
     }
