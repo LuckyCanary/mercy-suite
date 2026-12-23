@@ -1626,11 +1626,13 @@ fn changing_the_reverb_type_does_not_click_and_starts_afresh() {
     assert!(after[RATE as usize / 10..].iter().all(|x| x.abs() < 1e-4), "the old tail plays on");
 }
 
+const LIMITER: LimiterSettings =
+    LimiterSettings { gain_db: 0.0, ceiling_db: -1.0, release_ms: 50.0, true_peak: false };
+
 #[test]
 fn limiter_never_passes_its_ceiling() {
     let mut settings = all_off();
-    settings.limiter =
-        (true, LimiterSettings { gain_db: 24.0, ceiling_db: -1.0, release_ms: 50.0 });
+    settings.limiter = (true, LimiterSettings { gain_db: 24.0, ceiling_db: -1.0, ..LIMITER });
     let output = run(&settings, noise(5, 96_000));
     let peak = output.iter().map(|x| x.abs()).fold(0.0, f32::max);
     assert!(peak <= db_to_gain(-1.0) * 1.0001, "peak {}", gain_to_db(peak));
@@ -1643,6 +1645,82 @@ fn limiter_never_passes_its_ceiling() {
     for (output, input) in output[latency()..].iter().zip(&quiet) {
         assert_near(*output, *input, 1e-5, "quiet sample");
     }
+}
+
+/// The highest point of the wave the samples stand for, looked up sixteen times between each two
+/// with a far longer filter than the limiter has.
+fn true_peak(samples: &[f32]) -> f32 {
+    const REACH: usize = 64;
+    let mut most = 0.0f64;
+    for step in 0..16 {
+        let taps: Vec<f64> = (0..2 * REACH)
+            .map(|tap| {
+                let distance = tap as f64 - (REACH - 1) as f64 - f64::from(step) / 16.0;
+                let angle = std::f64::consts::PI * distance;
+                let window = 0.5 + 0.5 * (angle / REACH as f64).cos();
+                if distance == 0.0 { 1.0 } else { window * angle.sin() / angle }
+            })
+            .collect();
+        for around in samples.windows(2 * REACH) {
+            let point: f64 = around.iter().zip(&taps).map(|(x, tap)| f64::from(*x) * tap).sum();
+            most = most.max(point.abs());
+        }
+    }
+    most as f32
+}
+
+#[test]
+fn limiter_can_hold_the_peaks_between_samples() {
+    // A quarter of the rate, sampled halfway up its slopes: the wave goes 3 dB higher than any
+    // sample. And others whose samples drift past their peaks, up to the edge of hearing.
+    let between: Vec<f32> =
+        (0..24_000).map(|i| (TAU * (i % 4) as f32 / 4.0 + TAU / 8.0).sin()).collect();
+    let mut inputs = vec![(between, 0.05), (band(&noise(5, 24_000), 20.0, 10_000.0), 0.3)];
+    inputs.extend(
+        [(997.0, 0.05), (7_919.0, 0.05), (13_001.0, 0.2), (19_001.0, 0.5)]
+            .map(|(hz, tolerance)| (sine(hz, 0.5), tolerance)),
+    );
+    let mut settings = all_off();
+    for (index, (input, tolerance)) in inputs.into_iter().enumerate() {
+        let mut held = |true_peak: bool| {
+            settings.limiter = (true, LimiterSettings { gain_db: 12.0, true_peak, ..LIMITER });
+            gain_to_db(self::true_peak(&run(&settings, input.clone())[2_400..]))
+        };
+        let (samples, all) = (held(false), held(true));
+        assert!(all <= -1.0 + tolerance, "input {index} peaks at {all} dB");
+        assert!(all > -2.0, "input {index} is turned down to {all} dB");
+        if index == 0 {
+            assert_near(samples, 2.0, 0.1, "without true peaks");
+        }
+    }
+}
+
+#[test]
+fn true_peak_changes_neither_the_latency_nor_what_needs_no_limiting() {
+    let mut settings = all_off();
+    settings.limiter = (true, LimiterSettings { true_peak: true, ..LIMITER });
+    let mut chain = Chain::new(RATE);
+    let quiet: Vec<f32> = noise(6, 9_600).iter().map(|x| x * 0.4).collect();
+    let (mut left, mut right) = (quiet.clone(), quiet.clone());
+    chain.process(&settings, &mut left, &mut right, None);
+    assert_eq!(chain.latency(), latency());
+    for (output, input) in left[latency()..].iter().zip(&quiet) {
+        assert_near(*output, *input, 1e-5, "quiet sample");
+    }
+
+    // Switching it under a tone that it turns down fades instead of clicking.
+    let mut chain = Chain::new(RATE);
+    let mut output = Vec::new();
+    for (step, block) in sine(100.0, 2.0).chunks(RATE as usize / 4).enumerate() {
+        settings.limiter.1.true_peak = step % 2 == 1;
+        settings.limiter.1.gain_db = 6.0;
+        let (mut left, mut right) = (block.to_vec(), block.to_vec());
+        chain.process(&settings, &mut left, &mut right, None);
+        output.extend(left);
+    }
+    let clicks = &band(&output, 5_000.0, 20_000.0)[1_000..];
+    let loudest = clicks.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!(gain_to_db(loudest) < -60.0, "{} dB", gain_to_db(loudest));
 }
 
 /// A low tone has no treble, so whatever treble appears while effects switch and knobs jump is a
@@ -1817,7 +1895,7 @@ fn everything_on() -> Settings {
     s.layers[0].reverb.0 = true;
     s.layers[0].pump.0 = true;
     s.layers[0].width.0 = true;
-    s.limiter.0 = true;
+    s.limiter = (true, LimiterSettings { true_peak: true, ..s.limiter.1 });
     s
 }
 
@@ -1841,6 +1919,11 @@ fn cpu_cost() {
     let mut layered = all_off();
     layered.layers.fill_with(plain_layer);
     println!("all layers on, their effects off: {:.2}%", percent(&layered));
+    for true_peak in [false, true] {
+        let mut limited = all_off();
+        limited.limiter = (true, LimiterSettings { true_peak, ..LIMITER });
+        println!("limiter, true peak {true_peak}: {:.2}%", percent(&limited));
+    }
     for kind in REVERBS {
         let load = percent(&with_reverb(ReverbSettings { kind, ..REVERB }));
         println!("{kind:?} reverb: {load:.2}%");

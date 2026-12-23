@@ -928,6 +928,8 @@ pub struct LimiterParams {
     pub ceiling: FloatParam,
     #[id = "lm_re"]
     pub release: FloatParam,
+    #[id = "lm_tp"]
+    pub true_peak: BoolParam,
 }
 
 /// Presets hold a type by its place here, so new ones go last.
@@ -1426,6 +1428,7 @@ impl EightfoldParams {
                     gain_db: limiter.gain.value(),
                     ceiling_db: limiter.ceiling.value(),
                     release_ms: limiter.release.value(),
+                    true_peak: limiter.true_peak.value(),
                 },
             ),
             layers: std::array::from_fn(|index| self.layers[index].settings(tempo)),
@@ -1585,6 +1588,7 @@ impl Default for EightfoldParams {
                 gain: decibels("Limiter Gain", 0.0, 0.0, 24.0),
                 ceiling: decibels("Limiter Ceiling", -0.3, -12.0, 0.0),
                 release: milliseconds("Limiter Release", 100.0, 10.0, 1_000.0),
+                true_peak: BoolParam::new("Limiter True Peak", false),
             },
             layers: std::array::from_fn(|index| match index {
                 0 => LayerParams::new("", true),
@@ -2775,7 +2779,7 @@ mod tests {
         let ids: Vec<&str> = map.iter().map(|(id, ..)| id.as_str()).collect();
         let at = |id: &str| ids.iter().position(|found| *found == id).expect(id);
         assert_eq!(at("lm_on"), at("wd_mn") + 1, "the limiter still follows the width");
-        assert_eq!(at("gt_pl"), at("lm_re") + 1);
+        assert_eq!(at("gt_pl"), at("lm_tp") + 1);
         assert_eq!(at("ly_on"), at("wd_pl") + 1);
         // SAFETY: `params` is still alive.
         let names: BTreeSet<_> = map.iter().map(|(_, param, _)| unsafe { param.name() }).collect();

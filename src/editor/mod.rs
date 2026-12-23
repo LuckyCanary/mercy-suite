@@ -90,7 +90,7 @@ impl Page {
     /// the sound.
     fn layout(self) -> &'static [&'static [usize]] {
         match self {
-            Page::Dynamics => &[&[2, 5, 3, 7], &[6, 5, 4]],
+            Page::Dynamics => &[&[2, 5, 3, 7], &[6, 5, 5]],
             Page::Drive => &[&[4, 8], &[5, 5], &[11, 3]],
             Page::Modulation => &[&[5, 3, 3, 4], &[5, 4, 2]],
             Page::Rhythm => &[&[4, 5, 3, 4]],
@@ -441,6 +441,7 @@ impl EightfoldEditor {
         let limiter = &self.params.limiter;
         board
             .card("Limiter", &limiter.on)
+            .chip("True peak", 60.0, &limiter.true_peak)
             .reduction(self.bars.limiter_db)
             .knob("Gain", &limiter.gain)
             .knob("Ceiling", &limiter.ceiling)
