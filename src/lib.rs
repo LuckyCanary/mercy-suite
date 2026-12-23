@@ -1,0 +1,133 @@
+mod dsp;
+mod editor;
+mod params;
+mod presets;
+
+use std::sync::Arc;
+
+use nice_plug::prelude::*;
+use nice_plug_egui::{EguiEditor, EguiEditorState, RepaintNotifier};
+
+use dsp::chain::Chain;
+use editor::{EightfoldEditor, Meters};
+use params::EightfoldParams;
+
+const DEFAULT_TEMPO: f64 = 120.0;
+/// Longer than the chorus holds on to sound.
+const SHORT_TAIL_SECONDS: f32 = 0.02;
+
+struct Eightfold {
+    params: Arc<EightfoldParams>,
+    meters: Arc<Meters>,
+    editor_state: Arc<EguiEditorState>,
+    repaint: RepaintNotifier,
+    chain: Chain,
+}
+
+impl Default for Eightfold {
+    fn default() -> Self {
+        Self {
+            params: Arc::default(),
+            meters: Arc::default(),
+            editor_state: EguiEditorState::from_size(editor::WINDOW_SIZE, 1.0),
+            repaint: RepaintNotifier::new(),
+            // The host's sample rate replaces this one in `activate`.
+            chain: Chain::new(48_000.0),
+        }
+    }
+}
+
+impl Plugin for Eightfold {
+    const NAME: &'static str = "Eightfold";
+    const VENDOR: &'static str = "Eightfold";
+    const URL: &'static str = "";
+    const EMAIL: &'static str = "";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
+        main_input_channels: NonZeroU32::new(2),
+        main_output_channels: NonZeroU32::new(2),
+        ..AudioIOLayout::const_default()
+    }];
+
+    const SAMPLE_ACCURATE_AUTOMATION: bool = true;
+
+    type Editor = EguiEditor<EightfoldEditor>;
+    type SysExMessage = ();
+    type BackgroundTask = ();
+
+    fn params(&self) -> Arc<dyn Params> {
+        self.params.clone()
+    }
+
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Self::Editor> {
+        editor::create(
+            self.params.clone(),
+            self.meters.clone(),
+            self.editor_state.clone(),
+            self.repaint.clone(),
+        )
+    }
+
+    fn activate(
+        &mut self,
+        _audio_io_layout: &AudioIOLayout,
+        buffer_config: &BufferConfig,
+        context: &mut impl ActivateContext<Self>,
+    ) -> bool {
+        self.chain = Chain::new(buffer_config.sample_rate);
+        context.set_latency_samples(self.chain.latency() as u32);
+        true
+    }
+
+    fn reset(&mut self) {
+        self.chain.reset();
+    }
+
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        _aux: &mut AuxiliaryBuffers,
+        context: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
+        // Some hosts report a tempo of zero while stopped.
+        let tempo = context.transport().tempo.filter(|tempo| *tempo > 0.0);
+        let settings = self.params.settings(tempo.unwrap_or(DEFAULT_TEMPO) as f32);
+
+        let [left, right] = buffer.as_slice() else {
+            return ProcessStatus::Error("Eightfold needs a stereo track");
+        };
+        let levels = self.chain.process(&settings, left, right);
+
+        if self.editor_state.is_open() {
+            self.meters.raise(&levels);
+            self.repaint.request_repaint();
+        }
+
+        if settings.delay.0 || settings.reverb.0 {
+            ProcessStatus::KeepAlive
+        } else {
+            let tail = (SHORT_TAIL_SECONDS * context.transport().sample_rate) as usize;
+            ProcessStatus::Tail((tail + self.chain.latency()) as u32)
+        }
+    }
+}
+
+impl ClapPlugin for Eightfold {
+    const CLAP_ID: &'static str = "eightfold.multi-effect";
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("Eight clean effects in one window");
+    const CLAP_MANUAL_URL: Option<&'static str> = None;
+    const CLAP_SUPPORT_URL: Option<&'static str> = None;
+    const CLAP_FEATURES: &'static [ClapFeature] =
+        &[ClapFeature::AudioEffect, ClapFeature::Stereo, ClapFeature::MultiEffects];
+}
+
+impl Vst3Plugin for Eightfold {
+    // Projects find the plugin by this id, so it must never change.
+    const VST3_CLASS_ID: [u8; 16] = *b"EightfoldMultiFx";
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] =
+        &[Vst3SubCategory::Fx, Vst3SubCategory::Reverb, Vst3SubCategory::Delay];
+}
+
+nice_export_clap!(Eightfold);
+nice_export_vst3!(Eightfold);

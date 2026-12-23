@@ -1,0 +1,189 @@
+use nice_plug::context::gui::GuiContext;
+use nice_plug::prelude::*;
+
+use crate::params::EightfoldParams;
+
+/// Settings that differ from the defaults, by parameter id, in the units of the knob
+/// (percentages from 0 to 1, switches 0 or 1).
+pub struct Preset {
+    pub name: &'static str,
+    values: &'static [(&'static str, f32)],
+}
+
+pub const PRESETS: &[Preset] = &[
+    Preset { name: "Default", values: &[] },
+    Preset {
+        name: "Small Room",
+        values: &[
+            ("dl_on", 0.0),
+            ("rv_pd", 5.0),
+            ("rv_sz", 0.2),
+            ("rv_dc", 0.6),
+            ("rv_dm", 0.5),
+            ("rv_mx", 0.22),
+        ],
+    },
+    Preset {
+        name: "Large Hall",
+        values: &[
+            ("dl_on", 0.0),
+            ("rv_pd", 35.0),
+            ("rv_sz", 0.8),
+            ("rv_dc", 3.8),
+            ("rv_dm", 0.45),
+            ("rv_mx", 0.32),
+        ],
+    },
+    Preset {
+        name: "Ambient Wash",
+        values: &[
+            ("ch_on", 1.0),
+            ("ch_rt", 0.25),
+            ("ch_dp", 0.6),
+            ("ch_mx", 0.4),
+            ("dl_pp", 1.0),
+            ("dl_fb", 0.55),
+            ("dl_tn", 3500.0),
+            ("dl_mx", 0.35),
+            ("rv_pd", 25.0),
+            ("rv_sz", 1.0),
+            ("rv_dc", 9.0),
+            ("rv_dm", 0.35),
+            ("rv_mx", 0.5),
+        ],
+    },
+    Preset {
+        name: "Wide Ping-Pong",
+        values: &[("dl_pp", 1.0), ("dl_fb", 0.45), ("dl_mx", 0.35), ("rv_on", 0.0)],
+    },
+    Preset {
+        name: "Slapback",
+        values: &[
+            ("dl_sy", 0.0),
+            ("dl_ms", 110.0),
+            ("dl_fb", 0.08),
+            ("dl_tn", 4500.0),
+            ("dl_mx", 0.3),
+            ("rv_on", 0.0),
+        ],
+    },
+    Preset {
+        name: "Vocal Polish",
+        values: &[
+            ("fl_on", 1.0),
+            ("fl_lc", 90.0),
+            ("eq_on", 1.0),
+            ("eq_md", -1.5),
+            ("eq_mf", 400.0),
+            ("eq_hi", 2.5),
+            ("cp_on", 1.0),
+            ("cp_th", -22.0),
+            ("cp_ra", 3.0),
+            ("cp_at", 8.0),
+            ("cp_re", 100.0),
+            ("cp_mk", 4.0),
+            ("dl_mx", 0.1),
+            ("dl_fb", 0.2),
+            ("dl_tn", 3500.0),
+            ("rv_pd", 30.0),
+            ("rv_dc", 1.4),
+            ("rv_mx", 0.14),
+        ],
+    },
+    Preset {
+        name: "Drum Glue",
+        values: &[
+            ("cp_on", 1.0),
+            ("cp_th", -16.0),
+            ("cp_ra", 4.0),
+            ("cp_at", 25.0),
+            ("cp_re", 90.0),
+            ("cp_mk", 3.0),
+            ("st_on", 1.0),
+            ("st_dr", 9.0),
+            ("st_mx", 0.35),
+            ("dl_on", 0.0),
+            ("rv_pd", 0.0),
+            ("rv_sz", 0.15),
+            ("rv_dc", 0.4),
+            ("rv_mx", 0.1),
+        ],
+    },
+    Preset {
+        name: "Loud Master",
+        values: &[
+            ("cp_on", 1.0),
+            ("cp_th", -14.0),
+            ("cp_ra", 1.8),
+            ("cp_at", 30.0),
+            ("cp_re", 150.0),
+            ("cp_mk", 1.5),
+            ("dl_on", 0.0),
+            ("rv_on", 0.0),
+            ("lm_on", 1.0),
+            ("lm_gn", 4.0),
+            ("lm_cl", -1.0),
+        ],
+    },
+];
+
+impl Preset {
+    /// Every parameter's normalized value under this preset, except the bypass.
+    fn targets(&self, params: &EightfoldParams) -> Vec<(ParamPtr, f32)> {
+        params
+            .param_map()
+            .into_iter()
+            .filter(|(id, ..)| id != "bypass")
+            .map(|(id, param, _)| {
+                let value = self.values.iter().find(|(name, _)| *name == id);
+                // SAFETY: the pointers stay valid as long as `params`, which outlives this call.
+                let target = unsafe {
+                    match value {
+                        Some((_, value)) => param.preview_normalized(*value),
+                        None => param.default_normalized_value(),
+                    }
+                };
+                (param, target)
+            })
+            .collect()
+    }
+
+    pub fn apply(&self, params: &EightfoldParams, host: &GuiContext) {
+        for (param, target) in self.targets(params) {
+            // SAFETY: as in `targets`, and each change is wrapped in its own begin and end.
+            unsafe {
+                if param.unmodulated_normalized_value() != target {
+                    host.raw_begin_set_parameter(param);
+                    host.raw_set_parameter_normalized(param, target);
+                    host.raw_end_set_parameter(param);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_only_use_known_settings_within_their_range() {
+        let params = EightfoldParams::default();
+        let map = params.param_map();
+        for preset in PRESETS {
+            for (id, value) in preset.values {
+                let (_, param, _) = map
+                    .iter()
+                    .find(|(known, ..)| known == id)
+                    .unwrap_or_else(|| panic!("{}: no parameter {id}", preset.name));
+                // SAFETY: `params` is still alive.
+                let stored = unsafe { param.preview_plain(param.preview_normalized(*value)) };
+                assert!(
+                    (stored - value).abs() <= 1e-3 * value.abs().max(1.0),
+                    "{}: {id} = {value} becomes {stored}",
+                    preset.name
+                );
+            }
+        }
+    }
+}

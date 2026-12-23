@@ -1,0 +1,29 @@
+EIGHTFOLD - eight effects in one plugin
+Filter, EQ, compressor, saturation, chorus, delay, reverb, limiter.
+Needs 64-bit Windows and a DAW that loads VST3 plugins, such as Reaper.
+
+INSTALL
+1. Close your DAW.
+2. Copy the whole "Eightfold.vst3" folder into
+   C:\Program Files\Common Files\VST3
+   (create the VST3 folder if it is missing).
+3. Start your DAW. In Reaper, click FX on a track and search for "Eightfold".
+   Not in the list? Options > Preferences > Plug-ins > VST > Re-scan.
+
+The plugin is not signed, so Windows may warn about files from the internet.
+If it refuses to load, right-click the downloaded zip > Properties > Unblock,
+then unzip and copy again.
+
+USE
+- Click an effect's name to switch it on or off. Sound runs through them from
+  left to right, top to bottom. Delay and Reverb start switched on.
+- Drag a knob up or down. Hold Shift for fine steps, double-click to reset,
+  or use the mouse wheel.
+- Delay: "Sync" follows the project tempo. T is triplet, D is dotted.
+- If the knobs seem stuck, the plugin is bypassed in the DAW: Reaper stops
+  running a bypassed plugin.
+- "Presets" at the top has starting points. To save your own in Reaper, use
+  the + button at the top of the FX window.
+
+UNINSTALL
+Delete the "Eightfold.vst3" folder again.

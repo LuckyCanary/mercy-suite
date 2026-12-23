@@ -1,0 +1,216 @@
+//! Runs the window without a display.
+
+use std::sync::Mutex;
+
+use egui::{
+    Context, Event, FullOutput, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2,
+    RawInput, Shape, TouchPhase,
+};
+use nice_plug::context::gui::GuiContextInner;
+
+use super::*;
+
+/// Records what the window asks of the host and applies nothing.
+#[derive(Default)]
+struct FakeHost(Mutex<Vec<(&'static str, String, f32)>>);
+
+impl FakeHost {
+    fn record(&self, action: &'static str, param: ParamPtr, value: f32) {
+        // SAFETY: the test keeps the parameters alive.
+        let name = unsafe { param.name() }.to_owned();
+        self.0.lock().unwrap().push((action, name, value));
+    }
+}
+
+impl GuiContextInner for FakeHost {
+    fn plugin_api(&self) -> PluginApi {
+        PluginApi::Vst3
+    }
+
+    unsafe fn raw_begin_set_parameter(&self, param: ParamPtr) {
+        self.record("begin", param, 0.0);
+    }
+
+    unsafe fn raw_set_parameter_normalized(&self, param: ParamPtr, normalized: f32) {
+        self.record("set", param, normalized);
+    }
+
+    unsafe fn raw_end_set_parameter(&self, param: ParamPtr) {
+        self.record("end", param, 0.0);
+    }
+
+    fn get_state(&self) -> PluginState {
+        unimplemented!()
+    }
+
+    fn set_state(&self, _state: PluginState) {
+        unimplemented!()
+    }
+
+    fn request_restart(&self) {}
+}
+
+struct Window {
+    context: Context,
+    editor: EightfoldEditor,
+    host: Arc<FakeHost>,
+    time: f64,
+}
+
+impl Window {
+    fn new() -> Self {
+        let editor = EightfoldEditor {
+            params: Arc::default(),
+            meters: Arc::default(),
+            bars: Bars::default(),
+            host: None,
+        };
+        let mut window =
+            Self { context: Context::default(), editor, host: Arc::default(), time: 0.0 };
+        window.frame(vec![]);
+        window
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> FullOutput {
+        self.time += 0.1;
+        let size = vec2(WINDOW_SIZE.width, WINDOW_SIZE.height);
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let host = GuiContext::new(self.host.clone());
+        let mut output = self.context.run_ui(input, |ui| self.editor.draw(ui, &host));
+        // Nothing here draws the textures, and egui panics when they are dropped unused.
+        output.textures_delta.clear();
+        output
+    }
+
+    fn texts(&mut self) -> Vec<(String, Rect)> {
+        self.frame(vec![])
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Text(text) => {
+                    Some((text.galley.text().to_owned(), text.visual_bounding_rect()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn centre_of(&mut self, text: &str) -> Pos2 {
+        let texts = self.texts();
+        texts.iter().find(|(found, _)| found == text).expect(text).1.center()
+    }
+
+    fn click(&mut self, at: Pos2) {
+        for pressed in [true, false] {
+            self.frame(vec![Event::PointerMoved(at), button(at, pressed)]);
+        }
+    }
+
+    fn requests(&self) -> Vec<(&'static str, String, f32)> {
+        std::mem::take(&mut self.host.0.lock().unwrap())
+    }
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::default(),
+    }
+}
+
+#[test]
+fn every_text_fits_the_window_and_touches_no_other() {
+    let mut window = Window::new();
+    let loud =
+        crate::dsp::chain::Levels { output_peak: [1.5; 2], compressor_db: 40.0, limiter_db: 40.0 };
+    window.editor.meters.raise(&loud);
+    let texts = window.texts();
+    assert!(texts.len() > 60, "only {} texts drawn", texts.len());
+
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(WINDOW_SIZE.width, WINDOW_SIZE.height));
+    for (index, (text, rect)) in texts.iter().enumerate() {
+        assert!(bounds.contains_rect(*rect), "{text:?} leaves the window at {rect:?}");
+        for (other, other_rect) in &texts[index + 1..] {
+            let overlap = rect.intersect(*other_rect);
+            assert!(
+                overlap.width() <= 0.0 || overlap.height() <= 0.0,
+                "{text:?} overlaps {other:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dragging_a_knob_up_raises_its_value_as_one_change() {
+    let mut window = Window::new();
+    let at = window.centre_of("Size") - vec2(0.0, 25.0);
+    window.frame(vec![Event::PointerMoved(at)]);
+    window.frame(vec![button(at, true)]);
+    window.frame(vec![Event::PointerMoved(at - vec2(0.0, 20.0))]);
+    window.frame(vec![Event::PointerMoved(at - vec2(0.0, 40.0))]);
+    window.frame(vec![button(at - vec2(0.0, 40.0), false)]);
+
+    let requests = window.requests();
+    assert!(requests.iter().all(|(_, name, _)| name == "Reverb Size"), "{requests:?}");
+    let actions: Vec<_> = requests.iter().map(|(action, ..)| *action).collect();
+    assert_eq!(actions.first(), Some(&"begin"));
+    assert_eq!(actions.last(), Some(&"end"));
+    assert_eq!(actions.iter().filter(|action| **action != "set").count(), 2);
+    let (.., last) = requests[requests.len() - 2];
+    assert!((last - 0.7).abs() < 0.02, "ended at {last}");
+}
+
+#[test]
+fn clicking_an_effects_name_switches_it() {
+    let mut window = Window::new();
+    let name = window.centre_of("Chorus");
+    window.click(name);
+    let requests = window.requests();
+    assert_eq!(requests[1], ("set", "Chorus On".to_owned(), 1.0), "{requests:?}");
+}
+
+#[test]
+fn choosing_a_preset_sets_what_differs() {
+    let mut window = Window::new();
+    let menu = window.centre_of("Presets");
+    window.click(menu);
+    window.frame(vec![]);
+    let preset = window.centre_of("Slapback");
+    window.click(preset);
+    let requests = window.requests();
+    let set = |name: &str| {
+        requests
+            .iter()
+            .find(|(action, found, _)| *action == "set" && found == name)
+            .map(|set| set.2)
+    };
+    assert_eq!(set("Reverb On"), Some(0.0), "{requests:?}");
+    assert_eq!(set("Delay Sync"), Some(0.0));
+    assert_eq!(set("Delay On"), None, "already on by default");
+}
+
+#[test]
+fn small_touchpad_scrolls_add_up_to_single_steps() {
+    let mut window = Window::new();
+    let at = window.centre_of("Size") - vec2(0.0, 25.0);
+    window.frame(vec![Event::PointerMoved(at)]);
+    let scroll = Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, 0.25),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Unknown,
+        modifiers: Modifiers::default(),
+    };
+    for _ in 0..8 {
+        window.frame(vec![scroll.clone()]);
+    }
+    let sets = window.requests().iter().filter(|(action, ..)| *action == "set").count();
+    assert_eq!(sets, 2);
+}

@@ -1,0 +1,102 @@
+use std::sync::atomic::Ordering;
+
+use egui::{Align2, Rect, Ui, pos2, vec2};
+use nice_plug::prelude::AtomicF32;
+
+use super::theme;
+use crate::dsp::chain::Levels;
+use crate::dsp::gain_to_db;
+
+const FLOOR_DB: f32 = -60.0;
+const REDUCTION_RANGE_DB: f32 = 20.0;
+/// How fast the bars fall back.
+const FALL_DB_PER_SECOND: f32 = 40.0;
+
+/// Peaks on their way from the audio thread to the window.
+#[derive(Default)]
+pub struct Meters {
+    output: [AtomicF32; 2],
+    compressor: AtomicF32,
+    limiter: AtomicF32,
+}
+
+impl Meters {
+    /// Keeps the highest value until the window has shown it.
+    pub fn raise(&self, levels: &Levels) {
+        let [left, right] = &self.output;
+        for (meter, value) in [
+            (left, levels.output_peak[0]),
+            (right, levels.output_peak[1]),
+            (&self.compressor, levels.compressor_db),
+            (&self.limiter, levels.limiter_db),
+        ] {
+            meter.fetch_max(value, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The bars as currently drawn.
+pub struct Bars {
+    output_db: [f32; 2],
+    pub compressor_db: f32,
+    pub limiter_db: f32,
+}
+
+impl Default for Bars {
+    fn default() -> Self {
+        Self { output_db: [FLOOR_DB; 2], compressor_db: 0.0, limiter_db: 0.0 }
+    }
+}
+
+impl Bars {
+    pub fn update(&mut self, meters: &Meters, seconds: f32) {
+        let fall = FALL_DB_PER_SECOND * seconds;
+        let take = |meter: &AtomicF32| meter.swap(0.0, Ordering::Relaxed);
+        for (bar, meter) in self.output_db.iter_mut().zip(&meters.output) {
+            *bar = gain_to_db(take(meter)).max(*bar - fall).max(FLOOR_DB);
+        }
+        self.compressor_db = take(&meters.compressor).max(self.compressor_db - fall).max(0.0);
+        self.limiter_db = take(&meters.limiter).max(self.limiter_db - fall).max(0.0);
+    }
+
+    pub fn are_moving(&self) -> bool {
+        self.output_db.iter().any(|db| *db > FLOOR_DB)
+            || self.compressor_db > 0.0
+            || self.limiter_db > 0.0
+    }
+
+    /// Left above right, turning red once the output would clip.
+    pub fn draw_output(&self, ui: &Ui, rect: Rect) {
+        for (index, db) in self.output_db.iter().enumerate() {
+            let top = rect.top() + index as f32 * (rect.height() + 2.0) / 2.0;
+            let bar = Rect::from_min_size(
+                pos2(rect.left(), top),
+                vec2(rect.width(), (rect.height() - 2.0) / 2.0),
+            );
+            let color = if *db > 0.0 { theme::WARNING } else { theme::ACCENT };
+            ui.painter().rect_filled(bar, 1.0, theme::TRACK);
+            let share = (1.0 - db / FLOOR_DB).clamp(0.0, 1.0);
+            let filled = Rect::from_min_size(bar.min, vec2(bar.width() * share, bar.height()));
+            ui.painter().rect_filled(filled, 1.0, color);
+        }
+    }
+}
+
+/// Grows from the right, the way gain reduction pulls a level down.
+pub fn draw_reduction(ui: &Ui, rect: Rect, db: f32) {
+    let bar = Rect::from_center_size(rect.center(), vec2(rect.width(), 5.0));
+    ui.painter().rect_filled(bar, 1.0, theme::TRACK);
+    let share = (db / REDUCTION_RANGE_DB).min(1.0);
+    let filled =
+        Rect::from_min_max(pos2(bar.right() - bar.width() * share, bar.top()), bar.right_bottom());
+    ui.painter().rect_filled(filled, 1.0, theme::WARNING);
+    if db >= 0.1 {
+        ui.painter().text(
+            pos2(bar.left() - 6.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            format!("-{db:.1} dB"),
+            theme::small(),
+            theme::TEXT_WEAK,
+        );
+    }
+}

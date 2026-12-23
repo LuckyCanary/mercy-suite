@@ -1,0 +1,33 @@
+[package]
+name = "eightfold"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
+nice-plug = "0.4.2"
+nice-plug-egui = "0.6.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[features]
+# Aborts a debug build when the audio thread allocates.
+check-allocs = ["nice-plug/assert_process_allocs"]
+
+# The tests push minutes of sound through the effects.
+[profile.test.package.eightfold]
+opt-level = 2
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

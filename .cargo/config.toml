@@ -1,0 +1,4 @@
+# Without this the plugin needs the Visual C++ runtime, and silently stays missing in the DAW of
+# anyone who hasn't installed it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
