@@ -18,16 +18,24 @@ If it refuses to load, right-click the downloaded zip > Properties > Unblock,
 then unzip and copy again.
 
 USE
-- The tabs at the top group the effects. A light on a tab means an effect on
-  it is switched on. Delay and Reverb start switched on.
-- The Order tab shows the effects in the order the sound runs through them.
-  Drag one to move it, click it to switch it on or off. The limiter always
-  comes last. The order is saved with your project, and choosing a preset
-  sets it back to the default.
+- The line at the bottom explains whatever the mouse rests on.
+- The Chain tab shows the effects in use, in the order the sound runs through
+  them. Click one in the list on the left to add it behind the selected one,
+  or drag it to where you want it. Every effect can be added as often as you
+  like. Click a tile to see its knobs, drag it to move it, click its light to
+  switch it on or off, and its x to take it out. The limiter always comes
+  last. The chain is saved with your project.
+- The first of each effect can be automated in your DAW. Further copies of it
+  can't yet.
+- The other tabs show all effects of a kind with all their knobs. A light on a
+  tab means an effect on it is switched on. Delay and Reverb start switched on.
 - Click "Tuner" at the top to show the tuner, and again to hide it.
 - Click an effect's name to switch it on or off.
 - Drag a knob up or down. Hold Shift for fine steps, double-click to reset,
-  or use the mouse wheel.
+  or use the mouse wheel. Click the value below a knob to type one or choose
+  from a list, and right-click the knob for a menu.
+- CPU at the bottom right is how much of the time it has the plugin needs.
+  Size next to it makes the whole window larger or smaller, also next time.
 - Delay and Tremolo: "Sync" follows the project tempo. T is triplet, D is
   dotted. Delay's Modulation adds a tape-like wobble to the echoes.
 - Wah: "Envelope" makes the filter follow how hard you play (an envelope

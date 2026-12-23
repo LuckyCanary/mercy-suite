@@ -3,7 +3,7 @@
 use egui::{Align2, Id, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use super::browser::line;
-use super::{CARD_HEIGHT, GAP, ROW_WIDTH, ROWS, theme};
+use super::{CARD_HEIGHT, GAP, ROW_WIDTH, theme};
 use crate::dsp::Stage;
 use crate::dsp::modulation::Source;
 use crate::modulation::{Assignment, Target, source_name};
@@ -22,23 +22,23 @@ const AMOUNT_WIDTH: f32 = 150.0;
 const FIRST_AMOUNT: f32 = 0.5;
 
 /// What is picked in the lists that make a new assignment.
-pub struct Panel {
+pub struct Picker {
     source: Source,
     copy: Option<u32>,
     stage: Stage,
 }
 
-impl Default for Panel {
+impl Default for Picker {
     fn default() -> Self {
         Self { source: Source::Envelope, copy: None, stage: Stage::Drive }
     }
 }
 
-impl Panel {
+impl Picker {
     /// Fills the page from `top_left` down.
     pub fn draw(&mut self, ui: &mut Ui, params: &EightfoldParams, layer: usize, top_left: Pos2) {
         // Below the two rows with the sources' knobs.
-        let height = (ROWS - 2) as f32 * (CARD_HEIGHT + GAP) - GAP;
+        let height = CARD_HEIGHT;
         let mut left = top_left.x;
         let mut column = |title: &str, width: f32| {
             let top = pos2(left, top_left.y);
@@ -203,7 +203,7 @@ fn draw_assignments(
 fn draw_amount(ui: &Ui, rect: Rect, id: Id, amount: f32, now: Option<f32>) -> Option<f32> {
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let painter = ui.painter();
-    let body = if response.hovered() || response.dragged() { theme::TRACK } else { theme::KNOB };
+    let body = if response.hovered() || response.dragged() { theme::TRACK } else { theme::RAISED };
     painter.rect_filled(rect, 4.0, body);
     let (middle, end) = (rect.center().x, rect.center().x + 0.5 * amount * rect.width());
     let line = Rect::from_x_y_ranges(

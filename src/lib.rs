@@ -6,6 +6,7 @@ mod params;
 mod presets;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use nice_plug::prelude::*;
 use nice_plug_egui::{EguiEditor, EguiEditorState, RepaintNotifier};
@@ -125,6 +126,7 @@ impl Plugin for Eightfold {
         aux: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
+        let started = Instant::now();
         let transport = context.transport();
         // Some hosts report a tempo of zero while stopped.
         let tempo = transport.tempo.filter(|tempo| *tempo > 0.0).unwrap_or(DEFAULT_TEMPO);
@@ -159,6 +161,10 @@ impl Plugin for Eightfold {
         }
 
         if editor_open {
+            let sound = left.len() as f32 / context.transport().sample_rate;
+            if sound > 0.0 {
+                self.meters.measure_load(started.elapsed().as_secs_f32(), sound);
+            }
             self.meters.raise(&levels);
             self.repaint.request_repaint();
         }
