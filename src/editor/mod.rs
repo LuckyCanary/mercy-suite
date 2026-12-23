@@ -76,7 +76,7 @@ impl Page {
             Page::Modulation => &[&[5, 3, 3, 4], &[5, 4]],
             Page::Rhythm => &[&[4, 5, 3, 4]],
             Page::Space => &[&[5, 6, 3]],
-            Page::Synth => &[&[7, 10], &[2, 4, 8]],
+            Page::Synth => &[&[9], &[10, 2], &[4, 8]],
         }
     }
 
@@ -450,6 +450,8 @@ impl EightfoldEditor {
             .knob("Level 2", &pitch.level_2)
             .centred_knob("Voice 3", &pitch.semitones_3)
             .knob("Level 3", &pitch.level_3)
+            .knob("Key", &pitch.key)
+            .knob("Scale", &pitch.scale)
             .knob("Mix", &pitch.mix);
 
         // It plays the note tracked in what you play, so it follows single notes, not chords.

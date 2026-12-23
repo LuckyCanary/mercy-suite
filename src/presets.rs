@@ -951,6 +951,21 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        // Thirds and fifths above every note that stay in the key (C major: change Key and
+        // Scale to suit the song), like a twin-guitar harmony.
+        name: "Harmony in Key",
+        values: &[
+            ("ps_on", 1.0),
+            ("ps_st", 4.0),
+            ("ps_s2", 7.0),
+            ("ps_l2", 0.6),
+            ("ps_sc", 1.0),
+            ("ps_mx", 0.45),
+            ("dl_mx", 0.15),
+            ("rv_mx", 0.2),
+        ],
+    },
+    Preset {
         name: "Fifths & Octaves",
         values: &[
             ("lm_on", 1.0),

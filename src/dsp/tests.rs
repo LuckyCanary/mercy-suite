@@ -267,7 +267,7 @@ fn shifter(poly: bool, voices: &[(f32, f32)], mix: f32) -> PitchSettings {
     for (voice, (semitones, level)) in all.iter_mut().zip(voices) {
         *voice = Voice { semitones: *semitones, level: *level };
     }
-    PitchSettings { poly, voices: all, mix }
+    PitchSettings { poly, voices: all, scale: None, mix }
 }
 
 /// How much of the last half second's power is not the one tone, in dB, after taking away the
@@ -614,6 +614,24 @@ fn glitch_repeats_reverses_or_stops_the_last_slice_while_held() {
     let halfway = crossings(&left[(0.18 * RATE) as usize..(0.22 * RATE) as usize]) as f32;
     let played = crossings(&tone[..(0.04 * RATE) as usize]) as f32;
     assert_near(halfway / played, 0.5, 0.15, "speed halfway through stopping");
+}
+
+#[test]
+fn harmony_keeps_to_the_key() {
+    // A major third above D is F#, which C major doesn't have: there it becomes F.
+    let mut settings = all_off();
+    let major = Scale { key: 0, notes: 0b1010_1011_0101 };
+    let mut pitch = shifter(false, &[(4.0, 1.0)], 1.0);
+    pitch.scale = Some(major);
+    settings.pitch = (true, pitch);
+    let d = sine(293.66, 1.5);
+    let output = run(&settings, d.clone());
+    assert!(tone_db(&output, 349.23) > tone_db(&output, 369.99) + 20.0, "F in C major");
+
+    // In D major the F# stays.
+    settings.pitch.1.scale = Some(Scale { key: 2, ..major });
+    let output = run(&settings, d);
+    assert!(tone_db(&output, 369.99) > tone_db(&output, 349.23) + 20.0, "F# in D major");
 }
 
 #[test]

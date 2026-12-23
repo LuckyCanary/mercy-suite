@@ -6,9 +6,9 @@ use crate::dsp::{
     EqSettings, FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode,
     GlitchSettings, Harmonic, LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, PhaserSettings,
     PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode, STEPS,
-    SaturationSettings, SequencerSettings, SustainerSettings, SwellSettings, SynthFilterSettings,
-    SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings,
-    Wave, WidthSettings,
+    SaturationSettings, Scale, SequencerSettings, SustainerSettings, SwellSettings,
+    SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings,
+    Voice, WahSettings, Wave, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -265,6 +265,10 @@ pub struct PitchParams {
     pub semitones_3: FloatParam,
     #[id = "ps_l3"]
     pub level_3: FloatParam,
+    #[id = "ps_ky"]
+    pub key: EnumParam<KeyNote>,
+    #[id = "ps_sc"]
+    pub scale: EnumParam<ScaleKind>,
 }
 
 #[derive(Params)]
@@ -659,6 +663,85 @@ impl GlitchModeParam {
     }
 }
 
+/// The key the harmony voices keep to, counted in semitones from C.
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum KeyNote {
+    #[id = "c"]
+    C,
+    #[id = "cs"]
+    #[name = "C#"]
+    CSharp,
+    #[id = "d"]
+    D,
+    #[id = "eb"]
+    #[name = "Eb"]
+    EFlat,
+    #[id = "e"]
+    E,
+    #[id = "f"]
+    F,
+    #[id = "fs"]
+    #[name = "F#"]
+    FSharp,
+    #[id = "g"]
+    G,
+    #[id = "ab"]
+    #[name = "Ab"]
+    AFlat,
+    #[id = "a"]
+    A,
+    #[id = "bb"]
+    #[name = "Bb"]
+    BFlat,
+    #[id = "b"]
+    B,
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum ScaleKind {
+    /// Fixed intervals, whatever the key.
+    #[id = "chr"]
+    #[name = "Off"]
+    Chromatic,
+    #[id = "maj"]
+    Major,
+    #[id = "min"]
+    Minor,
+    #[id = "dor"]
+    Dorian,
+    #[id = "mix"]
+    Mixolydian,
+    #[id = "hmn"]
+    #[name = "Harmonic minor"]
+    HarmonicMinor,
+    #[id = "pmj"]
+    #[name = "Major pentatonic"]
+    MajorPentatonic,
+    #[id = "pmn"]
+    #[name = "Minor pentatonic"]
+    MinorPentatonic,
+    #[id = "blu"]
+    Blues,
+}
+
+impl ScaleKind {
+    /// The scale's notes as semitones above the key, one bit each.
+    fn notes(self) -> Option<u16> {
+        let degrees: &[u16] = match self {
+            Self::Chromatic => return None,
+            Self::Major => &[0, 2, 4, 5, 7, 9, 11],
+            Self::Minor => &[0, 2, 3, 5, 7, 8, 10],
+            Self::Dorian => &[0, 2, 3, 5, 7, 9, 10],
+            Self::Mixolydian => &[0, 2, 4, 5, 7, 9, 10],
+            Self::HarmonicMinor => &[0, 2, 3, 5, 7, 8, 11],
+            Self::MajorPentatonic => &[0, 2, 4, 7, 9],
+            Self::MinorPentatonic => &[0, 3, 5, 7, 10],
+            Self::Blues => &[0, 3, 5, 6, 7, 10],
+        };
+        Some(degrees.iter().fold(0, |notes, degree| notes | 1 << degree))
+    }
+}
+
 #[derive(Enum, Clone, Copy, PartialEq)]
 pub enum WaveShape {
     #[id = "saw"]
@@ -1004,6 +1087,11 @@ impl EightfoldParams {
                             level: pitch.level_3.value(),
                         },
                     ],
+                    scale: pitch
+                        .scale
+                        .value()
+                        .notes()
+                        .map(|notes| Scale { key: pitch.key.value() as u8, notes }),
                     mix: pitch.mix.value(),
                 },
             ),
@@ -1304,6 +1392,8 @@ impl Default for EightfoldParams {
                 level_2: percent("Pitch Voice 2 Level", 0.0),
                 semitones_3: semitones("Pitch Voice 3", 12.0),
                 level_3: percent("Pitch Voice 3 Level", 0.0),
+                key: EnumParam::new("Pitch Key", KeyNote::C),
+                scale: EnumParam::new("Pitch Scale", ScaleKind::Chromatic),
             },
             sequencer: SequencerParams {
                 on: switch("Sequencer", false),

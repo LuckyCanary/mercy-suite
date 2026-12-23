@@ -8,6 +8,7 @@ use super::smooth::Smooth;
 use super::{Frame, lerp, mix_gains};
 use mono::Splicer;
 use poly::PhaseVocoder;
+use tracker::Tracker;
 
 /// The shifted copies played together, for harmonies and organ stops.
 pub const VOICES: usize = 3;
@@ -25,7 +26,59 @@ pub struct PitchSettings {
     /// Chords as well as single notes, a frame of sound late.
     pub poly: bool,
     pub voices: [Voice; VOICES],
+    /// Keeps the voices in a key: each interval is moved by a semitone where the note it lands
+    /// on is outside the scale, as a player harmonising in that key would.
+    pub scale: Option<Scale>,
     pub mix: f32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Scale {
+    /// The key note, in semitones above C.
+    pub key: u8,
+    /// Which of the twelve notes above the key are in the scale, the key itself in bit 0.
+    pub notes: u16,
+}
+
+impl Scale {
+    fn has(self, note: i32) -> bool {
+        self.notes & (1 << (note - i32::from(self.key)).rem_euclid(12)) != 0
+    }
+
+    /// The interval nearest to `semitones` that lands in the scale from `played`. A third stays
+    /// a third, major or minor, and a fifth may narrow to the scale's flattened one.
+    fn fit(self, played: i32, semitones: i32) -> i32 {
+        if self.has(played + semitones) {
+            return semitones;
+        }
+        let octaves = semitones.div_euclid(12) * 12;
+        // The other size of the same interval: a minor for a major second, third, sixth or
+        // seventh and the other way round, a sharpened fourth, a flattened fifth.
+        let other = match semitones.rem_euclid(12) {
+            1 => 2,
+            2 => 1,
+            3 => 4,
+            4 => 3,
+            5 => 6,
+            6 => 7,
+            7 => 6,
+            8 => 9,
+            9 => 8,
+            10 => 11,
+            11 => 10,
+            _ => return semitones,
+        };
+        if self.has(played + octaves + other) {
+            return octaves + other;
+        }
+        // Scales with wider gaps: the nearest note in them, the lower first.
+        for step in [-1, 1, -2, 2] {
+            if self.has(played + semitones + step) {
+                return semitones + step;
+            }
+        }
+        semitones
+    }
 }
 
 /// Plays up to three shifted copies of the sound beside the original. Mono follows single notes
@@ -43,6 +96,11 @@ pub struct PitchShifter {
     /// Whether each mode still holds sound from before it was last left, which it must forget.
     splicer_stale: bool,
     vocoder_stale: bool,
+    /// Finds the note played, for keeping the voices in a key.
+    tracker: Tracker,
+    sample_rate: f32,
+    /// The last note heard, as a MIDI note number.
+    played: Option<i32>,
 }
 
 impl PitchShifter {
@@ -58,6 +116,9 @@ impl PitchShifter {
             vocoder,
             splicer_stale: false,
             vocoder_stale: false,
+            tracker: Tracker::new(sample_rate),
+            sample_rate,
+            played: None,
         }
     }
 
@@ -76,10 +137,28 @@ impl Effect for PitchShifter {
     const REPEATS: bool = true;
 
     fn process(&mut self, settings: &PitchSettings, frames: &mut [Frame]) {
+        if settings.scale.is_some() {
+            for frame in frames.iter() {
+                self.tracker.push(0.5 * (frame[0] + frame[1]));
+            }
+            // Chords and silence have no note; the voices stay on the last one.
+            if let Some(period) = self.tracker.period() {
+                let note = 69.0 + 12.0 * (self.sample_rate / period / 440.0).log2();
+                self.played = Some(note.round() as i32);
+            }
+        }
         for ((ratio, level), voice) in
             self.ratios.iter_mut().zip(&mut self.levels).zip(settings.voices)
         {
-            ratio.set((voice.semitones / 12.0).exp2().min(HIGHEST_RATIO));
+            let semitones = match (settings.scale, self.played) {
+                (Some(scale), Some(played)) => {
+                    let whole = voice.semitones.round();
+                    let fine = voice.semitones - whole;
+                    scale.fit(played, whole as i32) as f32 + fine
+                }
+                _ => voice.semitones,
+            };
+            ratio.set((semitones / 12.0).exp2().min(HIGHEST_RATIO));
             level.set(voice.level);
         }
         self.mix.set(settings.mix);

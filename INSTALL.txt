@@ -52,6 +52,10 @@ USE
 - Octaver (Drive page): adds the note an octave (1 down) and two octaves
   (2 down) below, the way analog octave pedals do; Tone rounds it off.
   Single notes only.
+- Pitch Key and Scale keep the harmony voices in a key: an interval that
+  would land outside the scale moves by a semitone (a third becomes major
+  or minor as the key needs). Off keeps fixed intervals. It follows single
+  notes.
 - Sustainer (Dynamics page): Sustain holds each note at the level you
   picked it until you mute the string. Bloom lets a held note turn into
   feedback at Harmonic (octave, octave + fifth, two octaves) over Bloom

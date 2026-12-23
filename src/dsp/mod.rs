@@ -52,7 +52,7 @@ pub use glitch::{GlitchMode, GlitchSettings};
 pub use limiter::LimiterSettings;
 pub use octaver::OctaverSettings;
 pub use phaser::PhaserSettings;
-pub use pitch::{PitchSettings, Voice};
+pub use pitch::{PitchSettings, Scale, Voice};
 pub use pump::PumpSettings;
 pub use reverb::ReverbSettings;
 pub use ring_mod::{RingModSettings, RingMode};
