@@ -9,6 +9,7 @@ use nice_plug::prelude::*;
 use nice_plug_egui::{EguiEditor, EguiEditorState, RepaintNotifier};
 
 use dsp::chain::Chain;
+use dsp::tuner::Tuner;
 use editor::{EightfoldEditor, Meters};
 use params::EightfoldParams;
 
@@ -25,6 +26,7 @@ struct Eightfold {
     editor_state: Arc<EguiEditorState>,
     repaint: RepaintNotifier,
     chain: Chain,
+    tuner: Tuner,
     mono_input: bool,
     /// The latency the host was last told, in samples.
     latency: usize,
@@ -39,6 +41,7 @@ impl Default for Eightfold {
             repaint: RepaintNotifier::new(),
             // The host's sample rate replaces this one in `activate`.
             chain: Chain::new(48_000.0),
+            tuner: Tuner::new(48_000.0),
             mono_input: false,
             latency: 0,
         }
@@ -98,6 +101,7 @@ impl Plugin for Eightfold {
     ) -> bool {
         self.mono_input = audio_io_layout.main_input_channels == NonZeroU32::new(1);
         self.chain = Chain::new(buffer_config.sample_rate);
+        self.tuner = Tuner::new(buffer_config.sample_rate);
         self.latency = self.chain.latency();
         context.set_latency_samples(self.latency as u32);
         true
@@ -105,6 +109,7 @@ impl Plugin for Eightfold {
 
     fn reset(&mut self) {
         self.chain.reset();
+        self.tuner.reset();
     }
 
     fn process(
@@ -134,6 +139,11 @@ impl Plugin for Eightfold {
             [mono] => Some([&**mono, &**mono]),
             _ => None,
         });
+        // Only while someone can see it, and even with everything bypassed.
+        let editor_open = self.editor_state.is_open();
+        if editor_open {
+            self.meters.show_pitch(self.tuner.listen(left, right));
+        }
         let levels = self.chain.process(&settings, left, right, sidechain);
         // Switching the pitch shifter to Poly delays the sound by its frame.
         if self.chain.latency() != self.latency {
@@ -141,7 +151,7 @@ impl Plugin for Eightfold {
             context.set_latency_samples(self.latency as u32);
         }
 
-        if self.editor_state.is_open() {
+        if editor_open {
             self.meters.raise(&levels);
             self.repaint.request_repaint();
         }

@@ -3,6 +3,7 @@ mod meters;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod tuner;
 
 use std::sync::Arc;
 
@@ -20,6 +21,7 @@ use crate::presets::{Bank, PRESETS};
 use controls::{KNOB_SIZE, Origin, chip, knob, power_switch};
 pub use meters::Meters;
 use meters::{Bars, draw_reduction};
+use tuner::Needle;
 
 const MARGIN: f32 = 12.0;
 const GAP: f32 = 8.0;
@@ -117,6 +119,7 @@ pub struct EightfoldEditor {
     params: Arc<EightfoldParams>,
     meters: Arc<Meters>,
     bars: Bars,
+    needle: Needle,
     page: Page,
     /// Only there while the window is open.
     host: Option<GuiContext>,
@@ -132,6 +135,7 @@ pub fn create(
         params,
         meters,
         bars: Bars::default(),
+        needle: Needle::default(),
         page: Page::default(),
         host: None,
     };
@@ -186,8 +190,10 @@ fn return_keyboard_focus() {}
 
 impl EightfoldEditor {
     fn draw(&mut self, ui: &mut Ui, host: &GuiContext) {
-        self.bars.update(&self.meters, ui.input(|input| input.stable_dt));
-        if self.bars.are_moving() {
+        let seconds = ui.input(|input| input.stable_dt);
+        self.bars.update(&self.meters, seconds);
+        self.needle.update(&self.meters, seconds);
+        if self.bars.are_moving() || self.needle.is_showing() {
             ui.request_repaint();
         }
 
@@ -559,6 +565,12 @@ impl EightfoldEditor {
                 if selected || response.hovered() { theme::TEXT } else { theme::TEXT_WEAK },
             );
         }
+
+        let tuner = Rect::from_min_size(
+            pos2(header.left() + 718.0, header.top()),
+            vec2(88.0, HEADER_HEIGHT),
+        );
+        self.needle.draw(ui, tuner);
 
         let menu = Rect::from_min_size(
             pos2(header.right() - 300.0, header.center().y - 12.0),

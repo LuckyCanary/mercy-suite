@@ -1437,3 +1437,21 @@ fn processing_never_allocates() {
     COUNTING.with(|on| on.set(false));
     assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);
 }
+
+#[test]
+fn tuner_reads_the_note_within_a_cent() {
+    for hz in [41.2, 82.41, 196.0, 440.0, 1_046.5] {
+        let mut tuner = tuner::Tuner::new(RATE);
+        // A loud second harmonic, as a bridge pickup gives.
+        let note: Vec<f32> =
+            sine(hz, 0.5).iter().zip(sine(2.0 * hz, 0.5)).map(|(a, b)| 0.2 * a + 0.3 * b).collect();
+        let heard = tuner.listen(&note, &note).expect("a note");
+        let cents = 1_200.0 * (heard / hz).log2();
+        assert!(cents.abs() < 1.0, "{hz} Hz read {cents:.2} cents off");
+    }
+    let mut tuner = tuner::Tuner::new(RATE);
+    let hiss: Vec<f32> = noise(7, RATE as usize).iter().map(|x| 0.3 * x).collect();
+    assert_eq!(tuner.listen(&hiss, &hiss), None, "noise has no note");
+    let silence = vec![0.0; RATE as usize / 10];
+    assert_eq!(tuner.listen(&silence, &silence), None, "silence has no note");
+}

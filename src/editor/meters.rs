@@ -19,9 +19,15 @@ pub struct Meters {
     gate: AtomicF32,
     compressor: AtomicF32,
     limiter: AtomicF32,
+    /// The latest note in hertz, or zero for none.
+    pub(super) pitch: AtomicF32,
 }
 
 impl Meters {
+    pub fn show_pitch(&self, hz: Option<f32>) {
+        self.pitch.store(hz.unwrap_or(0.0), Ordering::Relaxed);
+    }
+
     /// Keeps the highest value until the window has shown it.
     pub fn raise(&self, levels: &Levels) {
         let [left, right] = &self.output;

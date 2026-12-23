@@ -37,6 +37,7 @@ mod synth_voice;
 mod tests;
 mod trance_gate;
 mod tremolo;
+pub mod tuner;
 mod vocoder;
 mod wah;
 mod width;

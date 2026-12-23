@@ -63,6 +63,7 @@ impl Window {
             params: Arc::default(),
             meters: Arc::default(),
             bars: Bars::default(),
+            needle: Needle::default(),
             page: Page::default(),
             host: None,
         };
@@ -248,4 +249,33 @@ fn small_touchpad_scrolls_add_up_to_single_steps() {
     }
     let sets = window.requests().iter().filter(|(action, ..)| *action == "set").count();
     assert_eq!(sets, 2);
+}
+
+#[test]
+fn tuner_names_the_nearest_note_and_its_cents() {
+    let semitones = |hz: f32| 69.0 + 12.0 * (hz / 440.0).log2();
+    let (name, octave, cents) = tuner::note(semitones(440.0));
+    assert_eq!((name, octave), ("A", 4));
+    assert!(cents.abs() < 0.01);
+    let (name, octave, cents) = tuner::note(semitones(82.0));
+    assert_eq!((name, octave), ("E", 2));
+    assert!((cents + 8.6).abs() < 0.1, "{cents}");
+    let (name, octave, _) = tuner::note(semitones(30.87));
+    assert_eq!((name, octave), ("B", 0));
+    let (name, octave, cents) = tuner::note(semitones(270.0));
+    assert_eq!((name, octave), ("C#", 4));
+    assert!((cents + 45.5).abs() < 0.2, "{cents}");
+}
+
+#[test]
+fn tuner_shows_the_note_heard_and_lets_it_go_after_a_while() {
+    let mut window = Window::new();
+    window.editor.meters.show_pitch(Some(110.0));
+    window.frame(vec![]);
+    assert!(window.editor.needle.is_showing());
+    for _ in 0..60 {
+        window.editor.meters.show_pitch(None);
+        window.frame(vec![]);
+    }
+    assert!(!window.editor.needle.is_showing());
 }
