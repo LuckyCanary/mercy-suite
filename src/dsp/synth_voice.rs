@@ -178,7 +178,7 @@ fn blep(phase: f32, step: f32) -> f32 {
 }
 
 /// Each wave scaled to the loudness (RMS) of a sine of the same peak, so changing waves keeps
-/// the level. Frequency modulation keeps a sine's loudness whatever its index.
+/// the level. Frequency modulation stays within 3 dB of a sine's loudness whatever its depth.
 fn oscillator(wave: Wave, phase: f32, step: f32, modulator: f32, depth: f32) -> f32 {
     let pulse = |width: f32| {
         let high = if phase < width { 1.0 } else { -1.0 };
@@ -273,8 +273,12 @@ impl Effect for SynthVoice {
                 *phase = (*phase + step).fract();
             }
             let (ratio, struck, rung, mellow) = modulation.unwrap_or((0.0, 0.0, 0.0, 1.0));
-            for (phase, step) in self.modulator_phases.iter_mut().zip(steps) {
-                *phase = (*phase + ratio * step).fract();
+            let carriers = self.phases.iter().zip(steps);
+            for (modulator, (phase, step)) in self.modulator_phases.iter_mut().zip(carriers) {
+                // On the same note, any shift between the two would change the tone and push the
+                // wave off centre, and one is left over from whichever wave played before.
+                *modulator =
+                    if ratio == 1.0 { *phase } else { (*modulator + ratio * step).fract() };
             }
             let depth = rung + (struck - rung) * (-self.since_note / mellow).exp();
             self.depth = depth + ease * (self.depth - depth);

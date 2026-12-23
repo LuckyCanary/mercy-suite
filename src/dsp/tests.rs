@@ -1930,3 +1930,74 @@ fn switching_layers_does_not_click() {
     let sharpest = bend(&left[step / 2..]);
     assert!(sharpest < 3.0 * steady, "bends by {sharpest}, steady {steady}");
 }
+
+/// A steady 220 Hz played through the synth voice with this wave, after `before` played first.
+fn synth_wave(before: Option<Wave>, wave: Wave) -> Vec<f32> {
+    let mut settings = all_off();
+    settings.layers[0].synth_voice.0 = true;
+    let mut chain = Chain::new(RATE);
+    let input: Vec<f32> = sine(220.0, 4.0).iter().map(|x| 0.3 * x).collect();
+    let mut output = vec![];
+    // An odd length, so the first wave stops partway through a cycle.
+    for (wave, count) in [(before.unwrap_or(wave), 48_077), (wave, input.len() - 48_077)] {
+        let voice = &mut settings.layers[0].synth_voice.1;
+        voice.wave = wave;
+        (voice.sub, voice.detune_cents, voice.vibrato_cents) = (0.0, 0.0, 0.0);
+        (voice.breath, voice.chiff, voice.mix) = (0.0, 0.0, 1.0);
+        voice.decay_seconds = f32::INFINITY;
+        let start = output.len();
+        let (mut left, mut right) =
+            (input[start..start + count].to_vec(), input[start..start + count].to_vec());
+        chain.process(&settings, &mut left, &mut right, None);
+        output.extend(left);
+    }
+    output
+}
+
+#[test]
+fn synth_waves_have_their_harmonics_and_no_others() {
+    // The level of each harmonic against the first: 1/k for a saw, only the odd ones for a square,
+    // and every fourth missing from a quarter-wide pulse.
+    let pulse = |k: f32| (k * TAU / 8.0).sin().abs() / (TAU / 8.0).sin() / k;
+    type Share = fn(f32) -> f32;
+    let expected: [(Wave, &str, Share); 4] = [
+        (Wave::Saw, "saw", |k| 1.0 / k),
+        (Wave::Square, "square", |k| (k % 2.0) / k),
+        (Wave::Pulse, "pulse", pulse),
+        (Wave::Sine, "sine", |k| if k == 1.0 { 1.0 } else { 0.0 }),
+    ];
+    for (wave, name, share) in expected {
+        let output = synth_wave(None, wave);
+        let first = tone_db(&output, 220.0);
+        for k in 2..=12 {
+            let level = tone_db(&output, 220.0 * k as f32) - first;
+            let wanted = gain_to_db(share(k as f32));
+            if wanted < -60.0 {
+                assert!(level < -45.0, "{name}: harmonic {k} at {level} dB");
+            } else {
+                assert_near(level, wanted, 0.7, &format!("{name}: harmonic {k}"));
+            }
+        }
+        assert!(tone_db(&output, 330.0) - first < -45.0, "{name}: between its harmonics");
+        // The 440 periods of the last two seconds.
+        let tail = &output[output.len() - 2 * RATE as usize..];
+        let offset = tail.iter().sum::<f32>() / tail.len() as f32;
+        assert!(offset.abs() < 0.002, "{name}: off centre by {offset}");
+    }
+}
+
+/// The tine's tone depends on how its two sines line up, which must not depend on the past.
+#[test]
+fn tine_sounds_the_same_whatever_played_before() {
+    let fresh = synth_wave(None, Wave::Tine);
+    for before in [Wave::Saw, Wave::Bell] {
+        let output = synth_wave(Some(before), Wave::Tine);
+        for k in 1..=3 {
+            let hz = 220.0 * k as f32;
+            assert_near(tone_db(&output, hz), tone_db(&fresh, hz), 0.3, &format!("harmonic {k}"));
+        }
+        let tail = &output[output.len() - 2 * RATE as usize..];
+        let offset = tail.iter().sum::<f32>() / tail.len() as f32;
+        assert!(offset.abs() < 0.002, "off centre by {offset}");
+    }
+}
