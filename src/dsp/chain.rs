@@ -1,14 +1,24 @@
 use super::chorus::{Chorus, ChorusSettings};
 use super::compressor::{Compressor, CompressorSettings};
+use super::crusher::{Crusher, CrusherSettings};
 use super::delay::{Delay, DelaySettings};
 use super::delay_line::DelayLine;
+use super::drive::{Drive, DriveSettings};
 use super::eq::{Eq, EqSettings};
 use super::filter::{Filter, FilterSettings};
+use super::flanger::{Flanger, FlangerSettings};
+use super::gate::{Gate, GateSettings};
 use super::limiter::{Limiter, LimiterSettings};
+use super::phaser::{Phaser, PhaserSettings};
+use super::pitch::{PitchSettings, PitchShifter};
 use super::reverb::{Reverb, ReverbSettings};
 use super::saturation::{Saturation, SaturationSettings};
 use super::slot::{Fader, Slot};
-use super::{BLOCK, Frame, lerp};
+use super::smooth::Smooth;
+use super::tremolo::{Tremolo, TremoloSettings};
+use super::wah::{Wah, WahSettings};
+use super::width::{Width, WidthSettings};
+use super::{BLOCK, Frame, db_to_gain, lerp};
 
 /// Louder input than this (+60 dB) is a fault upstream, and would overflow in the feedback loops.
 const LOUDEST_INPUT: f32 = 1000.0;
@@ -16,26 +26,48 @@ const LOUDEST_INPUT: f32 = 1000.0;
 /// Each effect's switch and settings.
 pub struct Settings {
     pub bypass: bool,
+    pub input_db: f32,
+    pub output_db: f32,
+    pub gate: (bool, GateSettings),
     pub filter: (bool, FilterSettings),
     pub eq: (bool, EqSettings),
     pub compressor: (bool, CompressorSettings),
+    pub wah: (bool, WahSettings),
+    pub drive: (bool, DriveSettings),
     pub saturation: (bool, SaturationSettings),
+    pub crusher: (bool, CrusherSettings),
+    pub pitch: (bool, PitchSettings),
     pub chorus: (bool, ChorusSettings),
+    pub flanger: (bool, FlangerSettings),
+    pub phaser: (bool, PhaserSettings),
+    pub tremolo: (bool, TremoloSettings),
     pub delay: (bool, DelaySettings),
     pub reverb: (bool, ReverbSettings),
+    pub width: (bool, WidthSettings),
     pub limiter: (bool, LimiterSettings),
 }
 
 /// All effects in their fixed order.
 pub struct Chain {
+    input: Smooth,
+    gate: Slot<Gate>,
     filter: Slot<Filter>,
     eq: Slot<Eq>,
     compressor: Slot<Compressor>,
+    wah: Slot<Wah>,
+    drive: Slot<Drive>,
     saturation: Slot<Saturation>,
+    crusher: Slot<Crusher>,
+    pitch: Slot<PitchShifter>,
     chorus: Slot<Chorus>,
+    flanger: Slot<Flanger>,
+    phaser: Slot<Phaser>,
+    tremolo: Slot<Tremolo>,
     delay: Slot<Delay>,
     reverb: Slot<Reverb>,
+    width: Slot<Width>,
     limiter: Limiter,
+    output: Smooth,
     bypass: Fader,
     /// The untouched input, delayed by the plugin's latency so that bypassing causes no jump.
     dry: [DelayLine; 2],
@@ -45,6 +77,7 @@ pub struct Chain {
 #[derive(Default)]
 pub struct Levels {
     pub output_peak: Frame,
+    pub gate_db: f32,
     pub compressor_db: f32,
     pub limiter_db: f32,
 }
@@ -53,13 +86,24 @@ impl Chain {
     pub fn new(sample_rate: f32) -> Self {
         let limiter = Limiter::new(sample_rate);
         Self {
+            input: Smooth::new(sample_rate, 20.0),
+            gate: Slot::new(sample_rate, Gate::new(sample_rate)),
             filter: Slot::new(sample_rate, Filter::new(sample_rate)),
             eq: Slot::new(sample_rate, Eq::new(sample_rate)),
             compressor: Slot::new(sample_rate, Compressor::new(sample_rate)),
+            wah: Slot::new(sample_rate, Wah::new(sample_rate)),
+            drive: Slot::new(sample_rate, Drive::new(sample_rate)),
             saturation: Slot::new(sample_rate, Saturation::new(sample_rate)),
+            crusher: Slot::new(sample_rate, Crusher::new(sample_rate)),
+            pitch: Slot::new(sample_rate, PitchShifter::new(sample_rate)),
             chorus: Slot::new(sample_rate, Chorus::new(sample_rate)),
+            flanger: Slot::new(sample_rate, Flanger::new(sample_rate)),
+            phaser: Slot::new(sample_rate, Phaser::new(sample_rate)),
+            tremolo: Slot::new(sample_rate, Tremolo::new(sample_rate)),
             delay: Slot::new(sample_rate, Delay::new(sample_rate)),
             reverb: Slot::new(sample_rate, Reverb::new(sample_rate)),
+            width: Slot::new(sample_rate, Width::new(sample_rate)),
+            output: Smooth::new(sample_rate, 20.0),
             bypass: Fader::new(sample_rate),
             dry: std::array::from_fn(|_| DelayLine::new(limiter.latency())),
             limiter,
@@ -85,6 +129,9 @@ impl Chain {
                 for (peak, sample) in levels.output_peak.iter_mut().zip(frame) {
                     *peak = peak.max(sample.abs());
                 }
+            }
+            if !self.gate.is_off() {
+                levels.gate_db = levels.gate_db.max(self.gate.effect.peak_reduction_db);
             }
             if !self.compressor.is_off() {
                 let reduction = self.compressor.effect.peak_reduction_db;
@@ -114,43 +161,79 @@ impl Chain {
         if self.bypass.is_fully_on() {
             // The limiter keeps its delayed sound current, and the rest starts over with a fade.
             self.limiter.process(false, &settings.limiter.1, frames);
+            self.gate.switch_off();
             self.filter.switch_off();
             self.eq.switch_off();
             self.compressor.switch_off();
+            self.wah.switch_off();
+            self.drive.switch_off();
             self.saturation.switch_off();
+            self.crusher.switch_off();
+            self.pitch.switch_off();
             self.chorus.switch_off();
+            self.flanger.switch_off();
+            self.phaser.switch_off();
+            self.tremolo.switch_off();
             self.delay.switch_off();
             self.reverb.switch_off();
+            self.width.switch_off();
             frames.copy_from_slice(dry);
             return;
         }
 
+        self.input.set(db_to_gain(settings.input_db));
+        for frame in frames.iter_mut() {
+            let gain = self.input.next();
+            *frame = frame.map(|sample| sample * gain);
+        }
+        self.gate.process(settings.gate.0, &settings.gate.1, frames);
         self.filter.process(settings.filter.0, &settings.filter.1, frames);
         self.eq.process(settings.eq.0, &settings.eq.1, frames);
         self.compressor.process(settings.compressor.0, &settings.compressor.1, frames);
+        self.wah.process(settings.wah.0, &settings.wah.1, frames);
+        self.drive.process(settings.drive.0, &settings.drive.1, frames);
         self.saturation.process(settings.saturation.0, &settings.saturation.1, frames);
+        self.crusher.process(settings.crusher.0, &settings.crusher.1, frames);
+        self.pitch.process(settings.pitch.0, &settings.pitch.1, frames);
         self.chorus.process(settings.chorus.0, &settings.chorus.1, frames);
+        self.flanger.process(settings.flanger.0, &settings.flanger.1, frames);
+        self.phaser.process(settings.phaser.0, &settings.phaser.1, frames);
+        self.tremolo.process(settings.tremolo.0, &settings.tremolo.1, frames);
         self.delay.process(settings.delay.0, &settings.delay.1, frames);
         self.reverb.process(settings.reverb.0, &settings.reverb.1, frames);
+        self.width.process(settings.width.0, &settings.width.1, frames);
         self.limiter.process(settings.limiter.0, &settings.limiter.1, frames);
 
+        self.output.set(db_to_gain(settings.output_db));
         for (frame, dry) in frames.iter_mut().zip(dry) {
+            let gain = self.output.next();
             let amount = self.bypass.next();
             for (sample, dry) in frame.iter_mut().zip(dry) {
-                *sample = lerp(*sample, *dry, amount);
+                *sample = lerp(*sample * gain, *dry, amount);
             }
         }
     }
 
     pub fn reset(&mut self) {
+        self.input.reset();
+        self.gate.reset();
         self.filter.reset();
         self.eq.reset();
         self.compressor.reset();
+        self.wah.reset();
+        self.drive.reset();
         self.saturation.reset();
+        self.crusher.reset();
+        self.pitch.reset();
         self.chorus.reset();
+        self.flanger.reset();
+        self.phaser.reset();
+        self.tremolo.reset();
         self.delay.reset();
         self.reverb.reset();
+        self.width.reset();
         self.limiter.reset();
+        self.output.reset();
         self.bypass.reset();
         for line in &mut self.dry {
             line.clear();

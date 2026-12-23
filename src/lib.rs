@@ -13,8 +13,9 @@ use editor::{EightfoldEditor, Meters};
 use params::EightfoldParams;
 
 const DEFAULT_TEMPO: f64 = 120.0;
-/// Longer than the chorus holds on to sound.
-const SHORT_TAIL_SECONDS: f32 = 0.02;
+/// Longer than the chorus, pitch shifter, flanger and phaser hold on to sound, with their
+/// feedback all the way up.
+const SHORT_TAIL_SECONDS: f32 = 1.0;
 
 struct Eightfold {
     params: Arc<EightfoldParams>,
@@ -115,18 +116,34 @@ impl Plugin for Eightfold {
 
 impl ClapPlugin for Eightfold {
     const CLAP_ID: &'static str = "eightfold.multi-effect";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("Eight clean effects in one window");
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("A full effects chain in one window");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
-    const CLAP_FEATURES: &'static [ClapFeature] =
-        &[ClapFeature::AudioEffect, ClapFeature::Stereo, ClapFeature::MultiEffects];
+    const CLAP_FEATURES: &'static [ClapFeature] = &[
+        ClapFeature::AudioEffect,
+        ClapFeature::Stereo,
+        ClapFeature::MultiEffects,
+        ClapFeature::Distortion,
+        ClapFeature::Chorus,
+        ClapFeature::Flanger,
+        ClapFeature::Phaser,
+        ClapFeature::Tremolo,
+        ClapFeature::PitchShifter,
+        ClapFeature::Delay,
+        ClapFeature::Reverb,
+    ];
 }
 
 impl Vst3Plugin for Eightfold {
     // Projects find the plugin by this id, so it must never change.
     const VST3_CLASS_ID: [u8; 16] = *b"EightfoldMultiFx";
-    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] =
-        &[Vst3SubCategory::Fx, Vst3SubCategory::Reverb, Vst3SubCategory::Delay];
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[
+        Vst3SubCategory::Fx,
+        Vst3SubCategory::Distortion,
+        Vst3SubCategory::Modulation,
+        Vst3SubCategory::Delay,
+        Vst3SubCategory::Reverb,
+    ];
 }
 
 nice_export_clap!(Eightfold);

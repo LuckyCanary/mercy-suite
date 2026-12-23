@@ -128,8 +128,12 @@ fn button(pos: Pos2, pressed: bool) -> Event {
 #[test]
 fn every_text_fits_the_window_and_touches_no_other() {
     let mut window = Window::new();
-    let loud =
-        crate::dsp::chain::Levels { output_peak: [1.5; 2], compressor_db: 40.0, limiter_db: 40.0 };
+    let loud = crate::dsp::chain::Levels {
+        output_peak: [1.5; 2],
+        gate_db: 40.0,
+        compressor_db: 40.0,
+        limiter_db: 40.0,
+    };
     window.editor.meters.raise(&loud);
     let texts = window.texts();
     assert!(texts.len() > 60, "only {} texts drawn", texts.len());

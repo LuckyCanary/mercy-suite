@@ -3,28 +3,47 @@
 pub mod chain;
 mod chorus;
 mod compressor;
+mod crusher;
 mod delay;
 mod delay_line;
+mod drive;
 mod eq;
 mod filter;
+mod flanger;
+mod gate;
 mod limiter;
 mod oversample;
+mod phaser;
+mod pitch;
 mod reverb;
 mod saturation;
+mod shaper;
 mod slot;
 mod smooth;
 mod svf;
 #[cfg(test)]
 mod tests;
+mod tremolo;
+mod wah;
+mod width;
 
 pub use chorus::ChorusSettings;
 pub use compressor::CompressorSettings;
+pub use crusher::CrusherSettings;
 pub use delay::{DelaySettings, MAX_DELAY_SECONDS};
+pub use drive::{DriveKind, DriveSettings};
 pub use eq::EqSettings;
 pub use filter::FilterSettings;
+pub use flanger::FlangerSettings;
+pub use gate::GateSettings;
 pub use limiter::LimiterSettings;
+pub use phaser::PhaserSettings;
+pub use pitch::PitchSettings;
 pub use reverb::ReverbSettings;
 pub use saturation::SaturationSettings;
+pub use tremolo::TremoloSettings;
+pub use wah::WahSettings;
+pub use width::WidthSettings;
 
 /// One stereo sample.
 pub type Frame = [f32; 2];
@@ -42,6 +61,12 @@ pub fn gain_to_db(gain: f32) -> f32 {
 
 fn lerp(from: f32, to: f32, amount: f32) -> f32 {
     from + (to - from) * amount
+}
+
+/// How much of the distance to its target a one-pole follower keeps per sample, for a time
+/// constant in milliseconds.
+fn keep(sample_rate: f32, milliseconds: f32) -> f32 {
+    (-1000.0 / (milliseconds * sample_rate)).exp()
 }
 
 /// Equal-power dry and wet gains, so the loudness holds steady across the Mix knob.

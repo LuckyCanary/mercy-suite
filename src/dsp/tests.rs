@@ -99,10 +99,31 @@ fn filter_and_eq_change_the_promised_frequencies() {
     assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), 0.0, 0.1, "between");
 
     let mut settings = all_off();
-    settings.eq = (true, EqSettings { low_db: 6.0, mid_db: -9.0, mid_hz: 1_000.0, high_db: 4.0 });
+    settings.eq.0 = true;
+    settings.eq.1.low_db = 6.0;
+    settings.eq.1.mid_db = -9.0;
+    settings.eq.1.high_db = 4.0;
     assert_near(tone_db(&run(&settings, sine(25.0, 1.0)), 25.0), 6.0, 0.3, "low");
     assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), -9.0, 0.3, "mid");
     assert_near(tone_db(&run(&settings, sine(18_000.0, 1.0)), 18_000.0), 4.0, 0.3, "high");
+
+    // Moving the shelves moves where their boost begins: half the boost at the shelf frequency.
+    settings.eq.1 = EqSettings {
+        low_db: 12.0,
+        low_hz: 400.0,
+        mid_db: 0.0,
+        mid_hz: 1_000.0,
+        mid_q: 4.0,
+        high_db: 0.0,
+        high_hz: 8_000.0,
+    };
+    assert_near(tone_db(&run(&settings, sine(400.0, 1.0)), 400.0), 6.0, 0.5, "moved low shelf");
+    assert_near(tone_db(&run(&settings, sine(4_000.0, 1.0)), 4_000.0), 0.0, 0.3, "above it");
+    // A narrow bell leaves an octave away nearly alone.
+    settings.eq.1.low_db = 0.0;
+    settings.eq.1.mid_db = -12.0;
+    assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), -12.0, 0.3, "narrow mid");
+    assert!(tone_db(&run(&settings, sine(2_000.0, 1.0)), 2_000.0) > -1.5, "too wide");
 }
 
 #[test]
@@ -116,11 +137,207 @@ fn compressor_reaches_its_ratio() {
             attack_ms: 1.0,
             release_ms: 500.0,
             makeup_db: 5.0,
+            mix: 1.0,
+            sidechain_filter: false,
         },
     );
     let output = run(&settings, sine(1_000.0, 2.0));
     // 20 dB over at 4:1 leaves 5 dB over, plus the makeup gain.
     assert_near(tone_db(&output, 1_000.0), -10.0, 0.7, "compressed level");
+
+    // Half the mix is halfway, in level, between the compressed and the untouched sound.
+    settings.compressor.1.mix = 0.5;
+    settings.compressor.1.makeup_db = 0.0;
+    let compressed = db_to_gain(-15.0);
+    let expected = gain_to_db(0.5 * (compressed + 1.0));
+    assert_near(tone_db(&run(&settings, sine(1_000.0, 2.0)), 1_000.0), expected, 0.5, "mix");
+
+    // The sidechain filter stops a deep bass note from pulling everything down.
+    settings.compressor.1.mix = 1.0;
+    let bass = sine(40.0, 2.0);
+    let unfiltered = tone_db(&run(&settings, bass.clone()), 40.0);
+    settings.compressor.1.sidechain_filter = true;
+    let filtered = tone_db(&run(&settings, bass), 40.0);
+    assert!(filtered - unfiltered > 6.0, "{unfiltered} dB, then {filtered} dB");
+}
+
+#[test]
+fn gate_closes_on_quiet_sound_and_opens_on_loud() {
+    let mut settings = all_off();
+    settings.gate = (
+        true,
+        GateSettings {
+            threshold_db: -30.0,
+            ratio: 20.0,
+            range_db: 40.0,
+            attack_ms: 1.0,
+            release_ms: 20.0,
+        },
+    );
+    let quiet: Vec<f32> = sine(1_000.0, 1.0).iter().map(|x| x * db_to_gain(-50.0)).collect();
+    assert_near(tone_db(&run(&settings, quiet), 1_000.0), -90.0, 1.0, "closed by the range");
+    let loud: Vec<f32> = sine(1_000.0, 1.0).iter().map(|x| x * db_to_gain(-10.0)).collect();
+    assert_near(tone_db(&run(&settings, loud), 1_000.0), -10.0, 0.1, "open");
+
+    // A gentle ratio only turns down a little: 10 dB under at 2:1 goes 10 dB further.
+    settings.gate.1.ratio = 2.0;
+    let under: Vec<f32> = sine(1_000.0, 1.0).iter().map(|x| x * db_to_gain(-40.0)).collect();
+    assert_near(tone_db(&run(&settings, under), 1_000.0), -50.0, 1.0, "expander");
+}
+
+#[test]
+fn wah_passes_its_band_and_follows_the_playing() {
+    let mut settings = all_off();
+    settings.wah = (
+        true,
+        WahSettings {
+            envelope: false,
+            rate_hz: 1.0,
+            sensitivity: 0.5,
+            low_hz: 1_000.0,
+            high_hz: 1_000.0,
+            resonance: 1.0,
+            mix: 1.0,
+        },
+    );
+    assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), 0.0, 0.2, "centre");
+    assert!(tone_db(&run(&settings, sine(100.0, 1.0)), 100.0) < -18.0, "bass passes");
+    assert!(tone_db(&run(&settings, sine(10_000.0, 1.0)), 10_000.0) < -18.0, "treble passes");
+
+    // Following the level, loud playing opens the filter towards High.
+    settings.wah.1 = WahSettings {
+        envelope: true,
+        low_hz: 300.0,
+        high_hz: 3_000.0,
+        resonance: 4.0,
+        ..settings.wah.1
+    };
+    let level_at_high = |gain: f32| {
+        let input: Vec<f32> = sine(3_000.0, 1.0).iter().map(|x| x * gain).collect();
+        tone_db(&run(&settings, input), 3_000.0) - gain_to_db(gain)
+    };
+    assert!(level_at_high(0.5) - level_at_high(0.003) > 12.0, "doesn't open when played harder");
+}
+
+#[test]
+fn drive_kinds_add_harmonics_and_keep_the_loudness() {
+    for kind in [DriveKind::Overdrive, DriveKind::Distortion, DriveKind::Fuzz] {
+        let mut settings = all_off();
+        settings.drive = (
+            true,
+            DriveSettings { kind, drive_db: 24.0, tone_hz: 12_000.0, level_db: 0.0, mix: 1.0 },
+        );
+        let input: Vec<f32> = sine(220.0, 1.0).iter().map(|x| x * 0.35).collect();
+        let output = run(&settings, input);
+        let fundamental = tone_db(&output, 220.0);
+        assert_near(fundamental, gain_to_db(0.35), 6.0, "loudness");
+        let third = tone_db(&output, 660.0) - fundamental;
+        assert!(third > -20.0, "{} dB third harmonic", third);
+        let peak = output.iter().map(|x| x.abs()).fold(0.0, f32::max);
+        assert!(peak < 2.0, "peak {peak}");
+        // Lopsided clipping adds even harmonics, symmetric clipping hardly any.
+        let second = tone_db(&output, 440.0) - fundamental;
+        if kind == DriveKind::Distortion {
+            assert!(second < -40.0, "distortion has a {second} dB second harmonic");
+        } else {
+            assert!(second > -30.0, "{second} dB second harmonic");
+        }
+
+        settings.drive.1.mix = 0.0;
+        assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), 0.0, 0.1, "dry path");
+    }
+}
+
+#[test]
+fn crusher_holds_and_rounds_samples() {
+    let mut settings = all_off();
+    settings.crusher = (true, CrusherSettings { bits: 3.0, downsample: 4.0, mix: 1.0 });
+    let output = run(&settings, noise(3, 4_800));
+    // Past the switch-on fade, which blends in the dry sound.
+    let output = &output[latency() + (0.03 * RATE) as usize..];
+    // Three bits round to quarters.
+    assert!(output.iter().all(|x| (x * 4.0 - (x * 4.0).round()).abs() < 1e-4));
+    let changes = output.windows(2).filter(|pair| (pair[0] - pair[1]).abs() > 1e-6).count();
+    assert!(changes <= output.len() / 4 + 1, "{changes} changes in {} samples", output.len());
+}
+
+#[test]
+fn pitch_shifter_moves_a_tone_by_its_interval() {
+    let mut settings = all_off();
+    for (semitones, hz) in [(12.0, 880.0), (-12.0, 220.0), (7.0, 659.26)] {
+        settings.pitch = (true, PitchSettings { semitones, mix: 1.0 });
+        let output = run(&settings, sine(440.0, 1.5));
+        let shifted = tone_db(&output, hz);
+        assert!(shifted > -4.0, "{semitones}: shifted tone at {shifted} dB");
+        assert!(tone_db(&output, 440.0) - shifted < -20.0, "{semitones}: original stays");
+    }
+}
+
+#[test]
+fn flanger_and_phaser_cut_their_notches() {
+    // Half and half with a 0.5 ms echo cancels 1 kHz.
+    let mut settings = all_off();
+    settings.flanger =
+        (true, FlangerSettings { rate_hz: 0.5, depth: 0.0, feedback: 0.0, mix: 0.5 });
+    assert!(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0) < -30.0, "flanger notch");
+    assert_near(tone_db(&run(&settings, sine(2_000.0, 1.0)), 2_000.0), 3.0, 0.3, "flanger peak");
+
+    // Six stages turn the centre half a turn, which cancels it.
+    let mut settings = all_off();
+    settings.phaser = (
+        true,
+        PhaserSettings { rate_hz: 0.5, depth: 0.0, centre_hz: 1_000.0, feedback: 0.0, mix: 0.5 },
+    );
+    assert!(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0) < -30.0, "phaser notch");
+    assert!(tone_db(&run(&settings, sine(60.0, 1.0)), 60.0) > 2.0, "phaser below its notches");
+}
+
+#[test]
+fn tremolo_moves_the_volume_or_the_balance() {
+    let mut settings = all_off();
+    settings.tremolo = (true, TremoloSettings { rate_hz: 4.0, depth: 1.0, shape: 0.0, pan: false });
+    let steady = vec![0.5; RATE as usize];
+    let output = run(&settings, steady.clone());
+    let tail = &output[(0.25 * RATE) as usize..];
+    let (low, high) =
+        tail.iter().fold((1.0f32, 0.0f32), |(low, high), x| (low.min(*x), high.max(*x)));
+    assert!(low < 0.01 && high > 0.49, "{low} to {high}");
+
+    settings.tremolo.1.pan = true;
+    let [left, right] = run_stereo(&settings, steady.clone(), steady);
+    let tail = (0.25 * RATE) as usize;
+    let moving_together: f32 = left[tail..]
+        .iter()
+        .zip(&right[tail..])
+        .map(|(left, right)| (left - 0.5) * (right - 0.5))
+        .sum();
+    assert!(moving_together < 0.0, "the sides should move in opposite directions");
+}
+
+#[test]
+fn width_narrows_and_widens_but_keeps_the_bass_centred() {
+    let mut settings = all_off();
+    settings.width = (true, WidthSettings { width: 0.0, mono_below_hz: 20.0 });
+    let [left, right] = run_stereo(&settings, noise(1, 9_600), noise(2, 9_600));
+    assert!(left.iter().zip(&right).all(|(left, right)| (left - right).abs() < 1e-6), "not mono");
+
+    // Opposite sides: all difference, no middle.
+    settings.width.1 = WidthSettings { width: 2.0, mono_below_hz: 300.0 };
+    let opposite = |hz: f32| {
+        let tone = sine(hz, 1.0);
+        let inverted = tone.iter().map(|x| -x).collect();
+        tone_db(&run_stereo(&settings, tone, inverted)[0], hz)
+    };
+    assert_near(opposite(3_000.0), 6.0, 0.3, "doubled difference");
+    assert!(opposite(40.0) < -10.0, "bass difference stays");
+}
+
+#[test]
+fn trims_change_the_level_in_and_out() {
+    let mut settings = all_off();
+    settings.input_db = 6.0;
+    settings.output_db = -3.0;
+    assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), 3.0, 0.05, "trimmed");
 }
 
 #[test]
@@ -155,6 +372,7 @@ fn echoes_arrive_on_time_and_swap_sides() {
             tone_hz: 20_000.0,
             mix: 1.0,
             ping_pong: false,
+            modulation: 0.0,
         },
     );
     let peak_at = |samples: &[f32], seconds: f32| {
@@ -173,6 +391,13 @@ fn echoes_arrive_on_time_and_swap_sides() {
     let [left, right] = run_stereo(&settings, impulse(1.0), impulse(1.0));
     assert!(peak_at(&left, 0.25).0 > 0.5 && peak_at(&right, 0.25).0 < 1e-3);
     assert!(peak_at(&right, 0.5).0 > 0.15 && peak_at(&left, 0.5).0 < 1e-3);
+
+    // Modulation sways the echo by a few milliseconds at most.
+    settings.delay.1.ping_pong = false;
+    settings.delay.1.modulation = 1.0;
+    let output = run(&settings, impulse(1.0));
+    let (first, place) = peak_at(&output, 0.25);
+    assert!(first > 0.3 && (0.0..=0.003 * RATE).contains(&place), "{first} at {place}");
 }
 
 fn reverb(decay_seconds: f32, damping: f32) -> Settings {
@@ -268,6 +493,12 @@ fn switching_effects_does_not_click() {
         settings.eq.1.low_db = if step % 2 == 0 { 6.0 } else { -6.0 };
         settings.compressor.0 = step % 4 == 1;
         settings.chorus.0 = step % 5 == 1;
+        settings.wah.0 = step % 4 == 2;
+        settings.flanger.0 = step % 5 == 3;
+        settings.phaser.0 = step % 3 == 2;
+        settings.tremolo.0 = step % 6 == 1;
+        settings.width.0 = step % 4 == 3;
+        settings.gate.0 = step % 7 == 4;
         settings.delay.0 = step % 7 > 2;
         settings.delay.1.seconds = 0.05 + 0.03 * (step % 3) as f32;
         settings.reverb.0 = step % 6 > 2;

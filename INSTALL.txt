@@ -1,5 +1,8 @@
-EIGHTFOLD - eight effects in one plugin
-Filter, EQ, compressor, saturation, chorus, delay, reverb, limiter.
+EIGHTFOLD - a full effects chain in one plugin
+Gate, filter, EQ, compressor, wah, drive (overdrive, distortion, fuzz),
+saturation, bitcrusher, pitch shifter, chorus, flanger, phaser,
+tremolo/auto-pan, delay, reverb, stereo width and limiter, with input and
+output trim.
 Needs 64-bit Windows and a DAW that loads VST3 plugins, such as Reaper.
 
 INSTALL
@@ -19,7 +22,16 @@ USE
   left to right, top to bottom. Delay and Reverb start switched on.
 - Drag a knob up or down. Hold Shift for fine steps, double-click to reset,
   or use the mouse wheel.
-- Delay: "Sync" follows the project tempo. T is triplet, D is dotted.
+- Delay and Tremolo: "Sync" follows the project tempo. T is triplet, D is
+  dotted. Delay's Modulation adds a tape-like wobble to the echoes.
+- Wah: "Envelope" makes the filter follow how hard you play (an envelope
+  filter). Without it, the filter sweeps by itself at the Rate (an auto-wah).
+- Drive: the Type knob picks Overdrive, Distortion or Fuzz.
+- Compressor: "HPF" stops bass from pumping it. Mix below 100% is parallel
+  compression.
+- Gate: low Ratios gently turn down noise, high Ratios cut it off.
+- Tremolo: "Pan" moves the sound between left and right instead.
+- Output Trim above 0 dB can push the sound past the limiter's ceiling.
 - If the knobs seem stuck, the plugin is bypassed in the DAW: Reaper stops
   running a bypassed plugin.
 - "Presets" at the top has starting points. To save your own in Reaper, use

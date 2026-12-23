@@ -83,8 +83,20 @@ impl Tap {
     }
 
     pub fn read(&self, line: &DelayLine) -> f32 {
-        let new = line.read(self.to);
-        if self.fade >= 1.0 { new } else { lerp(line.read(self.from), new, self.fade) }
+        self.read_further(line, 0.0)
+    }
+
+    /// Reads `extra` samples further back, between samples when that is not a whole number.
+    pub fn read_further(&self, line: &DelayLine, extra: f32) -> f32 {
+        let at = |delay: usize| {
+            if extra > 0.0 {
+                line.read_between((delay as f32 + extra).max(1.0))
+            } else {
+                line.read(delay)
+            }
+        };
+        let new = at(self.to);
+        if self.fade >= 1.0 { new } else { lerp(at(self.from), new, self.fade) }
     }
 
     pub fn reset(&mut self) {

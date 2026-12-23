@@ -1,4 +1,5 @@
-use super::oversample::Oversampler;
+use super::oversample::Times4;
+use super::shaper::Curve;
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
@@ -28,41 +29,15 @@ pub struct Saturation {
 
 #[derive(Clone)]
 struct Channel {
-    outer: Oversampler<10>,
-    inner: Oversampler<4>,
+    oversampled: Times4,
     tone: Svf,
     curve: Curve,
 }
 
-/// `tanh`, averaged over the straight line from the previous input to the current one.
-#[derive(Clone, Default)]
-struct Curve {
-    previous: f64,
-    previous_integral: f64,
-}
-
-impl Curve {
-    fn process(&mut self, input: f32) -> f32 {
-        let input = f64::from(input);
-        let integral = input.abs() + (-2.0 * input.abs()).exp().ln_1p() - std::f64::consts::LN_2;
-        let step = input - self.previous;
-        let output = if step.abs() < 1e-6 {
-            (0.5 * (input + self.previous)).tanh()
-        } else {
-            (integral - self.previous_integral) / step
-        };
-        (self.previous, self.previous_integral) = (input, integral);
-        output as f32
-    }
-}
-
 impl Saturation {
     pub fn new(sample_rate: f32) -> Self {
-        // Only what lies above 20 kHz may be lost, which leaves the first doubling a narrow gap.
-        let transition = f64::from((0.5 * sample_rate - 20_000.0) / (2.0 * sample_rate));
         let channel = Channel {
-            outer: Oversampler::new(transition.clamp(0.01, 0.12)),
-            inner: Oversampler::new(0.12),
+            oversampled: Times4::new(sample_rate),
             tone: Svf::default(),
             curve: Curve::default(),
         };
@@ -95,15 +70,11 @@ impl Effect for Saturation {
             let mix = self.mix.next();
             let level = REFERENCE / (REFERENCE * drive).tanh();
             for (sample, channel) in frame.iter_mut().zip(&mut self.channels) {
-                let doubled = channel.outer.up(*sample).map(|sample| {
-                    let quadrupled = channel.inner.up(sample).map(|dry| {
-                        let wet =
-                            channel.tone.process(&tone, level * channel.curve.process(dry * drive));
-                        lerp(dry, wet, mix)
-                    });
-                    channel.inner.down(quadrupled)
+                let Channel { oversampled, tone: filter, curve } = channel;
+                *sample = oversampled.process(*sample, |dry| {
+                    let wet = filter.process(&tone, level * curve.process(dry * drive));
+                    lerp(dry, wet, mix)
                 });
-                *sample = channel.outer.down(doubled);
             }
         }
     }
@@ -114,8 +85,7 @@ impl Effect for Saturation {
         self.tone_filter.reset();
         self.mix.reset();
         for channel in &mut self.channels {
-            channel.outer.reset();
-            channel.inner.reset();
+            channel.oversampled.reset();
             channel.tone = Svf::default();
             channel.curve = Curve::default();
         }

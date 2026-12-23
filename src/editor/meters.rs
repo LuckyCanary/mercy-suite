@@ -16,6 +16,7 @@ const FALL_DB_PER_SECOND: f32 = 40.0;
 #[derive(Default)]
 pub struct Meters {
     output: [AtomicF32; 2],
+    gate: AtomicF32,
     compressor: AtomicF32,
     limiter: AtomicF32,
 }
@@ -27,6 +28,7 @@ impl Meters {
         for (meter, value) in [
             (left, levels.output_peak[0]),
             (right, levels.output_peak[1]),
+            (&self.gate, levels.gate_db),
             (&self.compressor, levels.compressor_db),
             (&self.limiter, levels.limiter_db),
         ] {
@@ -38,13 +40,14 @@ impl Meters {
 /// The bars as currently drawn.
 pub struct Bars {
     output_db: [f32; 2],
+    pub gate_db: f32,
     pub compressor_db: f32,
     pub limiter_db: f32,
 }
 
 impl Default for Bars {
     fn default() -> Self {
-        Self { output_db: [FLOOR_DB; 2], compressor_db: 0.0, limiter_db: 0.0 }
+        Self { output_db: [FLOOR_DB; 2], gate_db: 0.0, compressor_db: 0.0, limiter_db: 0.0 }
     }
 }
 
@@ -55,12 +58,14 @@ impl Bars {
         for (bar, meter) in self.output_db.iter_mut().zip(&meters.output) {
             *bar = gain_to_db(take(meter)).max(*bar - fall).max(FLOOR_DB);
         }
+        self.gate_db = take(&meters.gate).max(self.gate_db - fall).max(0.0);
         self.compressor_db = take(&meters.compressor).max(self.compressor_db - fall).max(0.0);
         self.limiter_db = take(&meters.limiter).max(self.limiter_db - fall).max(0.0);
     }
 
     pub fn are_moving(&self) -> bool {
         self.output_db.iter().any(|db| *db > FLOOR_DB)
+            || self.gate_db > 0.0
             || self.compressor_db > 0.0
             || self.limiter_db > 0.0
     }

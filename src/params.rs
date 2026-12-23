@@ -2,31 +2,78 @@ use nice_plug::prelude::*;
 
 use crate::dsp::chain::Settings;
 use crate::dsp::{
-    ChorusSettings, CompressorSettings, DelaySettings, EqSettings, FilterSettings, LimiterSettings,
-    MAX_DELAY_SECONDS, ReverbSettings, SaturationSettings,
+    ChorusSettings, CompressorSettings, CrusherSettings, DelaySettings, DriveKind, DriveSettings,
+    EqSettings, FilterSettings, FlangerSettings, GateSettings, LimiterSettings, MAX_DELAY_SECONDS,
+    PhaserSettings, PitchSettings, ReverbSettings, SaturationSettings, TremoloSettings,
+    WahSettings, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
+/// New settings must default to how the plugin sounded without them, so old projects stay the same.
 #[derive(Params)]
 pub struct EightfoldParams {
     #[id = "bypass"]
     pub bypass: BoolParam,
+    #[nested(group = "Trim")]
+    pub trim: TrimParams,
+    #[nested(group = "Gate")]
+    pub gate: GateParams,
     #[nested(group = "Filter")]
     pub filter: FilterParams,
     #[nested(group = "EQ")]
     pub eq: EqParams,
     #[nested(group = "Compressor")]
     pub compressor: CompressorParams,
+    #[nested(group = "Wah")]
+    pub wah: WahParams,
+    #[nested(group = "Drive")]
+    pub drive: DriveParams,
     #[nested(group = "Saturation")]
     pub saturation: SaturationParams,
+    #[nested(group = "Crusher")]
+    pub crusher: CrusherParams,
+    #[nested(group = "Pitch")]
+    pub pitch: PitchParams,
     #[nested(group = "Chorus")]
     pub chorus: ChorusParams,
+    #[nested(group = "Flanger")]
+    pub flanger: FlangerParams,
+    #[nested(group = "Phaser")]
+    pub phaser: PhaserParams,
+    #[nested(group = "Tremolo")]
+    pub tremolo: TremoloParams,
     #[nested(group = "Delay")]
     pub delay: DelayParams,
     #[nested(group = "Reverb")]
     pub reverb: ReverbParams,
+    #[nested(group = "Width")]
+    pub width: WidthParams,
     #[nested(group = "Limiter")]
     pub limiter: LimiterParams,
+}
+
+#[derive(Params)]
+pub struct TrimParams {
+    #[id = "tm_in"]
+    pub input: FloatParam,
+    #[id = "tm_ou"]
+    pub output: FloatParam,
+}
+
+#[derive(Params)]
+pub struct GateParams {
+    #[id = "gt_on"]
+    pub on: BoolParam,
+    #[id = "gt_th"]
+    pub threshold: FloatParam,
+    #[id = "gt_ra"]
+    pub ratio: FloatParam,
+    #[id = "gt_rg"]
+    pub range: FloatParam,
+    #[id = "gt_at"]
+    pub attack: FloatParam,
+    #[id = "gt_re"]
+    pub release: FloatParam,
 }
 
 #[derive(Params)]
@@ -47,12 +94,18 @@ pub struct EqParams {
     pub on: BoolParam,
     #[id = "eq_lo"]
     pub low: FloatParam,
+    #[id = "eq_lf"]
+    pub low_frequency: FloatParam,
     #[id = "eq_md"]
     pub mid: FloatParam,
     #[id = "eq_mf"]
     pub mid_frequency: FloatParam,
+    #[id = "eq_mq"]
+    pub mid_q: FloatParam,
     #[id = "eq_hi"]
     pub high: FloatParam,
+    #[id = "eq_hf"]
+    pub high_frequency: FloatParam,
 }
 
 #[derive(Params)]
@@ -69,6 +122,46 @@ pub struct CompressorParams {
     pub release: FloatParam,
     #[id = "cp_mk"]
     pub makeup: FloatParam,
+    #[id = "cp_mx"]
+    pub mix: FloatParam,
+    #[id = "cp_sc"]
+    pub sidechain_filter: BoolParam,
+}
+
+#[derive(Params)]
+pub struct WahParams {
+    #[id = "wh_on"]
+    pub on: BoolParam,
+    #[id = "wh_ev"]
+    pub envelope: BoolParam,
+    #[id = "wh_rt"]
+    pub rate: FloatParam,
+    #[id = "wh_sn"]
+    pub sensitivity: FloatParam,
+    #[id = "wh_lo"]
+    pub low: FloatParam,
+    #[id = "wh_hi"]
+    pub high: FloatParam,
+    #[id = "wh_rs"]
+    pub resonance: FloatParam,
+    #[id = "wh_mx"]
+    pub mix: FloatParam,
+}
+
+#[derive(Params)]
+pub struct DriveParams {
+    #[id = "dr_on"]
+    pub on: BoolParam,
+    #[id = "dr_ty"]
+    pub kind: EnumParam<DriveType>,
+    #[id = "dr_dr"]
+    pub drive: FloatParam,
+    #[id = "dr_tn"]
+    pub tone: FloatParam,
+    #[id = "dr_lv"]
+    pub level: FloatParam,
+    #[id = "dr_mx"]
+    pub mix: FloatParam,
 }
 
 #[derive(Params)]
@@ -80,6 +173,30 @@ pub struct SaturationParams {
     #[id = "st_tn"]
     pub tone: FloatParam,
     #[id = "st_mx"]
+    pub mix: FloatParam,
+}
+
+#[derive(Params)]
+pub struct CrusherParams {
+    #[id = "cr_on"]
+    pub on: BoolParam,
+    #[id = "cr_bt"]
+    pub bits: FloatParam,
+    #[id = "cr_ds"]
+    pub downsample: FloatParam,
+    #[id = "cr_mx"]
+    pub mix: FloatParam,
+}
+
+#[derive(Params)]
+pub struct PitchParams {
+    #[id = "ps_on"]
+    pub on: BoolParam,
+    #[id = "ps_st"]
+    pub semitones: FloatParam,
+    #[id = "ps_fn"]
+    pub fine: FloatParam,
+    #[id = "ps_mx"]
     pub mix: FloatParam,
 }
 
@@ -96,6 +213,54 @@ pub struct ChorusParams {
 }
 
 #[derive(Params)]
+pub struct FlangerParams {
+    #[id = "fg_on"]
+    pub on: BoolParam,
+    #[id = "fg_rt"]
+    pub rate: FloatParam,
+    #[id = "fg_dp"]
+    pub depth: FloatParam,
+    #[id = "fg_fb"]
+    pub feedback: FloatParam,
+    #[id = "fg_mx"]
+    pub mix: FloatParam,
+}
+
+#[derive(Params)]
+pub struct PhaserParams {
+    #[id = "ph_on"]
+    pub on: BoolParam,
+    #[id = "ph_rt"]
+    pub rate: FloatParam,
+    #[id = "ph_dp"]
+    pub depth: FloatParam,
+    #[id = "ph_cf"]
+    pub centre: FloatParam,
+    #[id = "ph_fb"]
+    pub feedback: FloatParam,
+    #[id = "ph_mx"]
+    pub mix: FloatParam,
+}
+
+#[derive(Params)]
+pub struct TremoloParams {
+    #[id = "tr_on"]
+    pub on: BoolParam,
+    #[id = "tr_sy"]
+    pub sync: BoolParam,
+    #[id = "tr_dv"]
+    pub division: EnumParam<Division>,
+    #[id = "tr_rt"]
+    pub rate: FloatParam,
+    #[id = "tr_dp"]
+    pub depth: FloatParam,
+    #[id = "tr_sh"]
+    pub shape: FloatParam,
+    #[id = "tr_pn"]
+    pub pan: BoolParam,
+}
+
+#[derive(Params)]
 pub struct DelayParams {
     #[id = "dl_on"]
     pub on: BoolParam,
@@ -109,6 +274,8 @@ pub struct DelayParams {
     pub feedback: FloatParam,
     #[id = "dl_tn"]
     pub tone: FloatParam,
+    #[id = "dl_md"]
+    pub modulation: FloatParam,
     #[id = "dl_pp"]
     pub ping_pong: BoolParam,
     #[id = "dl_mx"]
@@ -132,6 +299,16 @@ pub struct ReverbParams {
 }
 
 #[derive(Params)]
+pub struct WidthParams {
+    #[id = "wd_on"]
+    pub on: BoolParam,
+    #[id = "wd_wd"]
+    pub width: FloatParam,
+    #[id = "wd_mn"]
+    pub mono_below: FloatParam,
+}
+
+#[derive(Params)]
 pub struct LimiterParams {
     #[id = "lm_on"]
     pub on: BoolParam,
@@ -141,6 +318,26 @@ pub struct LimiterParams {
     pub ceiling: FloatParam,
     #[id = "lm_re"]
     pub release: FloatParam,
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum DriveType {
+    #[id = "od"]
+    Overdrive,
+    #[id = "ds"]
+    Distortion,
+    #[id = "fz"]
+    Fuzz,
+}
+
+impl DriveType {
+    fn kind(self) -> DriveKind {
+        match self {
+            Self::Overdrive => DriveKind::Overdrive,
+            Self::Distortion => DriveKind::Distortion,
+            Self::Fuzz => DriveKind::Fuzz,
+        }
+    }
 }
 
 /// Synced delay times, shortest first. T is a triplet, D is dotted.
@@ -218,9 +415,41 @@ impl Division {
 
 impl EightfoldParams {
     pub fn settings(&self, tempo: f32) -> Settings {
-        let Self { filter, eq, compressor, saturation, chorus, delay, reverb, limiter, .. } = self;
+        let Self {
+            trim,
+            gate,
+            filter,
+            eq,
+            compressor,
+            wah,
+            drive,
+            saturation,
+            crusher,
+            pitch,
+            chorus,
+            flanger,
+            phaser,
+            tremolo,
+            delay,
+            reverb,
+            width,
+            limiter,
+            ..
+        } = self;
         Settings {
             bypass: self.bypass.value(),
+            input_db: trim.input.value(),
+            output_db: trim.output.value(),
+            gate: (
+                gate.on.value(),
+                GateSettings {
+                    threshold_db: gate.threshold.value(),
+                    ratio: gate.ratio.value(),
+                    range_db: gate.range.value(),
+                    attack_ms: gate.attack.value(),
+                    release_ms: gate.release.value(),
+                },
+            ),
             filter: (
                 filter.on.value(),
                 FilterSettings {
@@ -233,9 +462,12 @@ impl EightfoldParams {
                 eq.on.value(),
                 EqSettings {
                     low_db: eq.low.value(),
+                    low_hz: eq.low_frequency.value(),
                     mid_db: eq.mid.value(),
                     mid_hz: eq.mid_frequency.value(),
+                    mid_q: eq.mid_q.value(),
                     high_db: eq.high.value(),
+                    high_hz: eq.high_frequency.value(),
                 },
             ),
             compressor: (
@@ -246,6 +478,30 @@ impl EightfoldParams {
                     attack_ms: compressor.attack.value(),
                     release_ms: compressor.release.value(),
                     makeup_db: compressor.makeup.value(),
+                    mix: compressor.mix.value(),
+                    sidechain_filter: compressor.sidechain_filter.value(),
+                },
+            ),
+            wah: (
+                wah.on.value(),
+                WahSettings {
+                    envelope: wah.envelope.value(),
+                    rate_hz: wah.rate.value(),
+                    sensitivity: wah.sensitivity.value(),
+                    low_hz: wah.low.value(),
+                    high_hz: wah.high.value(),
+                    resonance: wah.resonance.value(),
+                    mix: wah.mix.value(),
+                },
+            ),
+            drive: (
+                drive.on.value(),
+                DriveSettings {
+                    kind: drive.kind.value().kind(),
+                    drive_db: drive.drive.value(),
+                    tone_hz: drive.tone.value(),
+                    level_db: drive.level.value(),
+                    mix: drive.mix.value(),
                 },
             ),
             saturation: (
@@ -256,12 +512,59 @@ impl EightfoldParams {
                     mix: saturation.mix.value(),
                 },
             ),
+            crusher: (
+                crusher.on.value(),
+                CrusherSettings {
+                    bits: crusher.bits.value(),
+                    downsample: crusher.downsample.value(),
+                    mix: crusher.mix.value(),
+                },
+            ),
+            pitch: (
+                pitch.on.value(),
+                PitchSettings {
+                    semitones: pitch.semitones.value() + pitch.fine.value() / 100.0,
+                    mix: pitch.mix.value(),
+                },
+            ),
             chorus: (
                 chorus.on.value(),
                 ChorusSettings {
                     rate_hz: chorus.rate.value(),
                     depth: chorus.depth.value(),
                     mix: chorus.mix.value(),
+                },
+            ),
+            flanger: (
+                flanger.on.value(),
+                FlangerSettings {
+                    rate_hz: flanger.rate.value(),
+                    depth: flanger.depth.value(),
+                    feedback: flanger.feedback.value(),
+                    mix: flanger.mix.value(),
+                },
+            ),
+            phaser: (
+                phaser.on.value(),
+                PhaserSettings {
+                    rate_hz: phaser.rate.value(),
+                    depth: phaser.depth.value(),
+                    centre_hz: phaser.centre.value(),
+                    feedback: phaser.feedback.value(),
+                    mix: phaser.mix.value(),
+                },
+            ),
+            tremolo: (
+                tremolo.on.value(),
+                TremoloSettings {
+                    rate_hz: if tremolo.sync.value() {
+                        1.0 / tremolo.division.value().seconds(tempo)
+                    } else {
+                        tremolo.rate.value()
+                    },
+                    depth: tremolo.depth.value(),
+                    shape: tremolo.shape.value(),
+                    pan: tremolo.pan.value(),
                 },
             ),
             delay: (
@@ -276,6 +579,7 @@ impl EightfoldParams {
                     tone_hz: delay.tone.value(),
                     mix: delay.mix.value(),
                     ping_pong: delay.ping_pong.value(),
+                    modulation: delay.modulation.value(),
                 },
             ),
             reverb: (
@@ -286,6 +590,13 @@ impl EightfoldParams {
                     decay_seconds: reverb.decay.value(),
                     damping: reverb.damping.value(),
                     mix: reverb.mix.value(),
+                },
+            ),
+            width: (
+                width.on.value(),
+                WidthSettings {
+                    width: width.width.value(),
+                    mono_below_hz: width.mono_below.value(),
                 },
             ),
             limiter: (
@@ -304,29 +615,62 @@ impl Default for EightfoldParams {
     fn default() -> Self {
         Self {
             bypass: BoolParam::new("Bypass", false).make_bypass(),
+            trim: TrimParams {
+                input: decibels("Input Trim", 0.0, -24.0, 12.0),
+                // Raising this can push the sound past the limiter's ceiling.
+                output: decibels("Output Trim", 0.0, -24.0, 6.0),
+            },
+            gate: GateParams {
+                on: switch("Gate", false),
+                threshold: decibels("Gate Threshold", -50.0, -80.0, 0.0),
+                ratio: ratio("Gate Ratio", 10.0),
+                range: decibels("Gate Range", 40.0, 0.0, 80.0),
+                attack: milliseconds("Gate Attack", 1.0, 0.1, 50.0),
+                release: milliseconds("Gate Release", 100.0, 10.0, 1_000.0),
+            },
             filter: FilterParams {
                 on: switch("Filter", false),
                 low_cut: hertz("Filter Low Cut", 20.0, 20.0, 2_000.0),
                 high_cut: hertz("Filter High Cut", 20_000.0, 200.0, 20_000.0),
-                resonance: FloatParam::new("Filter Resonance", 0.707, skewed(0.5, 8.0, 0.5))
-                    .with_value_to_string(formatters::v2s_f32_rounded(2)),
+                resonance: q("Filter Resonance", 0.707, 0.5, 8.0),
             },
             eq: EqParams {
                 on: switch("EQ", false),
                 low: decibels("EQ Low", 0.0, -15.0, 15.0),
+                low_frequency: hertz("EQ Low Freq", 120.0, 30.0, 500.0),
                 mid: decibels("EQ Mid", 0.0, -15.0, 15.0),
                 mid_frequency: hertz("EQ Mid Freq", 1_000.0, 200.0, 8_000.0),
+                mid_q: q("EQ Mid Q", 0.9, 0.3, 6.0),
                 high: decibels("EQ High", 0.0, -15.0, 15.0),
+                high_frequency: hertz("EQ High Freq", 8_000.0, 2_000.0, 16_000.0),
             },
             compressor: CompressorParams {
                 on: switch("Compressor", false),
                 threshold: decibels("Compressor Threshold", -18.0, -60.0, 0.0),
-                ratio: FloatParam::new("Compressor Ratio", 3.0, skewed(1.0, 20.0, 0.4))
-                    .with_value_to_string(formatters::v2s_compression_ratio(1))
-                    .with_string_to_value(formatters::s2v_compression_ratio()),
+                ratio: ratio("Compressor Ratio", 3.0),
                 attack: milliseconds("Compressor Attack", 10.0, 0.5, 100.0),
                 release: milliseconds("Compressor Release", 120.0, 20.0, 1_000.0),
                 makeup: decibels("Compressor Makeup", 0.0, 0.0, 24.0),
+                mix: percent("Compressor Mix", 1.0),
+                sidechain_filter: BoolParam::new("Compressor Sidechain HPF", false),
+            },
+            wah: WahParams {
+                on: switch("Wah", false),
+                envelope: BoolParam::new("Wah Envelope", false),
+                rate: rate("Wah Rate", 1.5, 0.1, 10.0),
+                sensitivity: percent("Wah Sensitivity", 0.5),
+                low: hertz("Wah Low", 400.0, 100.0, 2_000.0),
+                high: hertz("Wah High", 2_500.0, 500.0, 8_000.0),
+                resonance: q("Wah Resonance", 3.0, 0.7, 10.0),
+                mix: percent("Wah Mix", 1.0),
+            },
+            drive: DriveParams {
+                on: switch("Drive", false),
+                kind: EnumParam::new("Drive Type", DriveType::Overdrive),
+                drive: decibels("Drive Drive", 18.0, 0.0, 40.0),
+                tone: hertz("Drive Tone", 4_000.0, 500.0, 12_000.0),
+                level: decibels("Drive Level", 0.0, -24.0, 12.0),
+                mix: percent("Drive Mix", 1.0),
             },
             saturation: SaturationParams {
                 on: switch("Saturation", false),
@@ -334,21 +678,76 @@ impl Default for EightfoldParams {
                 tone: hertz("Saturation Tone", 20_000.0, 1_000.0, 20_000.0),
                 mix: percent("Saturation Mix", 1.0),
             },
+            crusher: CrusherParams {
+                on: switch("Crusher", false),
+                bits: FloatParam::new(
+                    "Crusher Bits",
+                    8.0,
+                    FloatRange::Linear { min: 1.0, max: 16.0 },
+                )
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
+                downsample: FloatParam::new("Crusher Downsample", 1.0, skewed(1.0, 32.0, 0.4))
+                    .with_unit("x")
+                    .with_value_to_string(formatters::v2s_f32_rounded(1)),
+                mix: percent("Crusher Mix", 1.0),
+            },
+            pitch: PitchParams {
+                on: switch("Pitch", false),
+                semitones: FloatParam::new(
+                    "Pitch Semitones",
+                    12.0,
+                    FloatRange::Linear { min: -12.0, max: 12.0 },
+                )
+                .with_step_size(1.0)
+                .with_unit(" st")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+                fine: FloatParam::new(
+                    "Pitch Fine",
+                    0.0,
+                    FloatRange::Linear { min: -50.0, max: 50.0 },
+                )
+                .with_unit(" ct")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+                mix: percent("Pitch Mix", 0.5),
+            },
             chorus: ChorusParams {
                 on: switch("Chorus", false),
-                rate: FloatParam::new("Chorus Rate", 0.6, skewed(0.05, 5.0, 0.4))
-                    .with_unit(" Hz")
-                    .with_value_to_string(formatters::v2s_f32_rounded(2)),
+                rate: rate("Chorus Rate", 0.6, 0.05, 5.0),
                 depth: percent("Chorus Depth", 0.5),
                 mix: percent("Chorus Mix", 0.5),
+            },
+            flanger: FlangerParams {
+                on: switch("Flanger", false),
+                rate: rate("Flanger Rate", 0.2, 0.02, 5.0),
+                depth: percent("Flanger Depth", 0.7),
+                feedback: percent_between("Flanger Feedback", 0.5, -0.9, 0.9),
+                mix: percent("Flanger Mix", 0.5),
+            },
+            phaser: PhaserParams {
+                on: switch("Phaser", false),
+                rate: rate("Phaser Rate", 0.4, 0.02, 8.0),
+                depth: percent("Phaser Depth", 0.6),
+                centre: hertz("Phaser Centre", 800.0, 200.0, 4_000.0),
+                feedback: percent_between("Phaser Feedback", 0.4, 0.0, 0.9),
+                mix: percent("Phaser Mix", 0.5),
+            },
+            tremolo: TremoloParams {
+                on: switch("Tremolo", false),
+                sync: BoolParam::new("Tremolo Sync", false),
+                division: EnumParam::new("Tremolo Division", Division::Eighth),
+                rate: rate("Tremolo Rate", 5.0, 0.1, 20.0),
+                depth: percent("Tremolo Depth", 0.6),
+                shape: percent("Tremolo Shape", 0.0),
+                pan: BoolParam::new("Tremolo Pan", false),
             },
             delay: DelayParams {
                 on: switch("Delay", true),
                 sync: BoolParam::new("Delay Sync", true),
                 division: EnumParam::new("Delay Division", Division::Quarter),
                 time: milliseconds("Delay Time", 350.0, 1.0, 2_000.0),
-                feedback: percent_up_to("Delay Feedback", 0.35, 0.95),
+                feedback: percent_between("Delay Feedback", 0.35, 0.0, 0.95),
                 tone: hertz("Delay Tone", 6_000.0, 500.0, 20_000.0),
+                modulation: percent("Delay Modulation", 0.0),
                 ping_pong: BoolParam::new("Delay Ping-pong", false),
                 mix: percent("Delay Mix", 0.2),
             },
@@ -363,6 +762,11 @@ impl Default for EightfoldParams {
                     .with_value_to_string(formatters::v2s_f32_rounded(1)),
                 damping: percent("Reverb Damping", 0.4),
                 mix: percent("Reverb Mix", 0.25),
+            },
+            width: WidthParams {
+                on: switch("Width", false),
+                width: percent_between("Width Amount", 1.3, 0.0, 2.0),
+                mono_below: hertz("Width Mono Below", 120.0, 20.0, 500.0),
             },
             limiter: LimiterParams {
                 on: switch("Limiter", false),
@@ -394,6 +798,24 @@ fn hertz(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
         .with_string_to_value(formatters::s2v_f32_hz_then_khz())
 }
 
+/// Speeds of a wave, in hertz with two decimals.
+fn rate(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
+    FloatParam::new(name, default, skewed(min, max, 0.4))
+        .with_unit(" Hz")
+        .with_value_to_string(formatters::v2s_f32_rounded(2))
+}
+
+fn q(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
+    FloatParam::new(name, default, skewed(min, max, 0.5))
+        .with_value_to_string(formatters::v2s_f32_rounded(2))
+}
+
+fn ratio(name: &str, default: f32) -> FloatParam {
+    FloatParam::new(name, default, skewed(1.0, 20.0, 0.4))
+        .with_value_to_string(formatters::v2s_compression_ratio(1))
+        .with_string_to_value(formatters::s2v_compression_ratio())
+}
+
 fn milliseconds(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
     FloatParam::new(name, default, logarithmic(min, max))
         .with_unit(" ms")
@@ -407,11 +829,11 @@ fn decibels(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
 }
 
 fn percent(name: &str, default: f32) -> FloatParam {
-    percent_up_to(name, default, 1.0)
+    percent_between(name, default, 0.0, 1.0)
 }
 
-fn percent_up_to(name: &str, default: f32, max: f32) -> FloatParam {
-    FloatParam::new(name, default, FloatRange::Linear { min: 0.0, max })
+fn percent_between(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
+    FloatParam::new(name, default, FloatRange::Linear { min, max })
         .with_unit("%")
         .with_value_to_string(formatters::v2s_f32_percentage(0))
         .with_string_to_value(formatters::s2v_f32_percentage())

@@ -1,7 +1,13 @@
 # Eightfold
 
-A VST3 (and CLAP) multi-effect: filter, EQ, compressor, saturation, chorus, delay, reverb and
-limiter, always in that order.
+A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, wah, drive,
+saturation, bitcrusher, pitch shifter, chorus, flanger, phaser, tremolo, delay, reverb, width,
+limiter and output trim, always in that order. The name predates all but eight of them.
+
+- Adding an effect: a `dsp` module implementing `Effect`, its entry in `chain.rs`, a params
+  struct with new ids in `params.rs`, a card in `editor/mod.rs` (and a place in `LAYOUT`) and a
+  test in `dsp/tests.rs` that measures what its knobs promise. New settings must default to the
+  sound without them, so existing projects keep sounding the same.
 
 - Test: `cargo test`. The tests measure the sound and run the window without a display.
 - Build for Windows from Linux: `cargo xwin build --release --target x86_64-pc-windows-msvc`

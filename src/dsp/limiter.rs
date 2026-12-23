@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use super::delay_line::DelayLine;
 use super::slot::Fader;
 use super::smooth::Smooth;
-use super::{Frame, db_to_gain, gain_to_db, lerp};
+use super::{Frame, db_to_gain, gain_to_db, keep, lerp};
 
 const LOOKAHEAD_SECONDS: f32 = 0.0015;
 
@@ -60,7 +60,7 @@ impl Limiter {
         self.fader.set(on);
         self.gain.set(db_to_gain(settings.gain_db));
         self.ceiling.set(db_to_gain(settings.ceiling_db));
-        let release = (-1000.0 / (settings.release_ms * self.sample_rate)).exp();
+        let release = keep(self.sample_rate, settings.release_ms);
         let mut lowest_gain = 1.0f32;
 
         for frame in frames {
