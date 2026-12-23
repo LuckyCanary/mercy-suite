@@ -1,7 +1,7 @@
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{Coefficients, Svf};
-use super::{BLOCK, Frame, keep, mix_gains};
+use super::{BLOCK, Frame, db_to_gain, keep, mix_gains};
 
 const BANDS: usize = 16;
 const LOWEST_HZ: f32 = 120.0;
@@ -13,9 +13,16 @@ const HISS_HZ: f32 = 5_000.0;
 /// A band of the guitar is raised by at most this much (20 dB) to match the voice, so a pick
 /// that arrives before its band's level has risen doesn't jump out.
 const MOST_GAIN: f32 = 10.0;
-/// The guitar's level per band is an average this slow. Neighbouring harmonics in a band beat
-/// against each other, and following the beats would shake the gain and smear the notes.
-const GUITAR_MS: f32 = 30.0;
+/// The guitar's level per band rises this fast, so a pick's click raises it straight away and
+/// isn't turned up with the gain the quieter note before it needed.
+const GUITAR_ATTACK_MS: f32 = 3.0;
+/// And falls this slowly. Neighbouring harmonics in a band beat against each other, and following
+/// the beats would shake the gain and smear the notes.
+const GUITAR_RELEASE_MS: f32 = 30.0;
+/// How quickly the voice gate opens and closes.
+const GATE_MS: f32 = 20.0;
+/// The voice's level, for the gate, holds this long between the peaks of its waveform.
+const VOICE_RELEASE_MS: f32 = 50.0;
 /// Guitar quieter than this (-60 dB) counts as silent, so its noise isn't raised.
 const QUIETEST: f32 = 1e-3;
 /// Brings noise's level, as followed, to the voice's hiss level.
@@ -24,6 +31,8 @@ const HISS_GAIN: f32 = 1.5;
 pub struct VocoderSettings {
     pub response_ms: f32,
     pub hiss: f32,
+    /// The voice quieter than this is breath and room noise, and is shut out.
+    pub gate_db: f32,
     pub mix: f32,
 }
 
@@ -39,7 +48,12 @@ pub struct Vocoder {
     guitar_filters: [[[Svf; 2]; 2]; BANDS],
     voice_levels: [f32; BANDS],
     guitar_levels: [f32; BANDS],
-    guitar_keep: f32,
+    guitar_attack: f32,
+    guitar_release: f32,
+    voice_level: f32,
+    gate_keep: f32,
+    /// From 0, shut, to 1, open.
+    gate: f32,
     voice_hiss: Svf,
     voice_hiss_level: f32,
     noise_filter: Svf,
@@ -63,7 +77,11 @@ impl Vocoder {
             guitar_filters: Default::default(),
             voice_levels: [0.0; BANDS],
             guitar_levels: [0.0; BANDS],
-            guitar_keep: keep(sample_rate, GUITAR_MS),
+            guitar_attack: keep(sample_rate, GUITAR_ATTACK_MS),
+            guitar_release: keep(sample_rate, GUITAR_RELEASE_MS),
+            voice_level: 0.0,
+            gate_keep: keep(sample_rate, GATE_MS),
+            gate: 0.0,
             voice_hiss: Svf::default(),
             voice_hiss_level: 0.0,
             noise_filter: Svf::default(),
@@ -99,9 +117,15 @@ impl Effect for Vocoder {
         let attack = keep(self.sample_rate, 0.3 * settings.response_ms);
         let release = keep(self.sample_rate, settings.response_ms);
         self.mix.set(settings.mix);
+        let gate_threshold = db_to_gain(settings.gate_db);
+        let voice_release = keep(self.sample_rate, VOICE_RELEASE_MS);
 
         for (index, frame) in frames.iter_mut().enumerate() {
             let voice = self.voice[index];
+            follow(&mut self.voice_level, voice.abs(), 0.0, voice_release);
+            let open = if self.voice_level > gate_threshold { 1.0 } else { 0.0 };
+            self.gate = open + self.gate_keep * (self.gate - open);
+
             let mut talking = [0.0; 2];
             for band in 0..BANDS {
                 let c = &self.bands[band];
@@ -117,8 +141,8 @@ impl Effect for Vocoder {
                     *out = second.process(c, first.process(c, sample));
                 }
                 let guitar_level = guitar_band[0].abs().max(guitar_band[1].abs());
-                let keep = self.guitar_keep;
-                follow(&mut self.guitar_levels[band], guitar_level, keep, keep);
+                let (rise, fall) = (self.guitar_attack, self.guitar_release);
+                follow(&mut self.guitar_levels[band], guitar_level, rise, fall);
 
                 let gain = (self.voice_levels[band] / self.guitar_levels[band].max(QUIETEST))
                     .min(MOST_GAIN);
@@ -137,7 +161,7 @@ impl Effect for Vocoder {
 
             let (dry, wet) = mix_gains(self.mix.next());
             for (sample, talking) in frame.iter_mut().zip(talking) {
-                *sample = dry * *sample + wet * (talking + hiss);
+                *sample = dry * *sample + wet * self.gate * (talking + hiss);
             }
         }
     }
@@ -147,6 +171,8 @@ impl Effect for Vocoder {
         self.guitar_filters = Default::default();
         self.voice_levels = [0.0; BANDS];
         self.guitar_levels = [0.0; BANDS];
+        self.voice_level = 0.0;
+        self.gate = 0.0;
         self.voice_hiss = Svf::default();
         self.voice_hiss_level = 0.0;
         self.noise_filter = Svf::default();

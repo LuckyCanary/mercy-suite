@@ -237,6 +237,8 @@ pub struct VocoderParams {
     pub response: FloatParam,
     #[id = "vc_hs"]
     pub hiss: FloatParam,
+    #[id = "vc_gt"]
+    pub gate: FloatParam,
     #[id = "vc_mx"]
     pub mix: FloatParam,
 }
@@ -677,6 +679,7 @@ impl EightfoldParams {
                 VocoderSettings {
                     response_ms: vocoder.response.value(),
                     hiss: vocoder.hiss.value(),
+                    gate_db: vocoder.gate.value(),
                     mix: vocoder.mix.value(),
                 },
             ),
@@ -896,6 +899,7 @@ impl Default for EightfoldParams {
                 on: switch("Vocoder", false),
                 response: milliseconds("Vocoder Response", 10.0, 2.0, 100.0),
                 hiss: percent("Vocoder Hiss", 0.3),
+                gate: decibels("Vocoder Gate", -45.0, -80.0, -20.0),
                 mix: percent("Vocoder Mix", 1.0),
             },
             chorus: ChorusParams {

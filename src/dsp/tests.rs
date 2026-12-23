@@ -412,6 +412,31 @@ fn swell_fades_each_note_in() {
     for note in 1..4 {
         swell_check(&input, &output, note, false);
     }
+
+    // Noise left when the notes have died away is shut out.
+    let mut input = plucks(1.0);
+    let noise = 0.0005; // -66 dB
+    input.extend((0..RATE as usize).map(|i| if i % 2 == 0 { noise } else { -noise }));
+    let output = run(&settings, input.clone());
+    let tail = output.len() - (0.2 * RATE) as usize;
+    let shut = power_db(&output[tail..]) - power_db(&input[tail..]);
+    assert!(shut < -40.0, "noise between notes only {shut} dB quieter");
+}
+
+#[test]
+fn swell_fades_the_last_note_out_before_the_next_pick() {
+    let mut settings = all_off();
+    settings.swell = (true, SwellSettings { threshold_db: -50.0, attack_ms: 150.0 });
+    let input = plucks(1.0);
+    let output = run(&settings, input);
+    // Just before the second pick arrives the first note is already gone, without a jump.
+    let pick = RATE as usize / 2 + latency() + swell::lookahead(RATE);
+    let before = &output[pick - 10..pick];
+    let loudest = before.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!(loudest < 0.01, "the last note is still at {loudest} as the pick arrives");
+    let steps = output[pick - 300..pick].windows(2).map(|w| (w[1] - w[0]).abs());
+    let biggest = steps.fold(0.0f32, f32::max);
+    assert!(biggest < 0.05, "the fade jumps by {biggest}");
 }
 
 /// A rich guitar note with a voice on the sidechain.
@@ -429,7 +454,8 @@ fn sawtooth(hz: f32, seconds: f32) -> Vec<f32> {
 #[test]
 fn vocoder_gives_the_guitar_the_voice_s_shape() {
     let mut settings = all_off();
-    settings.vocoder = (true, VocoderSettings { response_ms: 10.0, hiss: 0.0, mix: 1.0 });
+    settings.vocoder =
+        (true, VocoderSettings { response_ms: 10.0, hiss: 0.0, gate_db: -60.0, mix: 1.0 });
     let guitar = sawtooth(110.0, 1.5);
 
     // A voice humming around 1 kHz brings out the guitar's harmonics there, at the guitar's
@@ -446,14 +472,21 @@ fn vocoder_gives_the_guitar_the_voice_s_shape() {
     // Without a voice it is silent, however loud the guitar.
     let silent = run_keyed(&settings, guitar.clone(), &vec![0.0; guitar.len()]);
     assert!(power_db(&silent[RATE as usize / 2..]) < -80.0, "talks without a voice");
+
+    // Nor with breath under the gate.
+    let breath: Vec<f32> = voice.iter().map(|x| x / 0.3 * 0.003).collect(); // -50 dB
+    settings.vocoder.1.gate_db = -45.0;
+    let shut = run_keyed(&settings, guitar.clone(), &breath);
+    assert!(power_db(&shut[RATE as usize / 2..]) < -80.0, "talks with breath under the gate");
 }
 
 /// The pluck is gone and the note comes back as loud as played, or as the effects before make it.
 fn swell_check(input: &[f32], output: &[f32], note: usize, as_played: bool) {
-    let start = note * RATE as usize / 2 + latency();
+    let delay = latency() + swell::lookahead(RATE);
+    let start = note * RATE as usize / 2 + delay;
     let early = start + (0.003 * RATE) as usize..start + (0.02 * RATE) as usize;
     let late = start + (0.2 * RATE) as usize..start + (0.3 * RATE) as usize;
-    let shifted = |range: std::ops::Range<usize>| range.start - latency()..range.end - latency();
+    let shifted = |range: std::ops::Range<usize>| range.start - delay..range.end - delay;
     let pluck = power_db(&output[early.clone()]) - power_db(&input[shifted(early)]);
     assert!(pluck < -20.0, "note {note}: pluck only {pluck} dB quieter");
     let held = power_db(&output[late.clone()]) - power_db(&input[shifted(late)]);

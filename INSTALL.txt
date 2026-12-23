@@ -38,13 +38,16 @@ USE
   chords too, but delays the sound by 85 ms, which the DAW makes up for;
   leave it off for single notes and bass lines, which then play at once.
 - Swell: fades every note in, like rolling up a volume pedal after each
-  pick. Attack is how long the fade takes. Raise Threshold if quiet noise
-  starts swells.
+  pick, and shuts out noise between notes. Attack is how long the fade
+  takes. Raise Threshold if string or pick noise still gets through or
+  starts swells. It delays the sound by 5 ms to fade the last note out
+  before the next pick.
 - Vocoder: makes the guitar talk with a voice sent to the plugin's
   sidechain. In Reaper: set the guitar track to 4 channels (Route button),
   then add a send from the voice track to the guitar track's channels 3/4.
   Without a voice it stays silent. Play chords or drive the guitar for the
-  clearest words. Hiss adds the voice's s and t sounds.
+  clearest words. Hiss adds the voice's s and t sounds. Raise Gate if
+  breathing or room noise makes the guitar hiss between words.
 - Output Trim above 0 dB can push the sound past the limiter's ceiling.
 - If the knobs seem stuck, the plugin is bypassed in the DAW: Reaper stops
   running a bypassed plugin.

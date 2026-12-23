@@ -16,7 +16,7 @@ use super::reverb::{Reverb, ReverbSettings};
 use super::saturation::{Saturation, SaturationSettings};
 use super::slot::{Fader, Slot};
 use super::smooth::Smooth;
-use super::swell::{Swell, SwellSettings};
+use super::swell::{self, Swell, SwellSettings};
 use super::trance_gate::{TranceGate, TranceGateSettings};
 use super::tremolo::{Tremolo, TremoloSettings};
 use super::vocoder::{Vocoder, VocoderSettings};
@@ -85,6 +85,12 @@ pub struct Chain {
     dry: [DelayLine; 2],
     /// What the pitch shifter adds to the latency with the settings last given.
     pitch_latency: usize,
+    /// How far ahead the swell listens, in samples.
+    swell_lookahead: usize,
+    /// What the swell's lookahead adds to the latency, while it is on.
+    swell_latency: usize,
+    /// The sound on its way into the swell, delayed by its lookahead.
+    swell_delay: [DelayLine; 2],
     /// How loud the input was, delayed as much as the pitch shifter delays it, for the swell to
     /// find notes by. After compression and drive they hardly stand out.
     played: DelayLine,
@@ -114,7 +120,8 @@ impl Chain {
     pub fn new(sample_rate: f32) -> Self {
         let limiter = Limiter::new(sample_rate);
         let pitch = PitchShifter::new(sample_rate);
-        let longest = limiter.latency() + pitch.longest_latency();
+        let swell_lookahead = swell::lookahead(sample_rate);
+        let longest = limiter.latency() + pitch.longest_latency() + swell_lookahead;
         Self {
             input: Smooth::new(sample_rate, 20.0),
             gate: Slot::new(sample_rate, Gate::new(sample_rate)),
@@ -141,15 +148,19 @@ impl Chain {
             bypass: Fader::new(sample_rate),
             dry: std::array::from_fn(|_| DelayLine::new(longest)),
             pitch_latency: 0,
+            swell_lookahead,
+            swell_latency: 0,
+            swell_delay: std::array::from_fn(|_| DelayLine::new(swell_lookahead)),
             played: DelayLine::new(longest),
             voice: DelayLine::new(longest),
             limiter,
         }
     }
 
-    /// In samples, for the settings last given. It changes with the pitch shifter's mode.
+    /// In samples, for the settings last given. It changes with the pitch shifter's mode and the
+    /// swell.
     pub fn latency(&self) -> usize {
-        self.limiter.latency() + self.pitch_latency
+        self.limiter.latency() + self.pitch_latency + self.swell_latency
     }
 
     /// Puts the waves that follow the tempo where they belong `beats` into the song, for the next
@@ -211,6 +222,8 @@ impl Chain {
     fn process_block(&mut self, settings: &Settings, frames: &mut [Frame], voice: &[f32; BLOCK]) {
         self.pitch_latency =
             if settings.pitch.0 { self.pitch.effect.latency(&settings.pitch.1) } else { 0 };
+        self.swell_latency = if settings.swell.0 { self.swell_lookahead } else { 0 };
+        let latency = self.latency();
         let mut dry = [[0.0; 2]; BLOCK];
         let dry = &mut dry[..frames.len()];
         for (delayed, frame) in dry.iter_mut().zip(frames.iter_mut()) {
@@ -221,7 +234,7 @@ impl Chain {
                     0.0
                 };
                 line.push(*sample);
-                *delayed = line.read(self.limiter.latency() + self.pitch_latency);
+                *delayed = line.read(latency);
             }
         }
 
@@ -264,7 +277,7 @@ impl Chain {
             self.played.push(frame[0].abs().max(frame[1].abs()));
             *played = self.played.read(self.pitch_latency);
             self.voice.push(*voice);
-            *delayed_voice = self.voice.read(self.pitch_latency);
+            *delayed_voice = self.voice.read(self.pitch_latency + self.swell_latency);
         }
         self.gate.process(settings.gate.0, &settings.gate.1, frames);
         self.filter.process(settings.filter.0, &settings.filter.1, frames);
@@ -275,6 +288,13 @@ impl Chain {
         self.saturation.process(settings.saturation.0, &settings.saturation.1, frames);
         self.crusher.process(settings.crusher.0, &settings.crusher.1, frames);
         self.pitch.process(settings.pitch.0, &settings.pitch.1, frames);
+        // Kept running while the swell is off, so switching it on doesn't start from silence.
+        for frame in frames.iter_mut() {
+            for (sample, line) in frame.iter_mut().zip(&mut self.swell_delay) {
+                line.push(*sample);
+                *sample = line.read(self.swell_latency);
+            }
+        }
         self.swell.effect.listen(&played[..frames.len()]);
         self.swell.process(settings.swell.0, &settings.swell.1, frames);
         self.vocoder.effect.listen(&delayed_voice[..frames.len()]);
@@ -326,6 +346,9 @@ impl Chain {
         self.output.reset();
         self.bypass.reset();
         for line in &mut self.dry {
+            line.clear();
+        }
+        for line in &mut self.swell_delay {
             line.clear();
         }
         self.played.clear();

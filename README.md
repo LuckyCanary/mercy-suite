@@ -5,9 +5,9 @@ saturation, bitcrusher, pitch shifter with harmony voices, swell, vocoder, choru
 phaser, tremolo, trance gate, delay, reverb, pump, width, limiter and output trim, always in that
 order. The trance gate comes before the delay so its echoes fill the gaps, and the pump after the
 reverb so the tail ducks with the beat. The vocoder talks with the voice on the sidechain input.
-The pitch shifter's Poly mode delays the whole plugin by its 85 ms frame and tells the host;
-the bypass path and what the swell and vocoder listen to are delayed to match (`pitch_latency` in
-`chain.rs`). The name predates all but eight of them.
+The pitch shifter's Poly mode delays the whole plugin by its 85 ms frame, and the swell by its
+5 ms lookahead, and tells the host; the bypass path and what the swell and vocoder listen to are
+delayed to match (`pitch_latency`, `swell_latency` in `chain.rs`). The name predates all but eight of them.
 
 - Adding an effect: a `dsp` module implementing `Effect`, its entry in `chain.rs`, a params
   struct with new ids in `params.rs`, a card on one of the pages in `editor/mod.rs` (with a place

@@ -76,7 +76,7 @@ impl Page {
             Page::Modulation => &[&[5, 3, 4], &[5, 4]],
             Page::Rhythm => &[&[5, 4]],
             Page::Space => &[&[5, 5, 3]],
-            Page::Synth => &[&[7, 2, 3]],
+            Page::Synth => &[&[7, 2, 4]],
         }
     }
 
@@ -407,6 +407,7 @@ impl EightfoldEditor {
             .card("Vocoder", &vocoder.on)
             .knob("Response", &vocoder.response)
             .knob("Hiss", &vocoder.hiss)
+            .knob("Gate", &vocoder.gate)
             .knob("Mix", &vocoder.mix);
     }
 
