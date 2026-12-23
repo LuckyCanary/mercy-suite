@@ -8,6 +8,10 @@ use super::{Frame, db_to_gain, keep};
 
 /// At full Sustain a note is held until it has died away by this much.
 const MOST_SUSTAIN_DB: f32 = 48.0;
+/// A note that dies away this much (12 dB) past its Sustain's range is let go gently, as one that
+/// fades under the floor is; held on, the last of the note and the hiss under it would be raised
+/// by the whole range for good, and a bloom would ring on by itself.
+const LET_GO: f32 = 0.25;
 /// Quieter than this (-80 dB) is noise, which is never raised. A note that fades this far is let
 /// go gently over `FADE_MS`, since it hasn't been muted, only played quietly.
 const FLOOR: f32 = 1e-4;
@@ -249,7 +253,9 @@ impl Effect for Sustainer {
                 if self.level < MUTE_DROP * before {
                     self.muted = true;
                     self.faded = false;
-                } else if self.level < FLOOR && !self.muted {
+                } else if !self.muted
+                    && (self.level < FLOOR || self.level * most_gain < LET_GO * self.peak)
+                {
                     self.muted = true;
                     self.faded = true;
                 }

@@ -1171,7 +1171,7 @@ mod tests {
 /// `EIGHTFOLD_AUDIO` lists 16- or 24-bit mono or stereo WAV files, separated by `;`:
 /// `EIGHTFOLD_AUDIO='a.wav;b.wav' cargo test --release preset_report -- --ignored --nocapture`
 #[cfg(test)]
-mod report {
+pub(crate) mod report {
     use std::time::Instant;
 
     use super::*;
@@ -1184,7 +1184,7 @@ mod report {
     const WINDOW: usize = 2_400;
 
     /// The first channel of a PCM WAV file, as samples from -1 to 1.
-    fn read_wav(path: &str) -> Vec<f32> {
+    pub(crate) fn read_wav(path: &str) -> Vec<f32> {
         let bytes = std::fs::read(path).unwrap_or_else(|error| panic!("{path}: {error}"));
         let word = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]) as usize;
         let long = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;

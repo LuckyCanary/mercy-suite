@@ -1455,3 +1455,101 @@ fn tuner_reads_the_note_within_a_cent() {
     let silence = vec![0.0; RATE as usize / 10];
     assert_eq!(tuner.listen(&silence, &silence), None, "silence has no note");
 }
+
+/// Counts, over real playing, how often the tracker loses a note that is still ringing loudly
+/// and how often it jumps by an octave between two estimates.
+#[test]
+#[ignore]
+fn tracker_report() {
+    let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+    for path in paths.split(';') {
+        let take = crate::presets::report::read_wav(path);
+        let mut tracker = pitch::tracker::Tracker::new(RATE);
+        let mut estimates = Vec::new();
+        for chunk in take.chunks(384) {
+            for x in chunk {
+                tracker.push(*x);
+            }
+            let power = chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32;
+            estimates.push((power > 1e-5, tracker.period()));
+        }
+        let same = |a: f32, b: f32| (12.0 * (a / b).log2()).abs() < 0.5;
+        let octave = |a: f32, b: f32| ((12.0 * (a / b).log2()).abs() - 12.0).abs() < 0.8;
+        let loud = estimates.iter().filter(|e| e.0).count();
+        // A note that flips an octave for under 50 ms and comes back.
+        let mut flips = 0;
+        // A note lost for under 50 ms while loud, then found again.
+        let mut gaps = 0;
+        for i in 1..estimates.len() {
+            let Some(before) = estimates[i - 1].1 else { continue };
+            for len in 1..=6 {
+                let Some(&(_, Some(after))) = estimates.get(i + len) else { continue };
+                if !same(before, after) {
+                    continue;
+                }
+                let middle = &estimates[i..i + len];
+                if middle.iter().all(|e| e.0 && e.1.is_none()) {
+                    gaps += 1;
+                }
+                if middle.iter().all(|e| e.1.is_some_and(|p| octave(p, before))) {
+                    flips += 1;
+                }
+                break;
+            }
+        }
+        let name = path.rsplit(std::path::is_separator).next().unwrap();
+        println!("{name:24} loud {loud:6} short gaps {gaps:5} octave flips {flips:5}");
+    }
+}
+
+#[test]
+fn sustainer_lets_a_note_go_once_it_has_faded_past_its_hold() {
+    let mut settings = all_off();
+    settings.sustainer.0 = true;
+    settings.sustainer.1.sustain = 0.7;
+    // A note left to ring out, never muted, over hum and hiss at -60 dB.
+    let input: Vec<f32> = sine(110.0, 6.0)
+        .iter()
+        .zip(noise(3, (6.0 * RATE) as usize))
+        .enumerate()
+        .map(|(i, (x, n))| {
+            let t = i as f32 / RATE;
+            0.3 * x * (-2.3 * t).exp() + 1e-3 * n
+        })
+        .collect();
+    let output = run(&settings, input.clone());
+    // Within its range the note is held up...
+    let early = latency() + (1.0 * RATE) as usize..latency() + (1.2 * RATE) as usize;
+    assert!(power_db(&output[early.clone()]) > power_db(&input[early]) + 6.0, "holds the note");
+    // ...but once it has died away past it, the hiss is not raised in its place.
+    let tail = (5.5 * RATE) as usize..;
+    let raised = power_db(&output[tail.clone()]) - power_db(&input[tail]);
+    assert!(raised < 3.0, "the faded note's noise raised by {raised:.1} dB");
+}
+
+#[test]
+fn tracker_keeps_a_note_through_a_moment_of_doubt_and_still_follows_an_octave_jump() {
+    let mut tracker = pitch::tracker::Tracker::new(RATE);
+    let note =
+        |hz: f32, seconds: f32| -> Vec<f32> { sine(hz, seconds).iter().map(|x| 0.3 * x).collect() };
+    // A scrape of the pick, with no period at all.
+    let doubt: Vec<f32> = noise(5, (0.03 * RATE) as usize).iter().map(|x| 0.5 * x).collect();
+    let mut periods = Vec::new();
+    for part in [note(110.0, 0.3), doubt, note(110.0, 0.1), note(220.0, 0.2)] {
+        for chunk in part.chunks(64) {
+            for x in chunk {
+                tracker.push(*x);
+            }
+            periods.push(tracker.period());
+        }
+    }
+    let hz = |period: Option<f32>| period.map(|period| RATE / period);
+    let start = (0.1 * RATE) as usize / 64;
+    let jump = (0.43 * RATE) as usize / 64;
+    for (index, period) in periods[start..jump].iter().enumerate() {
+        let heard = hz(*period).expect("the note is kept");
+        assert!((heard - 110.0).abs() < 6.0, "{heard} Hz at chunk {}", start + index);
+    }
+    let settled = hz(*periods.last().unwrap()).expect("the new note");
+    assert!((settled - 220.0).abs() < 2.0, "moved to {settled} Hz");
+}

@@ -20,7 +20,8 @@ to match (`pitch_latency`, `swell_latency` in `chain.rs`). The name predates all
   processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints
   the processor load. `preset_report` (same flags, with `EIGHTFOLD_AUDIO` listing WAV takes,
   `;`-separated) runs every preset over real playing and prints level, noise between phrases,
-  hiss, peaks, clicks and load, for evening out the presets.
+  hiss, peaks, clicks and load, for evening out the presets. `tracker_report` (same way) counts
+  how often the pitch tracker briefly loses a ringing note or flips an octave over those takes.
 - Build for Windows from Linux: `cargo xwin build --release --target x86_64-pc-windows-msvc`
   (on Windows itself, `cargo build --release`). Then copy `eightfold.dll` from
   `target/x86_64-pc-windows-msvc/release` (`target/release` on Windows) to

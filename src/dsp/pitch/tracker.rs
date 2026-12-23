@@ -11,6 +11,14 @@ const APERIODICITY: f32 = 0.2;
 /// Quieter sound (-80 dB) is left without a period. Notes fading out are still followed far
 /// below where they started.
 const QUIETEST_POWER: f32 = 1e-8;
+/// A ringing note briefly looks unlike itself, at a pick or as strings beat, so its period is
+/// kept through this many estimates (48 ms) without one while the sound is still loud enough.
+const HOLD_ESTIMATES: usize = 6;
+/// An estimate an octave or two from the note is far more often a harmonic or the wave's own
+/// pattern repeating than a new note, so it takes this many in a row (24 ms) to move there.
+const CONFIRM_ESTIMATES: usize = 3;
+/// How close (in semitones) to a whole octave a jump must be to need confirming.
+const OCTAVE_TOLERANCE: f32 = 0.8;
 
 /// Finds the period of the note playing with the YIN method, so the shifter can splice whole
 /// waves. Chords and noise have none.
@@ -32,6 +40,13 @@ pub struct Tracker {
     since: usize,
     difference: Vec<f32>,
     period: Option<f32>,
+    /// Whether the last estimate found the sound too quiet to have a period.
+    quiet: bool,
+    /// Estimates in a row without a period while a note is kept.
+    missing: usize,
+    /// An octave jump waiting to be confirmed, and how many estimates in a row agree with it.
+    candidate: Option<f32>,
+    agreeing: usize,
 }
 
 impl Tracker {
@@ -56,6 +71,10 @@ impl Tracker {
             since: 0,
             difference: vec![0.0; longest_lag + 2],
             period: None,
+            quiet: true,
+            missing: 0,
+            candidate: None,
+            agreeing: 0,
         }
     }
 
@@ -78,7 +97,39 @@ impl Tracker {
         self.since += 1;
         if self.since >= self.interval {
             self.since = 0;
-            self.period = self.estimate().map(|lag| lag * self.factor as f32);
+            let estimate = self.estimate().map(|lag| lag * self.factor as f32);
+            self.period = self.steady(estimate);
+        }
+    }
+
+    /// Keeps the note through brief doubt, and moves an octave only once sure.
+    fn steady(&mut self, estimate: Option<f32>) -> Option<f32> {
+        let Some(current) = self.period else {
+            self.candidate = None;
+            self.missing = 0;
+            return estimate;
+        };
+        let Some(new) = estimate else {
+            self.missing += 1;
+            return (!self.quiet && self.missing <= HOLD_ESTIMATES).then_some(current);
+        };
+        self.missing = 0;
+        let semitones = 12.0 * (current / new).log2().abs();
+        let octaves = semitones / 12.0;
+        if octaves.round() < 1.0 || (semitones - 12.0 * octaves.round()).abs() > OCTAVE_TOLERANCE {
+            self.candidate = None;
+            return Some(new);
+        }
+        let agrees = self
+            .candidate
+            .is_some_and(|candidate| 12.0 * (candidate / new).log2().abs() < OCTAVE_TOLERANCE);
+        self.agreeing = if agrees { self.agreeing + 1 } else { 1 };
+        self.candidate = Some(new);
+        if self.agreeing >= CONFIRM_ESTIMATES {
+            self.candidate = None;
+            Some(new)
+        } else {
+            Some(current)
         }
     }
 
@@ -89,6 +140,9 @@ impl Tracker {
         self.smoothed = 0.0;
         self.since = 0;
         self.period = None;
+        self.quiet = true;
+        self.missing = 0;
+        self.candidate = None;
     }
 
     /// The period in kept samples, between whole lags.
@@ -99,7 +153,8 @@ impl Tracker {
         let x = &self.ordered;
         let first = &x[..self.window];
         let power = first.iter().map(|x| x * x).sum::<f32>() / self.window as f32;
-        if power < QUIETEST_POWER {
+        self.quiet = power < QUIETEST_POWER;
+        if self.quiet {
             return None;
         }
 
