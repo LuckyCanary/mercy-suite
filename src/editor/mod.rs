@@ -4,6 +4,7 @@ mod chain;
 mod controls;
 mod faces;
 mod help;
+mod level;
 mod meters;
 mod modulation;
 #[cfg(test)]
@@ -125,9 +126,9 @@ impl Page {
             // It has tiles of its own.
             Page::Chain => &[],
             Page::Dynamics => &[
-                &[Trim, Effect(Gate), Effect(Filter)],
+                &[Trim, Effect(Gate)],
                 &[Effect(Eq), Effect(Compressor)],
-                &[Effect(Sustainer), Limiter],
+                &[Effect(Filter), Effect(Sustainer), Limiter],
             ],
             Page::Drive => &[
                 &[Effect(Octaver), Effect(Drive)],
@@ -240,6 +241,7 @@ impl NiceEguiApp for EightfoldEditor {
     }
 
     fn editor_closed(&mut self) {
+        self.meters.listen(false);
         self.host = None;
     }
 }
@@ -324,9 +326,13 @@ impl EightfoldEditor {
             let total: usize = cards.iter().map(Card::places).sum();
             let room = ROW_WIDTH - (cards.len() - 1) as f32 * GAP;
             let mut corner = top_left + vec2(0.0, index as f32 * (CARD_HEIGHT + GAP));
-            for card in cards {
+            for (item, card) in row.iter().zip(cards) {
                 let width = room * card.places() as f32 / total as f32;
-                card.draw(ui, hand, Rect::from_min_size(corner, vec2(width, CARD_HEIGHT)), 1);
+                let rect = Rect::from_min_size(corner, vec2(width, CARD_HEIGHT));
+                card.draw(ui, hand, rect, 1);
+                if matches!(item, Item::Trim) {
+                    level::draw(ui, hand, card.aside(rect), &self.meters, &params.trim.gain);
+                }
                 corner.x += width + GAP;
             }
         }

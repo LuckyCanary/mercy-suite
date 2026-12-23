@@ -21,6 +21,9 @@ const LONGEST_NAME: usize = 60;
 /// Where a layer is heard beside the others, which is no part of its sound.
 const MIX_IDS: [&str; 4] = ["ly_on", "ly_pn", "ly_mt", "ly_so"];
 
+/// What belongs to the instrument that is plugged in and not to any sound.
+const INSTRUMENT_ID: &str = "tm_gn";
+
 /// Settings and the normalized values they should get.
 pub type Targets = Vec<(ParamPtr, f32)>;
 
@@ -187,7 +190,7 @@ fn sound_params(params: &EightfoldParams, layer: usize, shared: bool) -> Vec<(St
         map.extend(params.macros.param_map());
     }
     map.into_iter()
-        .filter(|(id, ..)| !MIX_IDS.contains(&id.as_str()))
+        .filter(|(id, ..)| !MIX_IDS.contains(&id.as_str()) && id != INSTRUMENT_ID)
         .map(|(id, param, _)| (id, param))
         .collect()
 }
@@ -466,6 +469,23 @@ mod tests {
             assert!(are_set(&copy), "{name} differs");
             library.delete(None, &name).unwrap();
             assert_eq!(library.find(&name), None);
+        }
+    }
+
+    #[test]
+    fn sounds_neither_change_nor_keep_the_input_gain() {
+        let folder = Folder::new("gain");
+        let mut library = Library::open(Some(folder.0.clone()));
+        let params = EightfoldParams::default();
+        let gain = &params.trim.gain;
+        set(&vec![(gain.as_ptr(), gain.preview_normalized(30.0))]);
+        library.save(&params, 0, None, "Mine").unwrap();
+        let text = std::fs::read_to_string(folder.0.join("Mine.preset")).unwrap();
+        assert!(!text.contains(INSTRUMENT_ID), "{text}");
+        for name in ["Default", "Jet Flanger", "Mine"] {
+            set(&sound(&library, name).targets(&params, 0));
+            assert!((gain.value() - 30.0).abs() < 0.01, "{name} set it to {}", gain.value());
+            assert!(sound(&library, name).is_set(&params, 0), "{name} counts it as a change");
         }
     }
 

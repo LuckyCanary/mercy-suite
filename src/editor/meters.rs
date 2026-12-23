@@ -33,6 +33,9 @@ pub struct Meters {
     /// The share of the time there is that the audio thread needs, on average and at most.
     load: AtomicF32,
     worst_load: AtomicF32,
+    listening: AtomicBool,
+    /// The loudest sample that came in since the window began to listen for one.
+    loudest: AtomicF32,
 }
 
 impl Meters {
@@ -57,6 +60,27 @@ impl Meters {
         let settled = 1.0 - (-sound / LOAD_SECONDS).exp();
         self.load.store(before + (load - before) * settled, Ordering::Relaxed);
         self.worst_load.fetch_max(load, Ordering::Relaxed);
+    }
+
+    /// Whether the window wants to know how loud the input gets. That costs nothing otherwise.
+    pub fn is_listening(&self) -> bool {
+        self.listening.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn listen(&self, on: bool) {
+        self.loudest.store(0.0, Ordering::Relaxed);
+        self.listening.store(on, Ordering::Relaxed);
+    }
+
+    /// Takes in what the instrument sends, before any gain.
+    pub fn hear(&self, left: &[f32], right: &[f32]) {
+        let samples = left.iter().chain(right).map(|sample| sample.abs());
+        let peak = samples.filter(|sample| sample.is_finite()).fold(0.0, f32::max);
+        self.loudest.fetch_max(peak, Ordering::Relaxed);
+    }
+
+    pub(super) fn loudest(&self) -> f32 {
+        self.loudest.load(Ordering::Relaxed)
     }
 
     /// Keeps the highest value until the window has shown it.

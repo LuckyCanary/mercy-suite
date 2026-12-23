@@ -22,6 +22,10 @@ pub const TRIM: Help = Help {
     about: "The level going into and coming out of the whole plugin. All layers share it.",
     controls: &[
         (
+            "Input gain",
+            "Brings your instrument to the level the effects expect. Presets leave it alone.",
+        ),
+        (
             "Input",
             "Turns the guitar up or down before every effect. It changes how hard drives and dynamics react.",
         ),
@@ -35,6 +39,7 @@ pub const TRIM: Help = Help {
 pub const LIMITER: Help = Help {
     about: "Keeps peaks under a ceiling, last in the chain and shared by all layers.",
     controls: &[
+        ("True peak", "Also catches peaks between samples, which can clip once converted."),
         ("Gain", "Pushes the sound into the limiter. More gain is louder and denser."),
         ("Ceiling", "The highest peak that gets through."),
         ("Release", "How fast the level recovers after a peak. Short is louder, long is smoother."),
@@ -399,10 +404,15 @@ pub fn of(stage: Stage) -> &'static Help {
             about: "The sound of a room, from small to endless.",
             controls: &[
                 ("Freeze", "Holds the tail forever and lets no new sound in, to play over it."),
+                ("Type", "Natural rooms, a bright plate, splashing springs or a large hall."),
                 ("Pre-delay", "The gap before the room answers. Longer keeps the notes clear."),
                 ("Size", "How large the room is."),
                 ("Decay", "How long the tail lasts."),
                 ("Damping", "How fast the highs die away."),
+                ("Low cut", "Takes the lows out of the tail, so it doesn't get muddy."),
+                ("High cut", "Takes the highs out of the tail."),
+                ("Modulation", "Makes the tail move, for a richer sound."),
+                ("Ducking", "The tail steps back while you play and rises in the gaps."),
                 ("Shimmer", "Feeds the tail back an octave up, so it rises as it fades."),
             ],
         },

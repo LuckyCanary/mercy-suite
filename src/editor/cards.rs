@@ -64,7 +64,18 @@ impl<'a> Card<'a> {
     /// title.
     pub fn places(&self) -> usize {
         let title = 2 + self.face.chips.len() + usize::from(self.reduction_db.is_some());
-        self.face.knobs.len().max(title)
+        (self.face.knobs.len() + self.face.aside).max(title)
+    }
+
+    /// The space behind the knobs of a card drawn there, if its face keeps some free.
+    pub fn aside(&self, rect: Rect) -> Rect {
+        let top = rect.top() + TITLE_HEIGHT + ABOUT_HEIGHT + PADDING;
+        let left = rect.right() - PADDING - self.aside_width(rect);
+        Rect::from_min_max(pos2(left, top), rect.max - Vec2::splat(PADDING))
+    }
+
+    fn aside_width(&self, rect: Rect) -> f32 {
+        self.face.aside as f32 * (rect.width() - 2.0 * PADDING) / self.places() as f32
     }
 
     fn moves(&self, setting: Setting) -> Option<&KnobMoves> {
@@ -132,9 +143,11 @@ impl<'a> Card<'a> {
         cut_text(ui, about, rect.width() - 24.0, self.help.about, theme::TEXT_WEAK);
 
         let columns = self.face.knobs.len().div_ceil(rows).max(1);
-        let place = ((rect.width() - 2.0 * PADDING) / columns as f32).min(MAX_PLACE);
+        let aside = self.aside_width(rect);
+        let place = ((rect.width() - 2.0 * PADDING - aside) / columns as f32).min(MAX_PLACE);
         let first = pos2(
-            rect.center().x - columns as f32 * place / 2.0 + (place - KNOB_SIZE.x) / 2.0,
+            rect.center().x - aside / 2.0 - columns as f32 * place / 2.0
+                + (place - KNOB_SIZE.x) / 2.0,
             rect.top()
                 + TITLE_HEIGHT
                 + ABOUT_HEIGHT

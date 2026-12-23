@@ -153,6 +153,9 @@ impl Plugin for Eightfold {
         if editor_open && self.meters.is_tuning() {
             self.meters.show_pitch(self.tuner.listen(left, right));
         }
+        if editor_open && self.meters.is_listening() {
+            self.meters.hear(left, right);
+        }
         let levels = self.chain.process(&settings, left, right, sidechain);
         // Switching the pitch shifter to Poly delays the sound by its frame.
         if self.chain.latency() != self.latency {

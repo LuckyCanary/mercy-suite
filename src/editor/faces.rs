@@ -14,6 +14,8 @@ pub struct Face<'a> {
     pub knobs: Vec<Control<'a>>,
     /// Small switches, from the right of the title.
     pub chips: Vec<Control<'a>>,
+    /// How many places behind the knobs stay free for something else.
+    pub aside: usize,
 }
 
 impl<'a> Face<'a> {
@@ -82,11 +84,19 @@ faces! {
 }
 
 pub fn trim(p: &TrimParams) -> Face<'_> {
-    Face::default().centred_knob("Input", &p.input).knob("Output", &p.output)
+    let face = Face::default()
+        .centred_knob("Input gain", &p.gain)
+        .centred_knob("Input", &p.input)
+        .knob("Output", &p.output);
+    Face { aside: 3, ..face }
 }
 
 pub fn limiter(p: &LimiterParams) -> Face<'_> {
-    Face::default().knob("Gain", &p.gain).knob("Ceiling", &p.ceiling).knob("Release", &p.release)
+    Face::default()
+        .chip("True peak", &p.true_peak)
+        .knob("Gain", &p.gain)
+        .knob("Ceiling", &p.ceiling)
+        .knob("Release", &p.release)
 }
 
 pub fn lfo(p: &LfoParams) -> Face<'_> {
@@ -363,11 +373,16 @@ fn delay(p: &DelayParams) -> Face<'_> {
 fn reverb(p: &ReverbParams) -> Face<'_> {
     Face::default()
         .chip("Freeze", &p.freeze)
+        .knob("Type", &p.kind)
         .knob("Pre-delay", &p.pre_delay)
         .knob("Size", &p.size)
         .knob("Decay", &p.decay)
         .knob("Damping", &p.damping)
+        .knob("Low cut", &p.low_cut)
+        .knob("High cut", &p.high_cut)
+        .knob("Modulation", &p.modulation)
         .knob("Shimmer", &p.shimmer)
+        .knob("Ducking", &p.ducking)
         .knob("Mix", &p.mix)
 }
 

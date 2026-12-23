@@ -260,6 +260,15 @@ fn every_text_fits_the_window_and_touches_no_other() {
             }
         }
     }
+    window.editor.page = Page::Dynamics;
+    window.editor.meters.listen(true);
+    window.editor.meters.hear(&[1e-3], &[0.0]);
+    let texts = window.texts();
+    for (index, (text, rect)) in texts.iter().enumerate() {
+        for (other, other_rect) in &texts[index + 1..] {
+            assert!(!rect.shrink(0.1).intersects(*other_rect), "{text:?} overlaps {other:?}");
+        }
+    }
     window.editor.browser.is_open = true;
     window
         .editor
@@ -743,6 +752,52 @@ fn the_tuner_only_shows_once_clicked() {
     window.click(tuner);
     assert!(!shows_note(&mut window));
     assert!(window.requests().is_empty(), "the tuner is no setting of the sound");
+}
+
+#[test]
+fn playing_sets_the_input_gain_once_it_is_accepted() {
+    let mut window = Window::new();
+    window.show(Page::Dynamics);
+    let play = |window: &Window, loudness: f32| {
+        // As the plugin does for every buffer.
+        if window.editor.meters.is_listening() {
+            window.editor.meters.hear(&[0.0, -loudness, 0.5 * loudness], &[f32::NAN, 0.0, 0.0]);
+        }
+    };
+    play(&window, 1.0);
+    let start = window.centre_of("Set gain by playing");
+    window.click(start);
+    let ask = window.centre_of("Play as hard as you ever do");
+    let apply = window.centre_of("Apply");
+    window.click(apply);
+    assert!(window.requests().is_empty(), "nothing to apply before anything was played");
+    assert_eq!(window.centre_of("Play as hard as you ever do"), ask);
+
+    // The loudest counts, however it goes on: -40 dB is 28 dB short of the -12 dB it aims for.
+    for loudness in [0.002, 0.01, 0.005] {
+        play(&window, loudness);
+    }
+    window.centre_of("Loudest -40.0 dB");
+    window.centre_of("Gain +28.0 dB");
+    assert!(window.requests().is_empty(), "the result shows before it applies");
+    window.click(apply);
+    let gain = &window.editor.params.trim.gain;
+    let requests = window.requests();
+    assert_eq!(requests.len(), 3, "{requests:?}");
+    assert_eq!(requests[1].1, "Input Gain");
+    assert!((gain.preview_plain(requests[1].2) - 28.0).abs() < 0.01, "{requests:?}");
+    assert!(!window.editor.meters.is_listening());
+
+    // Cancelling changes nothing, and closing the window stops listening.
+    window.frame(vec![]);
+    window.click(start);
+    play(&window, 0.1);
+    let cancel = window.centre_of("Cancel");
+    window.click(cancel);
+    assert!(window.requests().is_empty() && !window.editor.meters.is_listening());
+    window.click(start);
+    window.editor.editor_closed();
+    assert!(!window.editor.meters.is_listening());
 }
 
 #[test]

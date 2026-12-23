@@ -12,11 +12,12 @@ use crate::dsp::{
     AmpKind, AmpSettings, CabinetKind, CabinetSettings, ChorusSettings, CompressorSettings,
     CrusherSettings, Cycles, DelaySettings, DriveKind, DriveSettings, EffectSettings, EqSettings,
     FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings,
-    Harmonic, LAYERS, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, OctaverSettings, Order,
-    PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, RingModSettings, RingMode,
-    RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings, Stage, SustainerSettings,
-    SwellSettings, SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings,
-    VocoderSettings, Voice, WahSettings, Wave, WidthSettings,
+    HIGHEST_CUT_HZ, Harmonic, LAYERS, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS,
+    OctaverSettings, Order, PhaserSettings, PitchSettings, PumpSettings, ReverbKind,
+    ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS, SaturationSettings, Scale,
+    SequencerSettings, Stage, SustainerSettings, SwellSettings, SynthFilterSettings,
+    SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings,
+    Wave, WidthSettings,
 };
 use crate::modulation::{
     Assignment, KnobMoves, MacroParams, MovedEffect, SourceParams, Target, copy_number,
@@ -785,6 +786,10 @@ pub struct TrimParams {
     pub input: FloatParam,
     #[id = "tm_ou"]
     pub output: FloatParam,
+    /// Brings the instrument to the level the effects expect. It belongs to the instrument and
+    /// not to the sound, so presets leave it alone.
+    #[id = "tm_gn"]
+    pub gain: FloatParam,
 }
 
 #[derive(Params)]
@@ -1281,6 +1286,16 @@ pub struct ReverbParams {
     pub freeze: BoolParam,
     #[id = "rv_mx"]
     pub mix: FloatParam,
+    #[id = "rv_ty"]
+    pub kind: EnumParam<ReverbType>,
+    #[id = "rv_lc"]
+    pub low_cut: FloatParam,
+    #[id = "rv_hc"]
+    pub high_cut: FloatParam,
+    #[id = "rv_md"]
+    pub modulation: FloatParam,
+    #[id = "rv_dk"]
+    pub ducking: FloatParam,
 }
 
 #[derive(Params)]
@@ -1317,6 +1332,8 @@ pub struct LimiterParams {
     pub ceiling: FloatParam,
     #[id = "lm_re"]
     pub release: FloatParam,
+    #[id = "lm_tp"]
+    pub true_peak: BoolParam,
 }
 
 /// Presets hold a type by its place here, so new ones go last.
@@ -1354,6 +1371,30 @@ impl DriveType {
             Self::BigFuzz => DriveKind::BigFuzz,
             Self::Octave => DriveKind::Octave,
             Self::Folder => DriveKind::Folder,
+        }
+    }
+}
+
+/// Presets hold a type by its place here, so new ones go last.
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum ReverbType {
+    #[id = "nat"]
+    Natural,
+    #[id = "plt"]
+    Plate,
+    #[id = "spr"]
+    Spring,
+    #[id = "hal"]
+    Hall,
+}
+
+impl ReverbType {
+    fn kind(self) -> ReverbKind {
+        match self {
+            Self::Natural => ReverbKind::Natural,
+            Self::Plate => ReverbKind::Plate,
+            Self::Spring => ReverbKind::Spring,
+            Self::Hall => ReverbKind::Hall,
         }
     }
 }
@@ -1783,7 +1824,7 @@ impl EightfoldParams {
         Settings {
             tempo,
             bypass: self.bypass.value(),
-            input_db: trim.input.value(),
+            input_db: trim.input.value() + trim.gain.value(),
             output_db: trim.output.value(),
             limiter: (
                 limiter.on.value(),
@@ -1791,6 +1832,7 @@ impl EightfoldParams {
                     gain_db: limiter.gain.value(),
                     ceiling_db: limiter.ceiling.value(),
                     release_ms: limiter.release.value(),
+                    true_peak: limiter.true_peak.value(),
                 },
             ),
             macros: self.macros.all().map(FloatParam::value),
@@ -1976,12 +2018,15 @@ impl Default for EightfoldParams {
                 input: decibels("Input Trim", 0.0, -24.0, 12.0),
                 // Raising this can push the sound past the limiter's ceiling.
                 output: decibels("Output Trim", 0.0, -24.0, 6.0),
+                // Quiet interfaces send peaks as low as -60 dB.
+                gain: decibels("Input Gain", 0.0, -48.0, 48.0),
             },
             limiter: LimiterParams {
                 on: switch("Limiter", false),
                 gain: decibels("Limiter Gain", 0.0, 0.0, 24.0),
                 ceiling: decibels("Limiter Ceiling", -0.3, -12.0, 0.0),
                 release: milliseconds("Limiter Release", 100.0, 10.0, 1_000.0),
+                true_peak: BoolParam::new("Limiter True Peak", false),
             },
             macros: MacroParams::default(),
             layers: Arc::new(std::array::from_fn(|index| match index {
@@ -2990,6 +3035,11 @@ impl EffectKnobs for ReverbParams {
             shimmer: percent(&name("Reverb Shimmer"), 0.0),
             freeze: BoolParam::new(name("Reverb Freeze"), false),
             mix: percent(&name("Reverb Mix"), 0.25),
+            kind: EnumParam::new(name("Reverb Type"), ReverbType::Natural),
+            low_cut: hertz(&name("Reverb Low Cut"), 100.0, 20.0, 1_000.0),
+            high_cut: hertz(&name("Reverb High Cut"), HIGHEST_CUT_HZ, 1_000.0, HIGHEST_CUT_HZ),
+            modulation: percent(&name("Reverb Modulation"), 0.0),
+            ducking: percent(&name("Reverb Ducking"), 0.0),
         }
     }
 
@@ -2997,12 +3047,17 @@ impl EffectKnobs for ReverbParams {
         (
             self.on.value(),
             ReverbSettings {
+                kind: self.kind.value().kind(),
                 pre_delay_seconds: self.pre_delay.value() / 1000.0,
                 size: self.size.value(),
                 decay_seconds: self.decay.value(),
                 damping: self.damping.value(),
+                low_cut_hz: self.low_cut.value(),
+                high_cut_hz: self.high_cut.value(),
+                modulation: self.modulation.value(),
                 shimmer: self.shimmer.value(),
                 freeze: self.freeze.value(),
+                ducking: self.ducking.value(),
                 mix: self.mix.value(),
             },
         )
@@ -3179,13 +3234,26 @@ mod tests {
     }
 
     #[test]
+    fn the_input_gain_adds_to_the_trim() {
+        let params = EightfoldParams::default();
+        assert_eq!(params.settings(120.0).input_db, 0.0);
+        let trim = &params.trim;
+        // SAFETY: `params` is alive and nothing else uses it.
+        unsafe {
+            trim.input.as_ptr()._internal_set_normalized_value(trim.input.preview_normalized(-6.0));
+            trim.gain.as_ptr()._internal_set_normalized_value(trim.gain.preview_normalized(40.0));
+        }
+        assert!((params.settings(120.0).input_db - 34.0).abs() < 0.01);
+    }
+
+    #[test]
     fn layers_add_settings_only_behind_the_old_ones() {
         let params = EightfoldParams::default();
         let map = params.param_map();
         let ids: Vec<&str> = map.iter().map(|(id, ..)| id.as_str()).collect();
         let at = |id: &str| ids.iter().position(|found| *found == id).expect(id);
         assert_eq!(at("lm_on"), at("wd_mn") + 1, "the limiter still follows the width");
-        assert_eq!(at("gt_pl"), at("lm_re") + 1);
+        assert_eq!(at("gt_pl"), at("lm_tp") + 1);
         assert_eq!(at("ly_on"), at("wd_pl") + 1);
         // SAFETY: `params` is still alive.
         let names: BTreeSet<_> = map.iter().map(|(_, param, _)| unsafe { param.name() }).collect();
