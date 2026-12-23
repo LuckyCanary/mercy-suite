@@ -11,10 +11,12 @@ use super::gate::{Gate, GateSettings};
 use super::limiter::{Limiter, LimiterSettings};
 use super::phaser::{Phaser, PhaserSettings};
 use super::pitch::{PitchSettings, PitchShifter};
+use super::pump::{Pump, PumpSettings};
 use super::reverb::{Reverb, ReverbSettings};
 use super::saturation::{Saturation, SaturationSettings};
 use super::slot::{Fader, Slot};
 use super::smooth::Smooth;
+use super::trance_gate::{TranceGate, TranceGateSettings};
 use super::tremolo::{Tremolo, TremoloSettings};
 use super::wah::{Wah, WahSettings};
 use super::width::{Width, WidthSettings};
@@ -41,8 +43,10 @@ pub struct Settings {
     pub flanger: (bool, FlangerSettings),
     pub phaser: (bool, PhaserSettings),
     pub tremolo: (bool, TremoloSettings),
+    pub trance_gate: (bool, TranceGateSettings),
     pub delay: (bool, DelaySettings),
     pub reverb: (bool, ReverbSettings),
+    pub pump: (bool, PumpSettings),
     pub width: (bool, WidthSettings),
     pub limiter: (bool, LimiterSettings),
 }
@@ -63,14 +67,25 @@ pub struct Chain {
     flanger: Slot<Flanger>,
     phaser: Slot<Phaser>,
     tremolo: Slot<Tremolo>,
+    trance_gate: Slot<TranceGate>,
     delay: Slot<Delay>,
     reverb: Slot<Reverb>,
+    pump: Slot<Pump>,
     width: Slot<Width>,
     limiter: Limiter,
     output: Smooth,
     bypass: Fader,
     /// The untouched input, delayed by the plugin's latency so that bypassing causes no jump.
     dry: [DelayLine; 2],
+}
+
+/// How many beats each wave that follows the tempo lasts.
+pub struct Cycles {
+    /// None while the tremolo keeps its own speed.
+    pub tremolo: Option<f64>,
+    /// The whole pattern, not one step.
+    pub trance_gate: f64,
+    pub pump: f64,
 }
 
 /// What the meters show for one stretch of audio.
@@ -100,8 +115,10 @@ impl Chain {
             flanger: Slot::new(sample_rate, Flanger::new(sample_rate)),
             phaser: Slot::new(sample_rate, Phaser::new(sample_rate)),
             tremolo: Slot::new(sample_rate, Tremolo::new(sample_rate)),
+            trance_gate: Slot::new(sample_rate, TranceGate::new(sample_rate)),
             delay: Slot::new(sample_rate, Delay::new(sample_rate)),
             reverb: Slot::new(sample_rate, Reverb::new(sample_rate)),
+            pump: Slot::new(sample_rate, Pump::new(sample_rate)),
             width: Slot::new(sample_rate, Width::new(sample_rate)),
             output: Smooth::new(sample_rate, 20.0),
             bypass: Fader::new(sample_rate),
@@ -114,9 +131,15 @@ impl Chain {
         self.limiter.latency()
     }
 
-    /// Puts the tremolo's wave at `phase`, from 0 to 1, for the next sample.
-    pub fn align_tremolo(&mut self, phase: f32) {
-        self.tremolo.effect.align(phase);
+    /// Puts the waves that follow the tempo where they belong `beats` into the song, for the next
+    /// sample.
+    pub fn align(&mut self, cycles: &Cycles, beats: f64) {
+        let phase = |cycle: f64| (beats / cycle).rem_euclid(1.0) as f32;
+        if let Some(cycle) = cycles.tremolo {
+            self.tremolo.effect.align(phase(cycle));
+        }
+        self.trance_gate.effect.align(phase(cycles.trance_gate));
+        self.pump.effect.align(phase(cycles.pump));
     }
 
     /// Takes any number of samples, the same for both channels.
@@ -179,8 +202,10 @@ impl Chain {
             self.flanger.switch_off();
             self.phaser.switch_off();
             self.tremolo.switch_off();
+            self.trance_gate.switch_off();
             self.delay.switch_off();
             self.reverb.switch_off();
+            self.pump.switch_off();
             self.width.switch_off();
             frames.copy_from_slice(dry);
             return;
@@ -204,8 +229,10 @@ impl Chain {
         self.flanger.process(settings.flanger.0, &settings.flanger.1, frames);
         self.phaser.process(settings.phaser.0, &settings.phaser.1, frames);
         self.tremolo.process(settings.tremolo.0, &settings.tremolo.1, frames);
+        self.trance_gate.process(settings.trance_gate.0, &settings.trance_gate.1, frames);
         self.delay.process(settings.delay.0, &settings.delay.1, frames);
         self.reverb.process(settings.reverb.0, &settings.reverb.1, frames);
+        self.pump.process(settings.pump.0, &settings.pump.1, frames);
         self.width.process(settings.width.0, &settings.width.1, frames);
         self.limiter.process(settings.limiter.0, &settings.limiter.1, frames);
 
@@ -234,8 +261,10 @@ impl Chain {
         self.flanger.reset();
         self.phaser.reset();
         self.tremolo.reset();
+        self.trance_gate.reset();
         self.delay.reset();
         self.reverb.reset();
+        self.pump.reset();
         self.width.reset();
         self.limiter.reset();
         self.output.reset();

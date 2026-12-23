@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 
 use nice_plug::prelude::Params;
 
-use super::chain::{Chain, Levels, Settings};
+use super::chain::{Chain, Cycles, Levels, Settings};
 use super::*;
 use crate::params::EightfoldParams;
 
@@ -312,6 +312,56 @@ fn tremolo_moves_the_volume_or_the_balance() {
         .map(|(left, right)| (left - 0.5) * (right - 0.5))
         .sum();
     assert!(moving_together < 0.0, "the sides should move in opposite directions");
+}
+
+#[test]
+fn trance_gate_opens_only_on_its_pattern_steps() {
+    let mut settings = all_off();
+    // One step every 6000 samples, open for the whole step on every other one.
+    let pattern = 0b1010_1010_1010_1010;
+    let gate =
+        TranceGateSettings { rate_hz: 8.0, pattern, depth: 1.0, length: 1.0, smooth_ms: 1.0 };
+    settings.trance_gate = (true, gate);
+    let output = run(&settings, vec![0.5; RATE as usize]);
+    let middle = |step: usize| output[latency() + step * 6_000 + 3_000];
+    for step in 0..8 {
+        let expected = if step % 2 == 0 { 0.5 } else { 0.0 };
+        assert_near(middle(step), expected, 0.01, &format!("step {step}"));
+    }
+
+    settings.trance_gate.1.depth = 0.5;
+    settings.trance_gate.1.length = 0.25;
+    let output = run(&settings, vec![0.5; RATE as usize]);
+    assert_near(output[latency() + 12_000 + 750], 0.5, 0.01, "start of an open step");
+    assert_near(output[latency() + 12_000 + 3_000], 0.25, 0.01, "past its length");
+}
+
+#[test]
+fn pump_dips_on_every_beat_and_swells_back() {
+    let mut settings = all_off();
+    // Two beats a second, back up halfway through each.
+    settings.pump = (true, PumpSettings { rate_hz: 2.0, depth: 1.0, release: 0.5, curve: 0.0 });
+    let output = run(&settings, vec![0.5; 2 * RATE as usize]);
+    for beat in 1..4 {
+        let start = latency() + beat * 24_000;
+        assert!(output[start + 240] < 0.02, "beat {beat} dips");
+        assert_near(output[start + 6_000], 0.25, 0.01, &format!("beat {beat} on its way up"));
+        assert_near(output[start + 18_000], 0.5, 0.001, &format!("beat {beat} back up"));
+    }
+}
+
+#[test]
+fn synced_effects_follow_the_song() {
+    let mut settings = all_off();
+    settings.pump = (true, PumpSettings { rate_hz: 2.0, depth: 1.0, release: 0.5, curve: 0.0 });
+    let mut chain = Chain::new(RATE);
+    // Half a beat in, the pump is back up and dips again half a beat (12000 samples) later.
+    chain.align(&Cycles { tremolo: None, trance_gate: 4.0, pump: 1.0 }, 10.5);
+    let mut left = vec![0.5; RATE as usize];
+    let mut right = left.clone();
+    chain.process(&settings, &mut left, &mut right);
+    assert_near(left[latency() + 6_000], 0.5, 0.001, "between beats");
+    assert!(left[latency() + 12_240] < 0.02, "on the next beat");
 }
 
 #[test]
@@ -633,8 +683,10 @@ fn everything_on() -> Settings {
     s.flanger.0 = true;
     s.phaser.0 = true;
     s.tremolo.0 = true;
+    s.trance_gate.0 = true;
     s.delay.0 = true;
     s.reverb.0 = true;
+    s.pump.0 = true;
     s.width.0 = true;
     s.limiter.0 = true;
     s
@@ -739,7 +791,7 @@ fn processing_never_allocates() {
         let from_knobs = params.settings(90.0);
         let settings = if round % 4 == 3 { &from_knobs } else { &choices[round % 3] };
         chain.process(settings, &mut left[..size], &mut right[..size]);
-        chain.align_tremolo(0.25);
+        chain.align(&params.cycles(90.0), 7.25);
     }
     COUNTING.with(|on| on.set(false));
     assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);

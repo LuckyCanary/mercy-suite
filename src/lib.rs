@@ -107,12 +107,9 @@ impl Plugin for Eightfold {
         // Some hosts report a tempo of zero while stopped.
         let tempo = transport.tempo.filter(|tempo| *tempo > 0.0).unwrap_or(DEFAULT_TEMPO);
         let settings = self.params.settings(tempo as f32);
-        // While the song plays, a synced tremolo follows its beats instead of only their speed.
-        let tremolo_cycle = self.params.tremolo_cycle_beats(tempo as f32);
-        if let (Some(cycle), true, Some(beats)) =
-            (tremolo_cycle, transport.playing, transport.pos_beats())
-        {
-            self.chain.align_tremolo((beats / cycle).rem_euclid(1.0) as f32);
+        // While the song plays, synced effects follow its beats instead of only their speed.
+        if let (true, Some(beats)) = (transport.playing, transport.pos_beats()) {
+            self.chain.align(&self.params.cycles(tempo as f32), beats);
         }
 
         let [left, right] = buffer.as_slice() else {

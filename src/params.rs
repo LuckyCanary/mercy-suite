@@ -1,11 +1,11 @@
 use nice_plug::prelude::*;
 
-use crate::dsp::chain::Settings;
+use crate::dsp::chain::{Cycles, Settings};
 use crate::dsp::{
     ChorusSettings, CompressorSettings, CrusherSettings, DelaySettings, DriveKind, DriveSettings,
     EqSettings, FilterSettings, FlangerSettings, GateSettings, LimiterSettings, MAX_DELAY_SECONDS,
-    PhaserSettings, PitchSettings, ReverbSettings, SaturationSettings, TremoloSettings,
-    WahSettings, WidthSettings,
+    PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, STEPS, SaturationSettings,
+    TranceGateSettings, TremoloSettings, WahSettings, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -42,10 +42,14 @@ pub struct EightfoldParams {
     pub phaser: PhaserParams,
     #[nested(group = "Tremolo")]
     pub tremolo: TremoloParams,
+    #[nested(group = "Trance Gate")]
+    pub trance_gate: TranceGateParams,
     #[nested(group = "Delay")]
     pub delay: DelayParams,
     #[nested(group = "Reverb")]
     pub reverb: ReverbParams,
+    #[nested(group = "Pump")]
+    pub pump: PumpParams,
     #[nested(group = "Width")]
     pub width: WidthParams,
     #[nested(group = "Limiter")]
@@ -261,6 +265,22 @@ pub struct TremoloParams {
 }
 
 #[derive(Params)]
+pub struct TranceGateParams {
+    #[id = "tg_on"]
+    pub on: BoolParam,
+    #[id = "tg_pt"]
+    pub pattern: EnumParam<GatePattern>,
+    #[id = "tg_dv"]
+    pub division: EnumParam<Division>,
+    #[id = "tg_dp"]
+    pub depth: FloatParam,
+    #[id = "tg_ln"]
+    pub length: FloatParam,
+    #[id = "tg_sm"]
+    pub smooth: FloatParam,
+}
+
+#[derive(Params)]
 pub struct DelayParams {
     #[id = "dl_on"]
     pub on: BoolParam,
@@ -296,6 +316,20 @@ pub struct ReverbParams {
     pub damping: FloatParam,
     #[id = "rv_mx"]
     pub mix: FloatParam,
+}
+
+#[derive(Params)]
+pub struct PumpParams {
+    #[id = "pu_on"]
+    pub on: BoolParam,
+    #[id = "pu_dv"]
+    pub division: EnumParam<Division>,
+    #[id = "pu_dp"]
+    pub depth: FloatParam,
+    #[id = "pu_re"]
+    pub release: FloatParam,
+    #[id = "pu_cv"]
+    pub curve: FloatParam,
 }
 
 #[derive(Params)]
@@ -340,7 +374,45 @@ impl DriveType {
     }
 }
 
-/// Synced delay times, shortest first. T is a triplet, D is dotted.
+/// Which of the trance gate's sixteen steps are open.
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum GatePattern {
+    #[id = "all"]
+    Every,
+    #[id = "alt"]
+    Alternate,
+    #[id = "off"]
+    Offbeats,
+    #[id = "qtr"]
+    Downbeats,
+    #[id = "glp"]
+    Gallop,
+    #[id = "332"]
+    #[name = "3-3-2"]
+    ThreeThreeTwo,
+    #[id = "trc"]
+    Trance,
+    #[id = "bld"]
+    Build,
+}
+
+impl GatePattern {
+    /// The first step is the highest bit.
+    fn steps(self) -> u16 {
+        match self {
+            Self::Every => 0b1111_1111_1111_1111,
+            Self::Alternate => 0b1010_1010_1010_1010,
+            Self::Offbeats => 0b0010_0010_0010_0010,
+            Self::Downbeats => 0b1000_1000_1000_1000,
+            Self::Gallop => 0b1011_1011_1011_1011,
+            Self::ThreeThreeTwo => 0b1001_0010_1001_0010,
+            Self::Trance => 0b1011_0110_1011_0110,
+            Self::Build => 0b1000_1000_1010_1111,
+        }
+    }
+}
+
+/// Note lengths for the effects that follow the tempo, shortest first. T is a triplet, D is dotted.
 #[derive(Enum, Clone, Copy, PartialEq)]
 pub enum Division {
     #[id = "32"]
@@ -414,11 +486,15 @@ impl Division {
 }
 
 impl EightfoldParams {
-    /// How many beats one tremolo wave lasts, while it follows the tempo.
-    pub fn tremolo_cycle_beats(&self, tempo: f32) -> Option<f64> {
-        let tremolo = &self.tremolo;
-        let seconds = tremolo.division.value().seconds(tempo);
-        tremolo.sync.value().then(|| f64::from(seconds * tempo / 60.0))
+    pub fn cycles(&self, tempo: f32) -> Cycles {
+        let beats = |division: &EnumParam<Division>| {
+            f64::from(division.value().seconds(tempo) * tempo / 60.0)
+        };
+        Cycles {
+            tremolo: self.tremolo.sync.value().then(|| beats(&self.tremolo.division)),
+            trance_gate: STEPS as f64 * beats(&self.trance_gate.division),
+            pump: beats(&self.pump.division),
+        }
     }
 
     pub fn settings(&self, tempo: f32) -> Settings {
@@ -437,8 +513,10 @@ impl EightfoldParams {
             flanger,
             phaser,
             tremolo,
+            trance_gate,
             delay,
             reverb,
+            pump,
             width,
             limiter,
             ..
@@ -574,6 +652,16 @@ impl EightfoldParams {
                     pan: tremolo.pan.value(),
                 },
             ),
+            trance_gate: (
+                trance_gate.on.value(),
+                TranceGateSettings {
+                    rate_hz: 1.0 / trance_gate.division.value().seconds(tempo),
+                    pattern: trance_gate.pattern.value().steps(),
+                    depth: trance_gate.depth.value(),
+                    length: trance_gate.length.value(),
+                    smooth_ms: trance_gate.smooth.value(),
+                },
+            ),
             delay: (
                 delay.on.value(),
                 DelaySettings {
@@ -597,6 +685,15 @@ impl EightfoldParams {
                     decay_seconds: reverb.decay.value(),
                     damping: reverb.damping.value(),
                     mix: reverb.mix.value(),
+                },
+            ),
+            pump: (
+                pump.on.value(),
+                PumpSettings {
+                    rate_hz: 1.0 / pump.division.value().seconds(tempo),
+                    depth: pump.depth.value(),
+                    release: pump.release.value(),
+                    curve: pump.curve.value(),
                 },
             ),
             width: (
@@ -747,6 +844,14 @@ impl Default for EightfoldParams {
                 shape: percent("Tremolo Shape", 0.0),
                 pan: BoolParam::new("Tremolo Pan", false),
             },
+            trance_gate: TranceGateParams {
+                on: switch("Trance Gate", false),
+                pattern: EnumParam::new("Trance Gate Pattern", GatePattern::Trance),
+                division: EnumParam::new("Trance Gate Division", Division::Sixteenth),
+                depth: percent("Trance Gate Depth", 1.0),
+                length: percent_between("Trance Gate Length", 0.75, 0.05, 1.0),
+                smooth: milliseconds("Trance Gate Smooth", 3.0, 0.5, 50.0),
+            },
             delay: DelayParams {
                 on: switch("Delay", true),
                 sync: BoolParam::new("Delay Sync", true),
@@ -769,6 +874,13 @@ impl Default for EightfoldParams {
                     .with_value_to_string(formatters::v2s_f32_rounded(1)),
                 damping: percent("Reverb Damping", 0.4),
                 mix: percent("Reverb Mix", 0.25),
+            },
+            pump: PumpParams {
+                on: switch("Pump", false),
+                division: EnumParam::new("Pump Division", Division::Quarter),
+                depth: percent("Pump Depth", 0.75),
+                release: percent_between("Pump Release", 0.6, 0.1, 1.0),
+                curve: percent("Pump Curve", 0.5),
             },
             width: WidthParams {
                 on: switch("Width", false),

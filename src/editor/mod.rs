@@ -47,19 +47,21 @@ enum Page {
     Dynamics,
     Drive,
     Modulation,
+    Rhythm,
     Space,
     Synth,
 }
 
 impl Page {
-    const ALL: [Page; 5] =
-        [Page::Dynamics, Page::Drive, Page::Modulation, Page::Space, Page::Synth];
+    const ALL: [Page; 6] =
+        [Page::Dynamics, Page::Drive, Page::Modulation, Page::Rhythm, Page::Space, Page::Synth];
 
     fn name(self) -> &'static str {
         match self {
             Page::Dynamics => "Dynamics",
             Page::Drive => "Drive",
             Page::Modulation => "Modulation",
+            Page::Rhythm => "Rhythm",
             Page::Space => "Space",
             Page::Synth => "Synth",
         }
@@ -72,6 +74,7 @@ impl Page {
             Page::Dynamics => &[&[2, 5, 3, 7], &[6, 4]],
             Page::Drive => &[&[5, 3, 3]],
             Page::Modulation => &[&[5, 3, 4], &[5, 4]],
+            Page::Rhythm => &[&[5, 4]],
             Page::Space => &[&[5, 5, 3]],
             Page::Synth => &[&[3]],
         }
@@ -87,6 +90,7 @@ impl Page {
             Page::Modulation => {
                 &[&p.wah.on, &p.chorus.on, &p.flanger.on, &p.phaser.on, &p.tremolo.on]
             }
+            Page::Rhythm => &[&p.trance_gate.on, &p.pump.on],
             Page::Space => &[&p.delay.on, &p.reverb.on, &p.width.on],
             Page::Synth => &[&p.pitch.on],
         };
@@ -183,6 +187,7 @@ impl EightfoldEditor {
             Page::Dynamics => self.draw_dynamics(&mut board),
             Page::Drive => self.draw_drive(&mut board),
             Page::Modulation => self.draw_modulation(&mut board),
+            Page::Rhythm => self.draw_rhythm(&mut board),
             Page::Space => self.draw_space(&mut board),
             Page::Synth => self.draw_synth(&mut board),
         }
@@ -320,6 +325,26 @@ impl EightfoldEditor {
             tremolo_card.knob("Rate", &tremolo.rate)
         };
         tremolo_card.knob("Depth", &tremolo.depth).knob("Shape", &tremolo.shape);
+    }
+
+    fn draw_rhythm(&self, board: &mut Board<'_, impl Cells>) {
+        let params = &*self.params;
+        let trance_gate = &params.trance_gate;
+        board
+            .card("Trance Gate", &trance_gate.on)
+            .knob("Pattern", &trance_gate.pattern)
+            .knob("Rate", &trance_gate.division)
+            .knob("Depth", &trance_gate.depth)
+            .knob("Length", &trance_gate.length)
+            .knob("Smooth", &trance_gate.smooth);
+
+        let pump = &params.pump;
+        board
+            .card("Pump", &pump.on)
+            .knob("Rate", &pump.division)
+            .knob("Depth", &pump.depth)
+            .knob("Release", &pump.release)
+            .knob("Curve", &pump.curve);
     }
 
     fn draw_space(&self, board: &mut Board<'_, impl Cells>) {
