@@ -76,7 +76,7 @@ impl Page {
             Page::Modulation => &[&[5, 3, 4], &[5, 4]],
             Page::Rhythm => &[&[4, 5, 4]],
             Page::Space => &[&[5, 5, 3]],
-            Page::Synth => &[&[7, 2, 4]],
+            Page::Synth => &[&[7, 2, 4], &[8]],
         }
     }
 
@@ -92,7 +92,7 @@ impl Page {
             }
             Page::Rhythm => &[&p.sequencer.on, &p.trance_gate.on, &p.pump.on],
             Page::Space => &[&p.delay.on, &p.reverb.on, &p.width.on],
-            Page::Synth => &[&p.pitch.on, &p.swell.on, &p.vocoder.on],
+            Page::Synth => &[&p.pitch.on, &p.swell.on, &p.vocoder.on, &p.synth_filter.on],
         };
         switches.iter().any(|switch| switch.value())
     }
@@ -417,6 +417,19 @@ impl EightfoldEditor {
             .knob("Hiss", &vocoder.hiss)
             .knob("Gate", &vocoder.gate)
             .knob("Mix", &vocoder.mix);
+
+        let filter = &params.synth_filter;
+        board
+            .card("Synth Filter", &filter.on)
+            .chip("24 dB", 44.0, &filter.steep)
+            .knob("Type", &filter.kind)
+            .knob("Cutoff", &filter.cutoff)
+            .knob("Resonance", &filter.resonance)
+            .centred_knob("Envelope", &filter.envelope)
+            .knob("LFO", &filter.lfo_depth)
+            .knob("Rate", &filter.division)
+            .knob("Drive", &filter.drive)
+            .knob("Mix", &filter.mix);
     }
 
     fn draw_header(&mut self, ui: &mut Ui, host: &GuiContext, top_left: egui::Pos2) {

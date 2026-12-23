@@ -45,6 +45,10 @@ USE
   takes. Raise Threshold if string or pick noise still gets through or
   starts swells. It delays the sound by 5 ms to fade the last note out
   before the next pick.
+- Synth Filter: a resonant low-, band- or high-pass filter like a
+  synthesizer's. Envelope opens it the harder you pick (or closes it when
+  turned below the middle), LFO sweeps it in time with the song at Rate,
+  and Drive rounds off the peaks the resonance raises. 24 dB is steeper.
 - Vocoder: makes the guitar talk with a voice sent to the plugin's
   sidechain. In Reaper: set the guitar track to 4 channels (Route button),
   then add a send from the voice track to the guitar track's channels 3/4.

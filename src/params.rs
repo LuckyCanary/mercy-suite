@@ -3,10 +3,10 @@ use nice_plug::prelude::*;
 use crate::dsp::chain::{Cycles, Settings};
 use crate::dsp::{
     ChorusSettings, CompressorSettings, CrusherSettings, DelaySettings, DriveKind, DriveSettings,
-    EqSettings, FilterSettings, FlangerSettings, GateSettings, LimiterSettings, MAX_DELAY_SECONDS,
-    PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, STEPS, SaturationSettings,
-    SequencerSettings, SwellSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice,
-    WahSettings, WidthSettings,
+    EqSettings, FilterKind, FilterSettings, FlangerSettings, GateSettings, LimiterSettings,
+    MAX_DELAY_SECONDS, PhaserSettings, PitchSettings, PumpSettings, ReverbSettings, STEPS,
+    SaturationSettings, SequencerSettings, SwellSettings, SynthFilterSettings, TranceGateSettings,
+    TremoloSettings, VocoderSettings, Voice, WahSettings, WidthSettings,
 };
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
@@ -41,6 +41,8 @@ pub struct EightfoldParams {
     pub swell: SwellParams,
     #[nested(group = "Vocoder")]
     pub vocoder: VocoderParams,
+    #[nested(group = "Synth Filter")]
+    pub synth_filter: SynthFilterParams,
     #[nested(group = "Chorus")]
     pub chorus: ChorusParams,
     #[nested(group = "Flanger")]
@@ -260,6 +262,30 @@ pub struct VocoderParams {
 }
 
 #[derive(Params)]
+pub struct SynthFilterParams {
+    #[id = "sf_on"]
+    pub on: BoolParam,
+    #[id = "sf_ty"]
+    pub kind: EnumParam<FilterType>,
+    #[id = "sf_st"]
+    pub steep: BoolParam,
+    #[id = "sf_ct"]
+    pub cutoff: FloatParam,
+    #[id = "sf_rs"]
+    pub resonance: FloatParam,
+    #[id = "sf_ev"]
+    pub envelope: FloatParam,
+    #[id = "sf_ld"]
+    pub lfo_depth: FloatParam,
+    #[id = "sf_dv"]
+    pub division: EnumParam<Division>,
+    #[id = "sf_dr"]
+    pub drive: FloatParam,
+    #[id = "sf_mx"]
+    pub mix: FloatParam,
+}
+
+#[derive(Params)]
 pub struct ChorusParams {
     #[id = "ch_on"]
     pub on: BoolParam,
@@ -467,6 +493,29 @@ impl GatePattern {
     }
 }
 
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum FilterType {
+    #[id = "lp"]
+    #[name = "Low-pass"]
+    Low,
+    #[id = "bp"]
+    #[name = "Band-pass"]
+    Band,
+    #[id = "hp"]
+    #[name = "High-pass"]
+    High,
+}
+
+impl FilterType {
+    fn kind(self) -> FilterKind {
+        match self {
+            Self::Low => FilterKind::Low,
+            Self::Band => FilterKind::Band,
+            Self::High => FilterKind::High,
+        }
+    }
+}
+
 /// The sequencer's patterns, in semitones from the played note.
 #[derive(Enum, Clone, Copy, PartialEq)]
 pub enum StepPattern {
@@ -604,6 +653,7 @@ impl EightfoldParams {
         Cycles {
             tremolo: self.tremolo.sync.value().then(|| beats(&self.tremolo.division)),
             trance_gate: STEPS as f64 * beats(&self.trance_gate.division),
+            synth_filter: beats(&self.synth_filter.division),
             sequencer: self.sequencer.pattern.value().steps().len() as f64
                 * beats(&self.sequencer.division),
             pump: beats(&self.pump.division),
@@ -625,6 +675,7 @@ impl EightfoldParams {
             sequencer,
             swell,
             vocoder,
+            synth_filter,
             chorus,
             flanger,
             phaser,
@@ -765,6 +816,20 @@ impl EightfoldParams {
                     hiss: vocoder.hiss.value(),
                     gate_db: vocoder.gate.value(),
                     mix: vocoder.mix.value(),
+                },
+            ),
+            synth_filter: (
+                synth_filter.on.value(),
+                SynthFilterSettings {
+                    kind: synth_filter.kind.value().kind(),
+                    steep: synth_filter.steep.value(),
+                    cutoff_hz: synth_filter.cutoff.value(),
+                    resonance: synth_filter.resonance.value(),
+                    envelope: synth_filter.envelope.value(),
+                    lfo_depth: synth_filter.lfo_depth.value(),
+                    lfo_rate_hz: 1.0 / synth_filter.division.value().seconds(tempo),
+                    drive_db: synth_filter.drive.value(),
+                    mix: synth_filter.mix.value(),
                 },
             ),
             chorus: (
@@ -992,6 +1057,19 @@ impl Default for EightfoldParams {
                 hiss: percent("Vocoder Hiss", 0.3),
                 gate: decibels("Vocoder Gate", -45.0, -80.0, -20.0),
                 mix: percent("Vocoder Mix", 1.0),
+            },
+            synth_filter: SynthFilterParams {
+                on: switch("Synth Filter", false),
+                kind: EnumParam::new("Synth Filter Type", FilterType::Low),
+                steep: BoolParam::new("Synth Filter 24 dB", true),
+                cutoff: hertz("Synth Filter Cutoff", 800.0, 40.0, 12_000.0),
+                resonance: FloatParam::new("Synth Filter Resonance", 2.0, logarithmic(0.5, 10.0))
+                    .with_value_to_string(formatters::v2s_f32_rounded(1)),
+                envelope: percent_between("Synth Filter Envelope", 0.5, -1.0, 1.0),
+                lfo_depth: percent("Synth Filter LFO", 0.0),
+                division: EnumParam::new("Synth Filter LFO Rate", Division::Whole),
+                drive: decibels("Synth Filter Drive", 0.0, 0.0, 24.0),
+                mix: percent("Synth Filter Mix", 1.0),
             },
             chorus: ChorusParams {
                 on: switch("Chorus", false),

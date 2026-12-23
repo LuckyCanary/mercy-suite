@@ -355,6 +355,33 @@ fn poly_shifts_every_note_of_a_chord() {
 }
 
 #[test]
+fn synth_filter_cuts_above_its_cutoff_and_opens_when_played_hard() {
+    let mut settings = all_off();
+    settings.synth_filter.0 = true;
+    let filter = &mut settings.synth_filter.1;
+    filter.cutoff_hz = 400.0;
+    filter.resonance = 0.7;
+    filter.envelope = 0.0;
+    let loud = sawtooth(110.0, 1.5);
+    let output = run(&settings, loud.clone());
+    // 24 dB an octave: three octaves above the cutoff is down by about 70 dB, less the input's own
+    // fall of 1/n.
+    let removed = |output: &[f32], hz: f32| {
+        (tone_db(&loud, hz) - tone_db(output, hz))
+            - (tone_db(&loud, 110.0) - tone_db(output, 110.0))
+    };
+    assert!(removed(&output, 3_300.0) > 60.0, "highs down {} dB", removed(&output, 3_300.0));
+
+    // With the envelope up, a loud note opens the filter and a quiet one leaves it shut.
+    settings.synth_filter.1.envelope = 1.0;
+    let opened = run(&settings, loud.clone());
+    let quiet: Vec<f32> = loud.iter().map(|x| x * 0.01).collect();
+    let shut = run(&settings, quiet);
+    let bright = |output: &[f32]| tone_db(output, 2_200.0) - tone_db(output, 110.0);
+    assert!(bright(&opened) > bright(&shut) + 30.0, "{} vs {}", bright(&opened), bright(&shut));
+}
+
+#[test]
 fn sequencer_steps_the_pitch_in_time() {
     let mut settings = all_off();
     settings.sequencer.0 = true;
@@ -595,7 +622,10 @@ fn synced_effects_follow_the_song() {
     settings.pump = (true, PumpSettings { rate_hz: 2.0, depth: 1.0, release: 0.5, curve: 0.0 });
     let mut chain = Chain::new(RATE);
     // Half a beat in, the pump is back up and dips again half a beat (12000 samples) later.
-    chain.align(&Cycles { tremolo: None, trance_gate: 4.0, sequencer: 2.0, pump: 1.0 }, 10.5);
+    chain.align(
+        &Cycles { tremolo: None, trance_gate: 4.0, sequencer: 2.0, synth_filter: 4.0, pump: 1.0 },
+        10.5,
+    );
     let mut left = vec![0.5; RATE as usize];
     let mut right = left.clone();
     chain.process(&settings, &mut left, &mut right, None);
@@ -919,6 +949,7 @@ fn everything_on() -> Settings {
     s.crusher.0 = true;
     s.pitch.0 = true;
     s.sequencer.0 = true;
+    s.synth_filter.0 = true;
     s.swell.0 = true;
     s.vocoder.0 = true;
     s.chorus.0 = true;

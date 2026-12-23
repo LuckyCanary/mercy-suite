@@ -18,6 +18,7 @@ use super::sequencer::{Sequencer, SequencerSettings};
 use super::slot::{Fader, Slot};
 use super::smooth::Smooth;
 use super::swell::{self, Swell, SwellSettings};
+use super::synth_filter::{SynthFilter, SynthFilterSettings};
 use super::trance_gate::{TranceGate, TranceGateSettings};
 use super::tremolo::{Tremolo, TremoloSettings};
 use super::vocoder::{Vocoder, VocoderSettings};
@@ -45,6 +46,7 @@ pub struct Settings {
     pub sequencer: (bool, SequencerSettings),
     pub swell: (bool, SwellSettings),
     pub vocoder: (bool, VocoderSettings),
+    pub synth_filter: (bool, SynthFilterSettings),
     pub chorus: (bool, ChorusSettings),
     pub flanger: (bool, FlangerSettings),
     pub phaser: (bool, PhaserSettings),
@@ -72,6 +74,7 @@ pub struct Chain {
     sequencer: Slot<Sequencer>,
     swell: Slot<Swell>,
     vocoder: Slot<Vocoder>,
+    synth_filter: Slot<SynthFilter>,
     chorus: Slot<Chorus>,
     flanger: Slot<Flanger>,
     phaser: Slot<Phaser>,
@@ -109,6 +112,8 @@ pub struct Cycles {
     pub trance_gate: f64,
     /// The whole sequence, not one step.
     pub sequencer: f64,
+    /// One sweep of the synth filter.
+    pub synth_filter: f64,
     pub pump: f64,
 }
 
@@ -141,6 +146,7 @@ impl Chain {
             sequencer: Slot::new(sample_rate, Sequencer::new(sample_rate)),
             swell: Slot::new(sample_rate, Swell::new(sample_rate)),
             vocoder: Slot::new(sample_rate, Vocoder::new(sample_rate)),
+            synth_filter: Slot::new(sample_rate, SynthFilter::new(sample_rate)),
             chorus: Slot::new(sample_rate, Chorus::new(sample_rate)),
             flanger: Slot::new(sample_rate, Flanger::new(sample_rate)),
             phaser: Slot::new(sample_rate, Phaser::new(sample_rate)),
@@ -178,6 +184,7 @@ impl Chain {
         }
         self.trance_gate.effect.align(phase(cycles.trance_gate));
         self.sequencer.effect.align(phase(cycles.sequencer));
+        self.synth_filter.effect.align(phase(cycles.synth_filter));
         self.pump.effect.align(phase(cycles.pump));
     }
 
@@ -261,6 +268,7 @@ impl Chain {
             self.sequencer.switch_off();
             self.swell.switch_off();
             self.vocoder.switch_off();
+            self.synth_filter.switch_off();
             self.chorus.switch_off();
             self.flanger.switch_off();
             self.phaser.switch_off();
@@ -308,6 +316,7 @@ impl Chain {
         self.swell.process(settings.swell.0, &settings.swell.1, frames);
         self.vocoder.effect.listen(&delayed_voice[..frames.len()]);
         self.vocoder.process(settings.vocoder.0, &settings.vocoder.1, frames);
+        self.synth_filter.process(settings.synth_filter.0, &settings.synth_filter.1, frames);
         self.chorus.process(settings.chorus.0, &settings.chorus.1, frames);
         self.flanger.process(settings.flanger.0, &settings.flanger.1, frames);
         self.phaser.process(settings.phaser.0, &settings.phaser.1, frames);
@@ -343,6 +352,7 @@ impl Chain {
         self.sequencer.reset();
         self.swell.reset();
         self.vocoder.reset();
+        self.synth_filter.reset();
         self.chorus.reset();
         self.flanger.reset();
         self.phaser.reset();

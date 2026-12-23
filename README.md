@@ -2,8 +2,8 @@
 
 A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, wah, drive,
 saturation, bitcrusher, pitch shifter with harmony voices, pitch sequencer, swell, vocoder,
-chorus, flanger, phaser, tremolo, trance gate, delay, reverb, pump, width, limiter and output
-trim, always in that order. The trance gate comes before the delay so its echoes fill the gaps,
+synth filter, chorus, flanger, phaser, tremolo, trance gate, delay, reverb, pump, width, limiter
+and output trim, always in that order. The trance gate comes before the delay so its echoes fill the gaps,
 and the pump after the reverb so the tail ducks with the beat. The vocoder talks with the voice on
 the sidechain input.
 The pitch shifter's Poly mode delays the whole plugin by its 85 ms frame, and the swell by its
@@ -18,7 +18,9 @@ delayed to match (`pitch_latency`, `swell_latency` in `chain.rs`). The name pred
 
 - Test: `cargo test`. The tests measure the sound, run the window without a display, and fail if
   processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints
-  the processor load.
+  the processor load. `preset_report` (same flags, with `EIGHTFOLD_AUDIO` listing WAV takes,
+  `;`-separated) runs every preset over real playing and prints level, noise between phrases,
+  hiss, peaks, clicks and load, for evening out the presets.
 - Build for Windows from Linux: `cargo xwin build --release --target x86_64-pc-windows-msvc`
   (on Windows itself, `cargo build --release`). Then copy `eightfold.dll` from
   `target/x86_64-pc-windows-msvc/release` (`target/release` on Windows) to

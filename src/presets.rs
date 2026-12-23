@@ -93,6 +93,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         name: "Drum Glue",
         values: &[
+            ("tm_ou", -2.5),
             ("cp_on", 1.0),
             ("cp_th", -16.0),
             ("cp_ra", 4.0),
@@ -128,6 +129,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         name: "Funky Wah",
         values: &[
+            ("tm_ou", 3.0),
             ("gt_on", 1.0),
             ("gt_th", -55.0),
             ("wh_on", 1.0),
@@ -139,7 +141,7 @@ pub const PRESETS: &[Preset] = &[
             ("cp_on", 1.0),
             ("cp_th", -24.0),
             ("cp_ra", 4.0),
-            ("cp_mk", 4.0),
+            ("cp_mk", 9.0),
             ("dl_on", 0.0),
             ("rv_mx", 0.12),
         ],
@@ -147,6 +149,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         name: "Fuzz Lead",
         values: &[
+            ("tm_ou", -13.0),
             ("gt_on", 1.0),
             ("gt_th", -50.0),
             ("dr_on", 1.0),
@@ -162,6 +165,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         name: "Crunch Rhythm",
         values: &[
+            ("tm_ou", -5.0),
             ("gt_on", 1.0),
             ("gt_th", -55.0),
             ("dr_on", 1.0),
@@ -184,6 +188,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         name: "Lo-Fi Tape",
         values: &[
+            ("tm_ou", -2.0),
             ("fl_on", 1.0),
             ("fl_lc", 120.0),
             ("fl_hc", 5_000.0),
@@ -205,6 +210,8 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         name: "Jet Flanger",
         values: &[
+            ("lm_on", 1.0),
+            ("tm_ou", -3.0),
             ("fg_on", 1.0),
             ("fg_rt", 0.12),
             ("fg_dp", 0.9),
@@ -216,6 +223,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         name: "Swirl",
         values: &[
+            ("lm_on", 1.0),
             ("ph_on", 1.0),
             ("ph_rt", 0.3),
             ("ph_dp", 0.8),
@@ -233,6 +241,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         name: "Synth Swell",
         values: &[
+            ("tm_ou", 4.0),
             ("fl_on", 1.0),
             ("fl_lc", 80.0),
             ("fl_hc", 5_000.0),
@@ -267,6 +276,7 @@ pub const PRESETS: &[Preset] = &[
         // level like an organ's, through a spinning speaker.
         name: "Organ",
         values: &[
+            ("tm_ou", -6.0),
             ("fl_on", 1.0),
             ("fl_lc", 50.0),
             ("fl_hc", 6_000.0),
@@ -306,6 +316,7 @@ pub const PRESETS: &[Preset] = &[
         // Bowed: no pluck, a nasal body resonance, rosin grit and vibrato.
         name: "Violin",
         values: &[
+            ("tm_ou", 4.0),
             ("fl_on", 1.0),
             ("fl_lc", 190.0),
             ("fl_hc", 7_500.0),
@@ -338,6 +349,7 @@ pub const PRESETS: &[Preset] = &[
         // A bright pluck with the octave-up string coupled in, slightly out of tune with itself.
         name: "Harpsichord",
         values: &[
+            ("tm_ou", 1.5),
             ("fl_on", 1.0),
             ("fl_lc", 180.0),
             ("eq_on", 1.0),
@@ -368,6 +380,7 @@ pub const PRESETS: &[Preset] = &[
         // hand would over the mute, and a short swell for the tongued start.
         name: "Muted Trumpet",
         values: &[
+            ("tm_ou", 4.0),
             ("gt_on", 1.0),
             ("gt_th", -55.0),
             ("fl_on", 1.0),
@@ -447,6 +460,7 @@ pub const PRESETS: &[Preset] = &[
         // A held note played back as a rising and falling arpeggio, in time with the song.
         name: "Arpeggiator",
         values: &[
+            ("tm_ou", -1.0),
             ("cp_on", 1.0),
             ("cp_th", -30.0),
             ("cp_ra", 4.0),
@@ -464,6 +478,7 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         name: "Fifths & Octaves",
         values: &[
+            ("lm_on", 1.0),
             ("ps_on", 1.0),
             ("ps_py", 1.0),
             ("ps_st", 7.0),
@@ -533,6 +548,199 @@ mod tests {
                     preset.name
                 );
             }
+        }
+    }
+}
+
+/// Runs every preset over real recordings and prints what each does to them: how much louder,
+/// how close to clipping, how loud between phrases (noise the effects raise), how many clicks
+/// the input didn't have, and the CPU it takes. For tuning presets offline.
+///
+/// `EIGHTFOLD_AUDIO` lists 16- or 24-bit mono or stereo WAV files, separated by `;`:
+/// `EIGHTFOLD_AUDIO='a.wav;b.wav' cargo test --release preset_report -- --ignored --nocapture`
+#[cfg(test)]
+mod report {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::dsp::chain::Chain;
+
+    const RATE: f32 = 48_000.0;
+    /// Seconds of each recording used.
+    const LONGEST: f32 = 40.0;
+    /// Windows this long measure loudness and quiet stretches.
+    const WINDOW: usize = 2_400;
+
+    /// The first channel of a PCM WAV file, as samples from -1 to 1.
+    fn read_wav(path: &str) -> Vec<f32> {
+        let bytes = std::fs::read(path).unwrap_or_else(|error| panic!("{path}: {error}"));
+        let word = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]) as usize;
+        let long = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let (mut channels, mut bits, mut at) = (1, 16, 12);
+        while at + 8 <= bytes.len() {
+            let size = long(at + 4);
+            match &bytes[at..at + 4] {
+                b"fmt " => {
+                    channels = word(at + 10);
+                    bits = word(at + 22);
+                }
+                b"data" => {
+                    let width = bits / 8;
+                    let data = &bytes[at + 8..(at + 8 + size).min(bytes.len())];
+                    let most = (LONGEST * RATE) as usize;
+                    return data
+                        .chunks_exact(width * channels)
+                        .take(most)
+                        .map(|frame| match width {
+                            2 => i16::from_le_bytes([frame[0], frame[1]]) as f32 / 32_768.0,
+                            3 => {
+                                let value = i32::from_le_bytes([0, frame[0], frame[1], frame[2]]);
+                                value as f32 / 2_147_483_648.0
+                            }
+                            _ => panic!("{path}: {bits}-bit samples"),
+                        })
+                        .collect();
+                }
+                _ => {}
+            }
+            at += 8 + size + (size & 1);
+        }
+        panic!("{path}: no data");
+    }
+
+    fn db(power: f32) -> f32 {
+        10.0 * power.max(1e-20).log10()
+    }
+
+    fn window_powers(samples: &[f32]) -> Vec<f32> {
+        samples
+            .as_chunks::<WINDOW>()
+            .0
+            .iter()
+            .map(|w| w.iter().map(|x| x * x).sum::<f32>() / WINDOW as f32)
+            .collect()
+    }
+
+    /// Samples whose jump from the last is far beyond the sound's usual jumps nearby.
+    fn clicks(samples: &[f32]) -> usize {
+        let steps: Vec<f32> =
+            samples.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).collect();
+        steps
+            .chunks(WINDOW)
+            .map(|chunk| {
+                let usual = (chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32).sqrt();
+                chunk.iter().filter(|x| **x > 12.0 * usual && **x > 0.01).count()
+            })
+            .sum()
+    }
+
+    fn set(params: &EightfoldParams, preset: &Preset) {
+        for (param, target) in preset.targets(params) {
+            // SAFETY: `params` is alive and nothing else uses it.
+            unsafe {
+                param._internal_set_normalized_value(target);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn preset_report() {
+        let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+        let takes: Vec<(String, Vec<f32>)> = paths
+            .split(';')
+            .map(|path| {
+                (path.rsplit(std::path::is_separator).next().unwrap().to_owned(), read_wav(path))
+            })
+            .collect();
+        for (name, input) in &takes {
+            let powers = window_powers(input);
+            let mut sorted = powers.clone();
+            sorted.sort_by(f32::total_cmp);
+            let peak = input.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+            println!(
+                "{name}: {:.0} s, loud {:.1} dB, quiet {:.1} dB, peak {:.1} dB, clicks {}",
+                input.len() as f32 / RATE,
+                db(sorted[sorted.len() * 9 / 10]),
+                db(sorted[sorted.len() / 10]),
+                db(peak * peak),
+                clicks(input)
+            );
+        }
+        // Each take's quietest second, played four times over: only its noise, with no tails
+        // of notes, so the effects' hiss can be heard on its own.
+        let hiss_inputs: Vec<Vec<f32>> = takes
+            .iter()
+            .map(|(_, input)| {
+                let powers = window_powers(input);
+                let span = RATE as usize / WINDOW;
+                let quietest = (0..powers.len() - span)
+                    .min_by(|a, b| {
+                        let sum = |at: usize| powers[at..at + span].iter().sum::<f32>();
+                        sum(*a).total_cmp(&sum(*b))
+                    })
+                    .unwrap();
+                input[quietest * WINDOW..(quietest + span) * WINDOW].repeat(4)
+            })
+            .collect();
+        println!(
+            "{:<18} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5}",
+            "preset", "loud", "quiet", "hiss", "peak", "over", "clicks", "cpu"
+        );
+        for preset in PRESETS {
+            let params = EightfoldParams::default();
+            set(&params, preset);
+            let settings = params.settings(120.0);
+            let (mut loud, mut quiet, mut peak, mut overs, mut extra, mut seconds, mut busy) =
+                (0.0, 0.0, 0.0f32, 0, 0isize, 0.0, 0.0);
+            for (_, input) in &takes {
+                let mut chain = Chain::new(RATE);
+                let (mut left, mut right) = (input.clone(), input.clone());
+                let start = Instant::now();
+                for (left, right) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+                    chain.process(&settings, left, right, None);
+                }
+                busy += start.elapsed().as_secs_f32();
+                seconds += input.len() as f32 / RATE;
+                assert!(left.iter().all(|x| x.is_finite()), "{}: not finite", preset.name);
+                let latency = chain.latency();
+                let output = &left[latency..];
+                let input = &input[..input.len() - latency];
+                // Loudness where the input is loud, noise where it is quiet.
+                let (ins, outs) = (window_powers(input), window_powers(output));
+                let mut order: Vec<usize> = (0..ins.len()).collect();
+                order.sort_by(|a, b| ins[*a].total_cmp(&ins[*b]));
+                let tenth = order.len() / 10;
+                let mean = |picks: &[usize], of: &[f32]| {
+                    picks.iter().map(|i| of[*i]).sum::<f32>() / picks.len() as f32
+                };
+                loud += db(mean(&order[order.len() - tenth..], &outs))
+                    - db(mean(&order[order.len() - tenth..], &ins));
+                quiet += db(mean(&order[..tenth], &outs));
+                peak = peak.max(output.iter().fold(0.0f32, |most, x| most.max(x.abs())));
+                overs += output.iter().filter(|x| x.abs() >= 0.999).count();
+                extra += clicks(output) as isize - clicks(input) as isize;
+            }
+            let mut hiss = 0.0;
+            for input in &hiss_inputs {
+                let mut chain = Chain::new(RATE);
+                let (mut left, mut right) = (input.clone(), input.clone());
+                chain.process(&settings, &mut left, &mut right, None);
+                let last = &left[left.len() - RATE as usize..];
+                hiss += db(last.iter().map(|x| x * x).sum::<f32>() / last.len() as f32);
+            }
+            let count = takes.len() as f32;
+            println!(
+                "{:<18} {:>6.1} {:>6.1} {:>6.1} {:>6.1} {:>6} {:>6} {:>4.1}%",
+                preset.name,
+                loud / count,
+                quiet / count,
+                hiss / count,
+                db(peak * peak),
+                overs,
+                extra,
+                100.0 * busy / seconds
+            );
         }
     }
 }
