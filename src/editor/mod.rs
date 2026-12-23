@@ -33,7 +33,7 @@ use crate::dsp::triggers::OnLayer;
 use crate::dsp::{LAYERS, Stage};
 use crate::library::{self, Library};
 use crate::modulation::source_name;
-use crate::params::{EightfoldParams, LayerParams, Link, stage_name};
+use crate::params::{EightfoldParams, LayerParams, Link};
 use browser::{Browser, EffectMenus, Request};
 use cards::{CARD_HEIGHT, Card};
 use chain::Chain;
@@ -61,27 +61,20 @@ pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(
     MARGIN + HEADER_HEIGHT + LAYERS_HEIGHT + GAP + PAGE_HEIGHT + GAP + FOOTER_HEIGHT,
 );
 
-/// The effects are grouped the same way wherever they are listed, each group in its own colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Page {
     #[default]
     Chain,
-    Dynamics,
-    Drive,
-    Modulation,
-    Rhythm,
-    Space,
-    Synth,
+    Levels,
     Motion,
     Triggers,
 }
 
-/// What a card can be about.
+/// What a card outside the chain can be about.
 #[derive(Clone, Copy)]
 enum Item {
     Trim,
     Limiter,
-    Effect(Stage),
     /// The first or second LFO.
     Lfo(usize),
     Envelope,
@@ -91,27 +84,12 @@ enum Item {
 }
 
 impl Page {
-    const ALL: [Page; 9] = [
-        Page::Chain,
-        Page::Dynamics,
-        Page::Drive,
-        Page::Modulation,
-        Page::Rhythm,
-        Page::Space,
-        Page::Synth,
-        Page::Motion,
-        Page::Triggers,
-    ];
+    const ALL: [Page; 4] = [Page::Chain, Page::Levels, Page::Motion, Page::Triggers];
 
     fn name(self) -> &'static str {
         match self {
             Page::Chain => "Chain",
-            Page::Dynamics => "Dynamics",
-            Page::Drive => "Drive",
-            Page::Modulation => "Modulation",
-            Page::Rhythm => "Rhythm",
-            Page::Space => "Space",
-            Page::Synth => "Synth",
+            Page::Levels => "Levels",
             Page::Motion => "Motion",
             Page::Triggers => "Triggers",
         }
@@ -120,68 +98,87 @@ impl Page {
     fn color(self) -> Color32 {
         match self {
             Page::Chain => theme::ACCENT,
-            Page::Dynamics => Color32::from_rgb(0x4f, 0xc8, 0xcc),
-            Page::Drive => Color32::from_rgb(0xf5, 0x9e, 0x4c),
-            Page::Modulation => Color32::from_rgb(0xb0, 0x8c, 0xf5),
-            Page::Rhythm => Color32::from_rgb(0xec, 0xcb, 0x55),
-            Page::Space => Color32::from_rgb(0x69, 0xa8, 0xf8),
-            Page::Synth => Color32::from_rgb(0x73, 0xd1, 0x7e),
+            Page::Levels => Group::Dynamics.color(),
             Page::Motion | Page::Triggers => theme::MOTION,
         }
     }
 
-    /// The page's cards, row by row. Reading order is about the default order of the sound, as far
-    /// as the knobs fit the rows.
+    fn hint(self) -> &'static str {
+        match self {
+            Page::Chain => "The effects of the layer, in the order they play.",
+            Page::Levels => "Sets the gain for your guitar, and the level and limiter at the end.",
+            Page::Motion => "What moves knobs for you: waves, your playing and macros.",
+            Page::Triggers => "Switch effects by how and what you play.",
+        }
+    }
+
+    /// The page's cards, row by row.
     fn rows(self) -> &'static [&'static [Item]] {
-        use Item::{Effect, Envelope, Lfo, Limiter, Macros, Note, Trigger, Trim};
-        use Stage::*;
+        use Item::{Envelope, Lfo, Limiter, Macros, Note, Trigger, Trim};
         match self {
             // It has tiles of its own.
             Page::Chain => &[],
-            Page::Dynamics => &[
-                &[Trim, Effect(Gate)],
-                &[Effect(Eq), Effect(Compressor)],
-                &[Effect(Filter), Effect(Sustainer), Limiter],
-            ],
-            Page::Drive => &[
-                &[Effect(Drive), Effect(Saturation)],
-                &[Effect(Octaver), Effect(Amp)],
-                &[Effect(Crusher), Effect(Cabinet)],
-            ],
-            Page::Modulation => &[
-                &[Effect(Wah), Effect(RingMod), Effect(Chorus)],
-                &[Effect(Flanger), Effect(Phaser)],
-                &[Effect(Tremolo), Effect(Rotary)],
-            ],
-            Page::Rhythm => {
-                &[&[Effect(Sequencer), Effect(TranceGate)], &[Effect(Glitch), Effect(Pump)]]
-            }
-            Page::Space => &[&[Effect(Delay)], &[Effect(Reverb)], &[Effect(Width)]],
-            Page::Synth => &[
-                &[Effect(Pitch), Effect(Swell)],
-                &[Effect(SynthVoice)],
-                &[Effect(Vocoder), Effect(SynthFilter)],
-            ],
+            Page::Levels => &[&[Trim], &[Limiter]],
             // What they move goes below them.
             Page::Motion => &[&[Lfo(0), Lfo(1), Envelope, Note], &[Macros]],
             Page::Triggers => &[&[Trigger(0)], &[Trigger(1)], &[Trigger(2)]],
         }
     }
+}
 
-    fn stages(self) -> impl Iterator<Item = Stage> {
-        self.rows().iter().copied().flatten().filter_map(|item| match item {
-            Item::Effect(stage) => Some(*stage),
-            _ => None,
-        })
+/// How the effects are grouped in the list, each group in its own colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Group {
+    Dynamics,
+    Drive,
+    Modulation,
+    Rhythm,
+    Space,
+    Synth,
+}
+
+impl Group {
+    const ALL: [Group; 6] = [
+        Group::Dynamics,
+        Group::Drive,
+        Group::Modulation,
+        Group::Rhythm,
+        Group::Space,
+        Group::Synth,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Group::Dynamics => "Dynamics",
+            Group::Drive => "Drive",
+            Group::Modulation => "Modulation",
+            Group::Rhythm => "Rhythm",
+            Group::Space => "Space",
+            Group::Synth => "Synth",
+        }
     }
 
-    /// Whether an effect on the page is switched on, so it can't be forgotten behind another tab.
-    fn any_on(self, params: &EightfoldParams, layer: &LayerParams) -> bool {
-        self.rows().iter().copied().flatten().any(|item| match item {
-            Item::Limiter => params.limiter.on.value(),
-            Item::Effect(stage) => layer.switch(*stage).value(),
-            _ => false,
-        })
+    fn color(self) -> Color32 {
+        match self {
+            Group::Dynamics => Color32::from_rgb(0x4f, 0xc8, 0xcc),
+            Group::Drive => Color32::from_rgb(0xf5, 0x9e, 0x4c),
+            Group::Modulation => Color32::from_rgb(0xb0, 0x8c, 0xf5),
+            Group::Rhythm => Color32::from_rgb(0xec, 0xcb, 0x55),
+            Group::Space => Color32::from_rgb(0x69, 0xa8, 0xf8),
+            Group::Synth => Color32::from_rgb(0x73, 0xd1, 0x7e),
+        }
+    }
+
+    fn stages(self) -> &'static [Stage] {
+        use Stage::*;
+        match self {
+            Group::Dynamics => &[Gate, Eq, Compressor, Filter, Sustainer],
+            Group::Drive => &[Drive, Saturation, Octaver, Amp, Crusher, Cabinet],
+            Group::Modulation => &[Wah, RingMod, Chorus, Flanger, Phaser, Tremolo, Rotary],
+            Group::Rhythm => &[Sequencer, TranceGate, Glitch, Pump],
+            Group::Space => &[Delay, Reverb, Width],
+            Group::Synth => &[Pitch, Swell, SynthVoice, Vocoder, SynthFilter],
+        }
     }
 }
 
@@ -362,13 +359,7 @@ impl EightfoldEditor {
         }
 
         for (index, row) in self.page.rows().iter().enumerate() {
-            let links = row.iter().map(|item| match item {
-                Item::Effect(stage) => Some(Link::First(*stage)),
-                _ => None,
-            });
-            let links: Vec<Option<Link>> = links.collect();
-            let cards: Vec<Card> =
-                row.iter().zip(&links).map(|(item, link)| self.card(*item, link, &menus)).collect();
+            let cards: Vec<Card> = row.iter().map(|item| self.card(*item)).collect();
             // Every row fills the page, shared out by how much each card has to show.
             let total: usize = cards.iter().map(Card::places).sum();
             let room = ROW_WIDTH - (cards.len() - 1) as f32 * GAP;
@@ -396,26 +387,11 @@ impl EightfoldEditor {
         request
     }
 
-    fn card<'a>(
-        &'a self,
-        item: Item,
-        link: &'a Option<Link>,
-        menus: &'a EffectMenus<'a>,
-    ) -> Card<'a> {
+    fn card(&self, item: Item) -> Card<'_> {
         let params = &*self.params;
         let color = self.page.color();
-        match (item, link) {
-            (Item::Effect(stage), Some(link)) => Card {
-                name: stage_name(stage).to_owned(),
-                color,
-                help: help::of(stage),
-                power: Some(self.shown().switch(stage)),
-                face: link.face(self.shown()),
-                moves: params.moves(self.layer, link),
-                reduction_db: self.bars.reduction(self.layer, link),
-                menu: Some((menus, link.clone())),
-            },
-            (Item::Limiter, _) => Card::limiter(&params.limiter, self.bars.limiter_db),
+        match item {
+            Item::Limiter => Card::limiter(&params.limiter, self.bars.limiter_db),
             _ => {
                 let sources = &self.shown().sources;
                 let (name, help, face) = match item {
@@ -668,11 +644,8 @@ impl EightfoldEditor {
             let tab = Rect::from_min_size(pos2(left, header.top() + 4.0), size);
             left = tab.right() + 2.0;
             let response = ui.interact(tab, egui::Id::unique(("page", index)), Sense::click());
-            if page == Page::Motion && response.hovered() {
-                self.notes.hint.set("What moves knobs for you: waves, your playing and macros.");
-            }
-            if page == Page::Triggers && response.hovered() {
-                self.notes.hint.set("Switch effects by how and what you play.");
+            if response.hovered() {
+                self.notes.hint.set(page.hint());
             }
             if response.clicked() {
                 self.page = page;
@@ -697,7 +670,9 @@ impl EightfoldEditor {
                 theme::heading(),
                 if selected || response.hovered() { theme::TEXT } else { theme::TEXT_WEAK },
             );
-            let moves = match page {
+            // So that it can't be forgotten behind another tab.
+            let in_use = match page {
+                Page::Levels => self.params.limiter.on.value(),
                 Page::Motion => !self.params.assignments(self.layer).is_empty(),
                 Page::Triggers => {
                     let mut own = self.params.assignments(self.layer).into_iter();
@@ -705,15 +680,15 @@ impl EightfoldEditor {
                     own.any(|own| own.source.is_trigger())
                         || layer.iter().any(|trigger| trigger.layer != OnLayer::Nothing)
                 }
-                _ => false,
+                Page::Chain => false,
             };
-            if moves || page.any_on(&self.params, self.shown()) {
+            if in_use {
                 ui.painter().circle_filled(name.right_top() + vec2(3.0, 3.0), 2.5, page.color());
             }
         }
 
         let tuner = Rect::from_min_size(
-            pos2(header.left() + 718.0, header.top()),
+            pos2(header.left() + 480.0, header.top()),
             vec2(88.0, HEADER_HEIGHT),
         );
         if ui.interact(tuner, egui::Id::unique("tuner"), Sense::click()).clicked() {
@@ -729,7 +704,7 @@ impl EightfoldEditor {
         let place = |left: f32, width: f32| {
             Rect::from_min_size(pos2(header.left() + left, middle - 12.0), vec2(width, 24.0))
         };
-        if arrow(ui, place(810.0, 20.0), egui::Id::unique("previous sound"), Vec2::LEFT).clicked() {
+        if arrow(ui, place(590.0, 20.0), egui::Id::unique("previous sound"), Vec2::LEFT).clicked() {
             self.step(false, host);
         }
         if arrow(ui, place(954.0, 20.0), egui::Id::unique("next sound"), Vec2::RIGHT).clicked() {
@@ -744,7 +719,7 @@ impl EightfoldEditor {
             (false, false) => name,
         };
         let button = egui::Button::selectable(self.browser.is_open, label).truncate();
-        if ui.put(place(832.0, 120.0), button.frame_when_inactive(true)).clicked() {
+        if ui.put(place(614.0, 334.0), button.frame_when_inactive(true)).clicked() {
             self.browser.is_open = !self.browser.is_open;
             self.library.refresh();
         }

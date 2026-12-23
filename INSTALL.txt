@@ -27,8 +27,10 @@ USE
   last. The chain is saved with your project.
 - The first of each effect can be automated in your DAW. Further copies of it
   can't yet.
-- The other tabs show all effects of a kind with all their knobs. A light on a
-  tab means an effect on it is switched on. Delay and Reverb start switched on.
+- The Levels tab has the input gain, the output level and the limiter. "Set
+  gain by playing" there finds the right gain for your guitar.
+- A light on a tab means something on it is in use. Delay and Reverb start
+  switched on.
 - Click "Tuner" at the top to show the tuner, and again to hide it.
 - Click an effect's name to switch it on or off.
 - Drag a knob up or down. Hold Shift for fine steps, double-click to reset,
@@ -57,13 +59,13 @@ USE
   at set intervals (Level 0 leaves them out) for harmonies. "Poly" shifts
   chords too, but delays the sound by 85 ms, which the DAW makes up for;
   leave it off for single notes and bass lines, which then play at once.
-- Sequencer (Rhythm page): steps a held note through a pattern in time
+- Sequencer: steps a held note through a pattern in time
   with the song, such as an arpeggio, octaves or a trill. Rate is the
   length of each step, Glide slides between them. Single notes only.
-- Rotary (Modulation page): a spinning-speaker cabinet with a horn for the
+- Rotary: a spinning-speaker cabinet with a horn for the
   highs and a drum for the lows. Fast switches between slow (chorale) and
   fast (tremolo); the horn changes speed quickly, the drum slowly.
-- Glitch (Rhythm page): while Hold is on, Stutter repeats the last Slice
+- Glitch: while Hold is on, Stutter repeats the last Slice
   (in time with the song), Reverse plays it backwards, and Tape stop winds
   the sound down to a halt over Stop time, spinning back up when you let
   go. Map Hold to a footswitch or automate it.
@@ -72,23 +74,23 @@ USE
   takes. Raise Threshold if string or pick noise still gets through or
   starts swells. It delays the sound by 5 ms to fade the last note out
   before the next pick.
-- Octaver (Drive page): adds the note an octave (1 down) and two octaves
+- Octaver: adds the note an octave (1 down) and two octaves
   (2 down) below, the way analog octave pedals do; Tone rounds it off.
   Single notes only.
 - Pitch Key and Scale keep the harmony voices in a key: an interval that
   would land outside the scale moves by a semitone (a third becomes major
   or minor as the key needs). Off keeps fixed intervals. It follows single
   notes.
-- Sustainer (Dynamics page): Sustain holds each note at the level you
+- Sustainer: Sustain holds each note at the level you
   picked it until you mute the string. Bloom lets a held note turn into
   feedback at Harmonic (octave, octave + fifth, two octaves) over Bloom
   time. Freeze captures what you are playing and holds it as a pad while
   you play over it; map it to a footswitch in your DAW for live use.
-- Ring Mod (Modulation page): Ring multiplies the guitar by a tone at
+- Ring Mod: Ring multiplies the guitar by a tone at
   Frequency for bell and robot sounds; Shift up/down moves every frequency
   by that many hertz. A shift of a few hertz half mixed in gives an
   endlessly rising (or falling) phaser.
-- Amp (Drive page): a tube amp's preamp, tone knobs and power stage, before
+- Amp: a tube amp's preamp, tone knobs and power stage, before
   the Cabinet; use the two together. Type picks Clean, Crunch, High gain or
   Bass. Gain drives the preamp, Master the power stage, which gives way
   under loud chords and recovers. Level sets the loudness.
@@ -97,7 +99,7 @@ USE
   tone3000.com has many. Gain at 18 dB plays it as it was made; Bass, Mid,
   Treble, Level and Mix work as before, and the other knobs do nothing. If
   the capture already includes a speaker, leave the Cabinet off.
-- Cabinet (Drive page): a speaker cabinet after the drive (1x12 combo,
+- Cabinet: a speaker cabinet after the drive (1x12 combo,
   4x12 British, 2x12 American, 8x10 bass), so drive played straight into
   the interface sounds like a miked amp. Presence lifts or cuts the bite.
   "Speaker 1" and "Speaker 2" on its title load impulse responses, which
@@ -147,7 +149,7 @@ USE
 - To save your own, type a name at the top right of the Presets page, or at
   the bottom of an effect's list. They are kept in %APPDATA%\Eightfold\Presets
   and appear in every project.
-- The instruments in Strings, Brass & Winds and Synths play single notes
+- The sounds in Instruments and Synths play single notes
   through the synth voice.
 
 UNINSTALL

@@ -9,7 +9,7 @@ use super::faces::{self, Face};
 use super::files::file_button;
 use super::help::{self, Help};
 use super::meters::draw_reduction;
-use super::{Page, theme};
+use super::{Group, theme};
 use crate::modulation::KnobMoves;
 use crate::params::{LimiterParams, Link};
 
@@ -52,7 +52,7 @@ impl<'a> Card<'a> {
     pub fn limiter(params: &'a LimiterParams, reduction_db: f32) -> Self {
         Self {
             name: "Limiter".to_owned(),
-            color: Page::Dynamics.color(),
+            color: Group::Dynamics.color(),
             help: &help::LIMITER,
             power: Some(&params.on),
             face: faces::limiter(params),

@@ -15,7 +15,7 @@ use nice_plug::prelude::*;
 use super::*;
 use crate::dsp::modulation::Source;
 use crate::modulation::{Assignment, KnobMoves};
-use crate::params::{CopyParams, EffectParams};
+use crate::params::{CopyParams, EffectParams, stage_name};
 use canvas::Canvas;
 
 /// Records what the window asks of the host, and applies it only if told to.
@@ -159,6 +159,23 @@ impl Window {
         found.unwrap_or_else(|| panic!("no entry {name}")).1.center()
     }
 
+    /// A text on the card below the tiles.
+    fn on_card(&mut self, text: &str) -> Pos2 {
+        let area = self.chain_area();
+        let texts = self.texts();
+        let below = |at: &Rect| at.left() > area.left() && at.top() > area.bottom();
+        let found = texts.iter().find(|(found, at)| found == text && below(at));
+        found.unwrap_or_else(|| panic!("no {text} on the card")).1.center()
+    }
+
+    /// Puts the first of an effect into the chain, without switching it on, and shows its card.
+    fn select(&mut self, stage: Stage) {
+        self.editor.params.show(self.editor.layer, stage, true);
+        let tile = self.tile(stage_name(stage));
+        self.click(tile);
+        self.on_card(stage_name(stage));
+    }
+
     fn frame(&mut self, events: Vec<Event>) -> FullOutput {
         self.time += 0.1;
         let size = vec2(WINDOW_SIZE.width, WINDOW_SIZE.height);
@@ -263,7 +280,7 @@ fn every_text_fits_the_window_and_touches_no_other() {
             }
         }
     }
-    window.editor.page = Page::Dynamics;
+    window.editor.page = Page::Levels;
     window.editor.meters.listen(true);
     window.editor.meters.hear(&[1e-3], &[0.0]);
     let texts = window.texts();
@@ -297,20 +314,20 @@ fn clicking_a_tab_shows_its_page() {
     let mut window = Window::new();
     let has =
         |window: &mut Window, text: &str| window.texts().iter().any(|(found, _)| found == text);
-    window.show(Page::Dynamics);
-    assert!(has(&mut window, "Gate"));
+    window.show(Page::Levels);
+    assert!(has(&mut window, "Trim"));
     assert!(!has(&mut window, "Reverb"));
-    window.show(Page::Space);
+    window.show(Page::Chain);
     assert!(has(&mut window, "Reverb"));
-    assert!(!has(&mut window, "Gate"));
+    assert!(!has(&mut window, "Trim"));
     assert!(window.requests().is_empty(), "switching pages changes no setting");
 }
 
 #[test]
 fn dragging_a_knob_up_raises_its_value_as_one_change() {
     let mut window = Window::new();
-    window.show(Page::Space);
-    let at = window.centre_of("Size") - vec2(0.0, 35.0);
+    window.select(Stage::Reverb);
+    let at = window.on_card("Size") - vec2(0.0, 35.0);
     window.frame(vec![Event::PointerMoved(at)]);
     window.frame(vec![button(at, true)]);
     window.frame(vec![Event::PointerMoved(at - vec2(0.0, 20.0))]);
@@ -330,8 +347,8 @@ fn dragging_a_knob_up_raises_its_value_as_one_change() {
 #[test]
 fn clicking_an_effects_name_switches_it() {
     let mut window = Window::new();
-    window.show(Page::Modulation);
-    let name = window.centre_of("Chorus");
+    window.select(Stage::Chorus);
+    let name = window.on_card("Chorus");
     window.click(name);
     let requests = window.requests();
     assert_eq!(requests[1], ("set", "Chorus On".to_owned(), 1.0), "{requests:?}");
@@ -359,8 +376,8 @@ fn choosing_a_preset_sets_what_differs() {
 #[test]
 fn small_touchpad_scrolls_add_up_to_single_steps() {
     let mut window = Window::new();
-    window.show(Page::Space);
-    let at = window.centre_of("Size") - vec2(0.0, 35.0);
+    window.select(Stage::Reverb);
+    let at = window.on_card("Size") - vec2(0.0, 35.0);
     window.frame(vec![Event::PointerMoved(at)]);
     let scroll = Event::MouseWheel {
         unit: MouseWheelUnit::Line,
@@ -712,9 +729,9 @@ fn the_processor_load_is_shown_while_sound_is_made() {
 #[test]
 fn a_value_can_be_typed_and_the_keyboard_is_given_back() {
     let mut window = Window::with_host();
-    window.show(Page::Space);
+    window.select(Stage::Reverb);
     let params = window.editor.params.clone();
-    let value = window.centre_of("Size") + vec2(0.0, 18.0);
+    let value = window.on_card("Size") + vec2(0.0, 18.0);
     let type_in = |window: &mut Window, text: &str, key: Key| {
         window.click(value);
         assert!(window.context.egui_wants_keyboard_input(), "right from the click");
@@ -734,7 +751,7 @@ fn a_value_can_be_typed_and_the_keyboard_is_given_back() {
 #[test]
 fn choices_open_as_a_list() {
     let mut window = Window::with_host();
-    window.show(Page::Drive);
+    window.select(Stage::Drive);
     let kinds = window.centre_of("Overdrive");
     window.click(kinds);
     window.frame(vec![]);
@@ -811,9 +828,10 @@ fn every_control_is_explained() {
 }
 
 #[test]
-fn every_effect_is_on_one_page_with_all_its_settings() {
+fn every_effect_is_in_one_group_with_all_its_settings() {
     let layer = &EightfoldParams::default().layers[0];
-    let mut stages: Vec<Stage> = Page::ALL.into_iter().flat_map(Page::stages).collect();
+    let mut stages: Vec<Stage> =
+        Group::ALL.iter().flat_map(|group| group.stages()).copied().collect();
     assert_eq!(stages.len(), Stage::ALL.len());
     stages.sort_by_key(|stage| *stage as usize);
     assert_eq!(stages, Stage::ALL);
@@ -854,7 +872,7 @@ fn the_tuner_only_shows_once_clicked() {
 #[test]
 fn playing_sets_the_input_gain_once_it_is_accepted() {
     let mut window = Window::new();
-    window.show(Page::Dynamics);
+    window.show(Page::Levels);
     let play = |window: &Window, loudness: f32| {
         // As the plugin does for every buffer.
         if window.editor.meters.is_listening() {
@@ -904,8 +922,8 @@ fn clicking_a_layer_shows_its_effects_and_only_its_light_switches_it() {
     window.click(name);
     assert_eq!(window.editor.layer, 1);
     assert!(window.requests().is_empty(), "showing a layer changes no setting");
-    window.show(Page::Dynamics);
-    let gate = window.centre_of("Gate");
+    window.select(Stage::Gate);
+    let gate = window.on_card("Gate");
     window.click(gate);
     assert_eq!(window.requests()[1], ("set", "Layer 2 Gate On".to_owned(), 1.0));
     window.click(pos2(name.x - 40.0, name.y));
@@ -954,15 +972,10 @@ fn searching_narrows_the_sounds() {
 #[test]
 fn an_effects_menu_sets_only_that_effect() {
     let mut window = Window::new();
-    window.show(Page::Drive);
-    // At the right end of its title, before the next card.
-    let texts = window.texts();
-    let next = texts.iter().find(|(text, _)| text == "Saturation").unwrap().1;
-    // The page and a knob are called the same, but aren't beside it.
-    let beside = |at: &Rect| (at.center().y - next.center().y).abs() < 2.0;
-    let own = texts.iter().find(|(text, at)| text == "Drive" && beside(at)).unwrap().1;
-    let right = MARGIN + next.left() - own.left() - GAP;
-    window.click(pos2(right - 20.0, own.center().y));
+    window.select(Stage::Drive);
+    // The browser's button in the header may be called the same.
+    let menu = window.on_card("Presets");
+    window.click(menu);
     window.frame(vec![]);
     let layer = &window.editor.params.layers[0];
     let first =
@@ -1005,14 +1018,14 @@ fn moves(window: &Window, link: &Link, id: &str) -> KnobMoves {
 #[test]
 fn the_menu_of_a_knob_lets_a_source_move_it() {
     let mut window = Window::new();
-    window.show(Page::Dynamics);
+    window.select(Stage::Filter);
     let there = |window: &Window| moves(window, &Link::First(Stage::Filter), "fl_hc").pulls;
     let marks = |window: &Window| {
         let requests = window.requests();
         assert!(requests.iter().all(|(_, name, _)| name == "Chain Edits"), "{requests:?}");
         requests.len() / 3
     };
-    let knob = window.centre_of("High cut") - vec2(0.0, 35.0);
+    let knob = window.on_card("High cut") - vec2(0.0, 35.0);
     window.right_click(knob);
     let lfo = window.centre_of("LFO 2");
     window.click(lfo);
@@ -1035,12 +1048,25 @@ fn the_menu_of_a_knob_lets_a_source_move_it() {
 #[test]
 fn switches_can_be_moved_and_what_all_layers_share_cannot() {
     let mut window = Window::new();
-    window.show(Page::Dynamics);
     let has = |window: &mut Window| window.texts().iter().any(|(text, _)| text == "Move with");
-    for (name, up, can) in
-        [("Ceiling", 35.0, false), ("Input", 35.0, false), ("HPF", 0.0, true), ("EQ", 0.0, true)]
-    {
-        let at = window.centre_of(name) - vec2(0.0, up);
+    for (name, up, stage) in [
+        ("Ceiling", 35.0, None),
+        ("Input", 35.0, None),
+        ("HPF", 0.0, Some(Stage::Compressor)),
+        ("EQ", 0.0, Some(Stage::Eq)),
+    ] {
+        let can = stage.is_some();
+        let at = match stage {
+            Some(stage) => {
+                window.show(Page::Chain);
+                window.select(stage);
+                window.on_card(name)
+            }
+            None => {
+                window.show(Page::Levels);
+                window.centre_of(name)
+            }
+        } - vec2(0.0, up);
         window.right_click(at);
         assert_eq!(has(&mut window), can, "{name}");
         window.click(pos2(5.0, 5.0));
@@ -1349,11 +1375,12 @@ fn triggers_take_over_what_was_played_and_turn_switches_over() {
         }
     }
 
-    window.show(Page::Dynamics);
+    window.show(Page::Chain);
     window.frame(vec![]);
     assert_eq!(window.editor.meters.watched(), None);
     for (name, stage, amount) in [("Gate", Stage::Gate, 1.0), ("EQ", Stage::Eq, 1.0)] {
-        let title = window.centre_of(name);
+        window.select(stage);
+        let title = window.on_card(name);
         window.right_click(title);
         let entry = window.centre_of("Trigger 2");
         window.click(entry);
@@ -1444,7 +1471,8 @@ fn draw_pages() {
         window.show(page);
         save(&mut window, page.name());
     }
-    window.show(Page::Drive);
+    window.show(Page::Chain);
+    window.select(Stage::Cabinet);
     window.editor.meters.stopped.store(true, Ordering::Relaxed);
     save(&mut window, "stopped");
     window.editor.meters.stopped.store(false, Ordering::Relaxed);
@@ -1454,7 +1482,9 @@ fn draw_pages() {
     save(&mut window, "files");
     let done = window.centre_of("Done");
     window.click(done);
-    let kind = window.centre_of("Overdrive");
+    params.set_copies(0, Vec::new());
+    window.select(Stage::Drive);
+    let kind = window.on_card("Overdrive");
     window.click(kind);
     window.frame(vec![]);
     save(&mut window, "choices");
@@ -1462,7 +1492,8 @@ fn draw_pages() {
     let drive = moves(&window, &Link::First(Stage::Saturation), "st_dr").target;
     params.assign(0, Assignment::new(Source::Envelope, drive.clone(), 0.4));
     params.assign(0, Assignment::new(Source::Lfo1, drive, -0.1));
-    let knob = window.centre_of("Lows") - vec2(96.0, 35.0);
+    window.select(Stage::Saturation);
+    let knob = window.on_card("Drive") - vec2(0.0, 35.0);
     window.right_click(knob);
     save(&mut window, "menu");
     window.click(pos2(5.0, 5.0));
@@ -1480,7 +1511,7 @@ fn a_speaker_file_is_chosen_from_the_list() {
     std::fs::write(folder.join("Speaker.WAV"), b"no sound").unwrap();
     std::fs::write(folder.join("notes.txt"), b"").unwrap();
     let mut window = Window::new();
-    window.show(Page::Drive);
+    window.select(Stage::Cabinet);
     window.editor.picker = Picker::starting_in(folder.join("More"));
     let button = window.centre_of("Speaker 1: no file");
     window.click(button);

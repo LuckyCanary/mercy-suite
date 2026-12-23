@@ -18,7 +18,7 @@ Copies that delay the sound add to that without a limit. The name predates all b
 - Adding an effect: a `dsp` module implementing `Effect`, its settings in `layer.rs`, its line in
   `stages.rs` (which sets its default place), a params struct with new ids, its `EffectKnobs`, a
   line in `effects!` and an entry in `PLACES` in `params.rs`, its knobs in `editor/faces.rs`, what
-  they do in `editor/help.rs`, its page in `Page::rows` in `editor/mod.rs`, and a test in
+  they do in `editor/help.rs`, its group in `Group::stages` in `editor/mod.rs`, and a test in
   `dsp/tests.rs` that measures what its knobs promise. New settings must default to the sound
   without them, so existing projects keep sounding the same.
 

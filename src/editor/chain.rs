@@ -16,7 +16,7 @@ use super::controls::{
     menu_entry, text_button,
 };
 use super::meters::Bars;
-use super::{GAP, PAGE_HEIGHT, Page, ROW_WIDTH, help, theme};
+use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, help, theme};
 use crate::cost;
 use crate::dsp::{LAYERS, Stage};
 use crate::params::{CopyParams, EightfoldParams, Link, Subchain, stage_name};
@@ -202,7 +202,7 @@ impl Chain {
         }
     }
 
-    /// Every effect there is, by the page that has it.
+    /// Every effect there is, by group.
     #[expect(clippy::too_many_arguments, reason = "the state of one frame")]
     fn draw_list(
         &mut self,
@@ -221,7 +221,7 @@ impl Chain {
         let words = self.search.to_lowercase();
         let matches = |stage: &Stage| stage_name(*stage).to_lowercase().contains(words.trim());
         if search.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
-            let first = Page::ALL.iter().flat_map(|page| page.stages()).find(matches);
+            let first = Group::ALL.iter().flat_map(|group| group.stages()).copied().find(matches);
             if let Some(stage) = first.filter(|_| !words.trim().is_empty()) {
                 *action = Some(Action::Add(stage, next));
                 self.search.clear();
@@ -232,19 +232,20 @@ impl Chain {
         ui.scope_builder(UiBuilder::new().max_rect(below), |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ScrollArea::vertical().id_salt("effects").auto_shrink(false).show(ui, |ui| {
-                for page in Page::ALL {
-                    let stages: Vec<Stage> = page.stages().filter(&matches).collect();
+                for group in Group::ALL {
+                    let stages: Vec<Stage> =
+                        group.stages().iter().copied().filter(&matches).collect();
                     if stages.is_empty() {
                         continue;
                     }
-                    let (group, _) =
+                    let (heading, _) =
                         ui.allocate_exact_size(vec2(below.width(), GROUP_HEIGHT), Sense::hover());
                     ui.painter().text(
-                        group.left_center() + vec2(2.0, 1.0),
+                        heading.left_center() + vec2(2.0, 1.0),
                         Align2::LEFT_CENTER,
-                        page.name(),
+                        group.name(),
                         theme::small(),
-                        page.color(),
+                        group.color(),
                     );
                     for pair in stages.chunks(2) {
                         let (line, _) = ui
@@ -256,7 +257,7 @@ impl Chain {
                                 vec2(width - 3.0, LINE_HEIGHT - 3.0),
                             );
                             let response =
-                                draw_entry(ui, entry, *stage, page.color(), next, held, action);
+                                draw_entry(ui, entry, *stage, group.color(), next, held, action);
                             if response.hovered() || response.dragged() {
                                 hand.explain(&response, hint(*stage));
                             }
@@ -496,7 +497,7 @@ impl Chain {
                 let on = &hand.params.limiter.on;
                 let look = Look {
                     name: "Limiter",
-                    color: Page::Dynamics.color(),
+                    color: Group::Dynamics.color(),
                     on: on.value(),
                     selected: selected == Some(&Selected::Limiter),
                     hovered: response.hovered(),
@@ -750,8 +751,8 @@ fn draw_mix(ui: &Ui, hand: Hand, area: Rect, layer: usize, holder: &Link) {
 }
 
 fn color_of(stage: Stage) -> Color32 {
-    let page = Page::ALL.into_iter().find(|page| page.stages().any(|other| other == stage));
-    page.map_or(theme::ACCENT, Page::color)
+    let group = Group::ALL.into_iter().find(|group| group.stages().contains(&stage));
+    group.map_or(theme::ACCENT, Group::color)
 }
 
 /// Every effect of a layer by the name it has in the chain.
