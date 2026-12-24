@@ -166,10 +166,13 @@ pub fn trigger(p: &TriggerParams) -> Face<'_> {
 fn gate(p: &GateParams) -> Face<'_> {
     Face::default()
         .knob("Threshold", &p.threshold)
+        .knob("Close", &p.close)
         .knob("Ratio", &p.ratio)
         .knob("Range", &p.range)
         .knob("Attack", &p.attack)
+        .knob("Hold", &p.hold)
         .knob("Release", &p.release)
+        .knob("Key", &p.key)
 }
 
 fn filter(p: &FilterParams) -> Face<'_> {
@@ -489,5 +492,9 @@ fn rejoin(p: &ReturnParams) -> Face<'_> {
 }
 
 fn width(p: &WidthParams) -> Face<'_> {
-    Face::default().knob("Width", &p.width).knob("Mono below", &p.mono_below)
+    Face::default()
+        .knob("Type", &p.kind)
+        .knob("Width", &p.width)
+        .knob("Time", &p.time)
+        .knob("Mono below", &p.mono_below)
 }

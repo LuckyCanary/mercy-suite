@@ -79,7 +79,12 @@ USE
   are. The sounds under Acoustic in Presets are ready to play.
 - Compressor: "HPF" stops bass from pumping it. Mix below 100% is parallel
   compression.
-- Gate: low Ratios gently turn down noise, high Ratios cut it off.
+- Gate: low Ratios gently turn down noise, high Ratios cut it off. Close
+  lets notes ring on below the Threshold. Behind an amp or drive, set Key
+  to Guitar, so it can still tell notes from hiss.
+- Width: Stereo only widens what already differs between the sides. Double
+  adds a second and third player, and Spread sends different frequencies
+  to each side; both work on a mono guitar.
 - Tremolo: "Pan" moves the sound between left and right instead.
 - Pitch: Semitones moves the first voice. Voice 2 and Voice 3 add more notes
   at set intervals (Level 0 leaves them out) for harmonies. "Poly" shifts

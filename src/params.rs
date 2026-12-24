@@ -15,12 +15,13 @@ use crate::dsp::{
     CabinetSettings, Capture, ChorusSettings, CompressorSettings, Convolver, CrusherSettings,
     Cycles, DelaySettings, DriveKind, DriveSettings, EffectSettings, EqSettings, FilterKind,
     FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT,
-    HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LOWEST_CUT, LayerSettings, LimiterSettings,
-    MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order, PhaserSettings, PitchSettings,
-    PumpSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings, RingMode,
-    RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings, SplitSettings, Stage,
-    SustainerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings, TranceGateSettings,
-    TremoloSettings, VocoderSettings, Voice, WahSettings, Wave, WidthSettings, convolver,
+    HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT, LayerSettings,
+    LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order, PhaserSettings,
+    PitchSettings, PumpSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings,
+    RingMode, RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings, SplitSettings,
+    Stage, SustainerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings,
+    TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings, Wave, WidthKind,
+    WidthSettings, convolver,
 };
 use crate::files::{self, FileSlot};
 use crate::modulation::{
@@ -847,7 +848,10 @@ fn files_key(layer: usize) -> String {
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 8] = ["am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy"];
+const LATER: [&str; 13] = [
+    "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_",
+    "sv_bd", "sv_dy",
+];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
 unsafe impl Params for EightfoldParams {
@@ -1164,6 +1168,12 @@ pub struct GateParams {
     pub attack: FloatParam,
     #[id = "gt_re"]
     pub release: FloatParam,
+    #[id = "gt_cl"]
+    pub close: FloatParam,
+    #[id = "gt_hd"]
+    pub hold: FloatParam,
+    #[id = "gt_ky"]
+    pub key: EnumParam<GateKey>,
     /// The most a copy turned the sound down since the window last looked.
     pub reduction_db: AtomicF32,
 }
@@ -1782,6 +1792,10 @@ pub struct WidthParams {
     pub width: FloatParam,
     #[id = "wd_mn"]
     pub mono_below: FloatParam,
+    #[id = "wd_ty"]
+    pub kind: EnumParam<WidthType>,
+    #[id = "wd_tm"]
+    pub time: FloatParam,
 }
 
 #[derive(Params)]
@@ -2143,6 +2157,35 @@ impl WaveShape {
             Self::Sine => Wave::Sine,
             Self::Tine => Wave::Tine,
             Self::Bell => Wave::Bell,
+        }
+    }
+}
+
+/// What the gate listens to.
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum GateKey {
+    #[id = "inp"]
+    Input,
+    #[id = "gtr"]
+    Guitar,
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum WidthType {
+    #[id = "ste"]
+    Stereo,
+    #[id = "dbl"]
+    Double,
+    #[id = "spr"]
+    Spread,
+}
+
+impl WidthType {
+    fn kind(self) -> WidthKind {
+        match self {
+            Self::Stereo => WidthKind::Stereo,
+            Self::Double => WidthKind::Double,
+            Self::Spread => WidthKind::Spread,
         }
     }
 }
@@ -2665,6 +2708,9 @@ impl EffectKnobs for GateParams {
             range: decibels(&name("Gate Range"), 40.0, 0.0, 80.0),
             attack: milliseconds(&name("Gate Attack"), 1.0, 0.1, 50.0),
             release: milliseconds(&name("Gate Release"), 100.0, 10.0, 1_000.0),
+            close: decibels(&name("Gate Close"), 0.0, 0.0, 24.0),
+            hold: milliseconds(&name("Gate Hold"), 20.0, 1.0, 500.0),
+            key: EnumParam::new(name("Gate Key"), GateKey::Input),
             reduction_db: AtomicF32::new(0.0),
         }
     }
@@ -2678,6 +2724,9 @@ impl EffectKnobs for GateParams {
                 range_db: self.range.value(),
                 attack_ms: self.attack.value(),
                 release_ms: self.release.value(),
+                close_db: self.close.value(),
+                hold_ms: self.hold.value(),
+                as_played: self.key.value() == GateKey::Guitar,
             },
         )
     }
@@ -3811,13 +3860,20 @@ impl EffectKnobs for WidthParams {
             on: switch(&name("Width"), false),
             width: percent_between(&name("Width Amount"), 1.3, 0.0, 2.0),
             mono_below: hertz(&name("Width Mono Below"), 120.0, 20.0, 500.0),
+            kind: EnumParam::new(name("Width Type"), WidthType::Stereo),
+            time: milliseconds(&name("Width Double Time"), 14.0, 5.0, LONGEST_DOUBLE_MS),
         }
     }
 
     fn settings(&self, _tempo: f32) -> (bool, WidthSettings) {
         (
             self.on.value(),
-            WidthSettings { width: self.width.value(), mono_below_hz: self.mono_below.value() },
+            WidthSettings {
+                kind: self.kind.value().kind(),
+                width: self.width.value(),
+                mono_below_hz: self.mono_below.value(),
+                double_ms: self.time.value(),
+            },
         )
     }
 }

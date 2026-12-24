@@ -39,6 +39,27 @@ const MORE: &[(&str, &str, &str)] = &[
         "Short cuts the tail of the note off sharply, good for tight riffs. Long follows the natural fade.",
     ),
     (
+        "Gate",
+        "Close",
+        "Set the threshold high enough for the noise first, then raise this until notes ring out without the gate fluttering.",
+    ),
+    ("Gate", "Hold", "Longer bridges the gaps in fast playing. Short stops riffs dead."),
+    (
+        "Gate",
+        "Key",
+        "Behind an amp or drive, noise is nearly as loud as notes. Choose Guitar there, so the gate can still tell them apart.",
+    ),
+    (
+        "Width",
+        "Type",
+        "Double sounds like a riff recorded three times, once in the middle and once on each side. Spread sends different frequencies to each side, adds no echo, and vanishes in mono.",
+    ),
+    (
+        "Width",
+        "Time",
+        "Short is a thicker guitar. From 20 ms on you start to hear separate players.",
+    ),
+    (
         "Synth Voice",
         "Release",
         "Short stops the synth with your string. Long lets it ring on into the next note.",
@@ -608,6 +629,12 @@ pub fn of(stage: Stage) -> &'static Help {
                 ("Range", "The most it turns down. Less keeps some room sound between notes."),
                 ("Attack", "How fast it opens for a new note. Short keeps the pick."),
                 ("Release", "How slowly it closes after a note. Longer lets notes ring out."),
+                ("Close", "How far below the threshold a note may fall before the gate closes."),
+                ("Hold", "How long it stays open once a note has fallen that far."),
+                (
+                    "Key",
+                    "What it listens to: the sound that reaches it, or the guitar as you play it.",
+                ),
             ],
         },
         Stage::Filter => &Help {
@@ -998,7 +1025,12 @@ pub fn of(stage: Stage) -> &'static Help {
         Stage::Width => &Help {
             about: "Widens or narrows the stereo sound.",
             controls: &[
+                (
+                    "Type",
+                    "Stereo widens what already differs. Double and Spread make a mono guitar wide.",
+                ),
                 ("Width", "0% is mono, 100% leaves it as it is, 200% is widest."),
+                ("Time", "Only for Double: how much later the second players come in."),
                 ("Mono below", "Keeps the lows below this in the middle."),
             ],
         },

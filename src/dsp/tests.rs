@@ -191,6 +191,9 @@ fn gate_closes_on_quiet_sound_and_opens_on_loud() {
             range_db: 40.0,
             attack_ms: 1.0,
             release_ms: 20.0,
+            close_db: 0.0,
+            hold_ms: 20.0,
+            as_played: false,
         },
     );
     let quiet: Vec<f32> = sine(1_000.0, 1.0).iter().map(|x| x * db_to_gain(-50.0)).collect();
@@ -202,6 +205,73 @@ fn gate_closes_on_quiet_sound_and_opens_on_loud() {
     settings.layers[0].gate.1.ratio = 2.0;
     let under: Vec<f32> = sine(1_000.0, 1.0).iter().map(|x| x * db_to_gain(-40.0)).collect();
     assert_near(tone_db(&run(&settings, under), 1_000.0), -50.0, 1.0, "expander");
+}
+
+#[test]
+fn gate_hears_the_guitar_behind_an_amp() {
+    // A note, then only its hiss, which the drive makes nearly as loud.
+    let mut input: Vec<f32> = sine(220.0, 0.5).iter().map(|x| 0.2 * x).collect();
+    input.resize(RATE as usize, 0.0);
+    for (x, hiss) in input.iter_mut().zip(noise(5, RATE as usize)) {
+        *x += 0.001 * hiss;
+    }
+    let mut settings = with_drive(drive(DriveKind::Distortion, 40.0));
+    let heard = |settings: &Settings| {
+        let output = run(settings, input.clone());
+        (power_db(&output[12_000..20_000]), power_db(&output[36_000..46_000]))
+    };
+    let (note, hiss) = heard(&settings);
+    // After the drive.
+    settings.layers[0].order = {
+        let mut order = Stage::ALL.to_vec();
+        order.retain(|stage| *stage != Stage::Gate);
+        let after = order.iter().position(|stage| *stage == Stage::Drive).unwrap() + 1;
+        order.insert(after, Stage::Gate);
+        order.try_into().unwrap()
+    };
+    settings.layers[0].gate = (
+        true,
+        GateSettings {
+            threshold_db: -40.0,
+            ratio: 20.0,
+            range_db: 60.0,
+            attack_ms: 1.0,
+            release_ms: 50.0,
+            close_db: 0.0,
+            hold_ms: 20.0,
+            as_played: false,
+        },
+    );
+    let (_, through) = heard(&settings);
+    settings.layers[0].gate.1.as_played = true;
+    let (kept, shut) = heard(&settings);
+    assert!(hiss > note - 35.0 && through > hiss - 3.0, "{note}, {hiss}, {through} dB");
+    assert_near(kept, note, 0.2, "the note");
+    assert!(shut < hiss - 40.0, "hiss at {shut} dB, {hiss} without the gate");
+}
+
+#[test]
+fn gate_closes_later_than_it_opens() {
+    let mut settings = all_off();
+    settings.layers[0].gate.0 = true;
+    settings.layers[0].gate.1.threshold_db = -30.0;
+    // Loud, 6 dB under the threshold, then silence and the same quiet sound again.
+    let level = |i: usize| match i / 24_000 {
+        0 => 0.2,
+        2 => 0.0,
+        _ => db_to_gain(-36.0),
+    };
+    let tone = sine(1_000.0, 2.0);
+    let input: Vec<f32> = tone.iter().enumerate().map(|(i, x)| level(i) * x).collect();
+    let quiet = |settings: &Settings| {
+        let output = run(settings, input.clone());
+        [43_000, 91_000].map(|at| power_db(&output[at..at + 4_800]))
+    };
+    let [after, alone] = quiet(&settings);
+    assert_near(after, alone, 1.0, "one threshold");
+    settings.layers[0].gate.1.close_db = 12.0;
+    let [after, alone] = quiet(&settings);
+    assert!(after > alone + 25.0, "rings on at {after} dB, opens at {alone} dB");
 }
 
 #[test]
@@ -1271,15 +1341,66 @@ fn synced_effects_follow_the_song() {
     assert!(left[latency() + 12_240] < 0.02, "on the next beat");
 }
 
+fn width(kind: WidthKind, width: f32, mono_below_hz: f32) -> WidthSettings {
+    WidthSettings { kind, width, mono_below_hz, double_ms: 14.0 }
+}
+
+#[test]
+fn width_makes_a_mono_guitar_wide_and_leaves_it_whole_in_mono() {
+    // Every frequency alike, as single notes fall more to one side or the other.
+    let input: Vec<f32> = noise(4, 4 * RATE as usize).iter().map(|x| 0.2 * x).collect();
+    for kind in [WidthKind::Double, WidthKind::Spread] {
+        let mut settings = all_off();
+        settings.layers[0].width = (true, width(kind, 1.0, 120.0));
+        let [left, right] = run_stereo(&settings, input.clone(), input.clone());
+        let both = |of: fn(f32, f32) -> f32| -> Vec<f32> {
+            left.iter().zip(&right).map(|(left, right)| of(*left, *right)).collect()
+        };
+        let (mid, side) = (both(|l, r| 0.5 * (l + r)), both(|l, r| 0.5 * (l - r)));
+        let apart = power_db(&side) - power_db(&mid);
+        assert!((-12.0..0.0).contains(&apart), "{}: sides {apart} dB", kind as u8);
+        // Neither side louder than the other, nor the whole than before.
+        assert_near(power_db(&left), power_db(&right), 1.5, "balance");
+        let whole = 0.5 * (power_db(&left) + power_db(&right));
+        assert_near(whole, power_db(&input), 1.5, "loudness");
+        assert_near(power_db(&mid), power_db(&input), 3.5, "in mono");
+        // The lows stay the same on both sides.
+        let low = |sound: &[f32]| tone_db_over(sound, 40.0);
+        let tone = sine(40.0, 1.0);
+        let [left, right] = run_stereo(&settings, tone.clone(), tone);
+        let apart: Vec<f32> = left.iter().zip(&right).map(|(l, r)| l - r).collect();
+        assert!(low(&apart[24_000..]) < low(&left[24_000..]) - 12.0, "bass apart");
+    }
+}
+
+#[test]
+fn changing_the_width_type_does_not_click() {
+    let mut settings = all_off();
+    settings.layers[0].width.0 = true;
+    let input: Vec<f32> = sine(220.0, 1.0).iter().map(|x| 0.3 * x).collect();
+    let mut chain = Chain::new(RATE);
+    let mut output = Vec::new();
+    let kinds = [WidthKind::Stereo, WidthKind::Double, WidthKind::Spread, WidthKind::Stereo];
+    for (part, kind) in input.chunks(12_000).zip(kinds) {
+        settings.layers[0].width.1 = width(kind, 1.0, 120.0);
+        let (mut left, mut right) = (part.to_vec(), part.to_vec());
+        chain.process(&settings, &mut left, &mut right, None);
+        output.extend(left);
+    }
+    let most = output[1_000..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    let steady = 0.3 * TAU * 220.0 / RATE;
+    assert!(most < 2.0 * steady, "{most} of {steady}");
+}
+
 #[test]
 fn width_narrows_and_widens_but_keeps_the_bass_centred() {
     let mut settings = all_off();
-    settings.layers[0].width = (true, WidthSettings { width: 0.0, mono_below_hz: 20.0 });
+    settings.layers[0].width = (true, width(WidthKind::Stereo, 0.0, 20.0));
     let [left, right] = run_stereo(&settings, noise(1, 9_600), noise(2, 9_600));
     assert!(left.iter().zip(&right).all(|(left, right)| (left - right).abs() < 1e-6), "not mono");
 
     // Opposite sides: all difference, no middle.
-    settings.layers[0].width.1 = WidthSettings { width: 2.0, mono_below_hz: 300.0 };
+    settings.layers[0].width.1 = width(WidthKind::Stereo, 2.0, 300.0);
     let opposite = |hz: f32| {
         let tone = sine(hz, 1.0);
         let inverted = tone.iter().map(|x| -x).collect();

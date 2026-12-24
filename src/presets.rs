@@ -344,6 +344,7 @@ pub const PRESETS: &[Preset] = &[
             ("ly_lv", 2.0),
             ("gt_on", 1.0),
             ("gt_th", -55.0),
+            ("gt_cl", 6.0),
             ("am_on", 1.0),
             ("am_ty", 1.0),
             ("am_lv", -11.0),
@@ -366,6 +367,7 @@ pub const PRESETS: &[Preset] = &[
             ("ly_lv", -9.5),
             ("gt_on", 1.0),
             ("gt_th", -44.0),
+            ("gt_cl", 6.0),
             ("dr_on", 1.0),
             ("dr_ty", 3.0),
             ("dr_dr", 3.0),
@@ -398,6 +400,7 @@ pub const PRESETS: &[Preset] = &[
             ("ly_lv", -9.5),
             ("gt_on", 1.0),
             ("gt_th", -48.0),
+            ("gt_cl", 6.0),
             ("dr_on", 1.0),
             ("dr_ty", 3.0),
             ("dr_dr", 5.0),
@@ -427,6 +430,7 @@ pub const PRESETS: &[Preset] = &[
             ("ly_lv", -8.5),
             ("gt_on", 1.0),
             ("gt_th", -55.0),
+            ("gt_cl", 6.0),
             ("dr_on", 1.0),
             ("dr_ty", 1.0),
             ("dr_dr", 24.0),
@@ -1426,6 +1430,11 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
         "Tight Metal",
         &[("gt_th", -42.0), ("gt_ra", 20.0), ("gt_rg", 60.0), ("gt_at", 0.5), ("gt_re", 40.0)],
     ),
+    (
+        Stage::Gate,
+        "Behind an Amp",
+        &[("gt_ky", 1.0), ("gt_th", -48.0), ("gt_cl", 8.0), ("gt_ra", 20.0), ("gt_rg", 60.0)],
+    ),
     (Stage::Filter, "Low Pass", &[("fl_hc", 2_000.0)]),
     (Stage::Filter, "High Pass", &[("fl_lc", 200.0)]),
     (Stage::Filter, "Band Pass", &[("fl_lc", 350.0), ("fl_hc", 3_000.0)]),
@@ -1775,6 +1784,8 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
     (Stage::Width, "Narrow", &[("wd_wd", 0.5)]),
     (Stage::Width, "Wide", &[("wd_wd", 1.5)]),
     (Stage::Width, "Very Wide", &[("wd_wd", 2.0), ("wd_mn", 200.0)]),
+    (Stage::Width, "Double Track", &[("wd_ty", 1.0), ("wd_wd", 1.5), ("wd_tm", 18.0)]),
+    (Stage::Width, "Mono to Stereo", &[("wd_ty", 2.0), ("wd_wd", 1.0)]),
 ];
 
 #[cfg(test)]

@@ -105,7 +105,7 @@ pub use trance_gate::{STEPS, TranceGateSettings};
 pub use tremolo::TremoloSettings;
 pub use vocoder::VocoderSettings;
 pub use wah::WahSettings;
-pub use width::WidthSettings;
+pub use width::{LONGEST_DOUBLE_MS, WidthKind, WidthSettings};
 
 /// The first of each effect in the order the sound runs through them, each exactly once.
 pub type Order = [Stage; Stage::ALL.len()];
