@@ -6,6 +6,7 @@ const HIGHEST_HZ: f32 = 1_600.0;
 /// How much sound one estimate compares.
 const WINDOW_SECONDS: f32 = 0.02;
 const INTERVAL_SECONDS: f32 = 0.008;
+const PROMPT_INTERVAL_SECONDS: f32 = 0.004;
 /// How unlike itself a wave may be a period later and still count as a note (YIN's threshold).
 const APERIODICITY: f32 = 0.2;
 /// Quieter sound (-80 dB) is left without a period. Notes fading out are still followed far
@@ -31,8 +32,14 @@ pub struct Tracker {
     smoothing: f32,
     history: Vec<f32>,
     newest: usize,
-    /// The history oldest first, so the comparisons run straight through memory.
+    /// The history in the order it is compared, so that runs straight through memory.
     ordered: Vec<f32>,
+    /// Whether the newest sound is compared with what came before it, not the oldest with what
+    /// came after.
+    prompt: bool,
+    /// Estimates that a note is kept without one, and that an octave takes to be believed.
+    hold: usize,
+    confirm: usize,
     window: usize,
     shortest_lag: usize,
     longest_lag: usize,
@@ -63,6 +70,9 @@ impl Tracker {
             smoothing: (-std::f32::consts::TAU * 2_000.0 / sample_rate).exp(),
             history: vec![0.0; window + longest_lag + 1],
             ordered: vec![0.0; window + longest_lag + 1],
+            prompt: false,
+            hold: HOLD_ESTIMATES,
+            confirm: CONFIRM_ESTIMATES,
             newest: 0,
             window,
             shortest_lag: ((rate / HIGHEST_HZ) as usize).max(2),
@@ -75,6 +85,20 @@ impl Tracker {
             missing: 0,
             candidate: None,
             agreeing: 0,
+        }
+    }
+
+    /// Follows a pitch that never stands still, as voices do: about 15 ms behind instead of 45.
+    pub fn prompt(sample_rate: f32) -> Self {
+        let tracker = Self::new(sample_rate);
+        let rate = sample_rate / tracker.factor as f32;
+        let faster = (INTERVAL_SECONDS / PROMPT_INTERVAL_SECONDS).round() as usize;
+        Self {
+            prompt: true,
+            interval: ((PROMPT_INTERVAL_SECONDS * rate) as usize).max(1),
+            hold: faster * HOLD_ESTIMATES,
+            confirm: faster * CONFIRM_ESTIMATES,
+            ..tracker
         }
     }
 
@@ -111,7 +135,7 @@ impl Tracker {
         };
         let Some(new) = estimate else {
             self.missing += 1;
-            return (!self.quiet && self.missing <= HOLD_ESTIMATES).then_some(current);
+            return (!self.quiet && self.missing <= self.hold).then_some(current);
         };
         self.missing = 0;
         let semitones = 12.0 * (current / new).log2().abs();
@@ -125,7 +149,7 @@ impl Tracker {
             .is_some_and(|candidate| 12.0 * (candidate / new).log2().abs() < OCTAVE_TOLERANCE);
         self.agreeing = if agrees { self.agreeing + 1 } else { 1 };
         self.candidate = Some(new);
-        if self.agreeing >= CONFIRM_ESTIMATES {
+        if self.agreeing >= self.confirm {
             self.candidate = None;
             Some(new)
         } else {
@@ -150,6 +174,9 @@ impl Tracker {
         let (newer, older) = self.history.split_at(self.newest + 1);
         self.ordered[..older.len()].copy_from_slice(older);
         self.ordered[older.len()..].copy_from_slice(newer);
+        if self.prompt {
+            self.ordered.reverse();
+        }
         let x = &self.ordered;
         let first = &x[..self.window];
         let power = first.iter().map(|x| x * x).sum::<f32>() / self.window as f32;
@@ -159,29 +186,29 @@ impl Tracker {
         }
 
         // How much the sound differs from itself `lag` samples later, relative to the average
-        // difference at shorter lags.
+        // difference at shorter lags. The period is at the bottom of the first deep dip, and
+        // nothing beyond it needs working out.
         let mut total = 0.0;
+        let mut dips = false;
         self.difference[0] = 1.0;
         for lag in 1..=self.longest_lag + 1 {
             let later = &x[lag..lag + self.window];
             let difference: f32 = first.iter().zip(later).map(|(a, b)| (a - b) * (a - b)).sum();
             total += difference;
-            self.difference[lag] = if total > 0.0 { difference * lag as f32 / total } else { 1.0 };
-        }
-
-        let mut lag = self.shortest_lag;
-        while lag < self.longest_lag {
-            if self.difference[lag] < APERIODICITY {
-                while lag < self.longest_lag && self.difference[lag + 1] < self.difference[lag] {
-                    lag += 1;
-                }
-                let (before, here, after) =
-                    (self.difference[lag - 1], self.difference[lag], self.difference[lag + 1]);
+            let after = if total > 0.0 { difference * lag as f32 / total } else { 1.0 };
+            self.difference[lag] = after;
+            let bottom = lag - 1;
+            if bottom < self.shortest_lag {
+                continue;
+            }
+            let here = self.difference[bottom];
+            dips |= bottom < self.longest_lag && here < APERIODICITY;
+            if dips && (bottom == self.longest_lag || after >= here) {
+                let before = self.difference[bottom - 1];
                 let bend = before - 2.0 * here + after;
                 let offset = if bend > 0.0 { 0.5 * (before - after) / bend } else { 0.0 };
-                return Some(lag as f32 + offset.clamp(-0.5, 0.5));
+                return Some(bottom as f32 + offset.clamp(-0.5, 0.5));
             }
-            lag += 1;
         }
         None
     }

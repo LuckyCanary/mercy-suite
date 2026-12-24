@@ -114,7 +114,7 @@ impl PitchShifter {
             levels: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
             mix: Smooth::new(sample_rate, 20.0),
             poly: Fader::new(sample_rate),
-            splicer: Splicer::new(sample_rate),
+            splicer: Splicer::new(sample_rate, Tracker::new(sample_rate)),
             dry: std::array::from_fn(|_| DelayLine::new(vocoder.latency())),
             vocoder,
             splicer_stale: false,

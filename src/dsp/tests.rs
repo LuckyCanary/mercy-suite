@@ -2768,6 +2768,172 @@ fn tracker_report() {
     }
 }
 
+/// Pitch worked out with the sound before and after each moment at hand, every 5 ms: the period in
+/// samples and how unlike itself the wave is a period later. Only where it is sure of a note.
+fn sung_pitch(input: &[f32], rate: f32) -> Vec<Option<(f32, f32)>> {
+    const FACTOR: usize = 4;
+    let low = input.as_chunks::<FACTOR>().0.iter().map(|x| x.iter().sum::<f32>() / FACTOR as f32);
+    // Without the rumble below any voice.
+    let keep = (-std::f32::consts::TAU * 60.0 * FACTOR as f32 / rate).exp();
+    let mut slow = 0.0;
+    let x: Vec<f32> = low
+        .map(|x| {
+            slow = x + keep * (slow - x);
+            x - slow
+        })
+        .collect();
+    let rate = rate / FACTOR as f32;
+    let (window, longest) = ((0.03 * rate) as usize, (rate / 65.0) as usize);
+    let shortest = (rate / 1_000.0) as usize;
+    let (step, edge) = (rate / 200.0, window / 2 + longest);
+    let raw: Vec<Option<(f32, f32)>> = (0..(x.len() as f32 / step) as usize)
+        .map(|index| {
+            let middle = (index as f32 * step) as usize;
+            if middle < edge || middle + edge >= x.len() {
+                return None;
+            }
+            let around = &x[middle - window / 2..middle + window / 2];
+            if around.iter().map(|x| x * x).sum::<f32>() / (window as f32) < 3e-5 {
+                return None;
+            }
+            let mut total = 0.0;
+            let mut difference = vec![1.0; longest + 1];
+            for lag in 1..=longest {
+                let start = middle - window / 2 - lag / 2;
+                let (a, b) = (&x[start..start + window], &x[start + lag..start + lag + window]);
+                let sum: f32 = a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum();
+                total += sum;
+                difference[lag] = sum * lag as f32 / total.max(1e-12);
+            }
+            let mut lag = (shortest..longest).find(|lag| difference[*lag] < 0.15)?;
+            while lag + 1 < longest && difference[lag + 1] < difference[lag] {
+                lag += 1;
+            }
+            let (a, b, c) = (difference[lag - 1], difference[lag], difference[lag + 1]);
+            let nudge = (0.5 * (a - c) / (a - 2.0 * b + c).max(1e-9)).clamp(-0.5, 0.5);
+            Some(((lag as f32 + nudge) * FACTOR as f32, b))
+        })
+        .collect();
+    // A single estimate that its neighbours don't bear out isn't sure.
+    (0..raw.len())
+        .map(|at| {
+            let near = &raw[at.checked_sub(3)?..(at + 4).min(raw.len())];
+            let here = raw[at]?;
+            near.iter()
+                .all(|other| other.is_some_and(|o| (12.0 * (o.0 / here.0).log2()).abs() < 1.0))
+                .then_some(here)
+        })
+        .collect()
+}
+
+/// What autotune does to recorded voices, at the 44.1 kHz of the takes in `EIGHTFOLD_AUDIO`:
+/// how often its tracker misses or mistakes the note and how late it is, then how far from a note
+/// the result is, how often it jumps to another for under 60 ms, and how rough it gets.
+/// `EIGHTFOLD_RENDER` names a folder for the results.
+#[test]
+#[ignore]
+fn voice_report() {
+    use super::slot::Effect;
+    const SUNG_RATE: f32 = 44_100.0;
+    const STEP: f32 = SUNG_RATE / 200.0;
+    let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+    let note = |period: f32| 69.0 + 12.0 * (SUNG_RATE / period / 440.0).log2();
+    let median = |mut values: Vec<f32>| -> f32 {
+        values.sort_by(f32::total_cmp);
+        values.get(values.len() / 2).copied().unwrap_or(f32::NAN)
+    };
+    let report = |path: &str| {
+        let take = read_wav(path);
+        let truth = sung_pitch(&take, SUNG_RATE);
+        let sung = truth.iter().flatten().count().max(1) as f32;
+        let mut line = format!("{:>12} sung {:4.0} s", &path[path.len() - 12..], sung / 200.0);
+
+        let share = |count: usize| 100.0 * count as f32 / sung;
+        for (name, mut tracker) in [
+            ("usual", pitch::tracker::Tracker::new(SUNG_RATE)),
+            ("prompt", pitch::tracker::Tracker::prompt(SUNG_RATE)),
+        ] {
+            let mut heard = vec![None; truth.len()];
+            let mut at = 0;
+            for (index, x) in take.iter().enumerate() {
+                tracker.push(*x);
+                if at < heard.len() && index as f32 >= at as f32 * STEP {
+                    heard[at] = tracker.period();
+                    at += 1;
+                }
+            }
+            let apart = |late: usize| -> Vec<Option<f32>> {
+                let pairs = truth.iter().zip(&heard[late..]);
+                pairs
+                    .filter_map(|(t, h)| t.map(|t| h.map(|h| (note(h) - note(t.0)).abs())))
+                    .collect()
+            };
+            let off = |late: usize| median(apart(late).into_iter().flatten().collect());
+            let late = (0..20).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap();
+            let apart = apart(late);
+            line += &format!(
+                " | {name}: late {:2} ms, none {:4.1}%, wrong {:4.1}%",
+                5 * late,
+                share(apart.iter().filter(|x| x.is_none()).count()),
+                share(apart.iter().flatten().filter(|x| **x > 0.7).count())
+            );
+        }
+
+        let tune = |speed_ms: f32, amount: f32| -> Vec<f32> {
+            let mut tuner = pitch::Autotune::new(SUNG_RATE);
+            let scale = Scale { key: 0, notes: 0xfff };
+            let settings = AutotuneSettings { scale, speed_ms, amount, mix: 1.0 };
+            let mut frames: Vec<Frame> = take.iter().map(|x| [*x, *x]).collect();
+            for block in frames.chunks_mut(32) {
+                tuner.process(&settings, block);
+            }
+            frames.iter().map(|frame| frame[0]).collect()
+        };
+        let rough = |pitch: &[Option<(f32, f32)>]| {
+            median(pitch.iter().flatten().map(|p| 10.0 * p.1.max(1e-6).log10()).collect())
+        };
+        line += &format!(" | rough {:5.1} dB", rough(&truth));
+        for (name, speed_ms, amount) in
+            [("through", 0.0, 0.0), ("0 ms", 0.0, 1.0), ("70 ms", 70.0, 1.0)]
+        {
+            let output = tune(speed_ms, amount);
+            let tuned = sung_pitch(&output, SUNG_RATE);
+            let notes: Vec<f32> = tuned.iter().flatten().map(|p| note(p.0)).collect();
+            let cents: Vec<f32> = notes.iter().map(|n| 100.0 * (n - n.round()).abs()).collect();
+            let far = cents.iter().filter(|c| **c > 20.0).count() as f32 / cents.len() as f32;
+            let runs = tuned
+                .chunk_by(|a, b| match (a, b) {
+                    (Some(a), Some(b)) => note(a.0).round() == note(b.0).round(),
+                    (a, b) => a.is_none() && b.is_none(),
+                })
+                .collect::<Vec<_>>();
+            let short = runs
+                .windows(3)
+                .filter(|w| w.iter().all(|run| run[0].is_some()) && w[1].len() < 12)
+                .count() as f32;
+            line += &format!(
+                " | {name}: kept {:3.0}%, off {:4.1} c, >20 c {:4.1}%, jumps {:4.2}/s, rough {:5.1}",
+                share(notes.len()),
+                median(cents),
+                100.0 * far,
+                200.0 * short / notes.len() as f32,
+                rough(&tuned)
+            );
+            if let Ok(folder) = std::env::var("EIGHTFOLD_RENDER") {
+                let take = path.rsplit(['/', '\\']).next().unwrap().trim_end_matches(".wav");
+                let wav = crate::wav::tests::mono(SUNG_RATE as u32, &output);
+                std::fs::write(format!("{folder}/{take} {name}.wav"), wav).unwrap();
+            }
+        }
+        println!("{line}");
+    };
+    std::thread::scope(|scope| {
+        for path in paths.split(';') {
+            scope.spawn(move || report(path));
+        }
+    });
+}
+
 #[test]
 fn sustainer_lets_a_note_go_once_it_has_faded_past_its_hold() {
     let mut settings = all_off();
@@ -4136,6 +4302,33 @@ fn autotune_moves_notes_into_the_scale_at_its_speed() {
     // A note in tune keeps its sound.
     let level = tone_db(&last(&tune(0xfff, 20.0, 1.0, sine(220.0, 2.0))), 220.0);
     assert_near(level, 0.0, 0.5, "in tune");
+}
+
+/// A voice's pitch never stands still, so a tracker that lags behind corrects where it was.
+#[test]
+fn autotune_at_full_speed_flattens_a_wide_vibrato() {
+    let mut settings = all_off();
+    let scale = Scale { key: 9, notes: 1 };
+    settings.layers[0].autotune =
+        (true, AutotuneSettings { scale, speed_ms: 0.0, amount: 1.0, mix: 1.0 });
+    let mut phase = 0.0;
+    let sung: Vec<f32> = (0..(3.0 * RATE) as usize)
+        .map(|i| {
+            let bend = 0.8 * (TAU * 5.5 * i as f32 / RATE).sin();
+            phase = (phase + 220.0 * (bend / 12.0).exp2() / RATE).fract();
+            (1..6).map(|n| (TAU * phase * n as f32).sin() / n as f32).sum::<f32>() * 0.2
+        })
+        .collect();
+    let spread = |sound: &[f32]| {
+        let pitch = sung_pitch(sound, RATE);
+        let mut cents: Vec<f32> =
+            pitch.iter().flatten().map(|p| (1_200.0 * (RATE / p.0 / 220.0).log2()).abs()).collect();
+        assert!(cents.len() > 300, "{} estimates", cents.len());
+        cents.sort_by(f32::total_cmp);
+        cents[cents.len() / 2]
+    };
+    let (before, after) = (spread(&sung), spread(&run(&settings, sung.clone())));
+    assert!(before > 40.0 && after < 0.5 * before, "{before} cents before, {after} after");
 }
 
 /// They work out the second channel only while it differs, which nobody may hear.

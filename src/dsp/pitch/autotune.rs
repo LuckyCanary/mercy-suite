@@ -2,6 +2,7 @@ use super::super::slot::Effect;
 use super::super::smooth::Smooth;
 use super::super::{Frame, lerp};
 use super::mono::Splicer;
+use super::tracker::Tracker;
 use super::{Scale, VOICES};
 
 /// How much closer, in semitones, another note must be before a note already held gives way, so
@@ -35,7 +36,7 @@ impl Autotune {
     pub fn new(sample_rate: f32) -> Self {
         Self {
             sample_rate,
-            splicer: Splicer::new(sample_rate),
+            splicer: Splicer::new(sample_rate, Tracker::prompt(sample_rate)),
             target: None,
             correction: 0.0,
             ratio: Smooth::new(sample_rate, 2.0),

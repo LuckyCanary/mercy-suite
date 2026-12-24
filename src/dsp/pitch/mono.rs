@@ -58,7 +58,7 @@ pub struct Splicer {
 }
 
 impl Splicer {
-    pub fn new(sample_rate: f32) -> Self {
+    pub fn new(sample_rate: f32, tracker: Tracker) -> Self {
         let grain = GRAIN_SECONDS * sample_rate;
         let search = (SEARCH_SECONDS * sample_rate) as usize;
         let span = (MATCH_SECONDS * sample_rate) as usize;
@@ -73,7 +73,7 @@ impl Splicer {
             stride: ((sample_rate / SEARCH_RATE).round() as usize).max(1),
             lines: std::array::from_fn(|_| DelayLine::new(longest as usize + 4)),
             mono: DelayLine::new(longest as usize + 4),
-            tracker: Tracker::new(sample_rate),
+            tracker,
             readers: Default::default(),
         }
     }

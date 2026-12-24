@@ -180,6 +180,9 @@ changed.
   loud and how bright each drive and acoustic guitar makes the takes; after changing one, set its `trim_db` so its
   loudness stays, or every preset with it shifts. `tracker_report` (same way) counts
   how often the pitch tracker briefly loses a ringing note or flips an octave over those takes.
+  `voice_report` (same way, with 44.1 kHz takes of a voice) prints how late and how often wrong the
+  tracker is on them, and how far from a note autotune leaves them. Autotune has the tracker's
+  prompt mode, because a voice moves on within the 45 ms the usual one is late.
 - Pull requests and pushes to `main` run `.github/workflows/ci.yml` on Windows: formatting,
   clippy with warnings as errors, the tests, then pluginval (VST3) and clap-validator (CLAP) on a
   `check-allocs` build.
