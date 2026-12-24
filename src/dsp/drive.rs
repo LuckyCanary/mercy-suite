@@ -5,6 +5,7 @@ use super::shaper::{Curve, Shape};
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
+use super::twins::Twins;
 use super::{Frame, db_to_gain, keep, lerp};
 
 /// The level at which Drive leaves the loudness alone, about -16 dB. That is near the average
@@ -168,6 +169,7 @@ pub struct Drive {
     dc: Coefficients,
     level_keep: f32,
     channels: [Channel; 2],
+    twins: Twins,
 }
 
 #[derive(Clone)]
@@ -215,6 +217,7 @@ impl Drive {
             dc: Coefficients::high_pass(4.0 * sample_rate, DC_HZ, BUTTERWORTH_Q),
             level_keep: keep(sample_rate, LEVEL_MS),
             channels: [channel.clone(), channel],
+            twins: Twins::new(sample_rate),
         }
     }
 }
@@ -245,6 +248,7 @@ impl Effect for Drive {
         self.tone_filter.aim(Coefficients::low_pass(rate, tone_hz, BUTTERWORTH_Q), frames.len());
         let (octave_low_cut, dc) = (self.octave_low_cut, self.dc);
 
+        let count = self.twins.count(frames, &mut self.channels);
         for frame in frames {
             let low_cut = self.low_cut.next();
             let mid = self.mid_filter.next();
@@ -254,7 +258,7 @@ impl Effect for Drive {
             let lopsided = self.lopsided.next();
             let bias = self.bias.next();
             let level = self.level.next() * REFERENCE / voicing.size(drive, lopsided, bias);
-            for (sample, channel) in frame.iter_mut().zip(&mut self.channels) {
+            for (sample, channel) in frame.iter_mut().zip(&mut self.channels[..count]) {
                 let Channel {
                     level: size,
                     oversampled,
@@ -282,6 +286,9 @@ impl Effect for Drive {
                     lerp(dry, offsets.process(&dc, wet), mix)
                 });
             }
+            if count == 1 {
+                frame[1] = frame[0];
+            }
         }
     }
 
@@ -300,6 +307,7 @@ impl Effect for Drive {
         self.low_cut.reset();
         self.mid_filter.reset();
         self.tone_filter.reset();
+        self.twins.reset();
         for channel in &mut self.channels {
             channel.level = 0.0;
             channel.oversampled.reset();

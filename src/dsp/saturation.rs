@@ -3,6 +3,7 @@ use super::shaper::{Curve, Shape};
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
+use super::twins::Twins;
 use super::{Frame, db_to_gain, lerp};
 
 /// The level at which Drive leaves the loudness alone, about -9 dB.
@@ -41,6 +42,7 @@ pub struct Saturation {
     dc: Coefficients,
     mix: Smooth,
     channels: [Channel; 2],
+    twins: Twins,
 }
 
 #[derive(Clone)]
@@ -72,6 +74,7 @@ impl Saturation {
             dc: Coefficients::high_pass(4.0 * sample_rate, DC_HZ, BUTTERWORTH_Q),
             mix: Smooth::new(sample_rate, 20.0),
             channels: [channel.clone(), channel],
+            twins: Twins::new(sample_rate),
         }
     }
 }
@@ -100,6 +103,7 @@ impl Effect for Saturation {
         }
         let dc = self.dc;
 
+        let count = self.twins.count(frames, &mut self.channels);
         for frame in frames {
             let tone = self.tone_filter.next();
             let [raise, lower] = self.shelves.each_mut().map(Glide::next);
@@ -112,7 +116,7 @@ impl Effect for Saturation {
             let driven = REFERENCE * drive;
             let swing = 0.5 * (driven.tanh() + lopsided * (driven / lopsided).tanh());
             let level = REFERENCE / swing;
-            for (sample, channel) in frame.iter_mut().zip(&mut self.channels) {
+            for (sample, channel) in frame.iter_mut().zip(&mut self.channels[..count]) {
                 let Channel { oversampled, tone: filter, shelves, dc: offsets, curve } = channel;
                 *sample = oversampled.process(*sample, |dry| {
                     let input = shelves[0].process(&raise, dry) * drive;
@@ -121,6 +125,9 @@ impl Effect for Saturation {
                     let wet = lerp(wet, offsets.process(&dc, wet), centred);
                     lerp(dry, wet, mix)
                 });
+            }
+            if count == 1 {
+                frame[1] = frame[0];
             }
         }
     }
@@ -133,6 +140,7 @@ impl Effect for Saturation {
         self.shelves.iter_mut().for_each(Glide::reset);
         self.even.reset();
         self.mix.reset();
+        self.twins.reset();
         for channel in &mut self.channels {
             channel.oversampled.reset();
             channel.tone = Svf::default();

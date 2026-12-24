@@ -54,6 +54,7 @@ mod trance_gate;
 mod tremolo;
 pub mod triggers;
 pub mod tuner;
+mod twins;
 mod vocoder;
 mod wah;
 mod width;

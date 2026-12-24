@@ -8,6 +8,7 @@ use super::shaper::{Curve, Shape};
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
+use super::twins::Twins;
 use super::{BLOCK, Frame, db_to_gain, keep, lerp};
 
 /// The level at which Gain and Master leave the loudness alone, as in the drive.
@@ -365,6 +366,7 @@ struct TubeAmp {
     shift_keep: f32,
     sag_keep: f32,
     channels: [Channel; 2],
+    twins: Twins,
 }
 
 #[derive(Clone)]
@@ -413,6 +415,7 @@ impl TubeAmp {
             shift_keep: keep(rate, SHIFT_MS),
             sag_keep: keep(rate, SAG_MS),
             channels: std::array::from_fn(|_| Channel::new(sample_rate)),
+            twins: Twins::new(sample_rate),
         }
     }
 }
@@ -469,6 +472,7 @@ impl TubeAmp {
         }
         let (shift_keep, sag_keep) = (self.shift_keep, self.sag_keep);
 
+        let count = self.twins.count(frames, &mut self.channels);
         for frame in frames {
             let [low_cut, high_cut, bass, mid, treble, resonance, lift] =
                 self.filters.each_mut().map(Glide::next);
@@ -480,7 +484,7 @@ impl TubeAmp {
             let lopsided = self.lopsided.next();
             let sag = self.sag.next();
             let mix = self.mix.next();
-            for (sample, channel) in frame.iter_mut().zip(&mut self.channels) {
+            for (sample, channel) in frame.iter_mut().zip(&mut self.channels[..count]) {
                 let Channel { size, oversampled, filters, stages, between: gaps, power, load } =
                     channel;
                 *sample = oversampled.process(*sample, |dry| {
@@ -511,6 +515,9 @@ impl TubeAmp {
                     lerp(level * output, dry, 1.0 - mix)
                 });
             }
+            if count == 1 {
+                frame[1] = frame[0];
+            }
         }
     }
 
@@ -528,6 +535,7 @@ impl TubeAmp {
         }
         self.tone.iter_mut().chain(&mut self.speaker).for_each(Smooth::reset);
         self.filters.iter_mut().chain(&mut self.between).for_each(Glide::reset);
+        self.twins.reset();
         for channel in &mut self.channels {
             channel.oversampled.reset();
             channel.filters = Default::default();

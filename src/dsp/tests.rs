@@ -2181,9 +2181,9 @@ fn tail_cost() {
 fn copy_cost() {
     let mut input = plucks(4.0);
     input.iter_mut().for_each(|x| *x += 1e-4);
-    let percent = |params: &EightfoldParams, chain: &mut Chain| {
+    let percent = |params: &EightfoldParams, chain: &mut Chain, right: f32| {
         let (mut left, mut right) =
-            (input.clone(), input.iter().map(|x| 0.9 * x).collect::<Vec<_>>());
+            (input.clone(), input.iter().map(|x| right * x).collect::<Vec<_>>());
         let start = std::time::Instant::now();
         for (left, right) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
             chain.process(&params.settings(120.0), left, right, None);
@@ -2201,7 +2201,7 @@ fn copy_cost() {
         (params, chain)
     };
     let (params, mut chain) = empty();
-    let nothing = percent(&params, &mut chain);
+    let nothing = percent(&params, &mut chain, 0.9);
     println!("no effects: {nothing:.2}%");
     const COUNT: usize = 4;
     for stage in Stage::ALL {
@@ -2216,8 +2216,11 @@ fn copy_cost() {
         params.set_copies(0, copies);
         COUNTING.with(|on| on.set(false));
         let megabytes = BYTES.with(std::cell::Cell::get) as f64 / COUNT as f64 / 1e6;
-        let load = (percent(&params, &mut chain) - nothing) / COUNT as f64;
-        println!("{stage:?}: {load:.2}%, {megabytes:.2} MB");
+        let [load, mono] = [0.9, 1.0].map(|right| {
+            chain.reset();
+            (percent(&params, &mut chain, right) - nothing) / COUNT as f64
+        });
+        println!("{stage:?}: {load:.2}%, {mono:.2}% in mono, {megabytes:.2} MB");
     }
 }
 
@@ -3611,4 +3614,26 @@ fn autotune_moves_notes_into_the_scale_at_its_speed() {
     // A note in tune keeps its sound.
     let level = tone_db(&last(&tune(0xfff, 20.0, 1.0, sine(220.0, 2.0))), 220.0);
     assert_near(level, 0.0, 0.5, "in tune");
+}
+
+/// They work out the second channel only while it differs, which nobody may hear.
+#[test]
+fn clipping_effects_sound_the_same_in_mono_and_stereo() {
+    let second = RATE as usize;
+    let guitar = plucks(5.0);
+    let other = noise(5, guitar.len());
+    // The same on both sides, then apart, then the same for long enough to join again.
+    let mut right = guitar.clone();
+    right[second..2 * second].copy_from_slice(&other[second..2 * second]);
+    let mut cases = [all_off(), all_off(), all_off()];
+    cases[0].layers[0].amp = amp(AmpKind::HighGain, 24.0, 6.0);
+    cases[1].layers[0].drive = (true, drive(DriveKind::Fuzz, 24.0));
+    cases[2].layers[0].saturation = (true, SATURATION);
+    for (index, settings) in cases.iter().enumerate() {
+        let [_, played] = run_stereo(settings, guitar.clone(), right.clone());
+        // Beside silence both channels are always worked out.
+        let [_, expected] = run_stereo(settings, vec![0.0; right.len()], right.clone());
+        let most = played.iter().zip(&expected).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(most < 1e-5, "case {index} is off by {most}");
+    }
 }
