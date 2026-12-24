@@ -51,7 +51,10 @@ USE
 - CPU at the bottom right is how much of the time it has the plugin needs.
   Size next to it makes the whole window larger or smaller, also next time.
 - Delay and Tremolo: "Sync" follows the project tempo. T is triplet, D is
-  dotted. Delay's Modulation adds a tape-like wobble to the echoes.
+  dotted. Delay's Modulation adds a tape-like wobble to the echoes. Its
+  Tape and Analog types thicken and darken them, Head 2 adds an echo in
+  between for dotted rhythms, and Ducking keeps them out of your way
+  while you play.
 - Wah: "Envelope" makes the filter follow how hard you play (an envelope
   filter). Without it, the filter sweeps by itself at the Rate (an auto-wah).
 - Split and Return: a Split sends the sound two ways. One goes on along the

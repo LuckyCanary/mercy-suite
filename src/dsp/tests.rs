@@ -1438,20 +1438,103 @@ fn saturation_adds_harmonics_but_no_aliasing() {
     }
 }
 
+/// Only the echoes, every quarter of a second.
+fn echoes(kind: DelayKind, feedback: f32) -> DelaySettings {
+    DelaySettings {
+        kind,
+        seconds: 0.25,
+        feedback,
+        tone_hz: 20_000.0,
+        mix: 1.0,
+        ping_pong: false,
+        modulation: 0.0,
+        low_cut_hz: 60.0,
+        ducking: 0.0,
+        second_head: 0.0,
+        second_place: 0.75,
+    }
+}
+
+#[test]
+fn tape_and_analog_echoes_darken_and_thicken() {
+    let echo = |kind, hz: f32, level: f32, number: usize| {
+        let mut settings = all_off();
+        settings.layers[0].delay = (true, echoes(kind, 0.9));
+        let mut input: Vec<f32> = sine(hz, 0.2).iter().map(|x| level * x).collect();
+        input.resize(RATE as usize * 2, 0.0);
+        let start = latency() + number * RATE as usize / 4 + 2_400;
+        run(&settings, input)[start..start + 4_800].to_vec()
+    };
+    let lost = |kind| {
+        let level = |hz: f32| tone_db_over(&echo(kind, hz, 0.02, 3), hz);
+        level(500.0) - level(4_000.0)
+    };
+    let [digital, tape, analog] =
+        [DelayKind::Digital, DelayKind::Tape, DelayKind::Analog].map(lost);
+    assert!(
+        digital < 1.0 && tape > digital + 3.0 && analog > tape + 10.0,
+        "{digital} {tape} {analog}"
+    );
+
+    let third = |kind, number| {
+        let echo = echo(kind, 500.0, 0.5, number);
+        tone_db_over(&echo, 1_500.0) - tone_db_over(&echo, 500.0)
+    };
+    assert!(third(DelayKind::Digital, 5) < -60.0, "digital bends");
+    assert!(third(DelayKind::Tape, 1) > -40.0, "{}", third(DelayKind::Tape, 1));
+    assert!(third(DelayKind::Tape, 5) > third(DelayKind::Tape, 1) + 3.0, "doesn't thicken");
+}
+
+#[test]
+fn echoes_duck_and_the_second_head_falls_in_between() {
+    let mut settings = all_off();
+    settings.layers[0].delay = (true, echoes(DelayKind::Digital, 0.0));
+    let mut click = impulse(1.0);
+    settings.layers[0].delay.1.second_head = 0.5;
+    let at = |output: &[f32], seconds: f32| {
+        let place = latency() + (seconds * RATE) as usize;
+        output[place - 5..place + 5].iter().fold(0.0f32, |most, x| most.max(x.abs()))
+    };
+    let output = run(&settings, click.clone());
+    let peak = click.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!(at(&output, 0.1875) > 0.3 * peak, "{} at the second head", at(&output, 0.1875));
+    assert!(at(&output, 0.4375) < 0.01 * peak, "the second head repeats");
+    click.clear();
+
+    // While the note lasts its echo steps back; what comes after it is over doesn't.
+    settings.layers[0].delay.1.second_head = 0.0;
+    let mut input: Vec<f32> = sine(500.0, 1.0).iter().map(|x| 0.2 * x).collect();
+    input.resize(RATE as usize * 2, 0.0);
+    let echo = |settings: &Settings| {
+        let output = run(settings, input.clone());
+        power_db(&output[latency() + 24_000..latency() + 40_000])
+    };
+    let open = echo(&settings);
+    settings.layers[0].delay.1.ducking = 0.5;
+    assert_near(echo(&settings), open - 12.0, 1.0, "ducked by half of 24 dB");
+}
+
+#[test]
+fn changing_the_delay_type_does_not_click() {
+    let mut settings = all_off();
+    let input: Vec<f32> = sine(220.0, 1.5).iter().map(|x| 0.3 * x).collect();
+    let mut chain = Chain::new(RATE);
+    let mut output = Vec::new();
+    let kinds = [DelayKind::Digital, DelayKind::Tape, DelayKind::Analog];
+    for (part, kind) in input.chunks(24_000).zip(kinds) {
+        settings.layers[0].delay = (true, echoes(kind, 0.0));
+        let (mut left, mut right) = (part.to_vec(), part.to_vec());
+        chain.process(&settings, &mut left, &mut right, None);
+        output.extend(left);
+    }
+    let most = output[16_000..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    assert!(most < 1.5 * 0.3 * TAU * 220.0 / RATE, "jumps by {most}");
+}
+
 #[test]
 fn echoes_arrive_on_time_and_swap_sides() {
     let mut settings = all_off();
-    settings.layers[0].delay = (
-        true,
-        DelaySettings {
-            seconds: 0.25,
-            feedback: 0.5,
-            tone_hz: 20_000.0,
-            mix: 1.0,
-            ping_pong: false,
-            modulation: 0.0,
-        },
-    );
+    settings.layers[0].delay = (true, echoes(DelayKind::Digital, 0.5));
     let peak_at = |samples: &[f32], seconds: f32| {
         let expected = (seconds * RATE) as usize + latency();
         let near = &samples[expected - 100..expected + 100];

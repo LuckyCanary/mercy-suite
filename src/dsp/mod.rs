@@ -75,7 +75,7 @@ pub use chorus::ChorusSettings;
 pub use compressor::CompressorSettings;
 pub use convolver::Convolver;
 pub use crusher::CrusherSettings;
-pub use delay::{DelaySettings, MAX_DELAY_SECONDS};
+pub use delay::{DelayKind, DelaySettings, MAX_DELAY_SECONDS};
 pub use drive::{DriveKind, DriveSettings};
 pub use eq::EqSettings;
 pub use filter::FilterSettings;

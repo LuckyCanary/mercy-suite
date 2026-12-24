@@ -13,15 +13,15 @@ use crate::dsp::subchain::Amount;
 use crate::dsp::{
     AcousticKind, AcousticSettings, AmpKind, AmpSettings, AutotuneSettings, BodyKind, CabinetKind,
     CabinetSettings, Capture, ChorusSettings, CompressorSettings, Convolver, CrusherSettings,
-    Cycles, DelaySettings, DriveKind, DriveSettings, EffectSettings, EqSettings, FilterKind,
-    FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT,
-    HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT, LayerSettings,
-    LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order, PhaserSettings,
-    PitchSettings, PumpSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings,
-    RingMode, RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings, SplitSettings,
-    Stage, SustainerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings,
-    TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings, Wave, WidthKind,
-    WidthSettings, convolver,
+    Cycles, DelayKind, DelaySettings, DriveKind, DriveSettings, EffectSettings, EqSettings,
+    FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings,
+    HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT,
+    LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order,
+    PhaserSettings, PitchSettings, PumpSettings, ReturnSettings, ReverbKind, ReverbSettings,
+    RingModSettings, RingMode, RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings,
+    SplitSettings, Stage, SustainerSettings, SwellSettings, SynthFilterSettings,
+    SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings,
+    Wave, WidthKind, WidthSettings, convolver,
 };
 use crate::files::{self, FileSlot};
 use crate::modulation::{
@@ -848,9 +848,9 @@ fn files_key(layer: usize) -> String {
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 13] = [
-    "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_",
-    "sv_bd", "sv_dy",
+const LATER: [&str; 18] = [
+    "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm",
+    "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1684,6 +1684,16 @@ pub struct DelayParams {
     pub ping_pong: BoolParam,
     #[id = "dl_mx"]
     pub mix: FloatParam,
+    #[id = "dl_ty"]
+    pub kind: EnumParam<DelayType>,
+    #[id = "dl_lc"]
+    pub low_cut: FloatParam,
+    #[id = "dl_dk"]
+    pub ducking: FloatParam,
+    #[id = "dl_h2"]
+    pub second_head: FloatParam,
+    #[id = "dl_hp"]
+    pub second_place: FloatParam,
 }
 
 #[derive(Params)]
@@ -2157,6 +2167,26 @@ impl WaveShape {
             Self::Sine => Wave::Sine,
             Self::Tine => Wave::Tine,
             Self::Bell => Wave::Bell,
+        }
+    }
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum DelayType {
+    #[id = "dig"]
+    Digital,
+    #[id = "tap"]
+    Tape,
+    #[id = "ana"]
+    Analog,
+}
+
+impl DelayType {
+    fn kind(self) -> DelayKind {
+        match self {
+            Self::Digital => DelayKind::Digital,
+            Self::Tape => DelayKind::Tape,
+            Self::Analog => DelayKind::Analog,
         }
     }
 }
@@ -3650,6 +3680,11 @@ impl EffectKnobs for DelayParams {
             modulation: percent(&name("Delay Modulation"), 0.0),
             ping_pong: BoolParam::new(name("Delay Ping-pong"), false),
             mix: percent(&name("Delay Mix"), 0.2),
+            kind: EnumParam::new(name("Delay Type"), DelayType::Digital),
+            low_cut: hertz(&name("Delay Low Cut"), 60.0, 20.0, 1_000.0),
+            ducking: percent(&name("Delay Ducking"), 0.0),
+            second_head: percent(&name("Delay Head 2"), 0.0),
+            second_place: percent_between(&name("Delay Head 2 Place"), 0.75, 0.1, 0.95),
         }
     }
 
@@ -3667,6 +3702,11 @@ impl EffectKnobs for DelayParams {
                 mix: self.mix.value(),
                 ping_pong: self.ping_pong.value(),
                 modulation: self.modulation.value(),
+                kind: self.kind.value().kind(),
+                low_cut_hz: self.low_cut.value(),
+                ducking: self.ducking.value(),
+                second_head: self.second_head.value(),
+                second_place: self.second_place.value(),
             },
         )
     }

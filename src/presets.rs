@@ -1715,6 +1715,7 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
         Stage::Delay,
         "Dark Tape",
         &[
+            ("dl_ty", 1.0),
             ("dl_sy", 0.0),
             ("dl_ms", 380.0),
             ("dl_fb", 0.5),
@@ -1722,6 +1723,21 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
             ("dl_md", 0.5),
             ("dl_mx", 0.3),
         ],
+    ),
+    (
+        Stage::Delay,
+        "Analog Pedal",
+        &[("dl_ty", 2.0), ("dl_sy", 0.0), ("dl_ms", 330.0), ("dl_fb", 0.45), ("dl_mx", 0.35)],
+    ),
+    (
+        Stage::Delay,
+        "Two Heads",
+        &[("dl_ty", 1.0), ("dl_dv", 8.0), ("dl_h2", 0.8), ("dl_fb", 0.4), ("dl_mx", 0.35)],
+    ),
+    (
+        Stage::Delay,
+        "Ducked",
+        &[("dl_dv", 8.0), ("dl_dk", 0.6), ("dl_lc", 200.0), ("dl_fb", 0.45), ("dl_mx", 0.45)],
     ),
     (Stage::Delay, "Solo", &[("dl_sy", 0.0), ("dl_ms", 440.0), ("dl_fb", 0.35), ("dl_mx", 0.25)]),
     (Stage::Reverb, "Small Room", &[("rv_pd", 5.0), ("rv_sz", 0.25), ("rv_dc", 0.6)]),

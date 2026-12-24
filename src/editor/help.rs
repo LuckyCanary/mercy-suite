@@ -166,6 +166,27 @@ const MORE: &[(&str, &str, &str)] = &[
     ),
     (
         "Delay",
+        "Type",
+        "Tape and Analog thicken and darken with every repeat, more the louder you play, so long feedback blends in instead of piling up.",
+    ),
+    (
+        "Delay",
+        "Place 2",
+        "75% makes dotted rhythms, 67% triplets and 50% falls right in the middle. Turn Head 2 up to hear it.",
+    ),
+    (
+        "Delay",
+        "Head 2",
+        "Like the extra playback head of a tape echo. It is heard once for every echo, but not repeated itself.",
+    ),
+    ("Delay", "Ducking", "Lets you use loud, long echoes without them covering fast playing."),
+    (
+        "Delay",
+        "Low cut",
+        "60 Hz only takes out rumble. Around 300 Hz the echoes sit behind the guitar.",
+    ),
+    (
+        "Delay",
         "Feedback",
         "0% is a single echo. High settings go on and build up under your playing.",
     ),
@@ -947,6 +968,11 @@ pub fn of(stage: Stage) -> &'static Help {
                 ("Feedback", "How many echoes there are."),
                 ("Tone", "Darkens each echo further."),
                 ("Modulation", "A tape-like wobble in the echoes."),
+                ("Type", "Clean digital echoes, warm tape, or the dark ones of analog pedals."),
+                ("Low cut", "Thins out the lows of each echo further, so they don't get muddy."),
+                ("Head 2", "The level of a second echo in between, for rhythms."),
+                ("Place 2", "Where the second echo falls, as a share of the time to the first."),
+                ("Ducking", "The echoes step back while you play and rise in the gaps."),
             ],
         },
         Stage::Reverb => &Help {
