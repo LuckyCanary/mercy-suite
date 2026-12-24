@@ -602,14 +602,66 @@ fn a_split_has_another_path_that_holds_no_splits() {
     window.click(chorus);
     let members = params.members(0, &Link::First(Stage::Split));
     assert_eq!(members.iter().map(CopyParams::stage).collect::<Vec<_>>(), [Stage::Chorus]);
+}
 
-    // Its effects can be clicked on its cable too.
-    let back = window.centre_of("Back to layer 1");
-    window.click(back);
+#[test]
+fn effects_on_a_cable_work_like_tiles() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    for name in ["Split", "Drive", "Phaser", "Return"] {
+        let entry = window.entry(name);
+        window.click(entry);
+        window.frame(vec![]);
+    }
+    let split = Link::First(Stage::Split);
+    let on_path =
+        || -> Vec<Stage> { params.members(0, &split).iter().map(CopyParams::stage).collect() };
+    // From the list onto the cable.
+    let (chorus, cable) = (window.entry("Chorus"), window.tile("+ Add"));
+    window.drag(chorus, cable);
+    assert_eq!(on_path(), [Stage::Chorus]);
+    assert!(!params.layers[0].chorus.on.value());
+    window.on_card("Chorus");
+
+    // One in the chain goes there with its settings and what moves it.
+    let knob = moves(&window, &Link::First(Stage::Drive), "dr_dr").target;
+    params.assign(0, Assignment::new(Source::Envelope, knob, 0.5));
+    let (drive, chorus) = (window.tile("Drive"), window.tile("Chorus"));
+    window.drag(drive, chorus + vec2(15.0, 0.0));
+    window.frame(vec![]);
+    assert_eq!(on_path(), [Stage::Chorus, Stage::Drive]);
+    assert!(!params.layers[0].drive.on.value(), "it is not heard twice");
+    let drive = Link::Copy(params.members(0, &split)[1].knobs.clone());
+    assert_eq!(moves(&window, &drive, "dr_dr").pulls, [(Source::Envelope, 0.5)]);
+
+    // New ones go behind the selected one, but a split stays in the chain.
     let chorus = window.tile("Chorus");
     window.click(chorus);
-    window.centre_of("Other path of Split 1");
-    window.on_card("Chorus");
+    let eq = window.entry("EQ");
+    window.click(eq);
+    assert_eq!(on_path(), [Stage::Chorus, Stage::Eq, Stage::Drive]);
+    let duplicate = window.on_card("Duplicate");
+    window.click(duplicate);
+    assert_eq!(on_path(), [Stage::Chorus, Stage::Eq, Stage::Eq, Stage::Drive]);
+    let remove = window.on_card("Remove");
+    window.click(remove);
+    assert_eq!(on_path().len(), 3);
+
+    // Back into the chain, by hand and by the menu.
+    let (chorus, reverb) = (window.tile("Chorus"), window.tile("Reverb"));
+    window.drag(chorus, reverb);
+    assert_eq!(on_path(), [Stage::Eq, Stage::Drive]);
+    let drive = window.tile("Drive");
+    window.right_click(drive);
+    let out = window.centre_of("Move to the chain");
+    window.click(out);
+    assert_eq!(on_path(), [Stage::Eq]);
+    let eq = window.tile("EQ");
+    // Long enough after the last click not to count as a third.
+    window.time += 1.0;
+    window.click(eq);
+    window.click(eq);
+    window.centre_of("Other path of Split");
 }
 
 #[test]
@@ -1643,6 +1695,14 @@ fn draw_pages() {
     let back = window.centre_of("Back to layer 1");
     window.click(back);
     save(&mut window, "chain-path");
+    let (delay, lane) = (window.tile("Delay"), window.on_card("Phaser"));
+    window.frame(vec![Event::PointerMoved(delay)]);
+    window.frame(vec![button(delay, true)]);
+    window.frame(vec![Event::PointerMoved(lane + vec2(60.0, 0.0))]);
+    window.frame(vec![Event::PointerMoved(lane + vec2(40.0, 0.0))]);
+    save(&mut window, "path-drag");
+    window.frame(vec![button(lane + vec2(40.0, 0.0), false)]);
+    save(&mut window, "path-dropped");
     let tile = window.tile("Reverb");
     window.frame(vec![Event::PointerMoved(tile)]);
     window.frame(vec![button(tile, true)]);

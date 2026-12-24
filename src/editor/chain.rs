@@ -85,6 +85,8 @@ pub struct Chain {
     leaving: [Vec<(Stage, f64)>; LAYERS],
     /// Since when the page says that there was no room for a copy.
     refused: Option<f64>,
+    /// Whether the selected effect was just put somewhere, which may be out of sight.
+    reveals: bool,
     /// In seconds, as of this frame.
     now: f64,
 }
@@ -103,6 +105,8 @@ enum Action {
     /// To a place among the effects shown.
     Move(Link, usize),
     Add(Stage, usize),
+    /// To a place among the effects on the path of a split.
+    PutOnPath(Held, Link, usize),
 }
 
 impl Chain {
@@ -169,8 +173,15 @@ impl Chain {
         let name = |link: &Link| {
             all.iter().position(|other| other == link).map_or("", |index| names[index].as_str())
         };
+        // The effects on a path can be selected where its split is shown.
+        let path_of = |link: &Link| {
+            let holder = params.subchain_with(layer, link)?.holder;
+            (holder.stage() == Stage::Split && links.contains(&holder)).then_some(holder)
+        };
         let selected = match self.selected[layer].take() {
-            Some(Selected::Link(link)) if !links.contains(&link) => None,
+            Some(Selected::Link(link)) if !links.contains(&link) && path_of(&link).is_none() => {
+                None
+            }
             before => before,
         }
         .or_else(|| links.first().cloned().map(Selected::Link));
@@ -196,15 +207,25 @@ impl Chain {
         let area =
             Rect::from_min_size(top_left + vec2(LIST_WIDTH + GAP, 0.0), vec2(CHAIN_WIDTH, height));
         // New effects go behind the selected one, where the eye already is.
+        let on_path = match &selected {
+            Some(Selected::Link(link)) if inside.is_none() => path_of(link).map(|holder| {
+                let members = params.members(layer, &holder);
+                let place = members.iter().position(|copy| Link::Copy(copy.knobs.clone()) == *link);
+                (holder, place.map_or(0, |place| place + 1))
+            }),
+            _ => None,
+        };
         let next = match &selected {
             Some(Selected::Link(link)) => {
+                let link = on_path.as_ref().map_or(link, |(holder, _)| holder);
                 links.iter().position(|other| other == link).map_or(0, |index| index + 1)
             }
             _ => links.len(),
         };
         // Why adding one more would fail or be too much, or what the effect does.
         let hint = |stage: Stage| {
-            let adds_copy = inside.is_some() || links.contains(&Link::First(stage));
+            let adds_copy =
+                inside.is_some() || on_path.is_some() || links.contains(&Link::First(stage));
             if adds_copy && !params.has_room(layer, 1) {
                 FULL
             } else if !bars.has_room_for(params, cost::of_stage(stage)) {
@@ -214,6 +235,11 @@ impl Chain {
             }
         };
         self.draw_list(ui, hand, list, inside.is_some(), next, &hint, &mut held, &mut action);
+        if let (Some(Action::Add(stage, _)), Some((holder, place))) = (&action, on_path)
+            && goes_on_paths(*stage)
+        {
+            action = Some(Action::PutOnPath(Held::New(*stage), holder, place));
+        }
         let shown = Shown { links: &links, name: &name, inside: inside.as_ref() };
         self.draw_tiles(ui, hand, area, layer, &shown, selected.as_ref(), bars, held, &mut action);
 
@@ -222,6 +248,7 @@ impl Chain {
             list.right_bottom() + vec2(CHAIN_WIDTH + GAP, 0.0),
         );
         draw_detail(ui, hand, detail, layer, &shown, selected.as_ref(), menus, bars, &mut action);
+        self.reveals = false;
         self.selected[layer] = selected;
         self.inside[layer] = inside;
         if let Some(action) = action {
@@ -255,7 +282,7 @@ impl Chain {
         let words = self.search.to_lowercase();
         // A path holds no paths of its own. Another split in the chain gives one more.
         let matches = |stage: &Stage| {
-            !(is_inside && matches!(stage, Stage::Split | Stage::Return))
+            (!is_inside || goes_on_paths(*stage))
                 && stage_name(*stage).to_lowercase().contains(words.trim())
         };
         if search.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
@@ -418,31 +445,99 @@ impl Chain {
                     {
                         held = Some((Held::Link(link.clone()), pointer, response.drag_stopped()));
                     }
-                    response.context_menu(|ui| {
-                        let on = link.switch(&hand.params.layers[layer]).value();
-                        if menu_entry(ui, if on { "Switch off" } else { "Switch on" }) {
-                            *action = Some(Action::Switch(link.clone()));
-                        }
-                        if inside.is_none()
-                            && link.stage() != Stage::Return
-                            && menu_entry(ui, "Open subchain")
-                        {
-                            *action = Some(Action::Open(Some(link.clone())));
-                        }
-                        if index < fixed {
-                            return;
-                        }
-                        if inside.is_some() && menu_entry(ui, "Move out of the subchain") {
-                            *action = Some(Action::MoveOut(link.clone()));
-                        }
-                        if menu_entry(ui, "Duplicate") {
-                            *action = Some(Action::Duplicate(link.clone()));
-                        }
-                        if menu_entry(ui, "Remove") {
-                            *action = Some(Action::Remove(link.clone()));
-                        }
-                    });
+                    let on = link.switch(settings).value();
+                    let place = match (inside, index < fixed) {
+                        (None, _) => Place::Layer,
+                        (_, true) => Place::Holder,
+                        _ => Place::Subchain,
+                    };
+                    response.context_menu(|ui| draw_menu(ui, link, on, place, action));
                 }
+
+                // The paths at rest, with the effects on them.
+                let mut lanes = Vec::new();
+                for route in &resting {
+                    let holder = &links[route.from];
+                    let spans = grid.spans(route, links.len());
+                    let chips = path_chips(ui, hand, layer, name, holder, &spans, None);
+                    for chip in &chips {
+                        let Some(link) = &chip.link else {
+                            let id = link_id(holder).with("path");
+                            let response = ui.interact(chip.place, id, Sense::click());
+                            hand.explain(&response, PATH);
+                            if response.clicked() {
+                                *action = Some(Action::Open(Some(holder.clone())));
+                            }
+                            continue;
+                        };
+                        let sense = Sense::click_and_drag();
+                        let response = ui.interact(chip.place, link_id(link), sense);
+                        let about = help::of(link.stage());
+                        hand.notes.help.set(Some(about));
+                        let stage = stage_name(link.stage());
+                        hand.notes.point(&response, Kind::Tile, stage, about.about);
+                        hand.notes.help.set(None);
+                        if response.clicked() {
+                            *action = Some(Action::Select(Selected::Link(link.clone())));
+                        }
+                        if response.double_clicked() {
+                            *action = Some(Action::OpenAt(holder.clone(), link.clone()));
+                        }
+                        if let Some(pointer) = response.interact_pointer_pos()
+                            && (response.dragged() || response.drag_stopped())
+                        {
+                            let dropped = response.drag_stopped();
+                            held = Some((Held::Link(link.clone()), pointer, dropped));
+                        }
+                        response.context_menu(|ui| {
+                            draw_menu(ui, link, chip.on, Place::Path(holder), action);
+                        });
+                    }
+                    lanes.push((holder, spans, chips));
+                }
+                if self.reveals
+                    && let Some(Selected::Link(link)) = selected
+                {
+                    let mut chips = lanes.iter().flat_map(|(.., chips)| chips);
+                    let chip = chips.find(|chip| chip.link.as_ref() == Some(link));
+                    let tile = links.iter().position(|other| other == link);
+                    let place = chip.map(|chip| chip.place);
+                    if let Some(place) = place.or_else(|| Some(grid.tile(tile?))) {
+                        ui.scroll_to_rect(place.expand(6.0), None);
+                    }
+                }
+
+                // The path the pointer is on with something for it, and the place there.
+                let target = held.as_ref().and_then(|(what, pointer, _)| {
+                    let goes = match what {
+                        Held::New(stage) => goes_on_paths(*stage),
+                        Held::Link(link) => {
+                            goes_on_paths(link.stage())
+                                && hand.params.members(layer, link).is_empty()
+                        }
+                    };
+                    let is_on = |span: &&Span| span.area().contains(*pointer);
+                    let (holder, spans, chips) = lanes
+                        .iter()
+                        .filter(|_| goes && rect.contains(*pointer))
+                        .find(|(_, spans, _)| spans.iter().any(|span| is_on(&span)))?;
+                    let y = spans.iter().find(is_on)?.y;
+                    let is_before = |chip: &&Chip| {
+                        let at = chip.place.center();
+                        at.y < y - 1.0 || (at.y < y + 1.0 && at.x < pointer.x)
+                    };
+                    let is_other = |chip: &&Chip| match (what, &chip.link) {
+                        (Held::Link(link), Some(other)) => link != other,
+                        (_, other) => other.is_some(),
+                    };
+                    let place = if chips.iter().all(|chip| chip.link.is_none()) {
+                        // Behind those that one chip stands for.
+                        hand.params.members(layer, holder).len()
+                    } else {
+                        chips.iter().filter(is_other).filter(is_before).count()
+                    };
+                    Some((*holder, place))
+                });
 
                 // While one is held, the others make room for it.
                 let mut order: Vec<Option<usize>> = (0..links.len()).map(Some).collect();
@@ -456,14 +551,20 @@ impl Chain {
                     if let Some(from) = from {
                         order.remove(from);
                     }
-                    let to = grid.nearest(*pointer, order.len() + 1).max(fixed);
-                    if *dropped {
-                        *action = Some(match what {
-                            Held::Link(link) => Action::Move(link.clone(), to),
-                            Held::New(stage) => Action::Add(*stage, to),
-                        });
+                    if let Some((holder, place)) = target {
+                        if *dropped {
+                            *action = Some(Action::PutOnPath(what.clone(), holder.clone(), place));
+                        }
+                    } else {
+                        let to = grid.nearest(*pointer, order.len() + 1).max(fixed);
+                        if *dropped {
+                            *action = Some(match what {
+                                Held::Link(link) => Action::Move(link.clone(), to),
+                                Held::New(stage) => Action::Add(*stage, to),
+                            });
+                        }
+                        order.insert(to, None);
                     }
-                    order.insert(to, None);
                 }
 
                 // The one held is drawn as if it was dropped already, with its path.
@@ -481,14 +582,25 @@ impl Chain {
                 let routes = routes(&turns);
                 let grid = Grid::new(origin, order.len() + 1, order.len(), &routes);
                 for route in &routes {
-                    let holder = order[route.from].map(|of| &links[of]);
-                    let is_picked =
-                        matches!(selected, Some(Selected::Link(link)) if Some(link) == holder);
+                    let holder = match (order[route.from], &held) {
+                        (Some(of), _) => Some(&links[of]),
+                        (None, Some((Held::Link(link), ..))) => Some(link),
+                        _ => None,
+                    };
+                    let place = target.filter(|(on, _)| Some(*on) == holder).map(|(_, at)| at);
+                    let is_picked = place.is_some()
+                        || matches!(selected, Some(Selected::Link(link)) if Some(link) == holder);
                     let spans = grid.spans(route, order.len());
                     draw_route(ui, &grid, route, &spans, order.len(), is_picked);
-                    if let Some(holder) = holder {
-                        let idle = held.is_none();
-                        draw_path_effects(ui, hand, layer, name, holder, &spans, idle, action);
+                    let Some(holder) = holder else { continue };
+                    let moving = held.as_ref().map(|(what, ..)| (what, place));
+                    for chip in path_chips(ui, hand, layer, name, holder, &spans, moving) {
+                        let is_selected = matches!(
+                            selected,
+                            Some(Selected::Link(link)) if Some(link) == chip.link.as_ref()
+                        );
+                        let is_hovered = held.is_none() && ui.rect_contains_pointer(chip.place);
+                        chip.draw(ui, is_selected, is_hovered);
                     }
                 }
                 for (index, of) in order.iter().enumerate() {
@@ -614,11 +726,22 @@ impl Chain {
     fn act(&mut self, hand: Hand, layer: usize, shown: &[Link], action: Action) {
         let params = hand.params;
         let inside = self.inside[layer].clone();
+        // An effect on a path is looked after there, also where the whole layer is shown.
+        let around = match &action {
+            Action::Duplicate(link) | Action::Remove(link) => params.subchain_with(layer, link),
+            _ => None,
+        };
+        let around = around.map(|subchain| subchain.holder).or_else(|| inside.clone());
+        let shown = &match around {
+            Some(_) => level(params, layer, &Self::shown(params, layer), around.as_ref()),
+            None => shown.to_vec(),
+        };
         let more = match &action {
             Action::Duplicate(link) => 1 + params.members(layer, link).len(),
             Action::Add(stage, _) => {
                 usize::from(inside.is_some() || shown.contains(&Link::First(*stage)))
             }
+            Action::PutOnPath(Held::New(_) | Held::Link(Link::First(_)), ..) => 1,
             _ => 0,
         };
         self.refused = None;
@@ -626,7 +749,8 @@ impl Chain {
             self.refused = Some(self.now);
             return;
         }
-        let spot = Spot { layer, shown, inside: inside.as_ref() };
+        let spot = Spot { layer, shown, inside: around.as_ref() };
+        self.reveals = !matches!(action, Action::Select(_) | Action::Switch(_));
         match action {
             Action::Select(selected) => self.selected[layer] = Some(selected),
             Action::Open(holder) => {
@@ -669,21 +793,13 @@ impl Chain {
                 if self.selected[layer] == Some(Selected::Link(link.clone())) {
                     self.selected[layer] = neighbour.cloned().map(Selected::Link);
                 }
-                if let Link::First(stage) = &link {
-                    params.show(layer, *stage, false);
-                    let switch = params.layers[layer].switch(*stage);
-                    if switch.value() {
-                        self.leaving[layer].push((*stage, self.now));
-                        hand.change(switch.into(), 0.0);
-                    }
-                }
-                params.remove(layer, &link);
-                hand.mark_edit();
+                self.take_out(hand, layer, &link);
             }
             Action::Move(link, to) => spot.place(hand, &link, to, Vec::new(), &[]),
             Action::MoveOut(link) => {
                 let shown = level(params, layer, &Self::shown(params, layer), None);
-                let holder = shown.iter().position(|other| Some(other) == inside.as_ref());
+                let holder = params.subchain_with(layer, &link).map(|subchain| subchain.holder);
+                let holder = shown.iter().position(|other| Some(other) == holder.as_ref());
                 let spot = Spot { layer, shown: &shown, inside: None };
                 spot.place(hand, &link, holder.map_or(0, |at| at + 1), Vec::new(), &[]);
                 self.inside[layer] = None;
@@ -701,7 +817,96 @@ impl Chain {
                 }
                 self.selected[layer] = Some(Selected::Link(link));
             }
+            Action::PutOnPath(what, holder, place) => {
+                let first = match &what {
+                    Held::Link(link) if !link.is_copy() => Some(link),
+                    _ => None,
+                };
+                let link = match &what {
+                    Held::New(stage) => Link::new_copy(*stage),
+                    // Paths hold nothing but copies, so one takes the place of the first.
+                    Held::Link(link) if first.is_some() => link.duplicate(&params.layers[layer]),
+                    Held::Link(link) => link.clone(),
+                };
+                let twins: Vec<(Link, Link)> =
+                    first.map(|first| (first.clone(), link.clone())).into_iter().collect();
+                let spot = Spot { layer, shown, inside: Some(&holder) };
+                spot.place(hand, &link, place + 1, Vec::new(), &twins);
+                if let Some(first) = first {
+                    self.take_out(hand, layer, first);
+                }
+                self.selected[layer] = Some(Selected::Link(link));
+            }
         }
+    }
+
+    /// Takes an effect out of the layer, along with its subchain.
+    fn take_out(&mut self, hand: Hand, layer: usize, link: &Link) {
+        let params = hand.params;
+        if let Link::First(stage) = link {
+            params.show(layer, *stage, false);
+            let switch = params.layers[layer].switch(*stage);
+            if switch.value() {
+                self.leaving[layer].push((*stage, self.now));
+                hand.change(switch.into(), 0.0);
+            }
+        }
+        params.remove(layer, link);
+        hand.mark_edit();
+    }
+}
+
+/// Whether an effect can be on a path, which has no paths of its own.
+fn goes_on_paths(stage: Stage) -> bool {
+    !matches!(stage, Stage::Split | Stage::Return)
+}
+
+/// Where an effect is shown.
+#[derive(Clone, Copy)]
+enum Place<'a> {
+    Layer,
+    /// In front of its own subchain.
+    Holder,
+    Subchain,
+    /// On the cable of this split.
+    Path(&'a Link),
+}
+
+fn draw_menu(ui: &mut Ui, link: &Link, on: bool, place: Place, action: &mut Option<Action>) {
+    if menu_entry(ui, if on { "Switch off" } else { "Switch on" }) {
+        *action = Some(Action::Switch(link.clone()));
+    }
+    let open = match place {
+        Place::Layer if link.stage() == Stage::Split => {
+            Some(("Open other path", Action::Open(Some(link.clone()))))
+        }
+        Place::Layer if link.stage() != Stage::Return => {
+            Some(("Open subchain", Action::Open(Some(link.clone()))))
+        }
+        Place::Path(holder) => {
+            Some(("Open this path", Action::OpenAt(holder.clone(), link.clone())))
+        }
+        _ => None,
+    };
+    if let Some((text, open)) = open
+        && menu_entry(ui, text)
+    {
+        *action = Some(open);
+    }
+    let out = match place {
+        Place::Holder => return,
+        Place::Layer => None,
+        Place::Subchain => Some("Move out of the subchain"),
+        Place::Path(_) => Some("Move to the chain"),
+    };
+    if out.is_some_and(|text| menu_entry(ui, text)) {
+        *action = Some(Action::MoveOut(link.clone()));
+    }
+    if menu_entry(ui, "Duplicate") {
+        *action = Some(Action::Duplicate(link.clone()));
+    }
+    if menu_entry(ui, "Remove") {
+        *action = Some(Action::Remove(link.clone()));
     }
 }
 
@@ -819,7 +1024,14 @@ fn place_inside(before: &[CopyParams], holder: &Link, link: &Link, to: usize) ->
     let subchain = known.and_then(|copy| copy.within.clone());
     let subchain = subchain.unwrap_or_else(|| Subchain::new(holder.clone(), 1.0));
     let copy = before.iter().find(|copy| is_it(copy)).cloned();
-    let copy = copy.unwrap_or_else(|| CopyParams::new_within(knobs.clone(), subchain));
+    let copy = match copy {
+        // It may come from the layer or another subchain.
+        Some(mut copy) => {
+            (copy.after, copy.within) = (None, Some(subchain));
+            copy
+        }
+        None => CopyParams::new_within(knobs.clone(), subchain),
+    };
     let others = before.iter().filter(|copy| !is_it(copy)).cloned();
     let (mut members, mut copies): (Vec<_>, Vec<_>) =
         others.partition(|copy| copy.is_within(holder));
@@ -977,6 +1189,14 @@ struct Span {
     y: f32,
 }
 
+impl Span {
+    /// Where something can be dropped onto the path.
+    fn area(&self) -> Rect {
+        let half = LANE_HEIGHT / 2.0;
+        Rect::from_min_max(pos2(self.left, self.y - half), pos2(self.right, self.y + half))
+    }
+}
+
 /// Where the tiles go, row by row, with lanes below each row for the paths that pass it.
 struct Grid {
     origin: Pos2,
@@ -1123,75 +1343,93 @@ fn draw_route(
     }
 }
 
-/// The effects on a path, on its cable. A click opens the path.
-#[expect(clippy::too_many_arguments, reason = "the state of one frame")]
-fn draw_path_effects<'a>(
+/// An effect on the cable of its path, or what stands for all of them.
+struct Chip {
+    place: Rect,
+    text: String,
+    color: Color32,
+    on: bool,
+    /// Whether it shows where the effect held would go.
+    is_new: bool,
+    /// None for one that opens the path.
+    link: Option<Link>,
+}
+
+impl Chip {
+    fn draw(&self, ui: &Ui, is_selected: bool, is_hovered: bool) {
+        let round = CHIP_HEIGHT / 2.0;
+        let body = if is_hovered || is_selected { theme::TRACK } else { theme::RAISED };
+        ui.painter().rect_filled(self.place, round, body);
+        let width = if is_selected { 2.5 } else { 1.5 };
+        let color = if self.is_new { theme::ACCENT } else { self.color };
+        let edge = Stroke::new(width, theme::dim_unless(self.on, color));
+        ui.painter().rect_stroke(self.place, round, edge, StrokeKind::Inside);
+        ui.painter().text(
+            self.place.center(),
+            Align2::CENTER_CENTER,
+            &self.text,
+            theme::small(),
+            if self.on { theme::TEXT } else { theme::TEXT_WEAK },
+        );
+    }
+}
+
+/// The effects on a path, on its cable. What is held is only there if it has a place among them.
+fn path_chips<'a>(
     ui: &Ui,
     hand: Hand,
     layer: usize,
     name: &dyn Fn(&Link) -> &'a str,
     holder: &Link,
     spans: &[Span],
-    idle: bool,
-    action: &mut Option<Action>,
-) {
+    held: Option<(&Held, Option<usize>)>,
+) -> Vec<Chip> {
     let settings = &hand.params.layers[layer];
-    let color = color_of(Stage::Split);
-    let open = || Action::Open(Some(holder.clone()));
-    let members = hand.params.members(layer, holder);
-    let mut chips: Vec<(String, Color32, bool, Action)> = members
-        .iter()
-        .map(|copy| {
-            let link = Link::Copy(copy.knobs.clone());
-            let color = if hand.params.is_left_out(layer, &link) {
-                theme::WARNING
-            } else {
-                color_of(link.stage())
-            };
-            let on = link.switch(settings).value();
-            (name(&link).to_owned(), color, on, Action::OpenAt(holder.clone(), link))
-        })
-        .collect();
-    if chips.is_empty() {
-        chips.push(("+ Add".to_owned(), color, true, open()));
-    }
-    let fit = |texts: &[&str]| {
-        let widths: Vec<f32> = texts.iter().map(|text| chip_width(ui, text)).collect();
-        fit_chips(spans, &widths)
+    let chip = |text: String, link: Option<Link>| Chip {
+        place: Rect::NOTHING,
+        text,
+        color: match &link {
+            Some(link) if hand.params.is_left_out(layer, link) => theme::WARNING,
+            _ => color_of(link.as_ref().map_or(Stage::Split, Link::stage)),
+        },
+        on: link.as_ref().is_none_or(|link| link.switch(settings).value()),
+        is_new: false,
+        link,
     };
-    let texts: Vec<&str> = chips.iter().map(|(text, ..)| text.as_str()).collect();
-    let mut places = fit(&texts);
+    let members = hand.params.members(layer, holder);
+    let links = members.iter().map(|copy| Link::Copy(copy.knobs.clone()));
+    let is_held = |link: &Link| matches!(held, Some((Held::Link(held), _)) if held == link);
+    let mut chips: Vec<Chip> = links
+        .filter(|link| !is_held(link))
+        .map(|link| chip(name(&link).to_owned(), Some(link)))
+        .collect();
+    let mut is_target = false;
+    if let Some((what, Some(place))) = held {
+        let text = match what {
+            Held::Link(link) => name(link),
+            Held::New(stage) => stage_name(*stage),
+        };
+        is_target = true;
+        let new = Chip { is_new: true, ..chip(text.to_owned(), None) };
+        chips.insert(place.min(chips.len()), new);
+    }
+    let count = chips.len();
+    if count == 0 {
+        chips.push(chip("+ Add".to_owned(), None));
+    }
     // Where there is no room for all, one stands for them.
-    let count = members.len();
-    for text in [format!("{count} effects"), format!("+{count}")] {
-        if places.is_none() {
-            places = fit(&[&text]);
-            chips = vec![(text, color, true, open())];
+    let short = [format!("{count} effects"), format!("+{count}")];
+    let short = short.map(|text| vec![Chip { is_new: is_target, ..chip(text, None) }]);
+    for mut chips in std::iter::once(chips).chain(short) {
+        let widths: Vec<f32> = chips.iter().map(|chip| chip_width(ui, &chip.text)).collect();
+        if let Some(places) = fit_chips(spans, &widths) {
+            for (chip, place) in chips.iter_mut().zip(places) {
+                chip.place = place;
+            }
+            return chips;
         }
     }
-    for (index, (place, (text, color, on, wanted))) in
-        places.into_iter().flatten().zip(chips).enumerate()
-    {
-        let id = link_id(holder).with(("path", index));
-        let sense = if idle { Sense::click() } else { Sense::hover() };
-        let response = ui.interact(place, id, sense);
-        hand.explain(&response, PATH);
-        let is_hovered = idle && response.hovered();
-        let body = if is_hovered { theme::TRACK } else { theme::RAISED };
-        ui.painter().rect_filled(place, CHIP_HEIGHT / 2.0, body);
-        let edge = Stroke::new(1.5, theme::dim_unless(on, color));
-        ui.painter().rect_stroke(place, CHIP_HEIGHT / 2.0, edge, StrokeKind::Inside);
-        ui.painter().text(
-            place.center(),
-            Align2::CENTER_CENTER,
-            text,
-            theme::small(),
-            if on { theme::TEXT } else { theme::TEXT_WEAK },
-        );
-        if response.clicked() {
-            *action = Some(wanted);
-        }
-    }
+    Vec::new()
 }
 
 /// Places for chips of these widths along a path, or None if they need more room.
@@ -1332,7 +1570,7 @@ fn draw_detail(
         "Adds a copy with the same settings behind it."
     };
     let mut buttons = Vec::new();
-    if shown.inside.is_none() {
+    if shown.inside.is_none() && params.subchain_with(layer, link).is_none() {
         let (what, hint) = match link.stage() {
             Stage::Split => ("Other path", PATH),
             _ => ("Subchain", SUBCHAIN),

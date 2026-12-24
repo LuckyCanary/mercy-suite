@@ -124,7 +124,8 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
         "A Split sends the sound two ways: on along the chain, and down a path of its own. \
          Double-click the Split to put effects on that path. A Return further along adds both up. \
          Add more Splits for more paths. The cables below the tiles show \
-         where each path leaves and comes back, with its effects on it: click one to open the path.",
+         where each path leaves and comes back, with its effects on it. Those work like tiles, and you can \
+         drag effects onto a cable and off it.",
     ),
     (
         Topic::Chain,
