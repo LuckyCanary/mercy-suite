@@ -92,6 +92,12 @@ impl Sound {
         Self::parse(params.sound_name(layer), &write_sound(params, layer, None))
     }
 
+    /// What a built-in sound is for.
+    pub fn about(&self) -> Option<&'static str> {
+        self.bank?;
+        PRESETS.iter().find(|preset| preset.name == self.name).map(|preset| preset.about)
+    }
+
     fn target(&self, id: &str, param: ParamPtr) -> f32 {
         // SAFETY: callers pass settings of parameters they hold a reference to.
         unsafe {
@@ -486,33 +492,13 @@ impl Library {
                 .any(|sound| sound.bank.is_some() && sound.name.to_lowercase() == name)
     }
 
-    /// The presets for one effect: those saved for it, the built-in ones, then what each whole sound does with it,
-    /// leaving out repeats and the defaults.
+    /// The presets made for one effect: those saved for it, then the built-in ones.
     pub fn for_effect(&self, layer: &LayerParams, link: &Link) -> Vec<(&Sound, Targets)> {
-        let stage = link.stage();
         let (settings, switch, files) = (link.knobs(layer), link.switch(layer), link.files(layer));
-        let mut found: Vec<(&Sound, Targets)> = self
-            .effects
-            .iter()
-            .filter(|(of, _)| *of == stage)
+        let own = self.effects.iter().chain(&self.built_in);
+        own.filter(|(of, _)| *of == link.stage())
             .map(|(_, sound)| (sound, sound.effect_values(&settings, switch, files.clone())))
-            .collect();
-        let own = found.len();
-        let plain = default_effect(layer, link);
-        let equal = |a: &Targets, b: &Targets| {
-            a.knobs.iter().zip(&b.knobs).all(|(a, b)| same(a.1, b.1))
-                && a.files.iter().zip(&b.files).all(|(a, b)| a.1 == b.1)
-        };
-        let built_in = self.built_in.iter().filter(|(of, _)| *of == stage).map(|(_, sound)| sound);
-        let whole = self.sounds.iter().filter(|sound| sound.uses(layer, stage));
-        for sound in built_in.chain(whole) {
-            let targets = sound.effect_values(&settings, switch, files.clone());
-            let known = found[own..].iter().any(|(_, other)| equal(other, &targets));
-            if !known && !equal(&plain, &targets) {
-                found.push((sound, targets));
-            }
-        }
-        found
+            .collect()
     }
 
     pub fn is_saved(&self, stage: Stage, sound: &Sound) -> bool {
@@ -638,7 +624,7 @@ pub(crate) mod tests {
         library.save(&params, 0, None, "Mine").unwrap();
         let text = std::fs::read_to_string(folder.0.join("Mine.preset")).unwrap();
         assert!(!text.contains(INSTRUMENT_ID), "{text}");
-        for name in ["Default", "Jet Flanger", "Mine"] {
+        for name in ["Default", "Modern Metal", "Mine"] {
             set(&sound(&library, name).targets(&params, 0).knobs);
             assert!((gain.value() - 30.0).abs() < 0.01, "{name} set it to {}", gain.value());
             assert!(sound(&library, name).is_set(&params, 0), "{name} counts it as a change");
@@ -684,12 +670,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn every_effect_has_presets_to_choose_from() {
+    fn every_effect_has_presets_made_for_it() {
         let library = Library::open(None);
         let params = EightfoldParams::default();
         for stage in Stage::ALL {
-            let count = library.for_effect(&params.layers[0], &Link::First(stage)).len();
-            assert!(count >= 3, "{}: {count}", stage_name(stage));
+            let found = library.for_effect(&params.layers[0], &Link::First(stage));
+            assert!(found.len() >= 3, "{}: {}", stage_name(stage), found.len());
+            for (index, (sound, _)) in found.iter().enumerate() {
+                assert!(sound.bank.is_none(), "{} is a whole sound", sound.name);
+                assert!(found[..index].iter().all(|(other, _)| other.name != sound.name));
+            }
         }
     }
 
@@ -698,7 +688,9 @@ pub(crate) mod tests {
         assert_eq!(clean_name(" ../My: \"Lead\"?. "), "My Lead");
         assert_eq!(clean_name(".."), "");
         let library = Library::open(None);
-        assert!(!library.is_free("slapback") && !library.is_free("") && library.is_free("Mine"));
+        assert!(
+            !library.is_free("modern metal") && !library.is_free("") && library.is_free("Mine")
+        );
     }
 
     #[test]

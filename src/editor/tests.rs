@@ -361,7 +361,7 @@ fn choosing_a_preset_sets_what_differs() {
     let mut window = Window::new();
     let menu = window.centre_of("Presets");
     window.click(menu);
-    let preset = window.centre_of("Slapback");
+    let preset = window.centre_of("Country Clean");
     window.click(preset);
     let requests = window.requests();
     let set = |name: &str| {
@@ -370,7 +370,7 @@ fn choosing_a_preset_sets_what_differs() {
             .find(|(action, found, _)| *action == "set" && found == name)
             .map(|set| set.2)
     };
-    assert_eq!(set("Reverb On"), Some(0.0), "{requests:?}");
+    assert_eq!(set("Amp On"), Some(1.0), "{requests:?}");
     assert_eq!(set("Delay Sync"), Some(0.0));
     assert_eq!(set("Delay On"), None, "already on by default");
 }
@@ -1152,7 +1152,7 @@ fn clicking_a_layer_shows_its_effects_and_only_its_light_switches_it() {
 fn a_preset_fills_the_layer_shown_and_leaves_the_others_alone() {
     let mut window = Window::new();
     window.editor.layer = 1;
-    let index = window.editor.library.find("Slapback").unwrap();
+    let index = window.editor.library.find("Country Clean").unwrap();
     let host = GuiContext::new(window.host.clone());
     window.editor.handle(Some(Request::Load(index)), &host);
     let requests = window.requests();
@@ -1223,11 +1223,11 @@ fn searching_narrows_the_sounds() {
     window.click(menu);
     let search = window.centre_of("Search");
     window.click(search);
-    window.frame(vec![Event::Text("SLAP".to_owned())]);
+    window.frame(vec![Event::Text("ECHOES".to_owned())]);
     let listed = window.editor.browser.listed(&window.editor.library);
     assert!(!listed.is_empty());
     for index in listed {
-        assert!(window.editor.library.sounds[index].name.to_lowercase().contains("slap"));
+        assert!(window.editor.library.sounds[index].name.to_lowercase().contains("echoes"));
     }
 }
 
@@ -1253,21 +1253,21 @@ fn an_effects_menu_sets_only_that_effect() {
 fn a_stack_is_named_after_its_sounds() {
     let mut window = Window::new();
     let host = GuiContext::new(window.host.clone());
-    for name in ["Slapback", "Large Hall", "Large Hall"] {
+    for name in ["Country Clean", "Shimmer Hall", "Shimmer Hall"] {
         let index = window.editor.library.find(name).unwrap();
         window.editor.handle(Some(Request::Add(index)), &host);
     }
-    assert_eq!(window.editor.params.sound_name(0), "Slapback + Large Hall");
+    assert_eq!(window.editor.params.sound_name(0), "Country Clean + Shimmer Hall");
 }
 
 #[test]
 fn the_names_of_the_sounds_are_saved_with_the_project() {
     let window = Window::new();
-    window.editor.params.set_sound_name(0, "Slapback".to_owned());
+    window.editor.params.set_sound_name(0, "Country Clean".to_owned());
     let saved = window.editor.params.serialize_fields();
     let params = EightfoldParams::default();
     params.deserialize_fields(&saved);
-    assert_eq!(params.sound_name(0), "Slapback");
+    assert_eq!(params.sound_name(0), "Country Clean");
     params.deserialize_fields(&Default::default());
     assert_eq!(params.sound_name(0), "");
 }

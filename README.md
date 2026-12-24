@@ -29,13 +29,14 @@ changed.
   what they point at by its name in the window, so a renamed control needs its lesson changed too.
 
 - Presets: `PRESETS` in `presets.rs` are whole sounds, by the parameter ids of the first layer, and
-  `EFFECT_PRESETS` settings of a single effect. The menu on an effect's card also offers what each
-  whole sound does with that effect, so an effect only needs its own where that is little. What
+  `EFFECT_PRESETS` settings of a single effect, which are all that the menu on its card offers:
+  first even steps through its main knob, then the uses people look for by name. Whole sounds are
+  few, each for a use of its own, and named and grouped by that use, not by players or songs. What
   users save are text files in `%APPDATA%\Mercy Suite\Presets`, single effects in a folder of the
   effect's name (`library.rs`). They hold only what differs from the defaults, one more reason not
   to change a default. The name of the sound each layer plays is saved with the project.
-  Those in Genres, Players and Songs come from what is known of the rigs, not from recordings. Their
-  `ly_lv` brings each to 7 dB below the input where the playing is loud, by `preset_report`.
+  Their `ly_lv` brings each to 6 or 7 dB below the input where the playing is loud, by
+  `preset_report`, except for tunings and those that leave the guitar mostly as it is.
   Stacking one on a layer (`Sound::add_chain`) leaves what plays there: an effect that is already on
   joins as a copy behind it, unless it is there with the same settings. Only the amp and the cabinet
   are replaced. The order stays the layer's, and its level becomes the lower of the two.

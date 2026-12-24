@@ -122,22 +122,37 @@ impl Browser {
         ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                for line in listed.chunks(COLUMNS) {
-                    let size = vec2(list.width(), LINE_HEIGHT);
-                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                    for (column, index) in line.iter().enumerate() {
-                        let width = rect.width() / COLUMNS as f32;
-                        let left = rect.left() + column as f32 * width;
-                        let tile = Rect::from_min_size(
-                            pos2(left, rect.top()),
-                            vec2(width - GAP, LINE_HEIGHT - 2.0),
+                let bank = |index: &usize| library.sounds[*index].bank;
+                let groups: Vec<_> = listed.chunk_by(|a, b| bank(a) == bank(b)).collect();
+                for group in &groups {
+                    if groups.len() > 1 {
+                        let size = vec2(list.width(), LINE_HEIGHT + GAP);
+                        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                        ui.painter().text(
+                            rect.left_bottom() - vec2(0.0, 4.0),
+                            Align2::LEFT_BOTTOM,
+                            bank(&group[0]).map_or("Yours", Bank::name),
+                            theme::small(),
+                            theme::TEXT,
                         );
-                        if ui.rect_contains_pointer(tile) {
-                            hovered = Some(*index);
+                    }
+                    for line in group.chunks(COLUMNS) {
+                        let size = vec2(list.width(), LINE_HEIGHT);
+                        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                        for (column, index) in line.iter().enumerate() {
+                            let width = rect.width() / COLUMNS as f32;
+                            let left = rect.left() + column as f32 * width;
+                            let tile = Rect::from_min_size(
+                                pos2(left, rect.top()),
+                                vec2(width - GAP, LINE_HEIGHT - 2.0),
+                            );
+                            if ui.rect_contains_pointer(tile) {
+                                hovered = Some(*index);
+                            }
+                            let selected = library.sounds[*index].name == current;
+                            request = draw_sound(ui, notes, library, *index, selected, tile)
+                                .or(request.take());
                         }
-                        let selected = library.sounds[*index].name == current;
-                        request = draw_sound(ui, notes, library, *index, selected, tile)
-                            .or(request.take());
                     }
                 }
             });
@@ -149,7 +164,11 @@ impl Browser {
                 let sound = &library.sounds[index];
                 let effects: Vec<_> =
                     sound.effects(&params.layers[layer]).into_iter().map(stage_name).collect();
-                let text = format!("{}: {}", sound.name, effects.join(", "));
+                let effects = effects.join(", ");
+                let text = match sound.about() {
+                    Some(about) => format!("{about} ({effects})"),
+                    None => format!("{}: {effects}", sound.name),
+                };
                 if bars.has_room_for(params, sound.cost(&params.layers[layer])) {
                     text
                 } else {

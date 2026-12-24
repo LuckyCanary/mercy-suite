@@ -155,14 +155,15 @@ USE
 - Output Trim above 0 dB can push the sound past the limiter's ceiling.
 - If the knobs seem stuck, the plugin is bypassed in the DAW: Reaper stops
   running a bypassed plugin.
-- Tuning presets (Half Step Down, Whole Step Down, C/B/A Standard) shift
+- Tuning presets (Half Step Down to A Standard, under Bass & Tunings) shift
   the whole guitar down, chords included. They delay the sound by 85 ms,
   which Reaper makes up for on playback but which you feel when
   monitoring live. A single string can't be retuned in software, so for
-  drop tunings tune your low E to D yourself and use Drop C, B or A (from
-  Drop D).
+  drop tunings tune your low E to D yourself, then use Whole Step Down for
+  drop C, Drop B (from Drop D), or B Standard for drop A.
 - "Presets" at the top opens every sound: search, or pick a bank on the
-  left. Click one to load it into the layer you have selected. The arrows
+  left. Point at one to read what it is for, and click it to load it into
+  the layer you have selected. The arrows
   beside the name go through the sounds listed. A * means you have changed
   something since.
 - "A / B" at the top keeps the sound as A and lets you change a copy, B.
@@ -172,8 +173,8 @@ USE
 - To stack sounds, click the + beside one: it brings its own effects and
   leaves the others you already have alone.
 - The small arrow on each effect's title has presets for that effect only,
-  so you can build a sound one effect at a time. The list stays open while
-  you try them.
+  such as Light, Medium and Heavy, so you can build a sound one effect at a
+  time. The list stays open while you try them.
 - To save your own, type a name at the top right of the Presets page, or at
   the bottom of an effect's list. They are kept in %APPDATA%\Mercy Suite\Presets
   and appear in every project.
