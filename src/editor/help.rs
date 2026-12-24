@@ -132,6 +132,24 @@ const MORE: &[(&str, &str, &str)] = &[
         "Low cut",
         "Lows clip into mud first, so cutting them before the preamp keeps riffs tight.",
     ),
+    (
+        "Wah",
+        "Manual",
+        "For moving the wah yourself: automate Position, or connect a macro or another source to it.",
+    ),
+    (
+        "Wah",
+        "Position",
+        "Halfway, held still, gives the nasal tone of a pedal left standing there.",
+    ),
+    (
+        "Wah",
+        "Type",
+        "Pedal is full at the heel and sharp at the toe, and keeps some of the lows, so notes don't get thin.",
+    ),
+    ("Wah", "Down", "Every pick starts dark and opens up as the note fades."),
+    ("Wah", "Attack", "Short quacks on every pick. Longer opens after it, more like a foot would."),
+    ("Wah", "Release", "Short is ready for the next note. Long closes with the ringing chord."),
     ("Wah", "Low", "Lower starts darker and gives a deeper, longer sweep."),
     ("Wah", "High", "Higher opens brighter and gives a wider sweep."),
     (
@@ -715,6 +733,12 @@ pub fn of(stage: Stage) -> &'static Help {
             controls: &[
                 ("Envelope", "Follows how hard you play instead of sweeping by itself."),
                 ("Sensitivity", "How softly you can play and still open the filter."),
+                ("Manual", "Stays where Position puts it, like a foot on the pedal."),
+                ("Position", "Where the pedal is, from heel to toe."),
+                ("Type", "A plain filter, or the changing peak of a wah pedal."),
+                ("Down", "Closes when you play harder instead of opening."),
+                ("Attack", "How fast it follows a new note."),
+                ("Release", "How slowly it goes back as the note fades."),
                 ("Rate", "How fast it sweeps."),
                 ("Low", "Where the sweep starts, closed."),
                 ("High", "Where the sweep ends, wide open."),

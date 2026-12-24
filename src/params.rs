@@ -20,8 +20,8 @@ use crate::dsp::{
     PhaserSettings, PitchSettings, PumpSettings, ReturnSettings, ReverbKind, ReverbSettings,
     RingModSettings, RingMode, RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings,
     SplitSettings, Stage, SustainerSettings, SwellSettings, SynthFilterSettings,
-    SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings,
-    Wave, WidthKind, WidthSettings, convolver,
+    SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahMover,
+    WahSettings, Wave, WidthKind, WidthSettings, convolver,
 };
 use crate::files::{self, FileSlot};
 use crate::modulation::{
@@ -848,9 +848,10 @@ fn files_key(layer: usize) -> String {
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 18] = [
-    "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm",
-    "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 24] = [
+    "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2",
+    "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_",
+    "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1282,6 +1283,18 @@ pub struct WahParams {
     pub resonance: FloatParam,
     #[id = "wh_mx"]
     pub mix: FloatParam,
+    #[id = "wh_ty"]
+    pub kind: EnumParam<WahType>,
+    #[id = "wh_mn"]
+    pub manual: BoolParam,
+    #[id = "wh_ps"]
+    pub position: FloatParam,
+    #[id = "wh_dn"]
+    pub down: BoolParam,
+    #[id = "wh_at"]
+    pub attack: FloatParam,
+    #[id = "wh_re"]
+    pub release: FloatParam,
 }
 
 #[derive(Params)]
@@ -2172,6 +2185,14 @@ impl WaveShape {
 }
 
 #[derive(Enum, Clone, Copy, PartialEq)]
+pub enum WahType {
+    #[id = "flt"]
+    Filter,
+    #[id = "ped"]
+    Pedal,
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
 pub enum DelayType {
     #[id = "dig"]
     Digital,
@@ -2936,6 +2957,12 @@ impl EffectKnobs for WahParams {
             high: hertz(&name("Wah High"), 2_500.0, 500.0, 8_000.0),
             resonance: q(&name("Wah Resonance"), 3.0, 0.7, 10.0),
             mix: percent(&name("Wah Mix"), 1.0),
+            kind: EnumParam::new(name("Wah Type"), WahType::Filter),
+            manual: BoolParam::new(name("Wah Manual"), false),
+            position: percent(&name("Wah Position"), 0.5),
+            down: BoolParam::new(name("Wah Down"), false),
+            attack: milliseconds(&name("Wah Attack"), 4.0, 1.0, 300.0),
+            release: milliseconds(&name("Wah Release"), 80.0, 10.0, 1_000.0),
         }
     }
 
@@ -2943,7 +2970,16 @@ impl EffectKnobs for WahParams {
         (
             self.on.value(),
             WahSettings {
-                envelope: self.envelope.value(),
+                pedal: self.kind.value() == WahType::Pedal,
+                mover: if self.manual.value() {
+                    WahMover::Position(self.position.value())
+                } else if self.envelope.value() {
+                    WahMover::Envelope { down: self.down.value() }
+                } else {
+                    WahMover::Sweep
+                },
+                attack_ms: self.attack.value(),
+                release_ms: self.release.value(),
                 rate_hz: self.rate.value(),
                 sensitivity: self.sensitivity.value(),
                 low_hz: self.low.value(),

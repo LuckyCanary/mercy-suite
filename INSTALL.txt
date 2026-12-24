@@ -57,6 +57,8 @@ USE
   while you play.
 - Wah: "Envelope" makes the filter follow how hard you play (an envelope
   filter). Without it, the filter sweeps by itself at the Rate (an auto-wah).
+  "Manual" leaves it to the Position knob, which you can automate. The Pedal
+  type sounds more like a real wah pedal.
 - Split and Return: a Split sends the sound two ways. One goes on along the
   chain, the other down a path of its own: double-click the Split, or click
   "Other path", to put effects there. A Return further along adds both up

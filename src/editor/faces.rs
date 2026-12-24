@@ -223,11 +223,18 @@ fn octaver(p: &OctaverParams) -> Face<'_> {
 }
 
 fn wah(p: &WahParams) -> Face<'_> {
-    let face = Face::default().chip("Envelope", &p.envelope);
-    let face = if p.envelope.value() {
-        face.knob("Sensitivity", &p.sensitivity)
+    let face = Face::default().chip("Manual", &p.manual);
+    let face = if p.manual.value() {
+        face.knob("Type", &p.kind).knob("Position", &p.position)
+    } else if p.envelope.value() {
+        face.chip("Envelope", &p.envelope)
+            .chip("Down", &p.down)
+            .knob("Type", &p.kind)
+            .knob("Sensitivity", &p.sensitivity)
+            .knob("Attack", &p.attack)
+            .knob("Release", &p.release)
     } else {
-        face.knob("Rate", &p.rate)
+        face.chip("Envelope", &p.envelope).knob("Type", &p.kind).knob("Rate", &p.rate)
     };
     face.knob("Low", &p.low)
         .knob("High", &p.high)

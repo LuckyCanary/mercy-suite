@@ -275,12 +275,46 @@ fn gate_closes_later_than_it_opens() {
 }
 
 #[test]
+fn wah_pedal_narrows_on_its_way_up_and_keeps_some_lows() {
+    let level = |pedal, mover, hz: f32, gain: f32| {
+        let mut settings = all_off();
+        settings.layers[0].wah.0 = true;
+        let wah = &mut settings.layers[0].wah.1;
+        (wah.pedal, wah.mover, wah.sensitivity) = (pedal, mover, 0.5);
+        (wah.low_hz, wah.high_hz, wah.resonance, wah.mix) = (500.0, 2_000.0, 3.0, 1.0);
+        tone_db(&run(&settings, sine(hz, 1.0).iter().map(|x| gain * x).collect()), hz)
+            - gain_to_db(gain)
+    };
+    let at = |pedal, position, hz| level(pedal, WahMover::Position(position), hz, 0.1);
+    // Position goes from Low to High, half of it halfway in octaves.
+    for (position, hz) in [(0.0, 500.0), (0.5, 1_000.0), (1.0, 2_000.0)] {
+        let peak = at(false, position, hz);
+        assert_near(peak, 10.0 * 3f32.log10(), 0.3, "on the peak");
+        assert!(at(false, position, 1.5 * hz) < peak - 5.0, "not at {position}");
+    }
+    // How far the sound falls half an octave above the peak.
+    let sharp = |pedal, position, hz| at(pedal, position, hz) - at(pedal, position, 1.414 * hz);
+    let (heel, toe) = (sharp(true, 0.0, 500.0), sharp(true, 1.0, 2_000.0));
+    assert!(toe > heel + 3.0, "{heel} dB at the heel, {toe} dB at the toe");
+    assert_near(sharp(false, 0.0, 500.0), sharp(false, 1.0, 2_000.0), 0.5, "plain filter");
+    let (pedal, plain) = (at(true, 1.0, 100.0), at(false, 1.0, 100.0));
+    assert!(pedal > plain + 4.0, "lows at {pedal} dB, {plain} dB without the pedal");
+
+    // Down closes the filter when played hard.
+    let down = |gain| level(false, WahMover::Envelope { down: true }, 2_000.0, gain);
+    assert!(down(0.002) > down(0.3) + 10.0, "{} soft, {} hard", down(0.002), down(0.3));
+}
+
+#[test]
 fn wah_passes_its_band_and_follows_the_playing() {
     let mut settings = all_off();
     settings.layers[0].wah = (
         true,
         WahSettings {
-            envelope: false,
+            pedal: false,
+            mover: WahMover::Sweep,
+            attack_ms: 4.0,
+            release_ms: 80.0,
             rate_hz: 1.0,
             sensitivity: 0.5,
             low_hz: 1_000.0,
@@ -295,7 +329,7 @@ fn wah_passes_its_band_and_follows_the_playing() {
 
     // Following the level, loud playing opens the filter towards High.
     settings.layers[0].wah.1 = WahSettings {
-        envelope: true,
+        mover: WahMover::Envelope { down: false },
         low_hz: 300.0,
         high_hz: 3_000.0,
         resonance: 4.0,
@@ -2140,7 +2174,10 @@ fn drives_follow_dying_notes_behind_a_wah() {
         settings.layers[0].wah = (
             true,
             WahSettings {
-                envelope: true,
+                pedal: false,
+                mover: WahMover::Envelope { down: false },
+                attack_ms: 4.0,
+                release_ms: 80.0,
                 rate_hz: 1.0,
                 sensitivity: 0.5,
                 low_hz: 400.0,
