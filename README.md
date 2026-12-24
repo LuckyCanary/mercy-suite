@@ -140,8 +140,10 @@ changed.
 - Speaker responses play without latency. The long part of a response is worked on in blocks whose
   work is spread over the time they last (`dsp/convolver.rs`); `speaker_spikes` (run like
   `cpu_cost`) prints the worst 32 samples beside the average.
-- The acoustic guitars (`dsp/acoustic.rs`) are filters and resonators tuned by hand, not measured
-  instruments. The 12-string can't know which string plays, so every note gets some octave and some
+- The acoustic guitars (`dsp/acoustic.rs`) aren't measured instruments. Their bodies are responses
+  worked out from hundreds of resonances (`dsp/wood.rs`), tuned by `acoustic_report` (run like
+  `drive_report`) until the octaves fall off about as those of a guitar in front of microphones:
+  steel 5 dB from 1 kHz up, nylon 10. Notes fade faster than the electric guitar's, highs first. The 12-string can't know which string plays, so every note gets some octave and some
   unison. Sound above the reach of the pickup has to be made up, since the takes hold almost none.
 - The bodies of the synth voice (`dsp/body.rs`) are fixed resonances tuned by hand. How hard a note
   is played (Dynamics) is taken from the guitar as played, not from what reaches the voice, because

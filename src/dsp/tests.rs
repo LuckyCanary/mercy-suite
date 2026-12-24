@@ -2976,6 +2976,40 @@ fn acoustic(kind: AcousticKind, change: impl Fn(&mut AcousticSettings)) -> Setti
     all
 }
 
+/// Prints how much louder each acoustic guitar makes takes (see `preset_report`) to the ear, then
+/// how far each octave from 62 Hz to 16 kHz stands from the loudest. Run it like `cpu_cost`.
+#[test]
+#[ignore]
+fn acoustic_report() {
+    let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+    let takes: Vec<Vec<f32>> = paths.split(';').map(read_wav).collect();
+    let through = |sound: &[f32], filter: Coefficients| -> Vec<f32> {
+        let mut state = Svf::default();
+        sound.iter().map(|x| state.process(&filter, *x)).collect()
+    };
+    let ear = |sound: &[f32]| {
+        let lifted = through(sound, Coefficients::high_shelf(RATE, 1_500.0, 0.7, 4.0));
+        power_db(&through(&lifted, Coefficients::high_pass(RATE, 38.0, 0.5)))
+    };
+    println!("guitar     louder    62   125   250   500    1k    2k    4k    8k   16k");
+    let guitars = ACOUSTICS.map(|kind| (kind as u8 as i8, acoustic(kind, |_| ())));
+    for (name, settings) in std::iter::once((-1, all_off())).chain(guitars) {
+        let (mut louder, mut octaves) = (0.0, [0.0; 9]);
+        for take in &takes {
+            let output = run(&settings, take.clone());
+            louder += (ear(&output) - ear(take)) / takes.len() as f32;
+            for (octave, sum) in octaves.iter_mut().enumerate() {
+                let band = Coefficients::band_pass(RATE, 62.5 * (octave as f32).exp2(), 1.4);
+                let band = through(&through(&output, band), band);
+                *sum += (power_db(&band) - power_db(&output)) / takes.len() as f32;
+            }
+        }
+        let most = octaves.iter().copied().fold(f32::MIN, f32::max);
+        let shown: String = octaves.iter().map(|x| format!("{:>6.1}", x - most)).collect();
+        println!("{name:>9} {louder:>7.1} {shown}");
+    }
+}
+
 #[test]
 fn acoustic_types_differ_as_promised() {
     // The highs against the middle.
@@ -3019,6 +3053,22 @@ fn acoustic_bodies_ring_and_picks_stand_out() {
         power_db(&note[..480]) - power_db(&note[7_200..9_600])
     };
     assert!(snap(1.0) > snap(0.0) + 2.0, "{} and {} dB", snap(1.0), snap(0.0));
+}
+
+#[test]
+fn acoustic_notes_lose_their_highs_first() {
+    // How far a held tone, which an electric guitar would sustain, falls in a second.
+    let fall = |kind, hz| {
+        let input = sine(hz, 1.5).iter().map(|x| x * 0.1).collect();
+        let output = run(&acoustic(kind, |guitar| guitar.pairs = 0.0), input);
+        let part =
+            |from: f32| power_db(&output[(from * RATE) as usize..((from + 0.1) * RATE) as usize]);
+        part(0.2) - part(1.2)
+    };
+    for (kind, least) in [(AcousticKind::Steel, 5.0), (AcousticKind::Nylon, 5.0)] {
+        let (low, high) = (fall(kind, 200.0), fall(kind, 5_000.0));
+        assert!(low > 2.0 && high > low + least, "{low} dB low, {high} dB high");
+    }
 }
 
 #[test]

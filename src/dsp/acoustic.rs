@@ -1,3 +1,4 @@
+use super::convolver::Convolver;
 use super::delay_line::DelayLine;
 use super::pitch::VOICES;
 use super::pitch::mono::Splicer;
@@ -5,7 +6,8 @@ use super::shaper::{Curve, Shape};
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
-use super::{Frame, db_to_gain, gain_to_db, keep, lerp};
+use super::wood::{self, Wood};
+use super::{BLOCK, Frame, db_to_gain, gain_to_db, keep, lerp};
 
 /// Above this a pickup loses what the strings have.
 const STRINGS_HZ: f32 = 2_800.0;
@@ -33,10 +35,15 @@ const PAIR_LOW_CUT_HZ: f32 = 180.0;
 /// How long the sound takes to go or come back when the guitar is changed.
 const CHANGE_MS: f32 = 10.0;
 
-const MODES: usize = 12;
-/// The right side hears the body from elsewhere: its resonances sit this much higher or lower in
-/// turn.
-const SPREAD: f32 = 0.02;
+/// This far (in dB) above the recent level a note counts as just picked.
+const PICKED_DB: f32 = 4.0;
+/// An acoustic guitar's strings give their sound away quickly, and the highs above this first.
+const FADING_HZ: f32 = 1_400.0;
+/// How quickly the sound is back at the next pick.
+const BACK_MS: f32 = 1.5;
+/// The scrape of the pick, made of noise around this.
+const SCRAPE_HZ: f32 = 3_000.0;
+const SCRAPE_Q: f32 = 0.6;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum AcousticKind {
@@ -70,64 +77,71 @@ struct Voicing {
     shelf_db: f32,
     top_hz: f32,
     sheen: f32,
-    /// The resonances of the body: the frequency, how long it rings as a Q, and its level.
-    modes: [[f32; 3]; MODES],
+    /// The noise a pick or nail makes as it leaves the string.
+    scrape: f32,
+    /// How fast a note fades beyond what the electric guitar's does, in dB a second, and how far:
+    /// all of it, then its highs on top.
+    fading: [[f32; 2]; 2],
     /// Makes all kinds about as loud as the guitar was.
     trim_db: f32,
 }
 
 /// Air in the body, the top, the back, then where the two divide into smaller and smaller parts.
-const STEEL_BODY: [[f32; 3]; MODES] = [
-    [98.0, 9.0, 1.3],
-    [186.0, 14.0, 1.1],
-    [232.0, 18.0, -0.7],
-    [342.0, 20.0, 0.55],
-    [415.0, 22.0, -0.5],
-    [548.0, 24.0, 0.5],
-    [690.0, 24.0, -0.45],
-    [905.0, 26.0, 0.45],
-    [1_180.0, 26.0, -0.4],
-    [1_620.0, 24.0, 0.4],
-    [2_340.0, 20.0, -0.4],
-    [3_450.0, 16.0, 0.4],
-];
-const NYLON_BODY: [[f32; 3]; MODES] = [
-    [104.0, 10.0, 1.2],
-    [208.0, 12.0, 1.4],
-    [262.0, 16.0, -0.7],
-    [318.0, 18.0, 0.7],
-    [402.0, 20.0, -0.6],
-    [505.0, 20.0, 0.6],
-    [640.0, 22.0, -0.45],
-    [820.0, 22.0, 0.4],
-    [1_060.0, 22.0, -0.35],
-    [1_430.0, 20.0, 0.3],
-    [1_950.0, 16.0, -0.25],
-    [2_700.0, 14.0, 0.2],
-];
+const STEEL: Wood = Wood {
+    box_modes: &[
+        [98.0, 13.0, 1.5],
+        [188.0, 20.0, 1.4],
+        [228.0, 26.0, -0.9],
+        [310.0, 28.0, 0.7],
+        [372.0, 28.0, -0.7],
+    ],
+    plates_from_hz: 420.0,
+    plates_db: &[
+        [420.0, -5.0],
+        [1_000.0, -10.0],
+        [2_500.0, -8.0],
+        [8_000.0, -8.0],
+        [13_000.0, -14.0],
+    ],
+    seed: 0x51ee_1b0d,
+};
+const NYLON: Wood = Wood {
+    box_modes: &[
+        [103.0, 12.0, 1.4],
+        [205.0, 16.0, 1.6],
+        [248.0, 22.0, -0.9],
+        [318.0, 24.0, 0.8],
+        [396.0, 26.0, -0.7],
+    ],
+    plates_from_hz: 440.0,
+    plates_db: &[[440.0, -3.0], [1_000.0, -4.0], [3_000.0, -6.0], [8_000.0, -12.0]],
+    seed: 0x0a11_ce07,
+};
 
 impl AcousticKind {
     fn voicing(self) -> Voicing {
         let steel = Voicing {
-            unpickup: [[450.0, 0.6, -8.0], [3_200.0, 0.8, 4.0]],
+            unpickup: [[450.0, 0.6, -8.0], [3_200.0, 0.8, 0.0]],
             low_cut_hz: 70.0,
             shelf_db: 12.0,
             top_hz: 14_000.0,
-            sheen: 1.4,
-            modes: STEEL_BODY,
-            trim_db: 0.0,
+            sheen: 0.2,
+            scrape: 0.25,
+            fading: [[4.0, 8.0], [14.0, 14.0]],
+            trim_db: 7.9,
         };
         match self {
             Self::Steel => steel,
-            Self::Twelve => Voicing { low_cut_hz: 85.0, sheen: 1.4, trim_db: -1.0, ..steel },
+            Self::Twelve => Voicing { low_cut_hz: 85.0, trim_db: 6.9, ..steel },
             Self::Nylon => Voicing {
                 unpickup: [[700.0, 0.7, -4.0], [2_800.0, 0.8, -7.0]],
                 low_cut_hz: 65.0,
                 shelf_db: -2.0,
                 top_hz: 5_500.0,
-                sheen: 0.15,
-                modes: NYLON_BODY,
-                trim_db: -2.9,
+                sheen: 0.0,
+                scrape: 0.08,
+                fading: [[8.0, 12.0], [22.0, 16.0]],
+                trim_db: 2.8,
             },
         }
     }
@@ -139,7 +153,9 @@ struct Channel {
     strings: [Svf; 6],
     sheen: [Svf; 2],
     curve: Curve,
-    body: [Svf; MODES],
+    scrape: Svf,
+    /// What is below the highs that fade first.
+    lows: f32,
     pairs: Svf,
 }
 
@@ -159,7 +175,16 @@ pub struct Acoustic {
     tone: Glide,
     strings: [Coefficients; 5],
     sheen: [Coefficients; 2],
-    modes: [[Coefficients; MODES]; 2],
+    /// The steel-string's body, then the nylon-string's.
+    woods: [Convolver; 2],
+    scrape: Coefficients,
+    noise: u32,
+    /// Since the last pick, in seconds.
+    age: f32,
+    /// How far the note and its highs have faded, in dB.
+    faded: [f32; 2],
+    back: f32,
+    lows_keep: f32,
     pairs_low_cut: Coefficients,
     /// Follow the level quickly and slowly.
     followers: [f32; 2],
@@ -188,7 +213,13 @@ impl Acoustic {
             strings: Default::default(),
             sheen: [SHEEN_HZ, 2.0 * SHEEN_HZ]
                 .map(|hz| Coefficients::high_pass(sample_rate, hz, BUTTERWORTH_Q)),
-            modes: Default::default(),
+            woods: [STEEL, NYLON].map(|wood| Convolver::new(&wood::response(&wood, sample_rate))),
+            scrape: Coefficients::band_pass(sample_rate, SCRAPE_HZ, SCRAPE_Q),
+            noise: 0x9e37_79b9,
+            age: 0.0,
+            faded: [0.0; 2],
+            back: keep(sample_rate, BACK_MS),
+            lows_keep: (-std::f32::consts::TAU * FADING_HZ / sample_rate).exp(),
             pairs_low_cut: Coefficients::high_pass(sample_rate, PAIR_LOW_CUT_HZ, BUTTERWORTH_Q),
             followers: [0.0; 2],
             rises: PICK_MS.map(|ms| keep(sample_rate, ms)),
@@ -211,12 +242,6 @@ impl Acoustic {
             Coefficients::high_shelf(rate, STRINGS_HZ, BUTTERWORTH_Q, voicing.shelf_db),
             Coefficients::low_pass(rate, voicing.top_hz, BUTTERWORTH_Q),
         ];
-        for (side, modes) in self.modes.iter_mut().enumerate() {
-            for (index, (mode, [hz, q, _])) in modes.iter_mut().zip(voicing.modes).enumerate() {
-                let turn = if index % 2 == 0 { SPREAD } else { -SPREAD };
-                *mode = Coefficients::band_pass(rate, hz * (1.0 + side as f32 * turn), q);
-            }
-        }
         self.playing = Some(kind);
         self.forget();
     }
@@ -227,17 +252,30 @@ impl Acoustic {
         self.splicer.reset();
         self.lines.iter_mut().for_each(DelayLine::clear);
         self.channels = Default::default();
+        self.woods.iter_mut().for_each(Convolver::reset);
     }
 
-    /// How much a pick raises the sound now.
-    fn pick(&mut self, level: f32, attack: f32) -> f32 {
+    /// Follows the picking. Returns how much a pick raises the sound now, its scrape, and how much
+    /// is left of the note and of its highs.
+    fn pick(&mut self, level: f32, attack: f32, voicing: &Voicing) -> (f32, f32, [f32; 2]) {
         for (follower, rise) in self.followers.iter_mut().zip(self.rises) {
             let keep = if level > *follower { rise } else { self.fall };
             *follower = level + keep * (*follower - level);
         }
         let [quick, slow] = self.followers;
         let ahead = gain_to_db(quick.max(FLOOR) / slow.max(FLOOR));
-        db_to_gain(attack * ahead.clamp(0.0, MOST_ATTACK_DB))
+        self.age = if ahead > PICKED_DB { 0.0 } else { self.age + 1.0 / self.sample_rate };
+        for (faded, [speed, most]) in self.faded.iter_mut().zip(voicing.fading) {
+            let target = (speed * self.age).min(most);
+            *faded = if target < *faded { target + self.back * (*faded - target) } else { target };
+        }
+        self.noise ^= self.noise << 13;
+        self.noise ^= self.noise >> 17;
+        self.noise ^= self.noise << 5;
+        let noise = self.noise as f32 / u32::MAX as f32 * 2.0 - 1.0;
+        let scrape = 2.0 * attack * voicing.scrape * (quick - slow).max(0.0) * noise;
+        let raise = db_to_gain(attack * ahead.clamp(0.0, MOST_ATTACK_DB));
+        (raise, scrape, self.faded.map(|db| db_to_gain(-db)))
     }
 }
 
@@ -275,14 +313,18 @@ impl Effect for Acoustic {
             (ratios[voice], levels[voice]) = (ratio, level);
         }
 
-        for frame in frames {
+        let mut wood = [[0.0; 2]; BLOCK];
+        let wood = &mut wood[..frames.len()];
+        let mut strings = [[0.0; 2]; BLOCK];
+        // What goes into the body fades too, or the next one would ring from a sudden start.
+        let mut heard = [0.0; BLOCK];
+        for (index, (frame, wood)) in frames.iter().zip(wood.iter_mut()).enumerate() {
+            heard[index] = self.change.next();
             let tone = self.tone.next();
-            let body = self.body.next();
             let attack = self.attack.next();
             let pairs = self.pairs.next();
-            let mix = self.mix.next();
-            let heard = trim * self.change.next();
-            let pick = self.pick(frame[0].abs().max(frame[1].abs()), attack);
+            let level = frame[0].abs().max(frame[1].abs());
+            let (raise, scrape, [all_left, highs_left]) = self.pick(level, attack, &voicing);
             let mut seconds = [0.0; 2];
             if kind == AcousticKind::Twelve {
                 let doubled = self.splicer.process(ratios, levels, *frame);
@@ -292,28 +334,39 @@ impl Effect for Acoustic {
                     *second = pairs * self.channels[index].pairs.process(&self.pairs_low_cut, late);
                 }
             }
-            let sides = self.channels.iter_mut().zip(&self.modes).zip(seconds);
-            for (sample, ((channel, modes), second)) in frame.iter_mut().zip(sides) {
-                let input = pick * (*sample + second);
-                let [low_cut, middle, peak, highs, top] = &self.strings;
+            for (side, channel) in self.channels.iter_mut().enumerate() {
+                let input = heard[index] * raise * (frame[side] + seconds[side]);
+                let [low_cut, middle, peak, highs, _] = &self.strings;
                 let filters = [low_cut, middle, peak, highs, &tone];
-                let mut strings = filters
+                let mut sound = filters
                     .into_iter()
                     .zip(&mut channel.strings)
                     .fold(input, |sound, (c, filter)| filter.process(c, sound));
                 // Bent, the upper middle has harmonics where the pickup had nothing.
                 let edge = channel.sheen[0].process(&self.sheen[0], input);
                 let bent = channel.curve.process_lopsided(Shape::Soft, SHEEN_DRIVE * edge, 0.6);
-                strings +=
+                sound +=
                     voicing.sheen * channel.sheen[1].process(&self.sheen[1], bent / SHEEN_DRIVE);
-                let wood: f32 = modes
-                    .iter()
-                    .zip(&mut channel.body)
-                    .zip(voicing.modes)
-                    .map(|((c, filter), [.., level])| level * filter.process(c, input))
-                    .sum();
-                let wet = channel.strings[5].process(top, strings + body * wood);
-                *sample = lerp(*sample, heard * wet, mix);
+                channel.lows = sound + self.lows_keep * (channel.lows - sound);
+                sound = all_left * lerp(channel.lows, sound, highs_left);
+                sound += channel.scrape.process(&self.scrape, scrape);
+                strings[index][side] = sound;
+                wood[side] = sound;
+            }
+        }
+        self.woods[usize::from(kind == AcousticKind::Nylon)].process(wood);
+
+        let top = &self.strings[4];
+        for (((frame, wood), strings), heard) in frames.iter_mut().zip(wood).zip(strings).zip(heard)
+        {
+            // Microphones hear mostly the wood.
+            let bare = (1.0 - self.body.next()).powi(2);
+            let mix = self.mix.next();
+            let sides = self.channels.iter_mut().zip(wood).zip(strings);
+            for (sample, ((channel, wood), strings)) in frame.iter_mut().zip(sides) {
+                let sound = lerp(*wood, strings, bare);
+                let wet = channel.strings[5].process(top, sound);
+                *sample = lerp(*sample, trim * heard * wet, mix);
             }
         }
     }
@@ -331,6 +384,8 @@ impl Effect for Acoustic {
             smooth.reset();
         }
         self.tone.reset();
+        self.age = 0.0;
+        self.faded = [0.0; 2];
         self.forget();
     }
 }

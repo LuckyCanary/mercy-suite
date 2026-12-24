@@ -61,6 +61,7 @@ mod twins;
 mod vocoder;
 mod wah;
 mod width;
+mod wood;
 
 pub use acoustic::{AcousticKind, AcousticSettings};
 pub use amp::{AmpKind, AmpSettings};
