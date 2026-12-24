@@ -35,8 +35,8 @@ changed.
   users save are text files in `%APPDATA%\Mercy Suite\Presets`, single effects in a folder of the
   effect's name (`library.rs`). They hold only what differs from the defaults, one more reason not
   to change a default. The name of the sound each layer plays is saved with the project.
-  Their `ly_lv` brings each to 6 or 7 dB below the input where the playing is loud, by
-  `preset_report`, except for tunings and those that leave the guitar mostly as it is.
+  Their `ly_lv` brings each to about the loudness of the input where the playing is loud, by
+  `preset_report`, or as close as keeps its peaks below -1 dB there.
   Stacking one on a layer (`Sound::add_chain`) leaves what plays there: an effect that is already on
   joins as a copy behind it, unless it is there with the same settings. Only the amp and the cabinet
   are replaced. The order stays the layer's, and its level becomes the lower of the two.

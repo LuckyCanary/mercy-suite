@@ -76,7 +76,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Clear and full, for chords and picking.",
         bank: Bank::Clean,
         values: &[
-            ("ly_lv", -6.5),
+            ("ly_lv", -0.5),
             ("am_on", 1.0),
             ("am_ty", 0.0),
             ("am_lv", 3.0),
@@ -95,7 +95,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Dark and round, for chords and soft leads.",
         bank: Bank::Clean,
         values: &[
-            ("ly_lv", -0.5),
+            ("ly_lv", 5.5),
             ("cp_on", 1.0),
             ("cp_th", -22.0),
             ("cp_ra", 2.5),
@@ -123,7 +123,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Squashed and bright, with a slap echo.",
         bank: Bank::Clean,
         values: &[
-            ("ly_lv", 3.0),
+            ("ly_lv", 8.5),
             ("cp_on", 1.0),
             ("cp_th", -26.0),
             ("cp_ra", 5.0),
@@ -152,7 +152,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Thin and snappy, for muted rhythm.",
         bank: Bank::Clean,
         values: &[
-            ("ly_lv", 4.0),
+            ("ly_lv", 6.5),
             ("cp_on", 1.0),
             ("cp_th", -28.0),
             ("cp_ra", 4.0),
@@ -179,7 +179,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Shiny and wide, for arpeggios.",
         bank: Bank::Clean,
         values: &[
-            ("ly_lv", 3.5),
+            ("ly_lv", 9.5),
             ("cp_on", 1.0),
             ("cp_th", -28.0),
             ("cp_ra", 4.0),
@@ -212,7 +212,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Bright and full, for strumming and picking.",
         bank: Bank::Acoustic,
         values: &[
-            ("ly_lv", -4.8),
+            ("ly_lv", 1.2),
             ("ac_on", 1.0),
             ("ac_ty", 0.0),
             ("ac_tn", 2.0),
@@ -234,7 +234,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Two strings for each, wide and shimmering.",
         bank: Bank::Acoustic,
         values: &[
-            ("ly_lv", -4.5),
+            ("ly_lv", 1.5),
             ("ac_on", 1.0),
             ("ac_ty", 1.0),
             ("ac_pl", 3.0),
@@ -255,7 +255,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Round and warm, for fingerpicking.",
         bank: Bank::Acoustic,
         values: &[
-            ("ly_lv", -4.4),
+            ("ly_lv", 1.6),
             ("ac_on", 1.0),
             ("ac_ty", 2.0),
             ("ac_pl", 3.0),
@@ -276,7 +276,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Clean when played softly, dirty when dug into.",
         bank: Bank::Crunch,
         values: &[
-            ("ly_lv", -2.0),
+            ("ly_lv", 4.0),
             ("am_on", 1.0),
             ("am_ty", 1.0),
             ("am_lv", -5.0),
@@ -295,7 +295,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Warm grit with a spring reverb.",
         bank: Bank::Crunch,
         values: &[
-            ("ly_lv", -7.5),
+            ("ly_lv", -1.5),
             ("am_on", 1.0),
             ("am_ty", 1.0),
             ("am_gn", 13.0),
@@ -315,7 +315,7 @@ pub const PRESETS: &[Preset] = &[
         about: "A loud clean amp with a pedal in front.",
         bank: Bank::Crunch,
         values: &[
-            ("ly_lv", -5.5),
+            ("ly_lv", 0.5),
             ("dr_on", 1.0),
             ("dr_ty", 3.0),
             ("dr_dr", 8.0),
@@ -341,7 +341,7 @@ pub const PRESETS: &[Preset] = &[
         about: "A cranked British amp, for riffs and chords.",
         bank: Bank::Crunch,
         values: &[
-            ("ly_lv", 2.0),
+            ("ly_lv", 8.0),
             ("gt_on", 1.0),
             ("gt_th", -55.0),
             ("gt_cl", 6.0),
@@ -364,7 +364,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Tight and gated, for low tunings and palm mutes.",
         bank: Bank::HighGain,
         values: &[
-            ("ly_lv", -9.5),
+            ("ly_lv", -3.5),
             ("gt_on", 1.0),
             ("gt_th", -44.0),
             ("gt_cl", 6.0),
@@ -397,7 +397,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Hollow mids and a sharp edge, for fast riffs.",
         bank: Bank::HighGain,
         values: &[
-            ("ly_lv", -9.5),
+            ("ly_lv", -3.5),
             ("gt_on", 1.0),
             ("gt_th", -48.0),
             ("gt_cl", 6.0),
@@ -427,7 +427,7 @@ pub const PRESETS: &[Preset] = &[
         about: "A pedal into a loud amp, thick and rough.",
         bank: Bank::HighGain,
         values: &[
-            ("ly_lv", -8.5),
+            ("ly_lv", -2.5),
             ("gt_on", 1.0),
             ("gt_th", -55.0),
             ("gt_cl", 6.0),
@@ -454,7 +454,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Slow, low and heavy.",
         bank: Bank::HighGain,
         values: &[
-            ("ly_lv", -8.5),
+            ("ly_lv", -2.5),
             ("dr_on", 1.0),
             ("dr_ty", 5.0),
             ("dr_dr", 26.0),
@@ -479,7 +479,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Smooth mids that hold every note.",
         bank: Bank::Leads,
         values: &[
-            ("ly_lv", -8.5),
+            ("ly_lv", -2.5),
             ("cp_on", 1.0),
             ("cp_th", -26.0),
             ("cp_ra", 3.0),
@@ -505,7 +505,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Smooth fuzz with a long echo.",
         bank: Bank::Leads,
         values: &[
-            ("ly_lv", -8.0),
+            ("ly_lv", -2.0),
             ("cp_on", 1.0),
             ("cp_th", -22.0),
             ("cp_ra", 2.5),
@@ -538,7 +538,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Fuzz into a loud amp, with a slow swirl.",
         bank: Bank::Leads,
         values: &[
-            ("ly_lv", -10.0),
+            ("ly_lv", -4.0),
             ("dr_on", 1.0),
             ("dr_ty", 2.0),
             ("dr_dr", 20.0),
@@ -567,7 +567,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Fuzz with an octave below.",
         bank: Bank::Leads,
         values: &[
-            ("ly_lv", -9.0),
+            ("ly_lv", -3.0),
             ("oc_on", 1.0),
             ("oc_o1", 0.7),
             ("oc_dr", 0.8),
@@ -607,7 +607,7 @@ pub const PRESETS: &[Preset] = &[
             ("dl_fb", 0.3),
             ("dl_mx", 0.2),
             ("rv_mx", 0.2),
-            ("ly_lv", -10.0),
+            ("ly_lv", -4.0),
         ],
     },
     Preset {
@@ -615,7 +615,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Rhythmic echoes that fill in between the notes.",
         bank: Bank::Ambient,
         values: &[
-            ("ly_lv", -0.5),
+            ("ly_lv", 5.5),
             ("cp_on", 1.0),
             ("cp_th", -22.0),
             ("cp_ra", 2.5),
@@ -645,7 +645,7 @@ pub const PRESETS: &[Preset] = &[
         about: "A huge hall that rises an octave as it fades.",
         bank: Bank::Ambient,
         values: &[
-            ("ly_lv", -5.0),
+            ("ly_lv", 1.0),
             ("dl_fb", 0.4),
             ("dl_mx", 0.2),
             ("rv_pd", 40.0),
@@ -661,7 +661,7 @@ pub const PRESETS: &[Preset] = &[
         about: "A hall that waits until you stop playing.",
         bank: Bank::Ambient,
         values: &[
-            ("ly_lv", -3.5),
+            ("ly_lv", 2.5),
             ("dl_on", 0.0),
             ("rv_ty", 3.0),
             ("rv_pd", 30.0),
@@ -680,7 +680,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Everything melts into echo and reverb.",
         bank: Bank::Ambient,
         values: &[
-            ("ly_lv", -3.0),
+            ("ly_lv", 3.0),
             ("ch_on", 1.0),
             ("ch_rt", 0.25),
             ("ch_dp", 0.6),
@@ -701,7 +701,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Fuzz inside a cloud of reverb.",
         bank: Bank::Ambient,
         values: &[
-            ("ly_lv", -7.0),
+            ("ly_lv", -1.0),
             ("dr_on", 1.0),
             ("dr_ty", 5.0),
             ("dr_dr", 24.0),
@@ -732,7 +732,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Switch on Freeze to hold a chord and play over it.",
         bank: Bank::Ambient,
         values: &[
-            ("ly_lv", -5.5),
+            ("ly_lv", 0.5),
             ("su_on", 1.0),
             ("su_su", 0.0),
             ("su_fl", 0.7),
@@ -752,7 +752,7 @@ pub const PRESETS: &[Preset] = &[
         about: "The pick disappears and notes swell in.",
         bank: Bank::Instruments,
         values: &[
-            ("ly_lv", 8.0),
+            ("ly_lv", 12.0),
             ("fl_on", 1.0),
             ("fl_lc", 190.0),
             ("fl_hc", 7_500.0),
@@ -786,7 +786,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Single notes. Brighter when played harder.",
         bank: Bank::Instruments,
         values: &[
-            ("ly_lv", -6.4),
+            ("ly_lv", -0.4),
             ("su_on", 1.0),
             ("su_su", 0.8),
             ("cp_on", 1.0),
@@ -818,7 +818,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Single notes, an octave down.",
         bank: Bank::Instruments,
         values: &[
-            ("ly_lv", -2.5),
+            ("ly_lv", 3.5),
             ("su_on", 1.0),
             ("su_su", 0.8),
             ("cp_on", 1.0),
@@ -858,7 +858,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Single notes, slow to start.",
         bank: Bank::Instruments,
         values: &[
-            ("ly_lv", -2.0),
+            ("ly_lv", 4.0),
             ("su_on", 1.0),
             ("su_su", 0.9),
             ("cp_on", 1.0),
@@ -900,7 +900,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Chords too, through a rotating speaker.",
         bank: Bank::Instruments,
         values: &[
-            ("ly_lv", -2.5),
+            ("ly_lv", 3.5),
             ("fl_on", 1.0),
             ("fl_lc", 50.0),
             ("fl_hc", 6_000.0),
@@ -936,7 +936,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Single notes, an octave up.",
         bank: Bank::Instruments,
         values: &[
-            ("ly_lv", -5.5),
+            ("ly_lv", 0.5),
             ("su_on", 1.0),
             ("su_su", 0.8),
             ("cp_on", 1.0),
@@ -967,7 +967,7 @@ pub const PRESETS: &[Preset] = &[
         values: &[
             ("su_on", 1.0),
             ("su_su", 0.8),
-            ("ly_lv", -7.0),
+            ("ly_lv", -1.0),
             ("cp_on", 1.0),
             ("cp_th", -36.0),
             ("cp_ra", 4.0),
@@ -1000,7 +1000,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Single notes, with echo.",
         bank: Bank::Synths,
         values: &[
-            ("ly_lv", -7.0),
+            ("ly_lv", -1.0),
             ("cp_on", 1.0),
             ("cp_th", -34.0),
             ("cp_ra", 6.0),
@@ -1026,7 +1026,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Single notes, an octave down.",
         bank: Bank::Synths,
         values: &[
-            ("ly_lv", -14.0),
+            ("ly_lv", -8.0),
             ("sv_on", 1.0),
             ("sv_oc", -1.0),
             ("sv_sb", 0.6),
@@ -1047,7 +1047,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Single notes, short and bright.",
         bank: Bank::Synths,
         values: &[
-            ("ly_lv", 0.0),
+            ("ly_lv", 6.0),
             ("cp_on", 1.0),
             ("cp_th", -34.0),
             ("cp_ra", 6.0),
@@ -1073,7 +1073,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Single notes that fade in and overlap.",
         bank: Bank::Synths,
         values: &[
-            ("ly_lv", -1.0),
+            ("ly_lv", 5.0),
             ("su_on", 1.0),
             ("su_su", 0.9),
             ("cp_on", 1.0),
@@ -1129,6 +1129,7 @@ pub const PRESETS: &[Preset] = &[
         about: "For a real bass.",
         bank: Bank::Tunings,
         values: &[
+            ("ly_lv", 6.0),
             ("cp_on", 1.0),
             ("cp_th", -22.0),
             ("cp_ra", 3.0),
@@ -1148,7 +1149,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Makes a guitar a bass. Single notes.",
         bank: Bank::Tunings,
         values: &[
-            ("ly_lv", -1.5),
+            ("ly_lv", 4.5),
             ("fl_on", 1.0),
             ("fl_hc", 2_500.0),
             ("eq_on", 1.0),
@@ -1251,7 +1252,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Held chords chopped in time with the song.",
         bank: Bank::Rhythm,
         values: &[
-            ("ly_lv", -1.0),
+            ("ly_lv", 5.0),
             ("tr_on", 1.0),
             ("tr_ty", 3.0),
             ("tr_sy", 1.0),
@@ -1271,7 +1272,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Ducks on every beat, as if under a kick drum.",
         bank: Bank::Rhythm,
         values: &[
-            ("ly_lv", -2.5),
+            ("ly_lv", 3.5),
             ("tr_on", 1.0),
             ("tr_ty", 4.0),
             ("tr_sy", 1.0),
@@ -1291,7 +1292,7 @@ pub const PRESETS: &[Preset] = &[
         about: "One held note becomes a pattern.",
         bank: Bank::Rhythm,
         values: &[
-            ("ly_lv", -1.0),
+            ("ly_lv", 5.0),
             ("cp_on", 1.0),
             ("cp_th", -30.0),
             ("cp_ra", 4.0),
