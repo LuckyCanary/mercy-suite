@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use egui::{Align2, Id, Popup, Rect, Sense, Ui};
 
-use super::controls::menu_entry;
+use super::controls::{Kind, Notes, menu_entry};
 use super::theme;
 use crate::library;
 
@@ -30,7 +30,7 @@ fn write(zoom: f32) {
 }
 
 /// The current size, and the menu to choose another. The framework resizes the window to match.
-pub fn draw(ui: &Ui, rect: Rect) -> bool {
+pub fn draw(ui: &Ui, notes: &Notes, rect: Rect) {
     let response = ui.interact(rect, Id::unique("zoom"), Sense::click());
     let percent = |zoom: f32| format!("{:.0}%", 100.0 * zoom);
     let now = ui.ctx().zoom_factor();
@@ -45,5 +45,5 @@ pub fn draw(ui: &Ui, rect: Rect) -> bool {
             }
         }
     });
-    response.hovered()
+    notes.point(&response, Kind::Button, "Size", "How large the window is.");
 }

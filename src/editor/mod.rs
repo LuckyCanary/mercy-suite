@@ -4,8 +4,11 @@ mod chain;
 mod controls;
 mod faces;
 mod files;
+mod guide;
 mod help;
+mod lessons;
 mod level;
+mod manual;
 mod meters;
 mod modulation;
 #[cfg(test)]
@@ -37,8 +40,9 @@ use crate::params::{EightfoldParams, LayerParams, Link};
 use browser::{Browser, EffectMenus, Request};
 use cards::{CARD_HEIGHT, Card};
 use chain::Chain;
-use controls::{Control, GENERAL_HINT, Hand, Notes, Origin, Panel, arrow, cut_text, text_button};
+use controls::{Control, Hand, Kind, Notes, Origin, Panel, arrow, cut_text, text_button};
 use files::Picker;
+use guide::Guide;
 use meters::Bars;
 pub use meters::Meters;
 use tuner::Needle;
@@ -195,6 +199,7 @@ pub struct EightfoldEditor {
     page: Page,
     chain: Chain,
     notes: Notes,
+    guide: Guide,
     /// The layer whose effects the pages show.
     layer: usize,
     library: Library,
@@ -222,6 +227,7 @@ pub fn create(
         page: Page::default(),
         chain: Chain::default(),
         notes: Notes::default(),
+        guide: Guide::default(),
         layer: 0,
         library: Library::open(library::default_folder()),
         browser: Browser::default(),
@@ -230,7 +236,7 @@ pub fn create(
         notice: String::new(),
         host: None,
     };
-    create_egui_editor(state, repaint, EguiNiceSettings::new().with_tile("Mercyful Suite"), editor)
+    create_egui_editor(state, repaint, EguiNiceSettings::new().with_tile("Mercy Suite"), editor)
 }
 
 impl NiceEguiApp for EightfoldEditor {
@@ -246,6 +252,7 @@ impl NiceEguiApp for EightfoldEditor {
         context.set_zoom_factor(zoom::read());
         self.host = Some(host);
         self.library.refresh();
+        self.guide.load();
         Ok(())
     }
 
@@ -297,10 +304,11 @@ impl EightfoldEditor {
         if self.bars.are_moving() || self.needle.is_showing() {
             ui.request_repaint();
         }
-        let shows_triggers = self.page == Page::Triggers && !self.browser.is_open;
+        let shows_triggers =
+            self.page == Page::Triggers && !self.browser.is_open && !self.guide.is_open;
         self.meters.watch(shows_triggers.then_some(self.layer));
         self.chain.track(&self.params, ui.input(|input| input.time));
-        self.notes.hint.set(GENERAL_HINT);
+        self.notes.start(self.guide.explains);
 
         let window = ui.max_rect();
         ui.painter().rect_filled(window, 0.0, theme::BACKGROUND);
@@ -310,15 +318,44 @@ impl EightfoldEditor {
         self.draw_layers(ui, host, strip);
 
         let top_left = strip + vec2(0.0, LAYERS_HEIGHT + GAP);
-        let request = if self.browser.is_open {
+        let request = if self.guide.is_open {
+            if let Some(wish) = manual::draw(ui, &mut self.guide, top_left) {
+                self.guide.grant(wish);
+            }
+            None
+        } else if self.browser.is_open {
             let (library, notice) = (&self.library, &self.notice);
             let bars = &self.bars;
-            self.browser.draw(ui, library, &self.params, self.layer, bars, notice, top_left)
+            self.browser.draw(
+                ui,
+                library,
+                &self.params,
+                self.layer,
+                bars,
+                &self.notes,
+                notice,
+                top_left,
+            )
         } else {
             self.draw_page(ui, host, top_left)
         };
+        if let Some(hint) = self.guide.hint() {
+            self.notes.hint.set(hint);
+        }
         self.draw_footer(ui, top_left + vec2(0.0, PAGE_HEIGHT + GAP / 2.0));
+        // It looks at the whole window, and may turn to another page.
+        let mut guide = std::mem::take(&mut self.guide);
+        guide.draw(self, ui);
+        self.guide = guide;
         self.handle(request, host);
+    }
+
+    /// Shows a page in place of anything else.
+    fn go_to(&mut self, page: Page) {
+        self.page = page;
+        self.browser.is_open = false;
+        self.picker.close();
+        self.chain.leave_subchain(self.layer);
     }
 
     /// Lets stopped effects play again once someone has made the chain lighter than it was. What
@@ -436,15 +473,16 @@ impl EightfoldEditor {
         );
         let size = Rect::from_min_max(pos2(footer.right() - 70.0, footer.top()), footer.max);
         self.bars.draw_load(ui, load);
-        if ui.rect_contains_pointer(load) {
-            self.notes.hint.set(
-                "How much of the time it has the plugin needs to make its sound. Turns red when \
-                 it risks dropouts.",
-            );
-        }
-        if zoom::draw(ui, size) {
-            self.notes.hint.set("How large the window is.");
-        }
+        self.notes.note(
+            load,
+            ui.rect_contains_pointer(load),
+            Kind::Button,
+            "CPU",
+            "How much of the time it has the plugin needs to make its sound. Turns red when \
+             it risks dropouts.",
+            None,
+        );
+        zoom::draw(ui, &self.notes, size);
         if self.bars.is_stopped {
             self.draw_stop(
                 ui,
@@ -582,6 +620,7 @@ impl EightfoldEditor {
     fn draw_layers(&mut self, ui: &Ui, host: &GuiContext, top_left: egui::Pos2) {
         let hand = Hand { host, params: &self.params, notes: &self.notes, for_copy: false };
         let width = (ROW_WIDTH - (LAYERS - 1) as f32 * GAP) / LAYERS as f32;
+        self.notes.mark(Rect::from_min_size(top_left, vec2(ROW_WIDTH, LAYERS_HEIGHT)), "Layers");
         for (index, layer) in self.params.layers.iter().enumerate() {
             let left = top_left.x + index as f32 * (width + GAP);
             let strip = Rect::from_min_size(pos2(left, top_left.y), vec2(width, LAYERS_HEIGHT));
@@ -636,12 +675,12 @@ impl EightfoldEditor {
         ui.painter().text(
             header.left_center(),
             Align2::LEFT_CENTER,
-            "Mercyful Suite",
+            "Mercy Suite",
             theme::title(),
             theme::TEXT,
         );
 
-        let mut left = header.left() + 138.0;
+        let mut left = header.left() + 118.0;
         for (index, page) in Page::ALL.into_iter().enumerate() {
             let name = page.name().to_owned();
             let name = ui.painter().layout_no_wrap(name, theme::heading(), theme::TEXT);
@@ -649,15 +688,14 @@ impl EightfoldEditor {
             let tab = Rect::from_min_size(pos2(left, header.top() + 4.0), size);
             left = tab.right() + 2.0;
             let response = ui.interact(tab, egui::Id::unique(("page", index)), Sense::click());
-            if response.hovered() {
-                self.notes.hint.set(page.hint());
-            }
+            self.notes.point(&response, Kind::Tab, page.name(), page.hint());
             if response.clicked() {
                 self.page = page;
                 self.browser.is_open = false;
+                self.guide.is_open = false;
                 self.picker.close();
             }
-            let selected = self.page == page && !self.browser.is_open;
+            let selected = self.page == page && !self.browser.is_open && !self.guide.is_open;
             if selected || response.hovered() {
                 ui.painter().rect_filled(tab, 6.0, theme::CARD);
             }
@@ -692,11 +730,24 @@ impl EightfoldEditor {
             }
         }
 
+        let button = Rect::from_min_size(pos2(left + 6.0, header.top() + 8.0), vec2(48.0, 22.0));
+        let response = guide::draw_button(ui, button, self.guide.is_open);
+        let hint = "Tutorials, a manual to search, and an explanation of anything you click.";
+        self.notes.point(&response, Kind::Button, "Help", hint);
+        if response.clicked() {
+            self.guide.is_open = !self.guide.is_open;
+            self.browser.is_open = false;
+            self.picker.close();
+        }
+
         let tuner = Rect::from_min_size(
             pos2(header.left() + 480.0, header.top()),
             vec2(88.0, HEADER_HEIGHT),
         );
-        if ui.interact(tuner, egui::Id::unique("tuner"), Sense::click()).clicked() {
+        let response = ui.interact(tuner, egui::Id::unique("tuner"), Sense::click());
+        let hint = "Shows the note you play and how far it is off. Click again to hide it.";
+        self.notes.point(&response, Kind::Button, "Tuner", hint);
+        if response.clicked() {
             self.meters.toggle_tuner();
         }
         if self.meters.is_tuning() {
@@ -709,10 +760,15 @@ impl EightfoldEditor {
         let place = |left: f32, width: f32| {
             Rect::from_min_size(pos2(header.left() + left, middle - 12.0), vec2(width, 24.0))
         };
-        if arrow(ui, place(590.0, 20.0), egui::Id::unique("previous sound"), Vec2::LEFT).clicked() {
+        let previous =
+            arrow(ui, place(590.0, 20.0), egui::Id::unique("previous sound"), Vec2::LEFT);
+        self.notes.point(&previous, Kind::Button, "Previous sound", "Loads the sound before.");
+        if previous.clicked() {
             self.step(false, host);
         }
-        if arrow(ui, place(954.0, 20.0), egui::Id::unique("next sound"), Vec2::RIGHT).clicked() {
+        let next = arrow(ui, place(954.0, 20.0), egui::Id::unique("next sound"), Vec2::RIGHT);
+        self.notes.point(&next, Kind::Button, "Next sound", "Loads the sound after.");
+        if next.clicked() {
             self.step(true, host);
         }
         let name = self.params.sound_name(self.layer);
@@ -724,8 +780,12 @@ impl EightfoldEditor {
             (false, false) => name,
         };
         let button = egui::Button::selectable(self.browser.is_open, label).truncate();
-        if ui.put(place(614.0, 334.0), button.frame_when_inactive(true)).clicked() {
+        let response = ui.put(place(614.0, 334.0), button.frame_when_inactive(true));
+        let hint = "The sound of this layer. Click to choose another or save your own.";
+        self.notes.point(&response, Kind::Button, "Presets", hint);
+        if response.clicked() {
             self.browser.is_open = !self.browser.is_open;
+            self.guide.is_open = false;
             self.library.refresh();
         }
 
@@ -741,5 +801,8 @@ impl EightfoldEditor {
             theme::TEXT_WEAK,
         );
         self.bars.draw_output(ui, output);
+        let hint = "How loud the plugin plays, left and right. Red means it is too loud.";
+        let over = ui.rect_contains_pointer(output);
+        self.notes.note(output, over, Kind::Button, "Output", hint, None);
     }
 }

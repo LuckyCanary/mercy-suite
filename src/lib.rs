@@ -60,8 +60,8 @@ impl Default for Eightfold {
 }
 
 impl Plugin for Eightfold {
-    const NAME: &'static str = "Mercyful Suite";
-    const VENDOR: &'static str = "Mercyful";
+    const NAME: &'static str = "Mercy Suite";
+    const VENDOR: &'static str = "Mercy";
     const URL: &'static str = "";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
@@ -148,7 +148,7 @@ impl Plugin for Eightfold {
         }
 
         let [left, right] = buffer.as_slice() else {
-            return ProcessStatus::Error("Mercyful Suite needs a stereo output");
+            return ProcessStatus::Error("Mercy Suite needs a stereo output");
         };
         // The host only fills the first channel.
         if self.mono_input {

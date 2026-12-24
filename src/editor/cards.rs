@@ -4,7 +4,7 @@ use egui::{Align2, Color32, Rect, Sense, Ui, Vec2, pos2, vec2};
 use nice_plug::prelude::BoolParam;
 
 use super::browser::{EffectMenus, Request};
-use super::controls::{Hand, KNOB_SIZE, Panel, Setting, chip_width, cut_text};
+use super::controls::{Hand, KNOB_SIZE, Kind, Panel, Setting, chip_width, cut_text};
 use super::faces::{self, Face};
 use super::files::file_button;
 use super::help::{self, Help};
@@ -37,7 +37,7 @@ pub const fn height(rows: usize) -> f32 {
 pub struct Card<'a> {
     pub name: String,
     pub color: Color32,
-    pub help: &'a Help,
+    pub help: &'static Help,
     /// None for what is always on.
     pub power: Option<&'a BoolParam>,
     pub face: Face<'a>,
@@ -87,6 +87,7 @@ impl<'a> Card<'a> {
     /// Fills the rectangle, with the knobs in as many rows as asked for. Returns how much of the
     /// title is left between its name and its right side.
     pub fn draw(&self, ui: &Ui, hand: Hand, rect: Rect, rows: usize) -> Rect {
+        hand.notes.help.set(Some(self.help));
         let painter = ui.painter();
         painter.rect_filled(rect, theme::CORNER, theme::CARD);
         let on = self.power.is_none_or(|power| power.value());
@@ -149,7 +150,7 @@ impl<'a> Card<'a> {
             let place = Rect::from_min_size(pos2(left, about.y - 1.0), vec2(FILE_WIDTH, 20.0));
             left = place.right() + 6.0;
             let response = file_button(ui, place, purpose, slot, on);
-            hand.explain(&response, self.help.control(purpose));
+            hand.notes.point(&response, Kind::Button, purpose, self.help.control(purpose));
             if let Some((menus, _)) = self.menu.as_ref().filter(|_| response.clicked()) {
                 let request = Request::PickFile((*slot).clone(), (*purpose).to_owned());
                 menus.request.replace(Some(request));
@@ -181,6 +182,7 @@ impl<'a> Card<'a> {
                 self.moves(knob.setting),
             );
         }
+        hand.notes.help.set(None);
         rest
     }
 }

@@ -1,4 +1,4 @@
-# Mercyful Suite
+# Mercy Suite
 
 A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver, wah,
 drive, saturation, bitcrusher, amp, cabinet, pitch shifter with harmony voices, pitch sequencer,
@@ -27,7 +27,7 @@ changed.
 - Presets: `PRESETS` in `presets.rs` are whole sounds, by the parameter ids of the first layer, and
   `EFFECT_PRESETS` settings of a single effect. The menu on an effect's card also offers what each
   whole sound does with that effect, so an effect only needs its own where that is little. What
-  users save are text files in `%APPDATA%\Mercyful Suite\Presets`, single effects in a folder of the
+  users save are text files in `%APPDATA%\Mercy Suite\Presets`, single effects in a folder of the
   effect's name (`library.rs`). They hold only what differs from the defaults, one more reason not
   to change a default. The name of the sound each layer plays is saved with the project.
   Those in Genres, Players and Songs come from what is known of the rigs, not from recordings. Their
@@ -109,7 +109,7 @@ changed.
   outer ring shows how far sources can move it, and the dot on it where it is now. That comes from
   `EightfoldParams::moves`, once per effect and frame. Removing an effect from the chain also removes
   what moves its knobs, and a duplicate gets the same.
-  The window's size is kept for all projects in `%APPDATA%\Mercyful Suite\zoom`.
+  The window's size is kept for all projects in `%APPDATA%\Mercy Suite\zoom`.
   `cargo test draw_pages -- --ignored` draws every page into `target/window`.
 
 - Files: an effect can play what is in a file: the cabinet recorded speaker responses (WAV), and the
@@ -169,7 +169,7 @@ changed.
 - Build for Windows from Linux: `cargo xwin build --release --target x86_64-pc-windows-msvc`
   (on Windows itself, `cargo build --release`). Then copy `eightfold.dll` from
   `target/x86_64-pc-windows-msvc/release` (`target/release` on Windows) to
-  `Mercyful Suite.vst3/Contents/x86_64-win/Mercyful Suite.vst3`. Hosts only find the plugin under exactly
+  `Mercy Suite.vst3/Contents/x86_64-win/Mercy Suite.vst3`. Hosts only find the plugin under exactly
   those names.
 - Before sharing a build, prefix that command with
   `RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$HOME=."`, or the plugin file

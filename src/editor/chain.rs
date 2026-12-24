@@ -12,7 +12,7 @@ use nice_plug::prelude::Param;
 use super::browser::EffectMenus;
 use super::cards::{self, Card};
 use super::controls::{
-    Control, Hand, Origin, Panel, Setting, chip_width, cut_text, draw_cross, draw_light,
+    Control, Hand, Kind, Origin, Panel, Setting, chip_width, cut_text, draw_cross, draw_light,
     menu_entry, text_button,
 };
 use super::meters::Bars;
@@ -119,6 +119,11 @@ impl Chain {
         }
     }
 
+    /// Shows the whole chain of a layer again.
+    pub fn leave_subchain(&mut self, layer: usize) {
+        self.inside[layer] = None;
+    }
+
     /// Takes the first effects out of the chain that a new sound for the layer doesn't use.
     pub fn keep_only(&mut self, params: &EightfoldParams, layer: usize, used: &[Stage]) {
         self.leaving[layer].clear();
@@ -219,6 +224,7 @@ impl Chain {
         held: &mut Option<(Held, Pos2, bool)>,
         action: &mut Option<Action>,
     ) {
+        hand.notes.mark(rect, "Effects");
         ui.painter().rect_filled(rect, theme::CORNER, theme::CARD);
         let inner = rect.shrink(8.0);
         let field = Rect::from_min_size(inner.min, vec2(inner.width(), FIELD_HEIGHT));
@@ -267,9 +273,12 @@ impl Chain {
                             );
                             let response =
                                 draw_entry(ui, entry, *stage, group.color(), next, held, action);
-                            if response.hovered() || response.dragged() {
-                                hand.explain(&response, hint(*stage));
-                            }
+                            let is_on = response.hovered() || response.dragged();
+                            let text = if is_on { hint(*stage) } else { help::of(*stage).about };
+                            let name = stage_name(*stage);
+                            hand.notes.help.set(Some(help::of(*stage)));
+                            hand.notes.point(&response, Kind::Entry, name, text);
+                            hand.notes.help.set(None);
                         }
                     }
                 }
@@ -291,6 +300,7 @@ impl Chain {
         action: &mut Option<Action>,
     ) {
         let Shown { links, name, inside } = *shown;
+        hand.notes.mark(rect, "Tiles");
         ui.painter().rect_filled(rect, theme::CORNER, theme::CARD);
         let mut head = pos2(rect.left() + 14.0, rect.top() + HEAD_HEIGHT / 2.0 + 2.0);
         let mut title = format!("Layer {}", layer + 1);
@@ -359,7 +369,10 @@ impl Chain {
                 for (index, link) in links.iter().enumerate() {
                     let place = tile(origin, index);
                     let response = ui.interact(place, link_id(link), Sense::click_and_drag());
-                    hand.explain(&response, help::of(link.stage()).about);
+                    let about = help::of(link.stage());
+                    hand.notes.help.set(Some(about));
+                    hand.notes.point(&response, Kind::Tile, stage_name(link.stage()), about.about);
+                    hand.notes.help.set(None);
                     if response.clicked() {
                         *action = Some(Action::Select(Selected::Link(link.clone())));
                     }
@@ -939,6 +952,7 @@ fn draw_detail(
     bars: &Bars,
     action: &mut Option<Action>,
 ) {
+    hand.notes.mark(rect, "Card");
     let params = hand.params;
     let link = match selected {
         Some(Selected::Link(link)) => link,
@@ -994,23 +1008,28 @@ fn draw_detail(
         };
         // Nothing sounds inside a return.
         if link.stage() != Stage::Return {
-            buttons.push((text, hint, Action::Open(Some(link.clone()))));
+            buttons.push((what, text, hint, Action::Open(Some(link.clone()))));
         }
     }
     // The holder is looked after where it is one of the chain.
     if shown.inside != Some(link) {
-        buttons.push(("Duplicate".to_owned(), duplicate, Action::Duplicate(link.clone())));
+        buttons.push((
+            "Duplicate",
+            "Duplicate".to_owned(),
+            duplicate,
+            Action::Duplicate(link.clone()),
+        ));
         let hint = "Takes the effect out of the chain.";
-        buttons.push(("Remove".to_owned(), hint, Action::Remove(link.clone())));
+        buttons.push(("Remove", "Remove".to_owned(), hint, Action::Remove(link.clone())));
     }
-    for (index, (text, hint, wanted)) in buttons.into_iter().enumerate() {
+    for (index, (name, text, hint, wanted)) in buttons.into_iter().enumerate() {
         let text = text.as_str();
         let size = vec2(chip_width(ui, text), 20.0);
         let button = Rect::from_min_size(pos2(left, rest.center().y - size.y / 2.0), size);
         left = button.right() + 6.0;
         let response =
             text_button(ui, button, Id::unique(("detail", index, shown.inside.is_some())), text);
-        hand.explain(&response, hint);
+        hand.notes.point(&response, Kind::Button, name, hint);
         if response.clicked() {
             *action = Some(wanted);
         }

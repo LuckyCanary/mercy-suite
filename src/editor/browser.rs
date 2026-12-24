@@ -9,7 +9,7 @@ use egui::{
 };
 
 use super::chain::TOO_HEAVY;
-use super::controls::{Hand, draw_arrow};
+use super::controls::{Hand, Kind, Notes, draw_arrow};
 use super::meters::Bars;
 use super::{GAP, PAGE_HEIGHT, ROW_WIDTH, theme};
 use crate::dsp::Stage;
@@ -104,13 +104,14 @@ impl Browser {
         params: &EightfoldParams,
         layer: usize,
         bars: &Bars,
+        notes: &Notes,
         notice: &str,
         top_left: Pos2,
     ) -> Option<Request> {
         let area = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
-        let mut request = self.draw_bar(ui, library, layer, area);
+        let mut request = self.draw_bar(ui, library, layer, notes, area);
         let current = params.sound_name(layer);
-        self.draw_shelves(ui, area.min + vec2(0.0, BAR_HEIGHT + GAP));
+        self.draw_shelves(ui, notes, area.min + vec2(0.0, BAR_HEIGHT + GAP));
 
         let listed = self.listed(library);
         let list = Rect::from_min_max(
@@ -135,8 +136,8 @@ impl Browser {
                             hovered = Some(*index);
                         }
                         let selected = library.sounds[*index].name == current;
-                        request =
-                            draw_sound(ui, library, *index, selected, tile).or(request.take());
+                        request = draw_sound(ui, notes, library, *index, selected, tile)
+                            .or(request.take());
                     }
                 }
             });
@@ -173,12 +174,15 @@ impl Browser {
         ui: &mut Ui,
         library: &Library,
         layer: usize,
+        notes: &Notes,
         area: Rect,
     ) -> Option<Request> {
         let place = |left: f32, width: f32| {
             Rect::from_min_size(area.min + vec2(left, 0.0), vec2(width, BAR_HEIGHT))
         };
-        ui.put(place(0.0, BANKS_WIDTH), TextEdit::singleline(&mut self.search).hint_text("Search"));
+        let search = TextEdit::singleline(&mut self.search).hint_text("Search");
+        let search = ui.put(place(0.0, BANKS_WIDTH), search);
+        notes.point(&search, Kind::Button, "Search", "Lists only sounds with these words.");
         ui.painter().text(
             place(BANKS_WIDTH + GAP, 0.0).left_center(),
             Align2::LEFT_CENTER,
@@ -191,22 +195,24 @@ impl Browser {
         );
 
         let field = TextEdit::singleline(&mut self.name).hint_text("Name this sound");
-        ui.put(place(ROW_WIDTH - 290.0, 200.0), field);
+        let field = ui.put(place(ROW_WIDTH - 290.0, 200.0), field);
+        notes.point(&field, Kind::Button, "Name", "What your sound is saved as.");
         let name = clean_name(&self.name);
         let label = if library.replaces(None, &name) { "Replace" } else { "Save" };
         let button = place(ROW_WIDTH - 80.0, 80.0);
-        let clicked = ui
+        let save = ui
             .add_enabled_ui(library.is_free(&name), |ui| ui.put(button, Button::new(label)))
-            .inner
-            .clicked();
-        clicked.then_some(Request::Save(None, name))
+            .inner;
+        notes.point(&save, Kind::Button, "Save", "Keeps the layer as it is now for all projects.");
+        save.clicked().then_some(Request::Save(None, name))
     }
 
-    fn draw_shelves(&mut self, ui: &Ui, top_left: Pos2) {
+    fn draw_shelves(&mut self, ui: &Ui, notes: &Notes, top_left: Pos2) {
         for (index, shelf) in Shelf::all().enumerate() {
             let top = top_left + vec2(0.0, index as f32 * (LINE_HEIGHT + 4.0));
             let rect = Rect::from_min_size(top, vec2(BANKS_WIDTH, LINE_HEIGHT));
             let response = ui.interact(rect, Id::unique(("shelf", index)), Sense::click());
+            notes.point(&response, Kind::Button, shelf.name(), "Lists only the sounds in here.");
             if response.clicked() {
                 self.shelf = shelf;
             }
@@ -234,6 +240,7 @@ pub fn line(ui: &Ui, rect: Rect, text: &str, selected: bool, hovered: bool) {
 
 fn draw_sound(
     ui: &Ui,
+    notes: &Notes,
     library: &Library,
     index: usize,
     selected: bool,
@@ -250,11 +257,14 @@ fn draw_sound(
         }
     }
     let response = ui.interact(body, Id::unique(("sound", index)), Sense::click());
+    notes.point(&response, Kind::Button, "", "Loads this sound into the layer shown.");
     line(ui, body, &sound.name, selected, response.hovered());
     if response.clicked() {
         request = Some(Request::Load(index));
     }
     let response = ui.interact(add, Id::unique(("add sound", index)), Sense::click());
+    let hint = "Adds the effects of this sound to those already in the layer.";
+    notes.point(&response, Kind::Button, "Add sound", hint);
     let color = if response.hovered() { theme::ACCENT } else { theme::TEXT_WEAK };
     ui.painter().text(add.center(), Align2::CENTER_CENTER, "+", theme::heading(), color);
     if response.clicked() {
@@ -293,7 +303,12 @@ impl EffectMenus<'_> {
         let text = rect.left_center();
         ui.painter().text(text, Align2::LEFT_CENTER, "Presets", theme::small(), color);
         draw_arrow(ui, rect.right_center() - vec2(10.0, 0.0), Vec2::DOWN, color);
-        hand.explain(&button, "Presets for this effect alone, and saving your own.");
+        hand.notes.point(
+            &button,
+            Kind::Button,
+            "Effect presets",
+            "Presets for this effect alone, and saving your own.",
+        );
         if button.clicked() {
             self.request.replace(Some(Request::Refresh));
         }

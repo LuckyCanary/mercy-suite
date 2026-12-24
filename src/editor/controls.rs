@@ -1,6 +1,6 @@
 //! Knobs, switches and the like, and how they change settings.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::f32::consts::PI;
 use std::marker::PhantomData;
 
@@ -13,6 +13,7 @@ use egui::{
 use nice_plug::context::gui::GuiContext;
 use nice_plug::prelude::{Param, ParamPtr};
 
+use super::help::Help;
 use super::{modulation, theme};
 use crate::library::Targets;
 use crate::modulation::KnobMoves;
@@ -115,14 +116,95 @@ impl Setting<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Tab,
+    /// An effect in the list.
+    Entry,
+    Tile,
+    Knob,
+    Switch,
+    Button,
+    /// A part of the window with other things in it.
+    Area,
+}
+
+/// Something in the window that can be pointed at, as of this frame.
+#[derive(Clone)]
+pub struct Target {
+    pub kind: Kind,
+    /// Empty for what has none.
+    pub name: &'static str,
+    pub hint: &'static str,
+    /// What can be seen of it.
+    pub rect: Rect,
+    /// The texts of the card it is on.
+    pub help: Option<&'static Help>,
+    /// What it is set to, in words, while clicks explain.
+    pub value: Option<String>,
+}
+
 /// What the controls leave behind for the rest of the window.
 #[derive(Default)]
 pub struct Notes {
     /// Explains whatever the pointer rests on.
     pub hint: Cell<&'static str>,
+    /// Everything drawn so far in this frame.
+    pub targets: RefCell<Vec<Target>>,
+    /// The one the pointer is on.
+    pub hovered: RefCell<Option<Target>>,
+    /// The texts of the card being drawn.
+    pub help: Cell<Option<&'static Help>>,
+    /// Whether clicks explain, so that targets need their values.
+    pub explains: Cell<bool>,
     last_edit: Cell<i32>,
     /// Whether anything was changed by hand since this was last reset.
     pub edited: Cell<bool>,
+}
+
+impl Notes {
+    /// Forgets the last frame.
+    pub fn start(&self, explains: bool) {
+        self.hint.set(GENERAL_HINT);
+        self.targets.borrow_mut().clear();
+        self.hovered.replace(None);
+        self.help.set(None);
+        self.explains.set(explains);
+    }
+
+    /// Lets the help know of something, and explains it while the pointer is on it.
+    pub fn point(&self, response: &Response, kind: Kind, name: &'static str, hint: &'static str) {
+        let hovered = response.hovered() || response.dragged();
+        self.note(response.interact_rect, hovered, kind, name, hint, None);
+    }
+
+    pub fn mark(&self, rect: Rect, name: &'static str) {
+        self.note(rect, false, Kind::Area, name, "", None);
+    }
+
+    pub fn note(
+        &self,
+        rect: Rect,
+        hovered: bool,
+        kind: Kind,
+        name: &'static str,
+        hint: &'static str,
+        setting: Option<Setting>,
+    ) {
+        if !rect.is_positive() {
+            return;
+        }
+        let value = setting.filter(|_| self.explains.get()).map(|setting| {
+            let (now, start) = (setting.text(setting.value()), setting.text(setting.default()));
+            format!("Now {now}. It starts at {start}.")
+        });
+        let target = Target { kind, name, hint, rect, help: self.help.get(), value };
+        if hovered {
+            self.hint.set(hint);
+            self.hovered.replace(Some(target.clone()));
+        }
+        self.targets.borrow_mut().push(target);
+    }
 }
 
 /// Changes settings. The host is asked for those it knows. It doesn't know those of copies, which
@@ -199,9 +281,7 @@ impl Hand<'_> {
     }
 
     pub fn explain(&self, response: &Response, hint: &'static str) {
-        if response.hovered() || response.dragged() {
-            self.notes.hint.set(hint);
-        }
+        self.notes.point(response, Kind::Button, "", hint);
     }
 }
 
@@ -251,7 +331,9 @@ impl Panel<'_> {
         let Self { ui, hand, on, .. } = *self;
         let Control { label, setting, origin } = control;
         let response = ui.interact(rect, setting.id(), Sense::click_and_drag());
-        hand.explain(&response, hint);
+        let hovered = response.hovered() || response.dragged();
+        let place = response.interact_rect;
+        hand.notes.note(place, hovered, Kind::Knob, label, hint, Some(setting));
         self.turn(setting, &response, -response.drag_delta().y / DRAG_DISTANCE);
         let value_rect =
             Rect::from_min_max(pos2(rect.left(), rect.bottom() - VALUE_HEIGHT), rect.max);
@@ -315,7 +397,9 @@ impl Panel<'_> {
         let Self { ui, hand, on, .. } = *self;
         let Control { label, setting, origin } = control;
         let response = ui.interact(rect, id, Sense::click_and_drag());
-        hand.explain(&response, hint);
+        let hovered = response.hovered() || response.dragged();
+        let place = response.interact_rect;
+        hand.notes.note(place, hovered, Kind::Knob, label, hint, Some(setting));
         self.turn(setting, &response, response.drag_delta().x / rect.width());
         if self.edit_value(setting, &response, rect, false, None) {
             return;
@@ -535,7 +619,9 @@ impl Panel<'_> {
         moves: Option<&KnobMoves>,
     ) {
         let response = self.toggle(rect, control.setting);
-        self.hand.explain(&response, hint);
+        let (place, hovered) = (response.interact_rect, response.hovered());
+        let setting = Some(control.setting);
+        self.hand.notes.note(place, hovered, Kind::Switch, control.label, hint, setting);
         let color = if control.setting.is_on() {
             let color = theme::dim_unless(self.on, self.color);
             self.ui.painter().rect_filled(rect, 4.0, color.gamma_multiply(0.2));

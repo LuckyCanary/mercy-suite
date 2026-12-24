@@ -83,6 +83,7 @@ impl Window {
             page: Page::default(),
             chain: Chain::default(),
             notes: Notes::default(),
+            guide: Guide::default(),
             layer: 0,
             library: Library::open(None),
             browser: Browser::default(),
@@ -856,6 +857,133 @@ fn every_control_is_explained() {
 }
 
 #[test]
+fn every_control_is_explained_at_length() {
+    for article in manual::articles() {
+        assert!(article.text.len() > 20, "{}", article.title);
+        for (label, hint) in &article.controls {
+            let more = help::more(&article.title, label);
+            assert!(!more.is_empty(), "{}: {label}", article.title);
+            assert_ne!(more, *hint);
+        }
+    }
+    // Every card leads to its article.
+    for stage in Stage::ALL {
+        assert_eq!(manual::title_of(help::of(stage)), Some(stage_name(stage)));
+    }
+}
+
+#[test]
+fn the_manual_is_searched_by_every_word() {
+    let mut window = Window::new();
+    let button = window.centre_of("Help");
+    window.click(button);
+    assert!(window.editor.guide.is_open);
+    window.editor.guide.search = "tape wobble".to_owned();
+    let has = |window: &mut Window, text: &str| window.texts().iter().any(|(own, _)| own == text);
+    assert!(has(&mut window, "Delay") && !has(&mut window, "Gate"));
+    window.editor.guide.search = "zzz".to_owned();
+    assert!(has(&mut window, "Nothing found. Try a shorter word, or the name of a knob."));
+    let button = window.centre_of("Help");
+    window.click(button);
+    assert!(!window.editor.guide.is_open && !window.chain().is_empty());
+    assert!(window.requests().is_empty());
+}
+
+#[test]
+fn while_clicks_explain_they_change_nothing() {
+    let mut window = Window::with_host();
+    window.editor.guide.grant(guide::Wish::Explain);
+    window.frame(vec![]);
+    window.frame(vec![]);
+    let knob = window.on_card("Feedback") - vec2(0.0, 35.0);
+    window.click(knob);
+    window.frame(vec![]);
+    window.centre_of("How many echoes there are.");
+    window.centre_of(help::more("Delay", "Feedback"));
+    let drive = window.entry("Drive");
+    window.click(drive);
+    window.frame(vec![]);
+    window.centre_of(help::of(Stage::Drive).about);
+    assert_eq!(window.chain(), ["Delay", "Reverb", "Limiter"], "nothing was added");
+    assert!(window.requests().is_empty());
+
+    let all = window.centre_of("All about Drive");
+    window.click(all);
+    window.frame(vec![]);
+    assert!(window.editor.guide.is_open && !window.editor.guide.explains);
+    window.centre_of("Bias");
+}
+
+#[test]
+fn a_tooltip_shows_once_the_pointer_rests() {
+    let mut window = Window::new();
+    let at = window.on_card("Feedback") - vec2(0.0, 35.0);
+    let shows = |window: &mut Window| {
+        // The footer says it as well.
+        let texts = window.texts();
+        texts.iter().filter(|(text, _)| text == "How many echoes there are.").count()
+    };
+    window.frame(vec![Event::PointerMoved(at)]);
+    assert_eq!(shows(&mut window), 1);
+    for _ in 0..12 {
+        window.frame(vec![]);
+    }
+    assert_eq!(shows(&mut window), 2);
+    window.editor.guide.settings.tooltips = false;
+    assert_eq!(shows(&mut window), 1);
+}
+
+#[test]
+fn tutorials_point_at_what_is_there_and_can_be_gone_through() {
+    use super::lessons::LESSONS;
+    for (index, lesson) in LESSONS.iter().enumerate() {
+        let mut window = Window::with_host();
+        window.editor.guide.grant(guide::Wish::Lesson(index));
+        for (number, step) in lesson.steps.iter().enumerate() {
+            window.frame(vec![]);
+            window.frame(vec![]);
+            let what = format!("{}, {}", lesson.name, step.title);
+            window.centre_of(&format!("{}: {} of {}", lesson.name, number + 1, lesson.steps.len()));
+            // What is pointed at first is there from the start, or in the list of effects.
+            if let Some((kind, name)) = step.spot
+                && (number == 0 || matches!(kind, Kind::Entry | Kind::Area | Kind::Tab))
+            {
+                let targets = window.editor.notes.targets.borrow();
+                let found = targets.iter().any(|target| target.kind == kind && target.name == name);
+                assert!(found, "{what}: no {name}");
+            }
+            let last = number + 1 == lesson.steps.len();
+            let next = window.centre_of(if last { "Finish" } else { "Next" });
+            window.click(next);
+        }
+        window.frame(vec![]);
+        assert_eq!(window.editor.guide.settings.done, [lesson.name]);
+    }
+}
+
+#[test]
+fn a_tutorial_goes_on_once_its_step_is_done() {
+    let mut window = Window::with_host();
+    let lesson = super::lessons::LESSONS.iter().position(|own| own.name == "Build an amp sound");
+    window.editor.guide.grant(guide::Wish::Lesson(lesson.unwrap()));
+    window.frame(vec![]);
+    window.frame(vec![]);
+    window.centre_of("Add an amp");
+    for (name, next) in [("Amp", "Add a cabinet"), ("Cabinet", "Move the microphone")] {
+        let entry = window.entry(name);
+        window.click(entry);
+        window.frame(vec![]);
+        window.frame(vec![]);
+        window.centre_of(next);
+    }
+    let end = window.centre_of("End");
+    window.click(end);
+    window.frame(vec![]);
+    assert!(!window.texts().iter().any(|(text, _)| text == "Move the microphone"));
+    assert_eq!(window.chain(), ["Delay", "Amp", "Cabinet", "Reverb", "Limiter"]);
+}
+
+#[test]
 fn every_effect_is_in_one_group_with_all_its_settings() {
     let layer = &EightfoldParams::default().layers[0];
     let mut stages: Vec<Stage> =
@@ -1536,6 +1664,23 @@ fn draw_pages() {
     save(&mut window, "motion-list");
     window.editor.browser.is_open = true;
     save(&mut window, "browser");
+    window.editor.guide.grant(guide::Wish::Lesson(2));
+    window.frame(vec![]);
+    window.frame(vec![]);
+    save(&mut window, "lesson");
+    window.editor.guide.grant(guide::Wish::Explain);
+    window.frame(vec![]);
+    let knob = window.on_card("Drive") - vec2(0.0, 35.0);
+    window.click(knob);
+    window.frame(vec![]);
+    save(&mut window, "explain");
+    window.editor.guide.explains = false;
+    window.editor.guide.is_open = true;
+    window.editor.guide.search = "tape wobble".to_owned();
+    save(&mut window, "help-search");
+    window.editor.guide.search.clear();
+    window.editor.guide.topic = manual::Topic::Tutorials;
+    save(&mut window, "help");
 }
 
 #[test]

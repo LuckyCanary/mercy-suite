@@ -1,4 +1,4 @@
-//! What the window says about each effect and control while the pointer rests on it.
+//! What the window says about each effect and control, in short and at length.
 
 use crate::dsp::Stage;
 
@@ -11,11 +11,458 @@ pub struct Help {
 impl Help {
     /// Empty for a control without a text, which the tests don't let pass.
     pub fn control(&self, label: &str) -> &'static str {
-        let shared: &[_] =
-            &[("Mix", "How much of the effect is blended with the sound before it.")];
-        let mut texts = self.controls.iter().chain(shared);
+        let mut texts = self.controls.iter().chain([&MIX]);
         texts.find(|(of, _)| *of == label).map_or("", |(_, text)| text)
     }
+
+    /// Those with a text of their own, by their labels.
+    pub fn controls(&self) -> &'static [(&'static str, &'static str)] {
+        self.controls
+    }
+}
+
+/// For most effects that have one.
+pub const MIX: (&str, &str) =
+    ("Mix", "How much of the effect is blended with the sound before it.");
+
+/// What turning a control does to the sound: by the card it is on, or empty for any, and its label.
+/// Those for one card come first.
+const MORE: &[(&str, &str, &str)] = &[
+    (
+        "Limiter",
+        "Gain",
+        "Quiet parts come up while the peaks stay where they are. Too much sounds flat and pumps.",
+    ),
+    (
+        "Gate",
+        "Release",
+        "Short cuts the tail of the note off sharply, good for tight riffs. Long follows the natural fade.",
+    ),
+    (
+        "Synth Voice",
+        "Release",
+        "Short stops the synth with your string. Long lets it ring on into the next note.",
+    ),
+    (
+        "Pump",
+        "Release",
+        "Short gives a quick duck and long full level. All the way up it swells for the whole beat.",
+    ),
+    (
+        "Trance Gate",
+        "Length",
+        "Short makes staccato stabs, 100% joins neighbouring steps into one.",
+    ),
+    (
+        "Swell",
+        "Attack",
+        "Short takes only the pick away, like a bow. Long makes pads out of single notes.",
+    ),
+    ("Synth Voice", "Attack", "Short is plucked, long is bowed or blown."),
+    (
+        "Compressor",
+        "Threshold",
+        "Lower catches more of your playing and evens it out further. At the top it does nothing.",
+    ),
+    (
+        "Trigger",
+        "Level",
+        "Set it between your soft and your hard playing. The bar on the right shows where you are now.",
+    ),
+    (
+        "Autotune",
+        "Speed",
+        "Fast flattens every slide and wobble into steps, which is the known effect. Slow only corrects where a note settles.",
+    ),
+    (
+        "Delay",
+        "Time",
+        "Under 50 ms thickens, around 100 ms is slapback, above 300 ms you hear separate echoes.",
+    ),
+    (
+        "Drive",
+        "Low cut",
+        "Lows clip into mud first, so cutting them before the clipping keeps riffs tight.",
+    ),
+    (
+        "Amp",
+        "Low cut",
+        "Lows clip into mud first, so cutting them before the preamp keeps riffs tight.",
+    ),
+    ("Wah", "Low", "Lower starts darker and gives a deeper, longer sweep."),
+    ("Wah", "High", "Higher opens brighter and gives a wider sweep."),
+    (
+        "Synth Filter",
+        "Envelope",
+        "To the right notes open up with your picking, to the left they close and start bright.",
+    ),
+    (
+        "Amp",
+        "Type",
+        "Clean stays clear longest. Crunch follows your picking. High gain is dirty throughout. Bass keeps the deep notes whole.",
+    ),
+    (
+        "Cabinet",
+        "Type",
+        "One speaker is open and light, four are tight and punchy, the American is scooped, the bass cabinet deep and dark.",
+    ),
+    (
+        "Reverb",
+        "Type",
+        "Natural stays out of the way, plate is bright and dense, spring splashes, hall is wide and long.",
+    ),
+    (
+        "Drive",
+        "Type",
+        "Overdrive and Screamer keep your picking, Distortion and Hard clip flatten it, the fuzzes bury it, Octave and Folder change the note itself.",
+    ),
+    (
+        "Cabinet",
+        "Level 2",
+        "Only a balance between the two files. Alone, neither gets louder by it.",
+    ),
+    (
+        "Delay",
+        "Feedback",
+        "0% is a single echo. High settings go on and build up under your playing.",
+    ),
+    (
+        "",
+        "Input gain",
+        "Everything that reacts to loudness depends on this: drives clip sooner, gates open earlier and compressors work harder when it is up.",
+    ),
+    (
+        "",
+        "Input",
+        "Like the volume knob on your guitar: up is dirtier and more compressed, down is cleaner.",
+    ),
+    ("", "Output", "Only the loudness changes, not the tone, as nothing comes after it."),
+    (
+        "",
+        "True peak",
+        "The wave between two samples can be higher than both. Converters and MP3s bring that out as crackle, and this prevents it for a little more CPU.",
+    ),
+    (
+        "",
+        "Gain",
+        "Up adds distortion, sustain and noise, and evens out your picking. Down cleans up and lets your picking speak.",
+    ),
+    (
+        "",
+        "Ceiling",
+        "Nothing after the limiter gets louder than this. Leave a little below 0 dB for safety.",
+    ),
+    (
+        "",
+        "Release",
+        "Short lets go at once and can sound restless. Long is smooth, but may still hold the next note down.",
+    ),
+    ("", "Sync", "The time is then set in note lengths and stays right when the tempo changes."),
+    (
+        "",
+        "Shape",
+        "Smooth shapes glide, hard ones jump. The more sudden, the more rhythmic it feels.",
+    ),
+    ("", "Length", "Longer lengths last more beats, shorter ones are busier."),
+    ("", "Rate", "Slow gives gentle movement, fast becomes a warble or a rhythm of its own."),
+    (
+        "",
+        "Sensitivity",
+        "Up reacts to soft picking, but may stay fully open. Down needs a firm hand and leaves more range.",
+    ),
+    (
+        "",
+        "Attack",
+        "Short catches the very start of the note. Longer leaves the pick alone and works on what follows.",
+    ),
+    (
+        "",
+        "Threshold",
+        "It sets which part of your playing is touched at all. Everything on the other side of it passes.",
+    ),
+    (
+        "",
+        "Decay",
+        "Short stays out of the way, long fills the gaps between notes and can blur fast playing.",
+    ),
+    (
+        "",
+        "When",
+        "Loudness, pitch, speed, held notes, silence or a part of the song: each shows only the knobs it needs.",
+    ),
+    (
+        "",
+        "Level",
+        "It only changes loudness here, so you can match the sound to how it was before.",
+    ),
+    ("", "Gap", "Without one, playing right at the limit would switch back and forth."),
+    ("", "Harder by", "Low answers to every accent, high only to the strongest."),
+    (
+        "",
+        "Lowest",
+        "Together with Highest it makes a zone on the neck, so one part of it can sound different.",
+    ),
+    (
+        "",
+        "Highest",
+        "Together with Lowest it makes a zone on the neck, so one part of it can sound different.",
+    ),
+    ("", "Speed", "Slow playing and fast runs can switch different effects."),
+    ("", "After", "Longer avoids switching by accident, but comes later."),
+    ("", "Last", "A short part at the end is good for fills, a long one for a change of sound."),
+    ("", "Of every", "Set it to the length of your phrase, so it lands at its end."),
+    (
+        "",
+        "Stays on",
+        "For as long as it is true suits accents. A set time suits throws of echo. Until again works like a footswitch.",
+    ),
+    ("", "Time", "Short is a flash, long gives a phrase."),
+    (
+        "",
+        "Starts",
+        "In time with the song the change lands on the beat, a little after you play it.",
+    ),
+    ("", "Shortest", "Raise it when an effect chatters on and off."),
+    ("", "Fade", "0 cuts back at once. Longer lets knobs glide home."),
+    ("", "Layer", "A whole layer can come in with a hard pick, or step back while you play fast."),
+    ("", "Ratio", "At 1:1 nothing happens. The higher, the less of your dynamics is left."),
+    (
+        "",
+        "Range",
+        "At a few dB the noise only steps back, which sounds natural. All the way is silence.",
+    ),
+    ("", "Low cut", "Cleans up boom and leaves room for the bass. Too high sounds thin."),
+    ("", "High cut", "Takes away fizz, hiss and pick noise. Too low sounds dull and far away."),
+    (
+        "",
+        "Resonance",
+        "A peak at the cutoff that whistles and speaks as it moves. High settings also get louder there.",
+    ),
+    ("", "Low", "Up is fuller and warmer, down is leaner and clearer."),
+    (
+        "",
+        "Low freq",
+        "Low settings only touch the deepest bass, high ones also the body of the guitar.",
+    ),
+    (
+        "",
+        "Mid",
+        "Up moves you forward in a mix, down is scooped: big alone, but easily lost in a band.",
+    ),
+    ("", "Mid freq", "Around 500 Hz is body and boxiness, 1 to 3 kHz is bite and presence."),
+    ("", "Mid Q", "Low is a broad change of tone. High picks out one ring or honk to cut."),
+    ("", "High", "Up brings air and pick attack, down is smoother and less noisy."),
+    ("", "High freq", "Low settings also change the bite, high ones only the air."),
+    ("", "HPF", "Without it a low string pushes the whole sound down, which you hear as pumping."),
+    (
+        "",
+        "Makeup",
+        "Compression makes loud parts quieter. This brings the whole back, so you can compare fairly.",
+    ),
+    (
+        "",
+        "Mix",
+        "At 0% you hear only what came in, at 100% only the effect. In between, both play side by side.",
+    ),
+    (
+        "",
+        "Freeze",
+        "The held sound no longer changes, so you can solo over it. Switch it off to let it go.",
+    ),
+    (
+        "",
+        "Sustain",
+        "Higher keeps notes singing at one level. It also brings noise up as notes fade.",
+    ),
+    ("", "Bloom", "The note slowly turns into its overtone, as in front of a loud amp."),
+    (
+        "",
+        "Harmonic",
+        "An octave sounds natural, the fifth above it eerie, two octaves like a whistle.",
+    ),
+    ("", "Bloom time", "Short takes off at once, long only on notes you hold."),
+    ("", "Freeze level", "Set it below your playing for a bed of sound."),
+    ("", "1 down", "Adds weight like a bass playing along. It follows one note at a time."),
+    ("", "2 down", "Very deep, more felt than heard on small speakers."),
+    ("", "Dry", "At 0% only the octaves are left, which makes a bass out of a guitar."),
+    ("", "Tone", "Lower takes the edge off and sits further back. Higher is brighter and rougher."),
+    ("", "Envelope", "Every note then has its own sweep, stronger the harder you pick."),
+    (
+        "",
+        "Type",
+        "Each has its own character. Try them at the same settings, then set the other knobs again.",
+    ),
+    (
+        "",
+        "Drive",
+        "More is dirtier, longer and more even. Less keeps the attack and the notes of a chord apart.",
+    ),
+    (
+        "",
+        "Bias",
+        "Even clipping sounds hollow and hard. Lopsided clipping adds the octave above, which ears take for warmth.",
+    ),
+    ("", "Lows", "Up thickens the bass with overtones, down keeps it clean under a dirty top."),
+    ("", "Even", "The added octave overtone sounds fuller without sounding dirtier."),
+    ("", "Bits", "Around 12 is old-sampler grit, under 6 breaks up into noise."),
+    (
+        "",
+        "Downsample",
+        "Adds tones that have nothing to do with the note, from a metallic sheen to ringing.",
+    ),
+    (
+        "",
+        "Follow",
+        "With it up, notes break up the same however quiet they get. Down, they crumble away as they fade.",
+    ),
+    ("", "Bass", "It works after the distortion, so it adds weight without mud."),
+    ("", "Treble", "It works after the distortion: up cuts through, down hides fizz."),
+    (
+        "",
+        "Presence",
+        "Lifts the bite around the pick without touching the body. Down puts the sound further back.",
+    ),
+    (
+        "",
+        "Master",
+        "Up adds the thick, squashed feel of an amp turned loud. Down keeps the sound open.",
+    ),
+    (
+        "",
+        "Sag",
+        "More makes loud chords dip and bloom back, which feels spongy. 0% is stiff and tight.",
+    ),
+    (
+        "",
+        "Capture",
+        "A capture brings the exact tone of one real amp at one setting, and costs more CPU than the built-in ones.",
+    ),
+    (
+        "",
+        "Mic",
+        "The middle has all the bite and fizz. A little off it is what most records use, and the edge is round and dark.",
+    ),
+    ("", "Blend 1-2", "Two microphones or speakers together fill in what each one lacks."),
+    ("", "Level 2", "A quiet second voice thickens, an equal one makes a real part of its own."),
+    (
+        "",
+        "Align 2",
+        "Even a fraction of a millisecond makes the sum fuller or hollow. Turn it until the lows are strongest.",
+    ),
+    (
+        "",
+        "Speaker 1",
+        "A speaker decides more of an electric guitar's tone than the amp. Many files are free to find online.",
+    ),
+    ("", "Speaker 2", "A darker and a brighter file together often work better than either."),
+    (
+        "",
+        "Poly",
+        "Without it chords warble, as it follows a single note. With it you feel the delay when playing live.",
+    ),
+    (
+        "",
+        "Semitones",
+        "12 is an octave, 7 a fifth. Small shifts sound natural, large ones like a toy or a giant.",
+    ),
+    ("", "Fine", "A few hundredths beside your own note thicken it like a second guitar."),
+    (
+        "",
+        "Voice 2",
+        "3 or 4 is a third, 5 a fourth, 7 a fifth. With a Scale chosen it adapts to each note.",
+    ),
+    ("", "Voice 3", "Add it to two others for whole chords from single notes."),
+    ("", "Level 3", "A quiet third voice fills a chord, an equal one makes it a choir."),
+    (
+        "",
+        "Key",
+        "Set it to the key of the song. Wrong keys give wrong notes, so check it first when it sounds off.",
+    ),
+    ("", "Scale", "Major is bright, minor dark, pentatonics skip the notes that clash most."),
+    ("", "Pattern", "Each has its own rhythm or melody. Changing it keeps the time."),
+    ("", "Glide", "None is a clean step, more slides like a finger on the string."),
+    ("", "Wave", "Bright waves cut through and filter well. Round ones sit under the guitar."),
+    ("", "Octave", "Down makes a bass line, up a lead above your playing."),
+    ("", "Sub", "Adds weight below without changing the tune."),
+    ("", "Detune", "A little is chorus-like warmth, a lot is sour and wide."),
+    ("", "Vibrato", "Small amounts sound alive, large ones like a siren."),
+    ("", "Vib Rate", "5 to 6 Hz is how singers and violinists do it."),
+    ("", "Scoop", "A quarter tone makes notes slide into place. More sounds lazy or drunk."),
+    ("", "Breath", "Air around the tone makes it less electronic."),
+    ("", "Chiff", "It gives each note a clear start, which synths often lack."),
+    ("", "Response", "Fast follows every consonant, slow blurs words into vowels."),
+    ("", "Hiss", "Words are far easier to understand with it, as guitars have no such sound."),
+    ("", "Gate", "Too high swallows quiet words, too low lets the room talk."),
+    ("", "24 dB", "Steeper cuts sound more like classic synthesizers, 12 dB is more open."),
+    (
+        "",
+        "Cutoff",
+        "For lows it closes from bright to muffled as you turn it down. The envelope and LFO move from here.",
+    ),
+    ("", "LFO", "Small amounts breathe, large ones wobble in time with the song."),
+    (
+        "",
+        "Mode",
+        "The modes are different effects that share these knobs. Try each before turning them.",
+    ),
+    ("", "Frequency", "High tones ring like bells. Below 20 Hz it becomes a tremolo."),
+    ("", "Depth", "Low is a hint of movement, full is the whole effect."),
+    ("", "Feedback", "More makes the sound ring and stand out. Near the end it can take over."),
+    ("", "Centre", "Low works on the body of the sound, high on its shimmer."),
+    ("", "Pan", "The loudness stays even while the sound travels. Best heard on headphones."),
+    (
+        "",
+        "Fast",
+        "The horn and the drum take their time to change speed, which is half the charm. Switch it while you hold a chord.",
+    ),
+    ("", "Smooth", "Low clicks into place, high rounds the steps into a pulse."),
+    ("", "Hold", "Nothing happens until it is on. Use a trigger or automation for it."),
+    ("", "Slice", "Short buzzes, long repeats whole phrases."),
+    ("", "Stop time", "Short is a sudden brake, long a slow sink."),
+    ("", "Ping-pong", "Widens the sound, and leaves the middle free for your playing."),
+    (
+        "",
+        "Modulation",
+        "Pitch wavers a little, as with old tape. It keeps long sounds from going stale.",
+    ),
+    ("", "Pre-delay", "20 to 60 ms keep your notes in front of a large room."),
+    ("", "Size", "Small is a box or a room, large is a hall. The echoes sit further apart."),
+    ("", "Damping", "High is a room with curtains, low one with bare tiles."),
+    ("", "Ducking", "Keeps fast playing clear with a large reverb, which then fills the pauses."),
+    (
+        "",
+        "Shimmer",
+        "Each pass goes up an octave, which grows into a glow like strings or an organ.",
+    ),
+    (
+        "",
+        "Curve",
+        "To the right it stays down longer, as in dance music. To the left it breathes evenly.",
+    ),
+    ("", "Amount", "Less leaves some of the human wobble in, for a tuned but honest voice."),
+    ("", "Spread", "Wide sounds big on headphones. In mono, both simply add up again."),
+    (
+        "",
+        "Last only",
+        "With several paths you can bring one back early, treat the sum, and bring the rest back later.",
+    ),
+    (
+        "",
+        "Width",
+        "Above 100% what differs between the sides gets louder. A mono sound stays mono.",
+    ),
+    ("", "Mono below", "Bass from one side is weak on many speakers. Keep this around 100 Hz."),
+];
+
+/// More about a control on the card with this title, or empty.
+pub fn more(title: &str, label: &str) -> &'static str {
+    let label = if label.starts_with("Macro ") { "Macro" } else { label };
+    if label == "Macro" {
+        return "It has no sound by itself. One macro can open a filter, raise a drive and add echo \
+                at the same time, each by its own amount.";
+    }
+    let found = MORE.iter().find(|(of, name, _)| *name == label && (of.is_empty() || *of == title));
+    found.map_or("", |(.., text)| text)
 }
 
 pub const TRIM: Help = Help {

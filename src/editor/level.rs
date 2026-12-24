@@ -4,7 +4,7 @@
 use egui::{Align2, Id, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
 use nice_plug::prelude::{FloatParam, Param};
 
-use super::controls::Hand;
+use super::controls::{Hand, Kind};
 use super::meters::Meters;
 use super::theme;
 use crate::dsp::gain_to_db;
@@ -31,7 +31,7 @@ pub fn draw(ui: &Ui, hand: Hand, rect: Rect, meters: &Meters, gain: &FloatParam)
     };
     if !meters.is_listening() {
         text(0, "Too quiet or too loud?".to_owned(), theme::TEXT_WEAK);
-        if button(ui, line(1), "Set gain by playing", true) {
+        if button(ui, hand, line(1), "Set gain by playing", true) {
             meters.listen(true);
         }
         return;
@@ -47,20 +47,26 @@ pub fn draw(ui: &Ui, hand: Hand, rect: Rect, meters: &Meters, gain: &FloatParam)
         None => text(0, "Play as hard as you ever do".to_owned(), theme::TEXT),
     }
     let (left, right) = line(2).split_left_right_at_fraction(0.5);
-    if button(ui, left.with_max_x(left.right() - 3.0), "Apply", found.is_some())
+    if button(ui, hand, left.with_max_x(left.right() - 3.0), "Apply", found.is_some())
         && let Some(found) = found
     {
         hand.change(gain.into(), gain.preview_normalized(found));
         meters.listen(false);
     }
-    if button(ui, right.with_min_x(right.left() + 3.0), "Cancel", true) {
+    if button(ui, hand, right.with_min_x(right.left() + 3.0), "Cancel", true) {
         meters.listen(false);
     }
 }
 
-fn button(ui: &Ui, rect: Rect, label: &str, ready: bool) -> bool {
+fn button(ui: &Ui, hand: Hand, rect: Rect, label: &'static str, ready: bool) -> bool {
     let sense = if ready { Sense::click() } else { Sense::hover() };
     let response = ui.interact(rect, Id::unique(("input level", label)), sense);
+    let hint = match label {
+        "Apply" => "Takes over the gain that was found.",
+        "Cancel" => "Stops listening and leaves the gain as it was.",
+        _ => "Listens to you play and finds the right input gain.",
+    };
+    hand.notes.point(&response, Kind::Button, label, hint);
     let color = match (ready, response.hovered()) {
         (true, true) => theme::TEXT,
         (true, false) => theme::ACCENT,
