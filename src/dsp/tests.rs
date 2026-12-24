@@ -1298,11 +1298,68 @@ fn flanger_and_phaser_cut_their_notches() {
     assert!(tone_db(&run(&settings, sine(60.0, 1.0)), 60.0) > 2.0, "phaser below its notches");
 }
 
+fn tremolo(kind: TremoloKind, rate_hz: f32) -> TremoloSettings {
+    TremoloSettings { kind, rate_hz, depth: 1.0, shape: 0.0, pan: false }
+}
+
+#[test]
+fn harmonic_tremolo_moves_lows_against_highs() {
+    let mut settings = all_off();
+    settings.layers[0].tremolo = (true, tremolo(TremoloKind::Harmonic, 2.0));
+    // A quarter into each half-second cycle the lows are up, three quarters in the highs are.
+    let levels = |hz: f32| {
+        let output = run(&settings, sine(hz, 2.0));
+        let around = |place: f32| {
+            let middle = latency() + ((1.0 + place) * RATE) as usize;
+            power_db(&output[middle - 1_200..middle + 1_200])
+        };
+        around(0.125) - around(0.375)
+    };
+    let (low, high) = (levels(80.0), levels(6_000.0));
+    assert!(low > 12.0 && high < -12.0, "lows {low} dB, highs {high} dB");
+}
+
+#[test]
+fn optical_tremolo_dips_faster_than_it_recovers() {
+    let mut settings = all_off();
+    settings.layers[0].tremolo = (true, tremolo(TremoloKind::Optical, 2.0));
+    let output = run(&settings, vec![0.5; 2 * RATE as usize]);
+    let cycle = &output[latency() + 24_000..latency() + 48_000];
+    let lowest = (0..cycle.len()).min_by(|a, b| cycle[*a].total_cmp(&cycle[*b])).unwrap();
+    assert!((5_500..6_500).contains(&lowest), "lowest after {lowest} of 24000 samples");
+    assert!(cycle[lowest] < 0.01 && cycle[0] > 0.49 && cycle[23_999] > 0.49);
+}
+
+#[test]
+fn changing_the_type_of_tremolo_does_not_click() {
+    let pattern = TremoloKind::Pattern { steps: 0x00ff, length: 1.0, smooth_ms: 3.0 };
+    let kinds = [
+        TremoloKind::Wave,
+        pattern,
+        TremoloKind::Optical,
+        TremoloKind::Pump { release: 0.6 },
+        TremoloKind::Harmonic,
+    ];
+    let mut chain = Chain::new(RATE);
+    let mut settings = all_off();
+    let mut output = Vec::new();
+    for round in 0..40 {
+        settings.layers[0].tremolo = (true, tremolo(kinds[round * 3 % 5], 0.5));
+        let mut left = vec![0.5; 1_111];
+        let mut right = left.clone();
+        chain.process(&settings, &mut left, &mut right, None);
+        output.extend(left);
+    }
+    let settled = &output[latency() + 480..];
+    let jump = settled.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0.0, f32::max);
+    // The pump's own drop takes a millisecond, which moves at most this far in a sample.
+    assert!(jump < 0.5 / 48.0 + 0.001, "jumps by {jump}");
+}
+
 #[test]
 fn tremolo_moves_the_volume_or_the_balance() {
     let mut settings = all_off();
-    settings.layers[0].tremolo =
-        (true, TremoloSettings { rate_hz: 4.0, depth: 1.0, shape: 0.0, pan: false });
+    settings.layers[0].tremolo = (true, tremolo(TremoloKind::Wave, 4.0));
     let steady = vec![0.5; RATE as usize];
     let output = run(&settings, steady.clone());
     let tail = &output[(0.25 * RATE) as usize..];
@@ -1322,13 +1379,12 @@ fn tremolo_moves_the_volume_or_the_balance() {
 }
 
 #[test]
-fn trance_gate_opens_only_on_its_pattern_steps() {
+fn tremolo_pattern_opens_only_on_its_pattern_steps() {
     let mut settings = all_off();
     // One step every 6000 samples, open for the whole step on every other one.
     let pattern = 0b1010_1010_1010_1010;
-    let gate =
-        TranceGateSettings { rate_hz: 8.0, pattern, depth: 1.0, length: 1.0, smooth_ms: 1.0 };
-    settings.layers[0].trance_gate = (true, gate);
+    let gate = |length| TremoloKind::Pattern { steps: pattern, length, smooth_ms: 1.0 };
+    settings.layers[0].tremolo = (true, tremolo(gate(1.0), 8.0));
     let output = run(&settings, vec![0.5; RATE as usize]);
     let middle = |step: usize| output[latency() + step * 6_000 + 3_000];
     for step in 0..8 {
@@ -1336,19 +1392,18 @@ fn trance_gate_opens_only_on_its_pattern_steps() {
         assert_near(middle(step), expected, 0.01, &format!("step {step}"));
     }
 
-    settings.layers[0].trance_gate.1.depth = 0.5;
-    settings.layers[0].trance_gate.1.length = 0.25;
+    settings.layers[0].tremolo.1.depth = 0.5;
+    settings.layers[0].tremolo.1.kind = gate(0.25);
     let output = run(&settings, vec![0.5; RATE as usize]);
     assert_near(output[latency() + 12_000 + 750], 0.5, 0.01, "start of an open step");
     assert_near(output[latency() + 12_000 + 3_000], 0.25, 0.01, "past its length");
 }
 
 #[test]
-fn pump_dips_on_every_beat_and_swells_back() {
+fn tremolo_pump_dips_on_every_beat_and_swells_back() {
     let mut settings = all_off();
     // Two beats a second, back up halfway through each.
-    settings.layers[0].pump =
-        (true, PumpSettings { rate_hz: 2.0, depth: 1.0, release: 0.5, curve: 0.0 });
+    settings.layers[0].tremolo = (true, tremolo(TremoloKind::Pump { release: 0.5 }, 2.0));
     let output = run(&settings, vec![0.5; 2 * RATE as usize]);
     for beat in 1..4 {
         let start = latency() + beat * 24_000;
@@ -1361,12 +1416,11 @@ fn pump_dips_on_every_beat_and_swells_back() {
 #[test]
 fn synced_effects_follow_the_song() {
     let mut settings = all_off();
-    settings.layers[0].pump =
-        (true, PumpSettings { rate_hz: 2.0, depth: 1.0, release: 0.5, curve: 0.0 });
+    settings.layers[0].tremolo = (true, tremolo(TremoloKind::Pump { release: 0.5 }, 2.0));
     let mut chain = Chain::new(RATE);
     // Half a beat in, the pump is back up and dips again half a beat (12000 samples) later.
     let mut cycles = [None; Stage::ALL.len()];
-    cycles[Stage::Pump as usize] = Some(1.0);
+    cycles[Stage::Tremolo as usize] = Some(1.0);
     chain.align(&[cycles; LAYERS], 120.0, 10.5);
     let mut left = vec![0.5; RATE as usize];
     let mut right = left.clone();
@@ -2232,10 +2286,9 @@ fn everything_on() -> Settings {
     s.layers[0].flanger.0 = true;
     s.layers[0].phaser.0 = true;
     s.layers[0].tremolo.0 = true;
-    s.layers[0].trance_gate.0 = true;
     s.layers[0].delay.0 = true;
     s.layers[0].reverb.0 = true;
-    s.layers[0].pump.0 = true;
+    s.layers[0].tremolo.1.kind = TremoloKind::Harmonic;
     s.layers[0].width.0 = true;
     s.limiter = (true, LimiterSettings { true_peak: true, ..s.limiter.1 });
     s

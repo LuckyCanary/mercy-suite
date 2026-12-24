@@ -65,15 +65,11 @@ const MORE: &[(&str, &str, &str)] = &[
         "Short stops the synth with your string. Long lets it ring on into the next note.",
     ),
     (
-        "Pump",
+        "Tremolo",
         "Release",
         "Short gives a quick duck and long full level. All the way up it swells for the whole beat.",
     ),
-    (
-        "Trance Gate",
-        "Length",
-        "Short makes staccato stabs, 100% joins neighbouring steps into one.",
-    ),
+    ("Tremolo", "Length", "Short makes staccato stabs, 100% joins neighbouring steps into one."),
     (
         "Swell",
         "Attack",
@@ -948,13 +944,24 @@ pub fn of(stage: Stage) -> &'static Help {
             ],
         },
         Stage::Tremolo => &Help {
-            about: "Moves the volume up and down, or from side to side.",
+            about: "Moves the volume up and down with a wave, a rhythm or the beat.",
             controls: &[
                 ("Pan", "Moves the sound between left and right instead."),
                 ("Sync", "Follows the song's tempo."),
-                ("Rate", "How fast it pulses. T is triplet, D is dotted."),
+                (
+                    "Type",
+                    "Wave is even. Harmonic sways lows against highs, Optical dips fast and recovers slowly, Pattern chops a rhythm, Pump ducks on every beat.",
+                ),
+                ("Rate", "How fast it pulses, or steps. T is triplet, D is dotted."),
                 ("Depth", "How far the volume drops."),
-                ("Shape", "From a smooth wave to hard on and off."),
+                ("Pattern", "Which steps let the sound through."),
+                ("Length", "How much of each open step is heard."),
+                ("Smooth", "Softens the edges of the steps."),
+                ("Release", "How much of each beat it takes to come back up."),
+                (
+                    "Shape",
+                    "From a smooth wave to hard on and off. Pump comes back later and quicker.",
+                ),
             ],
         },
         Stage::Rotary => &Help {
@@ -962,16 +969,6 @@ pub fn of(stage: Stage) -> &'static Help {
             controls: &[
                 ("Fast", "Spins up to tremolo speed. Off slows down to chorale."),
                 ("Depth", "How strongly the spinning is heard."),
-            ],
-        },
-        Stage::TranceGate => &Help {
-            about: "Chops the sound in a rhythm, in time with the song.",
-            controls: &[
-                ("Pattern", "Which steps let the sound through."),
-                ("Rate", "The length of each step. T is triplet, D is dotted."),
-                ("Depth", "How quiet the closed steps are."),
-                ("Length", "How much of each open step is heard."),
-                ("Smooth", "Softens the edges of the steps."),
             ],
         },
         Stage::Glitch => &Help {
@@ -1013,15 +1010,6 @@ pub fn of(stage: Stage) -> &'static Help {
                 ("Modulation", "Makes the tail move, for a richer sound."),
                 ("Ducking", "The tail steps back while you play and rises in the gaps."),
                 ("Shimmer", "Feeds the tail back an octave up, so it rises as it fades."),
-            ],
-        },
-        Stage::Pump => &Help {
-            about: "Ducks the sound on every beat, as if a kick drum pushed it down.",
-            controls: &[
-                ("Rate", "How often it ducks. T is triplet, D is dotted."),
-                ("Depth", "How far the sound ducks."),
-                ("Release", "How much of each beat it takes to come back up."),
-                ("Curve", "Comes back evenly to the left, late and quickly to the right."),
             ],
         },
         Stage::Autotune => &Help {

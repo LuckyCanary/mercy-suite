@@ -32,9 +32,7 @@ pub fn of_stage(stage: Stage) -> f32 {
         | Stage::RingMod
         | Stage::Phaser
         | Stage::Tremolo
-        | Stage::TranceGate
         | Stage::Glitch
-        | Stage::Pump
         | Stage::Width
         | Stage::Split
         | Stage::Return => 0.2,

@@ -201,7 +201,7 @@ impl Group {
             Group::Modulation => {
                 &[Wah, SynthFilter, RingMod, Chorus, Flanger, Phaser, Tremolo, Rotary]
             }
-            Group::Rhythm => &[Sequencer, TranceGate, Glitch, Pump],
+            Group::Rhythm => &[Sequencer, Glitch],
             Group::Space => &[Delay, Reverb, Width],
             Group::Synth => &[Acoustic, Pitch, Autotune, Swell, SynthVoice, Vocoder],
             Group::Routing => &[Split, Return],

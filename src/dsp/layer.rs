@@ -20,7 +20,6 @@ use super::modulation::{MACROS, MovedKnobs, SourceSettings, Sources, Values, lay
 use super::octaver::OctaverSettings;
 use super::phaser::PhaserSettings;
 use super::pitch::{AutotuneSettings, PitchSettings};
-use super::pump::PumpSettings;
 use super::reverb::ReverbSettings;
 use super::ring_mod::RingModSettings;
 use super::rotary::RotarySettings;
@@ -36,7 +35,6 @@ use super::sustainer::SustainerSettings;
 use super::swell::SwellSettings;
 use super::synth_filter::SynthFilterSettings;
 use super::synth_voice::SynthVoiceSettings;
-use super::trance_gate::TranceGateSettings;
 use super::tremolo::TremoloSettings;
 use super::triggers::{Sight, TRIGGERS};
 use super::vocoder::VocoderSettings;
@@ -82,11 +80,9 @@ pub struct LayerSettings {
     pub phaser: (bool, PhaserSettings),
     pub tremolo: (bool, TremoloSettings),
     pub rotary: (bool, RotarySettings),
-    pub trance_gate: (bool, TranceGateSettings),
     pub glitch: (bool, GlitchSettings),
     pub delay: (bool, DelaySettings),
     pub reverb: (bool, ReverbSettings),
-    pub pump: (bool, PumpSettings),
     pub width: (bool, WidthSettings),
     pub split: (bool, SplitSettings),
     pub rejoin: (bool, ReturnSettings),

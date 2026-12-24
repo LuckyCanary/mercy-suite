@@ -83,11 +83,9 @@ faces! {
     Phaser phaser,
     Tremolo tremolo,
     Rotary rotary,
-    TranceGate trance_gate,
     Glitch glitch,
     Delay delay,
     Reverb reverb,
-    Pump pump,
     Width width,
     Split split,
     Return rejoin,
@@ -410,23 +408,21 @@ fn phaser(p: &PhaserParams) -> Face<'_> {
 }
 
 fn tremolo(p: &TremoloParams) -> Face<'_> {
-    let face = Face::default().chip("Pan", &p.pan).chip("Sync", &p.sync);
+    let face = Face::default().chip("Pan", &p.pan).chip("Sync", &p.sync).knob("Type", &p.kind);
     let face =
         if p.sync.value() { face.knob("Rate", &p.division) } else { face.knob("Rate", &p.rate) };
-    face.knob("Depth", &p.depth).knob("Shape", &p.shape)
+    let face = face.knob("Depth", &p.depth);
+    match p.kind.value() {
+        TremoloType::Pattern => {
+            face.knob("Pattern", &p.pattern).knob("Length", &p.length).knob("Smooth", &p.smooth)
+        }
+        TremoloType::Pump => face.knob("Release", &p.release).knob("Shape", &p.shape),
+        _ => face.knob("Shape", &p.shape),
+    }
 }
 
 fn rotary(p: &RotaryParams) -> Face<'_> {
     Face::default().chip("Fast", &p.fast).knob("Depth", &p.depth).knob("Mix", &p.mix)
-}
-
-fn trance_gate(p: &TranceGateParams) -> Face<'_> {
-    Face::default()
-        .knob("Pattern", &p.pattern)
-        .knob("Rate", &p.division)
-        .knob("Depth", &p.depth)
-        .knob("Length", &p.length)
-        .knob("Smooth", &p.smooth)
 }
 
 fn glitch(p: &GlitchParams) -> Face<'_> {
@@ -466,14 +462,6 @@ fn reverb(p: &ReverbParams) -> Face<'_> {
         .knob("Shimmer", &p.shimmer)
         .knob("Ducking", &p.ducking)
         .knob("Mix", &p.mix)
-}
-
-fn pump(p: &PumpParams) -> Face<'_> {
-    Face::default()
-        .knob("Rate", &p.division)
-        .knob("Depth", &p.depth)
-        .knob("Release", &p.release)
-        .knob("Curve", &p.curve)
 }
 
 fn autotune(p: &AutotuneParams) -> Face<'_> {

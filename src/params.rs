@@ -17,11 +17,11 @@ use crate::dsp::{
     FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings,
     HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT,
     LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order,
-    PhaserSettings, PitchSettings, PumpSettings, ReturnSettings, ReverbKind, ReverbSettings,
-    RingModSettings, RingMode, RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings,
-    SplitSettings, Stage, SustainerSettings, SwellSettings, SynthFilterSettings,
-    SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahMover,
-    WahSettings, Wave, WidthKind, WidthSettings, convolver,
+    PhaserSettings, PitchSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings,
+    RingMode, RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings, SplitSettings,
+    Stage, SustainerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings, TremoloKind,
+    TremoloSettings, VocoderSettings, Voice, WahMover, WahSettings, Wave, WidthKind, WidthSettings,
+    convolver,
 };
 use crate::files::{self, FileSlot};
 use crate::modulation::{
@@ -848,10 +848,10 @@ fn files_key(layer: usize) -> String {
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 24] = [
-    "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2",
-    "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_",
-    "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 29] = [
+    "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at",
+    "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty",
+    "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1000,16 +1000,12 @@ pub struct LayerParams {
     pub tremolo: TremoloParams,
     #[nested(group = "Rotary")]
     pub rotary: RotaryParams,
-    #[nested(group = "Trance Gate")]
-    pub trance_gate: TranceGateParams,
     #[nested(group = "Glitch")]
     pub glitch: GlitchParams,
     #[nested(group = "Delay")]
     pub delay: DelayParams,
     #[nested(group = "Reverb")]
     pub reverb: ReverbParams,
-    #[nested(group = "Pump")]
-    pub pump: PumpParams,
     #[nested(group = "Width")]
     pub width: WidthParams,
     #[nested(group = "Split")]
@@ -1072,11 +1068,9 @@ const PLACES: [(&str, &str); Stage::ALL.len()] = [
     ("ph_pl", "Phaser"),
     ("tr_pl", "Tremolo"),
     ("ro_pl", "Rotary"),
-    ("tg_pl", "Trance Gate"),
     ("gl_pl", "Glitch"),
     ("dl_pl", "Delay"),
     ("rv_pl", "Reverb"),
-    ("pu_pl", "Pump"),
     ("wd_pl", "Width"),
     ("sp_pl", "Split"),
     ("rt_pl", "Return"),
@@ -1633,6 +1627,16 @@ pub struct TremoloParams {
     pub shape: FloatParam,
     #[id = "tr_pn"]
     pub pan: BoolParam,
+    #[id = "tr_ty"]
+    pub kind: EnumParam<TremoloType>,
+    #[id = "tr_pt"]
+    pub pattern: EnumParam<GatePattern>,
+    #[id = "tr_ln"]
+    pub length: FloatParam,
+    #[id = "tr_sm"]
+    pub smooth: FloatParam,
+    #[id = "tr_re"]
+    pub release: FloatParam,
 }
 
 #[derive(Params)]
@@ -1645,22 +1649,6 @@ pub struct RotaryParams {
     pub depth: FloatParam,
     #[id = "ro_mx"]
     pub mix: FloatParam,
-}
-
-#[derive(Params)]
-pub struct TranceGateParams {
-    #[id = "tg_on"]
-    pub on: BoolParam,
-    #[id = "tg_pt"]
-    pub pattern: EnumParam<GatePattern>,
-    #[id = "tg_dv"]
-    pub division: EnumParam<Division>,
-    #[id = "tg_dp"]
-    pub depth: FloatParam,
-    #[id = "tg_ln"]
-    pub length: FloatParam,
-    #[id = "tg_sm"]
-    pub smooth: FloatParam,
 }
 
 #[derive(Params)]
@@ -1737,20 +1725,6 @@ pub struct ReverbParams {
     pub modulation: FloatParam,
     #[id = "rv_dk"]
     pub ducking: FloatParam,
-}
-
-#[derive(Params)]
-pub struct PumpParams {
-    #[id = "pu_on"]
-    pub on: BoolParam,
-    #[id = "pu_dv"]
-    pub division: EnumParam<Division>,
-    #[id = "pu_dp"]
-    pub depth: FloatParam,
-    #[id = "pu_re"]
-    pub release: FloatParam,
-    #[id = "pu_cv"]
-    pub curve: FloatParam,
 }
 
 #[derive(Params)]
@@ -1898,7 +1872,22 @@ impl ReverbType {
     }
 }
 
-/// Which of the trance gate's sixteen steps are open.
+/// What moves the tremolo's volume.
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum TremoloType {
+    #[id = "wav"]
+    Wave,
+    #[id = "har"]
+    Harmonic,
+    #[id = "opt"]
+    Optical,
+    #[id = "pat"]
+    Pattern,
+    #[id = "pmp"]
+    Pump,
+}
+
+/// Which of the sixteen steps of the tremolo's pattern are open.
 #[derive(Enum, Clone, Copy, PartialEq)]
 pub enum GatePattern {
     #[id = "all"]
@@ -2639,11 +2628,9 @@ effects! {
     Phaser phaser: PhaserParams,
     Tremolo tremolo: TremoloParams,
     Rotary rotary: RotaryParams,
-    TranceGate trance_gate: TranceGateParams,
     Glitch glitch: GlitchParams,
     Delay delay: DelayParams,
     Reverb reverb: ReverbParams,
-    Pump pump: PumpParams,
     Width width: WidthParams,
     Split split: SplitParams,
     Return rejoin: ReturnParams,
@@ -2721,11 +2708,9 @@ impl LayerParams {
             phaser: PhaserParams::new(prefix),
             tremolo: TremoloParams::new(prefix),
             rotary: RotaryParams::new(prefix),
-            trance_gate: TranceGateParams::new(prefix),
             glitch: GlitchParams::new(prefix),
             delay: DelayParams::new(prefix),
             reverb: ReverbParams::new(prefix),
-            pump: PumpParams::new(prefix),
             width: WidthParams::new(prefix),
             split: SplitParams::new(prefix),
             rejoin: ReturnParams::new(prefix),
@@ -3592,6 +3577,11 @@ impl EffectKnobs for TremoloParams {
             depth: percent(&name("Tremolo Depth"), 0.6),
             shape: percent(&name("Tremolo Shape"), 0.0),
             pan: BoolParam::new(name("Tremolo Pan"), false),
+            kind: EnumParam::new(name("Tremolo Type"), TremoloType::Wave),
+            pattern: EnumParam::new(name("Tremolo Pattern"), GatePattern::Trance),
+            length: percent_between(&name("Tremolo Length"), 0.75, 0.05, 1.0),
+            smooth: milliseconds(&name("Tremolo Smooth"), 3.0, 0.5, 50.0),
+            release: percent_between(&name("Tremolo Release"), 0.6, 0.1, 1.0),
         }
     }
 
@@ -3599,6 +3589,17 @@ impl EffectKnobs for TremoloParams {
         (
             self.on.value(),
             TremoloSettings {
+                kind: match self.kind.value() {
+                    TremoloType::Wave => TremoloKind::Wave,
+                    TremoloType::Harmonic => TremoloKind::Harmonic,
+                    TremoloType::Optical => TremoloKind::Optical,
+                    TremoloType::Pattern => TremoloKind::Pattern {
+                        steps: self.pattern.value().steps(),
+                        length: self.length.value(),
+                        smooth_ms: self.smooth.value(),
+                    },
+                    TremoloType::Pump => TremoloKind::Pump { release: self.release.value() },
+                },
                 rate_hz: if self.sync.value() {
                     1.0 / self.division.value().seconds(tempo)
                 } else {
@@ -3612,7 +3613,8 @@ impl EffectKnobs for TremoloParams {
     }
 
     fn cycle(&self, tempo: f32) -> Option<f64> {
-        self.sync.value().then(|| beats(&self.division, tempo))
+        let steps = if self.kind.value() == TremoloType::Pattern { STEPS } else { 1 };
+        self.sync.value().then(|| steps as f64 * beats(&self.division, tempo))
     }
 }
 
@@ -3638,39 +3640,6 @@ impl EffectKnobs for RotaryParams {
                 mix: self.mix.value(),
             },
         )
-    }
-}
-
-impl EffectKnobs for TranceGateParams {
-    type Settings = TranceGateSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Trance Gate"), false),
-            pattern: EnumParam::new(name("Trance Gate Pattern"), GatePattern::Trance),
-            division: EnumParam::new(name("Trance Gate Division"), Division::Sixteenth),
-            depth: percent(&name("Trance Gate Depth"), 1.0),
-            length: percent_between(&name("Trance Gate Length"), 0.75, 0.05, 1.0),
-            smooth: milliseconds(&name("Trance Gate Smooth"), 3.0, 0.5, 50.0),
-        }
-    }
-
-    fn settings(&self, tempo: f32) -> (bool, TranceGateSettings) {
-        (
-            self.on.value(),
-            TranceGateSettings {
-                rate_hz: 1.0 / self.division.value().seconds(tempo),
-                pattern: self.pattern.value().steps(),
-                depth: self.depth.value(),
-                length: self.length.value(),
-                smooth_ms: self.smooth.value(),
-            },
-        )
-    }
-
-    fn cycle(&self, tempo: f32) -> Option<f64> {
-        Some(STEPS as f64 * beats(&self.division, tempo))
     }
 }
 
@@ -3792,37 +3761,6 @@ impl EffectKnobs for ReverbParams {
                 mix: self.mix.value(),
             },
         )
-    }
-}
-
-impl EffectKnobs for PumpParams {
-    type Settings = PumpSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Pump"), false),
-            division: EnumParam::new(name("Pump Division"), Division::Quarter),
-            depth: percent(&name("Pump Depth"), 0.75),
-            release: percent_between(&name("Pump Release"), 0.6, 0.1, 1.0),
-            curve: percent(&name("Pump Curve"), 0.5),
-        }
-    }
-
-    fn settings(&self, tempo: f32) -> (bool, PumpSettings) {
-        (
-            self.on.value(),
-            PumpSettings {
-                rate_hz: 1.0 / self.division.value().seconds(tempo),
-                depth: self.depth.value(),
-                release: self.release.value(),
-                curve: self.curve.value(),
-            },
-        )
-    }
-
-    fn cycle(&self, tempo: f32) -> Option<f64> {
-        Some(beats(&self.division, tempo))
     }
 }
 

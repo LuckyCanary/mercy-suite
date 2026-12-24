@@ -1058,7 +1058,9 @@ fn every_effect_is_in_one_group_with_all_its_settings() {
         let face = link.face(layer);
         // Some knobs take turns, such as a delay's time in milliseconds or in beats.
         let hidden = match stage {
-            Stage::Tremolo | Stage::Delay => 1,
+            Stage::Delay => 1,
+            // And what only Pattern and Pump use.
+            Stage::Tremolo => 5,
             // What only the envelope or only Manual uses.
             Stage::Wah => 5,
             _ => 0,

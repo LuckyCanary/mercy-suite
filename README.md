@@ -3,9 +3,9 @@
 A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver, wah,
 drive, saturation, bitcrusher, amp, cabinet, pitch shifter with harmony voices, pitch sequencer,
 synth voice, swell, vocoder, synth filter, autotune, acoustic, ring mod, chorus, flanger, phaser, tremolo, rotary,
-trance gate, delay, reverb, pump, width, limiter and output trim. That is the default order: the
-trance gate comes before the delay so its echoes fill the gaps, and the pump after the reverb so the
-tail ducks with the beat. Everything between the trims except the limiter can be moved on the Chain
+delay, reverb, width, limiter and output trim. That is the default order. The tremolo also chops
+patterns and pumps with the beat: before the delay echoes fill the gaps, moved behind the reverb the
+tail ducks too. Everything between the trims except the limiter can be moved on the Chain
 page. Three such chains, the layers, can play the same input side by side, each with its own
 effects, order, level and pan. A layer can also hold any number of copies of each effect, anywhere
 in it, which the Chain page adds. The vocoder

@@ -16,7 +16,6 @@ use super::layer::LayerSettings;
 use super::octaver::Octaver;
 use super::phaser::Phaser;
 use super::pitch::{Autotune, PitchShifter};
-use super::pump::Pump;
 use super::reverb::Reverb;
 use super::ring_mod::RingMod;
 use super::rotary::Rotary;
@@ -29,7 +28,6 @@ use super::sustainer::Sustainer;
 use super::swell::Swell;
 use super::synth_filter::SynthFilter;
 use super::synth_voice::SynthVoice;
-use super::trance_gate::TranceGate;
 use super::tremolo::Tremolo;
 use super::vocoder::Vocoder;
 use super::wah::Wah;
@@ -219,11 +217,9 @@ stages! {
     Phaser phaser: Phaser,
     Tremolo tremolo: Tremolo,
     Rotary rotary: Rotary,
-    TranceGate trance_gate: TranceGate,
     Glitch glitch: Glitch,
     Delay delay: Delay,
     Reverb reverb: Reverb,
-    Pump pump: Pump,
     Width width: Width,
     Split split: Split,
     Return rejoin: Return,
