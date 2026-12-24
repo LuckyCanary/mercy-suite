@@ -193,6 +193,14 @@ struct SentGroup {
     longest: usize,
 }
 
+struct Whole;
+
+impl Amount for Whole {
+    fn get(&self) -> f32 {
+        1.0
+    }
+}
+
 /// Prepares the copies for a chain, on any thread but the audio thread.
 pub struct Publisher {
     mailbox: Arc<Mailbox>,
@@ -205,6 +213,8 @@ pub struct Publisher {
     next_key: Key,
     sent: [Vec<Sent>; LAYERS],
     groups: [Vec<SentGroup>; LAYERS],
+    /// For splits without anything on their path yet. They have a mix of their own anyway.
+    whole: Arc<dyn Amount>,
     /// The most copies each layer ever had.
     most: [usize; LAYERS],
     /// The same for groups.
@@ -227,6 +237,7 @@ impl Publisher {
             next_key: 0,
             sent: Default::default(),
             groups: Default::default(),
+            whole: Arc::new(Whole),
             most: [0; LAYERS],
             most_groups: [0; LAYERS],
         }
@@ -338,8 +349,24 @@ impl Publisher {
         };
         known.retain(|group| is_there(group.holder));
         built.retain(|group| is_there(group.holder));
+        // Splits need one even with an empty path. The first is there without being a copy.
+        let split = |id| (id, self.whole.clone(), true);
+        let mut wanted = vec![split(EffectId::First(Stage::Split))];
+        for (place, placed) in places.iter().zip(placed) {
+            if placed.knobs.stage() == Stage::Split && placed.within.is_none() {
+                wanted.push(split(EffectId::Copy(place.key)));
+            }
+        }
         for (place, within) in places.iter().zip(placed.iter().map(|placed| &placed.within)) {
             let (Some(holder), Some(within)) = (place.holder, within) else { continue };
+            if !wanted.iter().any(|(other, ..)| *other == holder) {
+                wanted.push((holder, within.blend.clone(), false));
+            }
+        }
+        let first_latencies = self.first_latencies.iter().sum::<usize>();
+        let all = first_latencies
+            + self.sent[layer].iter().map(|copy| copy.longest_latency).sum::<usize>();
+        for (holder, blend, is_split) in wanted {
             let members = places.iter().zip(&self.sent[layer]);
             let members = members.filter(|(place, _)| place.holder == Some(holder));
             let own = match holder {
@@ -351,11 +378,12 @@ impl Publisher {
             };
             // With room for a slow effect from the start, as lines that grow have no sound yet that
             // is older than they were long.
-            let longest = (own + members.map(|(_, copy)| copy.longest_latency).sum::<usize>())
-                .max(self.first_latencies.iter().sum());
+            let subchain = own + members.map(|(_, copy)| copy.longest_latency).sum::<usize>();
+            // A path waits for whatever follows its split.
+            let longest = if is_split { all } else { subchain.max(first_latencies) };
             let sent = known.iter().position(|group| group.holder == holder);
             let fits = sent.is_some_and(|index| {
-                known[index].longest >= longest && Arc::ptr_eq(&known[index].blend, &within.blend)
+                known[index].longest >= longest && Arc::ptr_eq(&known[index].blend, &blend)
             });
             if fits {
                 continue;
@@ -363,9 +391,10 @@ impl Publisher {
             // Never shorter than before, as the sound in it is kept.
             let longest = longest.max(sent.map_or(0, |index| known[index].longest));
             known.retain(|group| group.holder != holder);
-            known.push(SentGroup { holder, blend: within.blend.clone(), longest });
+            known.push(SentGroup { holder, blend: blend.clone(), longest });
             built.retain(|group| group.holder != holder);
-            built.push(Group::new(holder, within.blend.clone(), longest, self.sample_rate));
+            let make = if is_split { Group::new_split } else { Group::new };
+            built.push(make(holder, blend, longest, self.sample_rate));
         }
         let most = self.most_groups[layer].max(known.len());
         self.most_groups[layer] = most;

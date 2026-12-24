@@ -135,16 +135,18 @@ enum Group {
     Rhythm,
     Space,
     Synth,
+    Routing,
 }
 
 impl Group {
-    const ALL: [Group; 6] = [
+    const ALL: [Group; 7] = [
         Group::Dynamics,
         Group::Drive,
         Group::Modulation,
         Group::Rhythm,
         Group::Space,
         Group::Synth,
+        Group::Routing,
     ];
 
     fn name(self) -> &'static str {
@@ -155,6 +157,7 @@ impl Group {
             Group::Rhythm => "Rhythm",
             Group::Space => "Space",
             Group::Synth => "Synth",
+            Group::Routing => "Routing",
         }
     }
 
@@ -166,6 +169,7 @@ impl Group {
             Group::Rhythm => Color32::from_rgb(0xec, 0xcb, 0x55),
             Group::Space => Color32::from_rgb(0x69, 0xa8, 0xf8),
             Group::Synth => Color32::from_rgb(0x73, 0xd1, 0x7e),
+            Group::Routing => Color32::from_rgb(0xf0, 0x84, 0x9c),
         }
     }
 
@@ -177,7 +181,8 @@ impl Group {
             Group::Modulation => &[Wah, RingMod, Chorus, Flanger, Phaser, Tremolo, Rotary],
             Group::Rhythm => &[Sequencer, TranceGate, Glitch, Pump],
             Group::Space => &[Delay, Reverb, Width],
-            Group::Synth => &[Pitch, Swell, SynthVoice, Vocoder, SynthFilter],
+            Group::Synth => &[Pitch, Autotune, Swell, SynthVoice, Vocoder, SynthFilter],
+            Group::Routing => &[Split, Return],
         }
     }
 }

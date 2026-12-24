@@ -78,6 +78,11 @@ impl Splicer {
         }
     }
 
+    /// Of the note playing, in samples, if there is a single one.
+    pub fn period(&self) -> Option<f32> {
+        self.tracker.period()
+    }
+
     /// The shortest delay a grain may start at: it must neither run past the newest sample nor
     /// leave too little sound ahead to compare.
     fn earliest(&self, ratio: f32) -> f32 {

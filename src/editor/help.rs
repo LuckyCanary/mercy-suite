@@ -473,6 +473,38 @@ pub fn of(stage: Stage) -> &'static Help {
                 ("Curve", "Comes back evenly to the left, late and quickly to the right."),
             ],
         },
+        Stage::Autotune => &Help {
+            about: "Pulls single notes to the nearest one in a scale. For voice, leads and bass.",
+            controls: &[
+                ("Key", "The key note of the scale."),
+                ("Scale", "The notes it moves to. Off takes all twelve, whatever the key."),
+                (
+                    "Speed",
+                    "How fast notes snap: 0 ms is the robot voice, slower keeps vibrato and slides.",
+                ),
+                ("Amount", "How far notes are pulled. 100% is all the way."),
+            ],
+        },
+        Stage::Split => &Help {
+            about: "Splits the sound in two: one goes on along the chain, the other down a path of its own until a Return.",
+            controls: &[
+                (
+                    "Mix",
+                    "How much of each comes back: only the chain to the left, only the path to the right.",
+                ),
+                ("Spread", "Moves the two apart: the chain to one side, the path to the other."),
+            ],
+        },
+        Stage::Return => &Help {
+            about: "Adds the paths of the splits before it to the chain again. Without one, that happens at the end.",
+            controls: &[
+                ("Level", "How loud everything is once it is added up."),
+                (
+                    "Last only",
+                    "Brings back only the path split off last. The others go on to a later Return.",
+                ),
+            ],
+        },
         Stage::Width => &Help {
             about: "Widens or narrows the stereo sound.",
             controls: &[

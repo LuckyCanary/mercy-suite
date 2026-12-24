@@ -7,6 +7,7 @@ use super::delay_line::{DelayLine, Tap};
 use super::run::EffectId;
 use super::slot::Fader;
 use super::smooth::Smooth;
+use super::split::{Path, SplitSettings};
 use super::{Frame, lerp, mix_gains};
 
 /// Where the blend comes from for holders without a mix of their own. The audio thread reads it for
@@ -38,6 +39,8 @@ pub struct Group {
     /// Lets the first sound into the lines slowly, or it would come out of them with a click.
     enter: f32,
     step: f32,
+    /// For a split, whose subchain is a path beside the effects that follow it.
+    pub path: Option<Box<Path>>,
 }
 
 impl Group {
@@ -61,12 +64,32 @@ impl Group {
             wait: Tap::new(sample_rate),
             enter: 0.0,
             step: 1000.0 / (20.0 * sample_rate),
+            path: None,
         }
+    }
+
+    /// For a split, with up to `longest` samples of delay until its path is back.
+    pub fn new_split(
+        holder: EffectId,
+        amount: Arc<dyn Amount>,
+        longest: usize,
+        sample_rate: f32,
+    ) -> Self {
+        let mut group = Self::new(holder, amount, longest, sample_rate);
+        // The sound goes on without the path at first, which then fades in.
+        group.fader.switch_off();
+        group.blend.reset();
+        group.enter = 1.0;
+        group.path = Some(Box::new(Path::new(longest, sample_rate)));
+        group
     }
 
     /// Takes over the longer lines and the blend of a newer one, and leaves its own there.
     pub fn renew(&mut self, newer: &mut Self) {
         for (own, longer) in self.dry.iter_mut().zip(&mut newer.dry) {
+            own.move_into(longer);
+        }
+        if let (Some(own), Some(longer)) = (&mut self.path, &mut newer.path) {
             own.move_into(longer);
         }
         std::mem::swap(&mut self.amount, &mut newer.amount);
@@ -76,6 +99,40 @@ impl Group {
     pub fn switch(&mut self, on: bool) -> bool {
         self.fader.set(on);
         !self.fader.is_off()
+    }
+
+    pub fn is_off(&self) -> bool {
+        self.fader.is_off()
+    }
+
+    /// Adds the path of a split to the sound it left, which is `late` samples late by now. The
+    /// earlier of the two waits for the other. Returns how late the sum is.
+    pub fn rejoin(&mut self, settings: &SplitSettings, late: usize, frames: &mut [Frame]) -> usize {
+        let Some(mut path) = self.path.take() else { return late };
+        path.open = None;
+        let together = if self.is_off() {
+            self.pass(frames);
+            late
+        } else {
+            let together = late.max(path.late);
+            self.blend.set(settings.mix);
+            path.spread(settings.spread);
+            for (index, frame) in frames.iter_mut().enumerate() {
+                let blend = self.blend.next();
+                let on = self.fader.next();
+                self.wait.advance(together - late);
+                self.push(*frame);
+                let (sent, [stays, goes]) = path.next(index, together - path.late);
+                for (side, sample) in frame.iter_mut().enumerate() {
+                    let chain = self.wait.read(&self.dry[side]);
+                    let sum = (1.0 - blend) * stays[side] * chain + blend * goes[side] * sent[side];
+                    *sample = lerp(chain, sum, on);
+                }
+            }
+            together
+        };
+        self.path = Some(path);
+        together
     }
 
     /// Keeps up with the sound while the holder is off.
@@ -136,6 +193,9 @@ impl Group {
         self.blend.reset();
         self.wait.reset();
         self.enter = 1.0;
+        if let Some(path) = &mut self.path {
+            path.start_over();
+        }
         for line in &mut self.dry {
             line.clear();
         }

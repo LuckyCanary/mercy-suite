@@ -18,7 +18,7 @@ use super::glitch::GlitchSettings;
 use super::modulation::{MACROS, MovedKnobs, SourceSettings, Sources, layer_presence};
 use super::octaver::OctaverSettings;
 use super::phaser::PhaserSettings;
-use super::pitch::PitchSettings;
+use super::pitch::{AutotuneSettings, PitchSettings};
 use super::pump::PumpSettings;
 use super::reverb::ReverbSettings;
 use super::ring_mod::RingModSettings;
@@ -28,7 +28,8 @@ use super::saturation::SaturationSettings;
 use super::sequencer::SequencerSettings;
 use super::slot::{AnySlot, Fader};
 use super::smooth::Smooth;
-use super::stages::{CopySlot, Slots};
+use super::split::{ReturnSettings, SplitSettings};
+use super::stages::{CopySlot, EffectSettings, Slots};
 use super::subchain::Group;
 use super::sustainer::SustainerSettings;
 use super::swell::SwellSettings;
@@ -86,6 +87,9 @@ pub struct LayerSettings {
     pub reverb: (bool, ReverbSettings),
     pub pump: (bool, PumpSettings),
     pub width: (bool, WidthSettings),
+    pub split: (bool, SplitSettings),
+    pub rejoin: (bool, ReturnSettings),
+    pub autotune: (bool, AutotuneSettings),
 }
 
 /// How many beats the wave of the first of each effect lasts, by [`Stage::ALL`]. None for those
@@ -271,16 +275,45 @@ impl Layer {
 
     /// Takes over what decides the latency, and returns it in samples.
     pub fn prepare(&mut self, settings: &LayerSettings) -> usize {
-        let first = Stage::ALL.iter().map(|stage| self.slots.latency(*stage, settings));
         // Those on their way out no longer count, just like effects that are switched off.
         // Neither does a subchain whose holder is off.
-        let staying = self.copies.iter().filter(|copy| {
-            let place = self.places.iter().find(|place| place.key == copy.key);
-            place.is_some_and(|place| {
-                place.holder.is_none_or(|holder| is_on(&self.copies, settings, holder))
-            })
-        });
-        self.latency = first.sum::<usize>() + staying.map(EffectCopy::latency).sum::<usize>();
+        self.update_wanted(&settings.order);
+        let on = |node: &Node| is_on(&self.copies, settings, node.id);
+        let latency = |node: &Node| match node.id {
+            EffectId::First(stage) => self.slots.latency(stage, settings),
+            EffectId::Copy(key) => find(&self.copies, key).map_or(0, EffectCopy::latency),
+        };
+        let mut late = 0;
+        for (index, node) in
+            self.wanted.iter().enumerate().filter(|(_, node)| node.holder.is_none())
+        {
+            let members = || {
+                let following = self.wanted[index + 1..].iter();
+                let members = following.take_while(|member| member.holder == Some(node.id));
+                members.map(latency).sum::<usize>()
+            };
+            let group = self.groups.iter_mut().find(|group| group.holder == node.id);
+            if let Some(path) = group.and_then(|group| group.path.as_mut()) {
+                path.open = on(node).then_some(index);
+                path.late = late + members();
+                continue;
+            }
+            late += latency(node) + if on(node) { members() } else { 0 };
+            if let Some(last_only) =
+                brings_back(&self.copies, settings, node.id).filter(|_| on(node))
+            {
+                while let Some(group) = last_open(&self.groups, |_| true) {
+                    late = late.max(close(&mut self.groups[group]));
+                    if last_only {
+                        break;
+                    }
+                }
+            }
+        }
+        while let Some(group) = last_open(&self.groups, |_| true) {
+            late = late.max(close(&mut self.groups[group]));
+        }
+        self.latency = late;
         self.latency
     }
 
@@ -389,6 +422,8 @@ impl Layer {
             self.settle();
         }
 
+        self.route(settings, moving);
+
         // How far the sound has fallen behind the input by the time it reaches an effect.
         let mut late = 0;
         let mut index = 0;
@@ -396,13 +431,135 @@ impl Layer {
             let id = self.playing[index].id;
             let following = self.playing[index + 1..].iter();
             let members = following.take_while(|node| node.holder == Some(id)).count();
+            if brings_back(&self.copies, settings, id).is_some() {
+                late = self.rejoin(Some(id), settings, late, frames);
+            }
             late += match self.groups.iter().position(|group| group.holder == id) {
+                Some(group) if self.groups[group].path.is_some() => {
+                    self.run_path(group, index, members, moving, settings, heard, late, frames);
+                    0
+                }
                 Some(group) => {
                     self.run_group(group, index, members, moving, settings, heard, late, frames)
                 }
                 None => self.run_node(index, moving, false, settings, heard, late, frames),
             };
             index += 1 + members;
+        }
+        self.rejoin(None, settings, late, frames);
+    }
+
+    /// Finds the return each path comes back at. Where that changes, the path falls silent first.
+    fn route(&mut self, settings: &LayerSettings, moving: bool) {
+        for group in &mut self.groups {
+            let Some(path) = &group.path else { continue };
+            let place = self.playing.iter().position(|node| node.id == group.holder);
+            let plays = |index: usize| {
+                let is_held = moving && self.moves[index].held;
+                is_on(&self.copies, settings, self.playing[index].id) && !is_held
+            };
+            let mut on = false;
+            if let Some(place) = place {
+                // Those split off later come back first.
+                let mut later = 0;
+                let mut joins = None;
+                for (index, node) in self.playing.iter().enumerate().skip(place + 1) {
+                    if node.holder.is_some() || !plays(index) {
+                        continue;
+                    }
+                    if stage_of(&self.copies, node.id) == Some(Stage::Split) {
+                        later += 1;
+                    } else if let Some(last_only) = brings_back(&self.copies, settings, node.id) {
+                        if !last_only || later == 0 {
+                            joins = Some(node.id);
+                            break;
+                        }
+                        later -= 1;
+                    }
+                }
+                on = plays(place);
+                if path.joins != joins {
+                    if group.is_off()
+                        && let Some(path) = &mut group.path
+                    {
+                        path.joins = joins;
+                    } else {
+                        on = false;
+                    }
+                }
+            }
+            group.switch(on);
+        }
+    }
+
+    /// Sends the sound at a split down its path as well.
+    #[expect(clippy::too_many_arguments, reason = "the state of one block")]
+    fn run_path(
+        &mut self,
+        group: usize,
+        index: usize,
+        members: usize,
+        moving: bool,
+        settings: &LayerSettings,
+        heard: &Heard,
+        late: usize,
+        frames: &mut [Frame],
+    ) {
+        // Only its switch, for the order to know when it has fallen silent.
+        self.run_node(index, moving, false, settings, heard, late, frames);
+        let subchain = index + 1..index + 1 + members;
+        let is_off = self.groups[group].is_off();
+        let mut sent = [[0.0; 2]; BLOCK];
+        let sent = &mut sent[..frames.len()];
+        sent.copy_from_slice(frames);
+        let mut path_late = late;
+        if is_off {
+            self.silence(subchain);
+        } else {
+            for index in subchain {
+                path_late += self.run_node(index, moving, false, settings, heard, path_late, sent);
+            }
+        }
+        if let Some(path) = &mut self.groups[group].path {
+            if is_off {
+                path.forget();
+            }
+            path.frames[..sent.len()].copy_from_slice(sent);
+            path.late = path_late;
+            path.open = Some(index);
+        }
+    }
+
+    /// Adds up the paths that come back at this return, or at the end all that are left. Returns
+    /// how late the sound is then.
+    fn rejoin(
+        &mut self,
+        at: Option<EffectId>,
+        settings: &LayerSettings,
+        mut late: usize,
+        frames: &mut [Frame],
+    ) -> usize {
+        while let Some(group) = last_open(&self.groups, |joins| at.is_none() || joins == at) {
+            let own = match self.groups[group].holder {
+                EffectId::First(_) => &settings.split.1,
+                EffectId::Copy(key) => match find(&self.copies, key).map(|copy| &copy.settings) {
+                    Some(EffectSettings::Split(own)) => own,
+                    _ => &settings.split.1,
+                },
+            };
+            late = self.groups[group].rejoin(own, late, frames);
+        }
+        late
+    }
+
+    /// Stops the effects of a subchain that isn't heard.
+    fn silence(&mut self, subchain: std::ops::Range<usize>) {
+        for node in &self.playing[subchain] {
+            if let EffectId::Copy(key) = node.id
+                && let Some(copy) = self.copies.iter_mut().find(|copy| copy.key == key)
+            {
+                copy.slot.get_mut().switch_off();
+            }
         }
     }
 
@@ -424,13 +581,7 @@ impl Layer {
         let subchain = index + 1..index + 1 + members;
         if !self.groups[group].switch(is_on(&self.copies, settings, id) && !held) {
             self.groups[group].pass(frames);
-            for node in &self.playing[subchain] {
-                if let EffectId::Copy(key) = node.id
-                    && let Some(copy) = self.copies.iter_mut().find(|copy| copy.key == key)
-                {
-                    copy.slot.get_mut().switch_off();
-                }
-            }
+            self.silence(subchain);
             // The holder's own slot has faded along, and starts over the next time.
             return self.run_node(index, moving, false, settings, heard, late, frames);
         }
@@ -578,6 +729,42 @@ impl Layer {
 
 fn find(copies: &[EffectCopy], key: Key) -> Option<&EffectCopy> {
     copies.iter().find(|copy| copy.key == key)
+}
+
+fn stage_of(copies: &[EffectCopy], id: EffectId) -> Option<Stage> {
+    match id {
+        EffectId::First(stage) => Some(stage),
+        EffectId::Copy(key) => find(copies, key).map(|copy| copy.knobs.stage()),
+    }
+}
+
+/// Whether an effect is a return, and if so, whether it only brings back the last path.
+fn brings_back(copies: &[EffectCopy], settings: &LayerSettings, id: EffectId) -> Option<bool> {
+    match id {
+        EffectId::First(Stage::Return) => Some(settings.rejoin.1.last_only),
+        EffectId::First(_) => None,
+        EffectId::Copy(key) => match &find(copies, key)?.settings {
+            EffectSettings::Return(own) => Some(own.last_only),
+            _ => None,
+        },
+    }
+}
+
+/// The path split off last of those still on their way that come back at the right place.
+fn last_open(groups: &[Group], is_wanted: impl Fn(Option<EffectId>) -> bool) -> Option<usize> {
+    let open = groups.iter().enumerate().filter_map(|(index, group)| {
+        let path = group.path.as_ref().filter(|path| is_wanted(path.joins))?;
+        path.open.map(|place| (place, index))
+    });
+    open.max().map(|(_, index)| index)
+}
+
+/// Marks a path as back, and returns how late it is.
+fn close(group: &mut Group) -> usize {
+    group.path.as_mut().map_or(0, |path| {
+        path.open = None;
+        path.late
+    })
 }
 
 fn is_placed(places: &[Place], key: Key) -> bool {

@@ -2,7 +2,7 @@
 
 A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver, wah,
 drive, saturation, bitcrusher, amp, cabinet, pitch shifter with harmony voices, pitch sequencer,
-synth voice, swell, vocoder, synth filter, ring mod, chorus, flanger, phaser, tremolo, rotary,
+synth voice, swell, vocoder, synth filter, autotune, ring mod, chorus, flanger, phaser, tremolo, rotary,
 trance gate, delay, reverb, pump, width, limiter and output trim. That is the default order: the
 trance gate comes before the delay so its echoes fill the gaps, and the pump after the reverb so the
 tail ducks with the beat. Everything between the trims except the limiter can be moved on the Chain
@@ -56,6 +56,13 @@ Copies that delay the sound add to that without a limit. The name predates all b
   - What goes around waits for the latency of the holder and its subchain. While the holder is off,
     neither its subchain nor that latency counts.
   - A `Group` stays with a holder whose subchain was emptied, so the mix goes back without a click.
+
+- Splits: a split is a holder like any other, but its subchain works beside the effects that follow
+  it instead of inside it (`Path` in `dsp/split.rs`, `run_path` and `rejoin` in `layer.rs`). Its
+  sound comes back at the next return, or at the end of the layer. `route` finds the return of each
+  path for every block; where that changes, the path falls silent first. The earlier of the two
+  waits for the other, so side by side only the slower counts towards the latency.
+  An effect on a path holds none itself, so more paths take more splits in the chain.
 
 - Modulation: each layer has two LFOs, an envelope and a note envelope that follow the input as
   played, and the pitch of the note (`dsp/modulation.rs`); the plugin has eight macros for the

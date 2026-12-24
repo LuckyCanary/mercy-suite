@@ -3444,3 +3444,171 @@ fn changing_subchains_while_playing_neither_clicks_nor_allocates() {
         assert!(sharpest < 1.5 * steady, "round {round} bends by {sharpest}, steady {steady}");
     }
 }
+
+/// A split or return behind the effect given.
+fn split_copy(after: Option<Stage>, mix: f32) -> copies::Placed {
+    copy(Stage::Split, after, move || EffectSettings::Split(SplitSettings { mix, spread: 0.0 }))
+}
+
+fn return_copy(after: Option<Stage>, last_only: bool) -> copies::Placed {
+    let settings = move || EffectSettings::Return(ReturnSettings { last_only, level_db: 0.0 });
+    copy(Stage::Return, after, settings)
+}
+
+fn play_copies(copies: Vec<copies::Placed>, input: &[f32]) -> (Vec<f32>, usize) {
+    let (mut left, mut right) = (input.to_vec(), input.to_vec());
+    let mut chain = chain_with(copies);
+    chain.process(&all_off(), &mut left, &mut right, None);
+    (left, chain.latency())
+}
+
+#[test]
+fn paths_wait_for_each_other_and_add_up_to_the_sound_that_was_split() {
+    let input = noise(5, RATE as usize);
+    let on_path = |copy| within(copies::Owner::Copy(0), 1.0, copy);
+    let frame = shifter_frame();
+    // The slow one changes nothing but the time. Two that play side by side count once.
+    let cases = [
+        ("empty", vec![split_copy(None, 0.5)], 0),
+        ("returned", vec![split_copy(None, 0.5), return_copy(None, false)], 0),
+        ("slow path", vec![split_copy(None, 0.5), on_path(poly_copy(None))], frame),
+        ("slow chain", vec![split_copy(None, 0.5), poly_copy(None)], frame),
+        (
+            "both slow",
+            vec![split_copy(None, 0.3), on_path(poly_copy(None)), poly_copy(None)],
+            frame,
+        ),
+        (
+            "slow behind the return",
+            vec![
+                split_copy(None, 0.5),
+                on_path(poly_copy(None)),
+                return_copy(None, false),
+                poly_copy(None),
+            ],
+            2 * frame,
+        ),
+    ];
+    for (what, copies, late) in cases {
+        let (output, latency) = play_copies(copies, &input);
+        assert_eq!(latency, latency_off() + late, "{what}");
+        let start = output.len() / 2;
+        for (output, input) in output[start..].iter().zip(&input[start - latency..]) {
+            assert_near(*output, *input, 0.01, what);
+        }
+    }
+}
+
+#[test]
+fn effects_work_on_the_paths_they_are_on() {
+    let input: Vec<f32> = sine(3_000.0, 0.5).iter().map(|x| 0.3 * x).collect();
+    let level = |copies| tone_db(&play_copies(copies, &input).0, 3_000.0);
+    let plain = level(Vec::new());
+    let cut = || low_pass_copy(None, 200.0);
+    let on_path = |copy| within(copies::Owner::Copy(0), 1.0, copy);
+    let gone = |level: f32| level < plain - 20.0;
+    // Only the chain is cut: what is left comes down the path, and the other way round.
+    assert!(gone(level(vec![split_copy(None, 0.0), cut()])));
+    assert_near(level(vec![split_copy(None, 1.0), cut()]), plain, 0.1, "the path");
+    assert!(gone(level(vec![split_copy(None, 1.0), on_path(cut())])));
+    assert_near(level(vec![split_copy(None, 0.0), on_path(cut())]), plain, 0.1, "the chain");
+    // Behind the return it cuts both.
+    let behind = vec![split_copy(None, 1.0), return_copy(None, false), cut()];
+    assert!(gone(level(behind)));
+    // Of two paths, the later comes back before the cut, and the first behind it.
+    let two = |last_only| {
+        vec![split_copy(None, 1.0), split_copy(None, 0.5), return_copy(None, last_only), cut()]
+    };
+    assert!(gone(level(two(false))));
+    assert_near(level(two(true)), plain, 0.1, "the first path");
+}
+
+#[test]
+fn many_paths_play_side_by_side() {
+    let input = noise(9, RATE as usize / 2);
+    let splits = (0..12).map(|_| split_copy(None, 0.5));
+    let (output, latency) = play_copies(splits.collect(), &input);
+    for (output, input) in output[latency..].iter().zip(&input) {
+        assert_near(*output, *input, 1e-4, "twelve paths");
+    }
+}
+
+#[test]
+fn changing_paths_while_playing_neither_clicks_nor_allocates() {
+    let boost =
+        copy(Stage::Eq, None, || EffectSettings::Eq(EqSettings { low_db: 6.0, ..all_off_eq() }));
+    let other = copy(Stage::Eq, None, || EffectSettings::Eq(all_off_eq()));
+    let (split, second) = (split_copy(None, 0.5), split_copy(None, 0.4));
+    let (back, last) = (return_copy(None, false), return_copy(None, true));
+    let on_path = |copy: &copies::Placed| within(copies::Owner::Copy(0), 1.0, copy.clone());
+    let steps = [
+        vec![split.clone()],
+        vec![split.clone(), on_path(&boost)],
+        vec![split.clone(), on_path(&boost), other.clone(), back.clone()],
+        // The return moves to the other side of an effect.
+        vec![split.clone(), on_path(&boost), back.clone(), other.clone()],
+        vec![split.clone(), on_path(&boost), second.clone(), last.clone(), other.clone()],
+        vec![split.clone(), second.clone(), back.clone(), on_path(&boost)],
+        vec![second, other],
+        Vec::new(),
+        vec![split, back, boost],
+    ];
+    let settings = all_off();
+    let step = RATE as usize / 4;
+    let input: Vec<f32> = sine(220.0, 2.5).iter().map(|x| 0.2 * x).collect();
+    let bend = |part: &[f32]| {
+        part.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0f32, f32::max)
+    };
+    let steady = 2.0 * bend(&input);
+    let mut chain = Chain::new(RATE);
+    let mut publisher = chain.publisher(RATE);
+    let (mut left, mut right) = (input.clone(), input);
+    for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
+        if let Some(copies) = round.checked_sub(1).and_then(|round| steps.get(round)) {
+            publisher.publish(&[copies.clone(), Vec::new(), Vec::new()], Default::default());
+        }
+        COUNTING.with(|on| on.set(true));
+        for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
+            chain.process(&settings, left, right, None);
+        }
+        COUNTING.with(|on| on.set(false));
+    }
+    assert_eq!(ALLOCATIONS.with(std::cell::Cell::get), 0);
+    for (round, part) in left.chunks(step).enumerate().skip(1) {
+        let sharpest = bend(part);
+        assert!(sharpest < 1.5 * steady, "round {round} bends by {sharpest}, steady {steady}");
+    }
+}
+
+#[test]
+fn autotune_moves_notes_into_the_scale_at_its_speed() {
+    const C_MAJOR: u16 = 0b1010_1011_0101;
+    let tune = |notes: u16, speed_ms: f32, amount: f32, input: Vec<f32>| {
+        let mut settings = all_off();
+        let scale = Scale { key: 0, notes };
+        settings.layers[0].autotune =
+            (true, AutotuneSettings { scale, speed_ms, amount, mix: 1.0 });
+        run(&settings, input)
+    };
+    let cents = |output: &[f32], hz: f32| 1_200.0 * (mean_hz(output) / hz).log2();
+    let last = |output: &[f32]| output[output.len() / 2..].to_vec();
+    // An A 35 cents sharp, and a G sharp that C major moves up or down but not leaves.
+    let sharp = 220.0 * (0.35f32 / 12.0).exp2();
+    let output = last(&tune(0xfff, 0.0, 1.0, sine(sharp, 2.0)));
+    assert!(cents(&output, 220.0).abs() < 4.0, "{} cents", cents(&output, 220.0));
+    let half = last(&tune(0xfff, 0.0, 0.5, sine(sharp, 2.0)));
+    assert!((cents(&half, 220.0) - 17.5).abs() < 4.0, "{} cents", cents(&half, 220.0));
+    let output = last(&tune(C_MAJOR, 0.0, 1.0, sine(207.65 * 1.005, 2.0)));
+    assert!(cents(&output, 220.0).abs() < 4.0, "{} cents", cents(&output, 220.0));
+
+    // Slowly, it is still on its way when a fast one has long arrived.
+    let early = |speed_ms: f32| {
+        let output = tune(0xfff, speed_ms, 1.0, sine(sharp, 1.0));
+        cents(&output[(0.1 * RATE) as usize..(0.25 * RATE) as usize], 220.0)
+    };
+    assert!(early(0.0).abs() < 6.0 && early(400.0) > 20.0, "{} {}", early(0.0), early(400.0));
+
+    // A note in tune keeps its sound.
+    let level = tone_db(&last(&tune(0xfff, 20.0, 1.0, sine(220.0, 2.0))), 220.0);
+    assert_near(level, 0.0, 0.5, "in tune");
+}

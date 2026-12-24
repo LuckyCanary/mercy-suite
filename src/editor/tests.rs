@@ -575,6 +575,34 @@ fn an_effect_has_a_chain_of_its_own() {
 }
 
 #[test]
+fn a_split_has_another_path_that_holds_no_splits() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    for name in ["Split", "Drive", "Return", "Split"] {
+        let entry = window.entry(name);
+        window.click(entry);
+        window.frame(vec![]);
+    }
+    assert_eq!(
+        window.chain(),
+        ["Delay", "Split 1", "Drive", "Return", "Split 2", "Reverb", "Limiter"]
+    );
+    let split = window.tile("Split 1");
+    window.click(split);
+    let path = window.on_card("Other path");
+    window.click(path);
+    window.centre_of("Other path of Split 1");
+    let listed = |window: &mut Window, name: &str| {
+        window.texts().iter().any(|(text, at)| text == name && at.right() < 246.0)
+    };
+    assert!(!listed(&mut window, "Split") && !listed(&mut window, "Return"));
+    let chorus = window.entry("Chorus");
+    window.click(chorus);
+    let members = params.members(0, &Link::First(Stage::Split));
+    assert_eq!(members.iter().map(CopyParams::stage).collect::<Vec<_>>(), [Stage::Chorus]);
+}
+
+#[test]
 fn a_subchain_is_blended_by_its_holder_or_by_itself() {
     let mut window = Window::with_host();
     let params = window.editor.params.clone();
@@ -1461,6 +1489,13 @@ fn draw_pages() {
     let back = window.centre_of("Back to layer 1");
     window.click(back);
     save(&mut window, "chain-with-subchain");
+    for name in ["Split", "Drive", "Split", "Chorus", "Return"] {
+        let entry = window.entry(name);
+        window.click(entry);
+    }
+    let split = window.tile("Split 1");
+    window.click(split);
+    save(&mut window, "chain-split");
     let tile = window.tile("Reverb");
     window.frame(vec![Event::PointerMoved(tile)]);
     window.frame(vec![button(tile, true)]);

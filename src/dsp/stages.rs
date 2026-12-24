@@ -14,7 +14,7 @@ use super::glitch::Glitch;
 use super::layer::LayerSettings;
 use super::octaver::Octaver;
 use super::phaser::Phaser;
-use super::pitch::PitchShifter;
+use super::pitch::{Autotune, PitchShifter};
 use super::pump::Pump;
 use super::reverb::Reverb;
 use super::ring_mod::RingMod;
@@ -22,6 +22,7 @@ use super::rotary::Rotary;
 use super::saturation::Saturation;
 use super::sequencer::Sequencer;
 use super::slot::{AnySlot, Effect, Slot, mix_of};
+use super::split::{Return, Split};
 use super::subchain::Mix;
 use super::sustainer::Sustainer;
 use super::swell::Swell;
@@ -223,4 +224,7 @@ stages! {
     Reverb reverb: Reverb,
     Pump pump: Pump,
     Width width: Width,
+    Split split: Split,
+    Return rejoin: Return,
+    Autotune autotune: Autotune,
 }

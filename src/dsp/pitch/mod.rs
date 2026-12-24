@@ -1,3 +1,4 @@
+mod autotune;
 mod mono;
 mod poly;
 pub(super) mod tracker;
@@ -6,6 +7,7 @@ use super::delay_line::DelayLine;
 use super::slot::{Effect, Fader};
 use super::smooth::Smooth;
 use super::{Frame, lerp, mix_gains};
+pub use autotune::{Autotune, AutotuneSettings};
 use mono::Splicer;
 use poly::PhaseVocoder;
 use tracker::Tracker;

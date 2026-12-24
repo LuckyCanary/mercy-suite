@@ -50,6 +50,18 @@ USE
   dotted. Delay's Modulation adds a tape-like wobble to the echoes.
 - Wah: "Envelope" makes the filter follow how hard you play (an envelope
   filter). Without it, the filter sweeps by itself at the Rate (an auto-wah).
+- Split and Return: a Split sends the sound two ways. One goes on along the
+  chain, the other down a path of its own: double-click the Split, or click
+  "Other path", to put effects there. A Return further along adds both up
+  again; without one that happens at the end of the layer. For more paths,
+  add more Splits. A Return brings back every path before it, or with "Last
+  only" just the latest, so that others can go on to a later Return. Lines
+  below the tiles show how many paths run beside them. Mix sets how much of
+  each comes back, Spread moves them apart. The paths are kept in time with
+  each other, whatever is on them.
+- Autotune: pulls single notes to the nearest one in the Key and Scale. Off
+  takes all twelve notes. Speed 0 is the robot voice, 100 ms and more sound
+  natural. Chords pass uncorrected.
 - Drive: the Type knob picks Overdrive, Distortion or Fuzz.
 - Compressor: "HPF" stops bass from pumping it. Mix below 100% is parallel
   compression.

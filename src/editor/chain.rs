@@ -19,12 +19,14 @@ use super::meters::Bars;
 use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, help, theme};
 use crate::cost;
 use crate::dsp::{LAYERS, Stage};
-use crate::params::{CopyParams, EightfoldParams, Link, Subchain, stage_name};
+use crate::params::{
+    CopyParams, EffectParams, EightfoldParams, LayerParams, Link, Subchain, stage_name,
+};
 
 const LIST_WIDTH: f32 = 236.0;
 const FIELD_HEIGHT: f32 = 26.0;
-const LINE_HEIGHT: f32 = 22.0;
-const GROUP_HEIGHT: f32 = 18.0;
+const LINE_HEIGHT: f32 = 20.0;
+const GROUP_HEIGHT: f32 = 16.0;
 /// Rows of knobs on the selected effect's card.
 const KNOB_ROWS: usize = 2;
 const HEAD_HEIGHT: f32 = 30.0;
@@ -40,6 +42,8 @@ const LEAVING_SECONDS: f64 = 1.0;
 const REFUSED_SECONDS: f64 = 6.0;
 const SUBCHAIN: &str =
     "Opens a chain of its own for this effect, which works on nothing but its sound.";
+const PATH: &str =
+    "Opens the other path. What you add there works beside the chain, up to the next Return.";
 const MIX: &str = "How much of the effect and its subchain is blended with the sound before them.";
 const FULL: &str = "There is no room for another copy. Remove one first.";
 /// Shown while the pointer is on what would add it.
@@ -186,7 +190,7 @@ impl Chain {
                 help::of(stage).about
             }
         };
-        self.draw_list(ui, hand, list, next, &hint, &mut held, &mut action);
+        self.draw_list(ui, hand, list, inside.is_some(), next, &hint, &mut held, &mut action);
         let shown = Shown { links: &links, name: &name, inside: inside.as_ref() };
         self.draw_tiles(ui, hand, area, layer, &shown, selected.as_ref(), bars, held, &mut action);
 
@@ -209,6 +213,7 @@ impl Chain {
         ui: &mut Ui,
         hand: Hand,
         rect: Rect,
+        is_inside: bool,
         next: usize,
         hint: &dyn Fn(Stage) -> &'static str,
         held: &mut Option<(Held, Pos2, bool)>,
@@ -219,7 +224,11 @@ impl Chain {
         let field = Rect::from_min_size(inner.min, vec2(inner.width(), FIELD_HEIGHT));
         let search = ui.put(field, TextEdit::singleline(&mut self.search).hint_text("Add effect"));
         let words = self.search.to_lowercase();
-        let matches = |stage: &Stage| stage_name(*stage).to_lowercase().contains(words.trim());
+        // A path holds no paths of its own. Another split in the chain gives one more.
+        let matches = |stage: &Stage| {
+            !(is_inside && matches!(stage, Stage::Split | Stage::Return))
+                && stage_name(*stage).to_lowercase().contains(words.trim())
+        };
         if search.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
             let first = Group::ALL.iter().flat_map(|group| group.stages()).copied().find(matches);
             if let Some(stage) = first.filter(|_| !words.trim().is_empty()) {
@@ -295,7 +304,10 @@ impl Chain {
                 *action = Some(Action::Open(None));
             }
             head.x = button.right() + 14.0;
-            title = format!("Inside {}", name(holder));
+            title = match holder.stage() {
+                Stage::Split => format!("Other path of {}", name(holder)),
+                _ => format!("Inside {}", name(holder)),
+            };
             draw_mix(ui, hand, rect, layer, holder);
         }
         let title =
@@ -310,9 +322,9 @@ impl Chain {
                 theme::WARNING,
             )
         } else if inside.is_some() && links.len() == 1 {
-            ("Click an effect on the left to add it to this subchain.", theme::TEXT_WEAK)
+            ("Click an effect on the left to add it here.", theme::TEXT_WEAK)
         } else if inside.is_some() {
-            ("These only work on the sound of the first.", theme::TEXT_WEAK)
+            ("These only work on the sound that comes from the first.", theme::TEXT_WEAK)
         } else if hand.params.layers[layer].mix.on.value() {
             (
                 "Click an effect to turn its knobs, drag it to move it, double-click it for its subchain.",
@@ -351,7 +363,10 @@ impl Chain {
                     if response.clicked() {
                         *action = Some(Action::Select(Selected::Link(link.clone())));
                     }
-                    if response.double_clicked() && inside.is_none() {
+                    if response.double_clicked()
+                        && inside.is_none()
+                        && link.stage() != Stage::Return
+                    {
                         *action = Some(Action::Open(Some(link.clone())));
                     }
                     if let Some(pointer) = response.interact_pointer_pos()
@@ -365,7 +380,10 @@ impl Chain {
                         if menu_entry(ui, if on { "Switch off" } else { "Switch on" }) {
                             *action = Some(Action::Switch(link.clone()));
                         }
-                        if inside.is_none() && menu_entry(ui, "Open subchain") {
+                        if inside.is_none()
+                            && link.stage() != Stage::Return
+                            && menu_entry(ui, "Open subchain")
+                        {
                             *action = Some(Action::Open(Some(link.clone())));
                         }
                         if index < fixed {
@@ -405,8 +423,13 @@ impl Chain {
                     order.insert(to, None);
                 }
 
+                let mut paths = 0;
                 for (index, of) in order.iter().enumerate() {
                     let place = tile(origin, index);
+                    if inside.is_none() {
+                        let link = of.map(|of| &links[of]);
+                        paths = draw_paths(ui, place, paths, link, &hand.params.layers[layer]);
+                    }
                     draw_arrow(ui, origin, index);
                     let Some(of) = of else {
                         let outline = Stroke::new(1.5, theme::ACCENT);
@@ -812,6 +835,40 @@ fn draw_arrow(ui: &Ui, origin: Pos2, index: usize) {
     ui.painter().add(Shape::line(points, Stroke::new(2.0, theme::TRACK)));
 }
 
+/// Lines below a tile for the paths beside it. Returns how many go on after it.
+fn draw_paths(
+    ui: &Ui,
+    place: Rect,
+    before: usize,
+    link: Option<&Link>,
+    layer: &LayerParams,
+) -> usize {
+    let on = link.filter(|link| link.switch(layer).value());
+    let after = match on.map(|link| (link.stage(), link)) {
+        Some((Stage::Split, _)) => before + 1,
+        Some((Stage::Return, link)) => {
+            let last_only = match link {
+                Link::Copy(knobs) => match &**knobs {
+                    EffectParams::Return(knobs) => knobs.last_only.value(),
+                    _ => false,
+                },
+                Link::First(_) => layer.rejoin.last_only.value(),
+            };
+            if last_only { before.saturating_sub(1) } else { 0 }
+        }
+        _ => before,
+    };
+    // More than fit between two rows look like as many as do.
+    for line in 0..before.max(after).min(3) {
+        let left = if line < before { place.left() - TILE_GAP.x / 2.0 } else { place.center().x };
+        let right = if line < after { place.right() + TILE_GAP.x / 2.0 } else { place.center().x };
+        let y = place.bottom() + 2.5 + 2.5 * line as f32;
+        let stroke = Stroke::new(1.5, color_of(Stage::Split));
+        ui.painter().line_segment([pos2(left, y), pos2(right, y)], stroke);
+    }
+    after
+}
+
 struct Look<'a> {
     name: &'a str,
     color: Color32,
@@ -927,11 +984,18 @@ fn draw_detail(
     };
     let mut buttons = Vec::new();
     if shown.inside.is_none() {
-        let text = match members.len() {
-            0 => "Subchain".to_owned(),
-            count => format!("Subchain +{count}"),
+        let (what, hint) = match link.stage() {
+            Stage::Split => ("Other path", PATH),
+            _ => ("Subchain", SUBCHAIN),
         };
-        buttons.push((text, SUBCHAIN, Action::Open(Some(link.clone()))));
+        let text = match members.len() {
+            0 => what.to_owned(),
+            count => format!("{what} +{count}"),
+        };
+        // Nothing sounds inside a return.
+        if link.stage() != Stage::Return {
+            buttons.push((text, hint, Action::Open(Some(link.clone()))));
+        }
     }
     // The holder is looked after where it is one of the chain.
     if shown.inside != Some(link) {

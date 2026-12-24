@@ -18,7 +18,7 @@ pub fn of_stage(stage: Stage) -> f32 {
         Stage::Drive | Stage::Saturation => 3.0,
         Stage::Pitch | Stage::Vocoder | Stage::Reverb => 2.2,
         Stage::Sequencer | Stage::SynthVoice => 1.8,
-        Stage::Octaver | Stage::Sustainer => 1.3,
+        Stage::Octaver | Stage::Sustainer | Stage::Autotune => 1.3,
         Stage::Gate | Stage::Chorus | Stage::Rotary => 0.5,
         Stage::Cabinet | Stage::Delay | Stage::Flanger => 0.4,
         Stage::Filter
@@ -34,7 +34,9 @@ pub fn of_stage(stage: Stage) -> f32 {
         | Stage::TranceGate
         | Stage::Glitch
         | Stage::Pump
-        | Stage::Width => 0.2,
+        | Stage::Width
+        | Stage::Split
+        | Stage::Return => 0.2,
     }
 }
 

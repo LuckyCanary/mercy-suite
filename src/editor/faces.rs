@@ -89,6 +89,9 @@ faces! {
     Reverb reverb,
     Pump pump,
     Width width,
+    Split split,
+    Return rejoin,
+    Autotune autotune,
 }
 
 pub fn trim(p: &TrimParams) -> Face<'_> {
@@ -453,6 +456,23 @@ fn pump(p: &PumpParams) -> Face<'_> {
         .knob("Depth", &p.depth)
         .knob("Release", &p.release)
         .knob("Curve", &p.curve)
+}
+
+fn autotune(p: &AutotuneParams) -> Face<'_> {
+    Face::default()
+        .knob("Key", &p.key)
+        .knob("Scale", &p.scale)
+        .knob("Speed", &p.speed)
+        .knob("Amount", &p.amount)
+        .knob("Mix", &p.mix)
+}
+
+fn split(p: &SplitParams) -> Face<'_> {
+    Face::default().centred_knob("Mix", &p.mix).centred_knob("Spread", &p.spread)
+}
+
+fn rejoin(p: &ReturnParams) -> Face<'_> {
+    Face::default().centred_knob("Level", &p.level).chip("Last only", &p.last_only)
 }
 
 fn width(p: &WidthParams) -> Face<'_> {

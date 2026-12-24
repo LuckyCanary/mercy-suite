@@ -11,16 +11,16 @@ use crate::dsp::copies::{Knobs, Moved, Owner, Placed, Publisher, Within};
 use crate::dsp::modulation::{MovedKnobs, Source};
 use crate::dsp::subchain::Amount;
 use crate::dsp::{
-    AmpKind, AmpSettings, CabinetKind, CabinetSettings, Capture, ChorusSettings,
+    AmpKind, AmpSettings, AutotuneSettings, CabinetKind, CabinetSettings, Capture, ChorusSettings,
     CompressorSettings, Convolver, CrusherSettings, Cycles, DelaySettings, DriveKind,
     DriveSettings, EffectSettings, EqSettings, FilterKind, FilterSettings, FlangerSettings,
     GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic,
     LAYERS, LOWEST_CUT, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS,
-    OctaverSettings, Order, PhaserSettings, PitchSettings, PumpSettings, ReverbKind,
-    ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS, SaturationSettings, Scale,
-    SequencerSettings, Stage, SustainerSettings, SwellSettings, SynthFilterSettings,
-    SynthVoiceSettings, TranceGateSettings, TremoloSettings, VocoderSettings, Voice, WahSettings,
-    Wave, WidthSettings, convolver,
+    OctaverSettings, Order, PhaserSettings, PitchSettings, PumpSettings, ReturnSettings,
+    ReverbKind, ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS,
+    SaturationSettings, Scale, SequencerSettings, SplitSettings, Stage, SustainerSettings,
+    SwellSettings, SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings,
+    VocoderSettings, Voice, WahSettings, Wave, WidthSettings, convolver,
 };
 use crate::files::{self, FileSlot};
 use crate::modulation::{
@@ -845,6 +845,10 @@ fn files_key(layer: usize) -> String {
     format!("l{}_files", layer + 1)
 }
 
+/// What the ids of settings start with that came after the triggers. They follow all others, as
+/// hosts may know the older ones by their number.
+const LATER: [&str; 5] = ["am_pr", "cb_mc", "sp_", "rt_", "at_"];
+
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
 unsafe impl Params for EightfoldParams {
     fn param_map(&self) -> Vec<(String, ParamPtr, String)> {
@@ -854,7 +858,7 @@ unsafe impl Params for EightfoldParams {
         };
         let mut map = vec![("bypass".to_owned(), self.bypass.as_ptr(), String::new())];
         map.extend(group("Trim", &self.trim));
-        let (mut sources, mut triggers) = (Vec::new(), Vec::new());
+        let (mut sources, mut triggers, mut later) = (Vec::new(), Vec::new(), Vec::new());
         for (index, layer) in self.layers.iter().enumerate() {
             let mut params = layer.param_map();
             if index == 0 {
@@ -869,6 +873,11 @@ unsafe impl Params for EightfoldParams {
                     *group = format!("Layer {number}/{group}").trim_end_matches('/').to_owned();
                 }
             }
+            let number = format!("l{}_", index + 1);
+            later.extend(params.extract_if(.., |(id, ..)| {
+                let id = id.strip_prefix(&number).unwrap_or(id);
+                LATER.iter().any(|later| id.starts_with(later))
+            }));
             // These came after there were layers, one after the other, so they follow all of them.
             triggers.extend(params.split_off(params.len() - layer.triggers.param_map().len()));
             sources.extend(params.split_off(params.len() - layer.sources.param_map().len()));
@@ -877,6 +886,7 @@ unsafe impl Params for EightfoldParams {
         map.extend(sources);
         map.extend(group("Macros", &self.macros));
         map.extend(triggers);
+        map.extend(later);
         map.push(("edits".to_owned(), self.edits.as_ptr(), String::new()));
         map
     }
@@ -997,6 +1007,12 @@ pub struct LayerParams {
     pub pump: PumpParams,
     #[nested(group = "Width")]
     pub width: WidthParams,
+    #[nested(group = "Split")]
+    pub split: SplitParams,
+    #[nested(group = "Return")]
+    pub rejoin: ReturnParams,
+    #[nested(group = "Autotune")]
+    pub autotune: AutotuneParams,
     #[nested(group = "Order")]
     pub places: PlaceParams,
     #[nested(group = "Mix")]
@@ -1055,6 +1071,9 @@ const PLACES: [(&str, &str); Stage::ALL.len()] = [
     ("rv_pl", "Reverb"),
     ("pu_pl", "Pump"),
     ("wd_pl", "Width"),
+    ("sp_pl", "Split"),
+    ("rt_pl", "Return"),
+    ("at_pl", "Autotune"),
 ];
 
 pub fn stage_name(stage: Stage) -> &'static str {
@@ -1692,6 +1711,42 @@ pub struct PumpParams {
     pub release: FloatParam,
     #[id = "pu_cv"]
     pub curve: FloatParam,
+}
+
+#[derive(Params)]
+pub struct AutotuneParams {
+    #[id = "at_on"]
+    pub on: BoolParam,
+    #[id = "at_ky"]
+    pub key: EnumParam<KeyNote>,
+    #[id = "at_sc"]
+    pub scale: EnumParam<ScaleKind>,
+    #[id = "at_sp"]
+    pub speed: FloatParam,
+    #[id = "at_am"]
+    pub amount: FloatParam,
+    #[id = "at_mx"]
+    pub mix: FloatParam,
+}
+
+#[derive(Params)]
+pub struct SplitParams {
+    #[id = "sp_on"]
+    pub on: BoolParam,
+    #[id = "sp_mx"]
+    pub mix: FloatParam,
+    #[id = "sp_sp"]
+    pub spread: FloatParam,
+}
+
+#[derive(Params)]
+pub struct ReturnParams {
+    #[id = "rt_on"]
+    pub on: BoolParam,
+    #[id = "rt_lv"]
+    pub level: FloatParam,
+    #[id = "rt_la"]
+    pub last_only: BoolParam,
 }
 
 #[derive(Params)]
@@ -2431,6 +2486,9 @@ effects! {
     Reverb reverb: ReverbParams,
     Pump pump: PumpParams,
     Width width: WidthParams,
+    Split split: SplitParams,
+    Return rejoin: ReturnParams,
+    Autotune autotune: AutotuneParams,
 }
 
 /// How many beats a note length lasts, as the effects play it.
@@ -2509,6 +2567,9 @@ impl LayerParams {
             reverb: ReverbParams::new(prefix),
             pump: PumpParams::new(prefix),
             width: WidthParams::new(prefix),
+            split: SplitParams::new(prefix),
+            rejoin: ReturnParams::new(prefix),
+            autotune: AutotuneParams::new(prefix),
             places: PlaceParams::new(prefix),
             mix: MixParams {
                 on: BoolParam::new(layer("On"), on),
@@ -3569,6 +3630,76 @@ impl EffectKnobs for PumpParams {
     }
 }
 
+impl EffectKnobs for AutotuneParams {
+    type Settings = AutotuneSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Autotune"), false),
+            key: EnumParam::new(name("Autotune Key"), KeyNote::C),
+            scale: EnumParam::new(name("Autotune Scale"), ScaleKind::Chromatic),
+            speed: FloatParam::new(name("Autotune Speed"), 20.0, skewed(0.0, 400.0, 0.4))
+                .with_unit(" ms")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+            amount: percent(&name("Autotune Amount"), 1.0),
+            mix: percent(&name("Autotune Mix"), 1.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, AutotuneSettings) {
+        const ALL_NOTES: u16 = 0xfff;
+        let notes = self.scale.value().notes().unwrap_or(ALL_NOTES);
+        (
+            self.on.value(),
+            AutotuneSettings {
+                scale: Scale { key: self.key.value() as u8, notes },
+                speed_ms: self.speed.value(),
+                amount: self.amount.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for SplitParams {
+    type Settings = SplitSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Split"), false),
+            // Half of each is the sound as it was, until something changes one of them.
+            mix: percent(&name("Split Mix"), 0.5),
+            spread: percent_between(&name("Split Spread"), 0.0, -1.0, 1.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, SplitSettings) {
+        (self.on.value(), SplitSettings { mix: self.mix.value(), spread: self.spread.value() })
+    }
+}
+
+impl EffectKnobs for ReturnParams {
+    type Settings = ReturnSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Return"), false),
+            level: decibels(&name("Return Level"), 0.0, -24.0, 12.0),
+            last_only: BoolParam::new(name("Return Last Only"), false),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, ReturnSettings) {
+        (
+            self.on.value(),
+            ReturnSettings { last_only: self.last_only.value(), level_db: self.level.value() },
+        )
+    }
+}
+
 impl EffectKnobs for WidthParams {
     type Settings = WidthSettings;
 
@@ -3747,6 +3878,8 @@ mod tests {
         assert_eq!(at("lm_on"), at("wd_mn") + 1, "the limiter still follows the width");
         assert_eq!(at("gt_pl"), at("lm_tp") + 1);
         assert_eq!(at("ly_on"), at("wd_pl") + 1);
+        assert_eq!(at("am_ms"), at("am_tr") + 1);
+        assert!(at("am_pr") > at("l3_wd_pl") && at("sp_on") > at("l3_wd_pl"));
         // SAFETY: `params` is still alive.
         let names: BTreeSet<_> = map.iter().map(|(_, param, _)| unsafe { param.name() }).collect();
         assert_eq!(names.len(), ids.len(), "every setting has its own name");
