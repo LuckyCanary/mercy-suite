@@ -230,7 +230,7 @@ pub fn create(
         notice: String::new(),
         host: None,
     };
-    create_egui_editor(state, repaint, EguiNiceSettings::new().with_tile("Eightfold"), editor)
+    create_egui_editor(state, repaint, EguiNiceSettings::new().with_tile("Mercyful Suite"), editor)
 }
 
 impl NiceEguiApp for EightfoldEditor {
@@ -636,12 +636,12 @@ impl EightfoldEditor {
         ui.painter().text(
             header.left_center(),
             Align2::LEFT_CENTER,
-            "Eightfold",
+            "Mercyful Suite",
             theme::title(),
             theme::TEXT,
         );
 
-        let mut left = header.left() + 92.0;
+        let mut left = header.left() + 138.0;
         for (index, page) in Page::ALL.into_iter().enumerate() {
             let name = page.name().to_owned();
             let name = ui.painter().layout_no_wrap(name, theme::heading(), theme::TEXT);

@@ -1,4 +1,4 @@
-# Eightfold
+# Mercyful Suite
 
 A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver, wah,
 drive, saturation, bitcrusher, amp, cabinet, pitch shifter with harmony voices, pitch sequencer,
@@ -13,7 +13,9 @@ talks with the voice on the sidechain input. The pitch shifter's Poly mode delay
 by its 85 ms frame, and the swell by its 5 ms lookahead, and tells the host; faster layers wait for
 the slowest that is on, muted or not; the bypass path is delayed to match, and the swell, synth
 voice and vocoder listen as late as the sound that reaches them (`run_effects` in `layer.rs`).
-Copies that delay the sound add to that without a limit. The name predates all but eight of them.
+Copies that delay the sound add to that without a limit. The crate, the repository and the ids
+hosts know the plugin by still have its first name, Eightfold; projects would lose it if the ids
+changed.
 
 - Adding an effect: a `dsp` module implementing `Effect`, its settings in `layer.rs`, its line in
   `stages.rs` (which sets its default place), a params struct with new ids, its `EffectKnobs`, a
@@ -25,7 +27,7 @@ Copies that delay the sound add to that without a limit. The name predates all b
 - Presets: `PRESETS` in `presets.rs` are whole sounds, by the parameter ids of the first layer, and
   `EFFECT_PRESETS` settings of a single effect. The menu on an effect's card also offers what each
   whole sound does with that effect, so an effect only needs its own where that is little. What
-  users save are text files in `%APPDATA%\Eightfold\Presets`, single effects in a folder of the
+  users save are text files in `%APPDATA%\Mercyful Suite\Presets`, single effects in a folder of the
   effect's name (`library.rs`). They hold only what differs from the defaults, one more reason not
   to change a default. The name of the sound each layer plays is saved with the project.
   Those in Genres, Players and Songs come from what is known of the rigs, not from recordings. Their
@@ -107,7 +109,7 @@ Copies that delay the sound add to that without a limit. The name predates all b
   outer ring shows how far sources can move it, and the dot on it where it is now. That comes from
   `EightfoldParams::moves`, once per effect and frame. Removing an effect from the chain also removes
   what moves its knobs, and a duplicate gets the same.
-  The window's size is kept for all projects in `%APPDATA%\Eightfold\zoom`.
+  The window's size is kept for all projects in `%APPDATA%\Mercyful Suite\zoom`.
   `cargo test draw_pages -- --ignored` draws every page into `target/window`.
 
 - Files: an effect can play what is in a file: the cabinet recorded speaker responses (WAV), and the
@@ -167,7 +169,7 @@ Copies that delay the sound add to that without a limit. The name predates all b
 - Build for Windows from Linux: `cargo xwin build --release --target x86_64-pc-windows-msvc`
   (on Windows itself, `cargo build --release`). Then copy `eightfold.dll` from
   `target/x86_64-pc-windows-msvc/release` (`target/release` on Windows) to
-  `Eightfold.vst3/Contents/x86_64-win/Eightfold.vst3`. Hosts only find the plugin under exactly
+  `Mercyful Suite.vst3/Contents/x86_64-win/Mercyful Suite.vst3`. Hosts only find the plugin under exactly
   those names.
 - Before sharing a build, prefix that command with
   `RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$HOME=."`, or the plugin file

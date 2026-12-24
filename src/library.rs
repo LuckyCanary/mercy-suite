@@ -562,7 +562,7 @@ pub fn default_folder() -> Option<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| Some(Path::new(&from("HOME")?).join(".local/share")))?
     };
-    Some(base.join("Eightfold").join("Presets"))
+    Some(base.join("Mercyful Suite").join("Presets"))
 }
 
 #[cfg(test)]

@@ -60,8 +60,8 @@ impl Default for Eightfold {
 }
 
 impl Plugin for Eightfold {
-    const NAME: &'static str = "Eightfold";
-    const VENDOR: &'static str = "Eightfold";
+    const NAME: &'static str = "Mercyful Suite";
+    const VENDOR: &'static str = "Mercyful";
     const URL: &'static str = "";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
@@ -148,7 +148,7 @@ impl Plugin for Eightfold {
         }
 
         let [left, right] = buffer.as_slice() else {
-            return ProcessStatus::Error("Eightfold needs a stereo output");
+            return ProcessStatus::Error("Mercyful Suite needs a stereo output");
         };
         // The host only fills the first channel.
         if self.mono_input {
@@ -215,7 +215,8 @@ impl ClapPlugin for Eightfold {
 }
 
 impl Vst3Plugin for Eightfold {
-    // Projects find the plugin by this id, so it must never change.
+    // Projects find the plugin by this id, so it must never change. It is from when the plugin was
+    // called Eightfold.
     const VST3_CLASS_ID: [u8; 16] = *b"EightfoldMultiFx";
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[
         Vst3SubCategory::Fx,

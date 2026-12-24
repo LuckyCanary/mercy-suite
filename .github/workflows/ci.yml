@@ -56,9 +56,9 @@ jobs:
 
       - name: Bundle as VST3 and CLAP
         run: |
-          mkdir -p target/bundle/Eightfold.vst3/Contents/x86_64-win
-          cp target/debug/eightfold.dll target/bundle/Eightfold.vst3/Contents/x86_64-win/Eightfold.vst3
-          cp target/debug/eightfold.dll target/bundle/Eightfold.clap
+          mkdir -p "target/bundle/Mercyful Suite.vst3/Contents/x86_64-win"
+          cp target/debug/eightfold.dll "target/bundle/Mercyful Suite.vst3/Contents/x86_64-win/Mercyful Suite.vst3"
+          cp target/debug/eightfold.dll "target/bundle/Mercyful Suite.clap"
 
       - name: Download the validators
         id: validators
@@ -79,7 +79,7 @@ jobs:
         timeout-minutes: 15
         run: |
           "$RUNNER_TEMP/pluginval/pluginval.exe" --strictness-level 5 --timeout-ms 300000 \
-            --validate target/bundle/Eightfold.vst3
+            --validate "target/bundle/Mercyful Suite.vst3"
 
       - name: clap-validator (CLAP)
         # Report on both formats even when the first one fails.
@@ -91,7 +91,7 @@ jobs:
         run: |
           $known = "clap_host_latency::changed`nMust only be called within 'clap_plugin::activate'"
           $report = & "$env:RUNNER_TEMP/clap-validator/clap-validator.exe" validate --only-failed `
-            --hide-output --json target/bundle/Eightfold.clap
+            --hide-output --json "target/bundle/Mercyful Suite.clap"
           $results = ($report -join "`n" | ConvertFrom-Json).results
           if ($null -eq $results) { throw "no report" }
           $faults = 0

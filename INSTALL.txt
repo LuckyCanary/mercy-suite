@@ -1,4 +1,4 @@
-EIGHTFOLD - a full effects chain in one plugin
+MERCYFUL SUITE - a full effects chain in one plugin
 Gate, filter, EQ, compressor, wah, drive (overdrive, distortion, fuzz),
 saturation, bitcrusher, amp and cabinet, pitch shifter and harmonizer, swell, vocoder,
 chorus, flanger, phaser, tremolo/auto-pan, delay, reverb, stereo width and
@@ -7,10 +7,10 @@ Needs 64-bit Windows and a DAW that loads VST3 plugins, such as Reaper.
 
 INSTALL
 1. Close your DAW.
-2. Copy the whole "Eightfold.vst3" folder into
+2. Copy the whole "Mercyful Suite.vst3" folder into
    C:\Program Files\Common Files\VST3
    (create the VST3 folder if it is missing).
-3. Start your DAW. In Reaper, click FX on a track and search for "Eightfold".
+3. Start your DAW. In Reaper, click FX on a track and search for "Mercyful Suite".
    Not in the list? Options > Preferences > Plug-ins > VST > Re-scan.
 
 The plugin is not signed, so Windows may warn about files from the internet.
@@ -162,10 +162,10 @@ USE
   so you can build a sound one effect at a time. The list stays open while
   you try them.
 - To save your own, type a name at the top right of the Presets page, or at
-  the bottom of an effect's list. They are kept in %APPDATA%\Eightfold\Presets
+  the bottom of an effect's list. They are kept in %APPDATA%\Mercyful Suite\Presets
   and appear in every project.
 - The sounds in Instruments and Synths play single notes
   through the synth voice.
 
 UNINSTALL
-Delete the "Eightfold.vst3" folder again.
+Delete the "Mercyful Suite.vst3" folder again.
