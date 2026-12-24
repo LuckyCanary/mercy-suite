@@ -13,6 +13,7 @@ pub mod copies;
 mod crusher;
 mod delay;
 mod delay_line;
+mod doubler;
 mod drive;
 mod ducker;
 mod eq;

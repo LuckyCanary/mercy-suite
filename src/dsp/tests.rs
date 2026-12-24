@@ -3026,8 +3026,17 @@ fn acoustic_types_differ_as_promised() {
     let octave = |kind, pairs| {
         let settings = acoustic(kind, |guitar| guitar.pairs = pairs);
         let output = run(&settings, sine(330.0, 2.0).iter().map(|x| x * 0.1).collect());
-        // Slightly sharp, so a little beside the exact octave.
-        tone_db(&output, 2.004 * 330.0) - tone_db(&output, 330.0)
+        // It wanders around the exact octave, so all that is near it counts.
+        let near = |hz| {
+            let band = Coefficients::band_pass(RATE, hz, 20.0);
+            let mut states = [Svf::default(); 3];
+            let near: Vec<f32> = output
+                .iter()
+                .map(|x| states.iter_mut().fold(*x, |x, state| state.process(&band, x)))
+                .collect();
+            power_db(&near[near.len() / 2..])
+        };
+        near(660.0) - near(330.0)
     };
     assert!(octave(AcousticKind::Twelve, 1.0) > -15.0, "{}", octave(AcousticKind::Twelve, 1.0));
     assert!(octave(AcousticKind::Steel, 1.0) < -40.0, "{}", octave(AcousticKind::Steel, 1.0));
@@ -3053,6 +3062,13 @@ fn acoustic_bodies_ring_and_picks_stand_out() {
         power_db(&note[..480]) - power_db(&note[7_200..9_600])
     };
     assert!(snap(1.0) > snap(0.0) + 2.0, "{} and {} dB", snap(1.0), snap(0.0));
+
+    // A fingertip on nylon starts notes softer than a pick on steel.
+    let [steel, _, nylon] = ACOUSTICS.map(|kind| {
+        let note = &run(&acoustic(kind, |_| ()), plucks(2.0))[RATE as usize..];
+        power_db(&note[..480]) - power_db(&note[2_400..4_800])
+    });
+    assert!(nylon < steel - 3.0, "nylon at {nylon} dB, steel at {steel} dB");
 }
 
 #[test]

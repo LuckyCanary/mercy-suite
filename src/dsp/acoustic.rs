@@ -1,7 +1,6 @@
 use super::convolver::Convolver;
 use super::delay_line::DelayLine;
-use super::pitch::VOICES;
-use super::pitch::mono::Splicer;
+use super::doubler::Doubler;
 use super::shaper::{Curve, Shape};
 use super::slot::Effect;
 use super::smooth::Smooth;
@@ -24,25 +23,30 @@ const FALL_MS: f32 = 60.0;
 const MOST_ATTACK_DB: f32 = 12.0;
 /// Quieter than this (-70 dB) is noise, not a pick.
 const FLOOR: f32 = 3e-4;
-/// The second strings of a twelve-string: an octave up for the low ones, in unison for the high
-/// ones, neither quite in tune. Which string plays can't be told, so all get some of both.
-const OCTAVE: (f32, f32) = (2.004, 0.55);
-const UNISON: (f32, f32) = (1.0045, 0.65);
-/// The pick reaches the second string of each pair this much later, on one side a little more.
-const PAIR_SECONDS: [f32; 2] = [0.002, 0.009];
+/// How loud the second strings that are an octave up and those in unison are beside the first.
+const PAIR_LEVELS: [f32; 2] = [0.45, 0.65];
+/// The unisons of low notes, whose pairs are an octave apart, are this much quieter (in dB) below
+/// this frequency.
+const LOW_UNISON_DB: f32 = -10.0;
+const LOW_UNISON_HZ: f32 = 450.0;
+/// The pick reaches the second string of each pair this much later, on either side.
+const PAIR_SECONDS: [f32; 2] = [0.006, 0.009];
+/// That time wanders by this much and this often, which leaves the two strings of a pair up to
+/// 5 cents apart.
+const PAIR_WANDER_SECONDS: f32 = 0.001_2;
+const PAIR_WANDER_HZ: [f32; 2] = [0.31, 0.37];
 /// Keeps the thump of the low strings out of their doubles.
 const PAIR_LOW_CUT_HZ: f32 = 180.0;
 /// How long the sound takes to go or come back when the guitar is changed.
 const CHANGE_MS: f32 = 10.0;
 
 /// This far (in dB) above the recent level a note counts as just picked.
-const PICKED_DB: f32 = 4.0;
+const PICKED_DB: f32 = 3.0;
 /// An acoustic guitar's strings give their sound away quickly, and the highs above this first.
 const FADING_HZ: f32 = 1_400.0;
 /// How quickly the sound is back at the next pick.
 const BACK_MS: f32 = 1.5;
-/// The scrape of the pick, made of noise around this.
-const SCRAPE_HZ: f32 = 3_000.0;
+/// How wide the band of noise is that the scrape of a pick or finger is made of.
 const SCRAPE_Q: f32 = 0.6;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -77,8 +81,10 @@ struct Voicing {
     shelf_db: f32,
     top_hz: f32,
     sheen: f32,
-    /// The noise a pick or nail makes as it leaves the string.
-    scrape: f32,
+    /// How far the start of each note is held back: a fingertip lets go of the string slowly.
+    softness: f32,
+    /// The noise a pick or fingertip makes as it leaves the string: where it lies, and how loud.
+    scrape: [f32; 2],
     /// How fast a note fades beyond what the electric guitar's does, in dB a second, and how far:
     /// all of it, then its highs on top.
     fading: [[f32; 2]; 2],
@@ -107,14 +113,14 @@ const STEEL: Wood = Wood {
 };
 const NYLON: Wood = Wood {
     box_modes: &[
-        [103.0, 12.0, 1.4],
-        [205.0, 16.0, 1.6],
+        [103.0, 12.0, 1.7],
+        [205.0, 16.0, 1.9],
         [248.0, 22.0, -0.9],
-        [318.0, 24.0, 0.8],
+        [318.0, 24.0, 1.0],
         [396.0, 26.0, -0.7],
     ],
     plates_from_hz: 440.0,
-    plates_db: &[[440.0, -3.0], [1_000.0, -4.0], [3_000.0, -6.0], [8_000.0, -12.0]],
+    plates_db: &[[440.0, -3.0], [1_000.0, -5.0], [3_000.0, -8.0], [8_000.0, -12.0]],
     seed: 0x0a11_ce07,
 };
 
@@ -126,22 +132,24 @@ impl AcousticKind {
             shelf_db: 12.0,
             top_hz: 14_000.0,
             sheen: 0.2,
-            scrape: 0.25,
-            fading: [[4.0, 8.0], [14.0, 14.0]],
-            trim_db: 7.9,
+            softness: 0.0,
+            scrape: [3_000.0, 0.25],
+            fading: [[5.0, 10.0], [18.0, 16.0]],
+            trim_db: 12.6,
         };
         match self {
             Self::Steel => steel,
-            Self::Twelve => Voicing { low_cut_hz: 85.0, trim_db: 6.9, ..steel },
+            Self::Twelve => Voicing { low_cut_hz: 85.0, trim_db: 12.3, ..steel },
             Self::Nylon => Voicing {
                 unpickup: [[700.0, 0.7, -4.0], [2_800.0, 0.8, -7.0]],
                 low_cut_hz: 65.0,
                 shelf_db: -2.0,
-                top_hz: 5_500.0,
+                top_hz: 4_200.0,
                 sheen: 0.0,
-                scrape: 0.08,
+                softness: 1.0,
+                scrape: [1_100.0, 0.2],
                 fading: [[8.0, 12.0], [22.0, 16.0]],
-                trim_db: 2.8,
+                trim_db: 7.9,
             },
         }
     }
@@ -190,15 +198,18 @@ pub struct Acoustic {
     followers: [f32; 2],
     rises: [f32; 2],
     fall: f32,
-    splicer: Splicer,
+    doubler: Doubler,
+    low_unisons: Coefficients,
+    unisons: Svf,
     lines: [DelayLine; 2],
+    wander: [f32; 2],
     channels: [Channel; 2],
 }
 
 impl Acoustic {
     pub fn new(sample_rate: f32) -> Self {
         let smooth = || Smooth::new(sample_rate, 20.0);
-        let longest = (PAIR_SECONDS[1] * sample_rate) as usize + 1;
+        let longest = ((PAIR_SECONDS[1] + PAIR_WANDER_SECONDS) * sample_rate) as usize + 1;
         Self {
             sample_rate,
             playing: None,
@@ -214,7 +225,7 @@ impl Acoustic {
             sheen: [SHEEN_HZ, 2.0 * SHEEN_HZ]
                 .map(|hz| Coefficients::high_pass(sample_rate, hz, BUTTERWORTH_Q)),
             woods: [STEEL, NYLON].map(|wood| Convolver::new(&wood::response(&wood, sample_rate))),
-            scrape: Coefficients::band_pass(sample_rate, SCRAPE_HZ, SCRAPE_Q),
+            scrape: Coefficients::default(),
             noise: 0x9e37_79b9,
             age: 0.0,
             faded: [0.0; 2],
@@ -224,8 +235,16 @@ impl Acoustic {
             followers: [0.0; 2],
             rises: PICK_MS.map(|ms| keep(sample_rate, ms)),
             fall: keep(sample_rate, FALL_MS),
-            splicer: Splicer::new(sample_rate),
+            doubler: Doubler::new(sample_rate),
+            low_unisons: Coefficients::low_shelf(
+                sample_rate,
+                LOW_UNISON_HZ,
+                BUTTERWORTH_Q,
+                LOW_UNISON_DB,
+            ),
+            unisons: Svf::default(),
             lines: std::array::from_fn(|_| DelayLine::new(longest)),
+            wander: [0.0, 0.25],
             channels: Default::default(),
         }
     }
@@ -242,14 +261,16 @@ impl Acoustic {
             Coefficients::high_shelf(rate, STRINGS_HZ, BUTTERWORTH_Q, voicing.shelf_db),
             Coefficients::low_pass(rate, voicing.top_hz, BUTTERWORTH_Q),
         ];
+        let [scrape_hz, _] = voicing.scrape;
+        self.scrape = Coefficients::band_pass(rate, scrape_hz, SCRAPE_Q);
         self.playing = Some(kind);
         self.forget();
     }
 
     /// The sound so far, but not where the knobs are.
     fn forget(&mut self) {
-        self.followers = [0.0; 2];
-        self.splicer.reset();
+        self.doubler.reset();
+        self.unisons = Svf::default();
         self.lines.iter_mut().for_each(DelayLine::clear);
         self.channels = Default::default();
         self.woods.iter_mut().for_each(Convolver::reset);
@@ -257,10 +278,12 @@ impl Acoustic {
 
     /// Follows the picking. Returns how much a pick raises the sound now, its scrape, and how much
     /// is left of the note and of its highs.
-    fn pick(&mut self, level: f32, attack: f32, voicing: &Voicing) -> (f32, f32, [f32; 2]) {
+    fn pick(&mut self, mut level: f32, attack: f32, voicing: &Voicing) -> (f32, f32, [f32; 2]) {
         for (follower, rise) in self.followers.iter_mut().zip(self.rises) {
             let keep = if level > *follower { rise } else { self.fall };
             *follower = level + keep * (*follower - level);
+            // The slow one follows the quick one, so that they meet while a note rings.
+            level = *follower;
         }
         let [quick, slow] = self.followers;
         let ahead = gain_to_db(quick.max(FLOOR) / slow.max(FLOOR));
@@ -273,8 +296,8 @@ impl Acoustic {
         self.noise ^= self.noise >> 17;
         self.noise ^= self.noise << 5;
         let noise = self.noise as f32 / u32::MAX as f32 * 2.0 - 1.0;
-        let scrape = 2.0 * attack * voicing.scrape * (quick - slow).max(0.0) * noise;
-        let raise = db_to_gain(attack * ahead.clamp(0.0, MOST_ATTACK_DB));
+        let scrape = 2.0 * attack * voicing.scrape[1] * (quick - slow).max(0.0) * noise;
+        let raise = db_to_gain((attack - voicing.softness) * ahead.clamp(0.0, MOST_ATTACK_DB));
         (raise, scrape, self.faded.map(|db| db_to_gain(-db)))
     }
 }
@@ -306,12 +329,7 @@ impl Effect for Acoustic {
         let tone = Coefficients::high_shelf(self.sample_rate, TONE_HZ, BUTTERWORTH_Q, tone_db);
         self.tone.aim(tone, frames.len());
         let trim = db_to_gain(voicing.trim_db);
-        let waits = PAIR_SECONDS.map(|seconds| (seconds * self.sample_rate) as usize);
-        let mut ratios = [1.0; VOICES];
-        let mut levels = [0.0; VOICES];
-        for (voice, (ratio, level)) in [OCTAVE, UNISON].into_iter().enumerate() {
-            (ratios[voice], levels[voice]) = (ratio, level);
-        }
+        self.doubler.tidy();
 
         let mut wood = [[0.0; 2]; BLOCK];
         let wood = &mut wood[..frames.len()];
@@ -327,10 +345,17 @@ impl Effect for Acoustic {
             let (raise, scrape, [all_left, highs_left]) = self.pick(level, attack, &voicing);
             let mut seconds = [0.0; 2];
             if kind == AcousticKind::Twelve {
-                let doubled = self.splicer.process(ratios, levels, *frame);
+                let first = 0.5 * (frame[0] + frame[1]);
+                let [octave, unison] = PAIR_LEVELS;
+                let doubled = octave * self.doubler.process(first)
+                    + unison * self.unisons.process(&self.low_unisons, first);
                 for (index, second) in seconds.iter_mut().enumerate() {
-                    self.lines[index].push(doubled[index]);
-                    let late = self.lines[index].read(waits[index]);
+                    self.lines[index].push(doubled);
+                    let wander = &mut self.wander[index];
+                    *wander = (*wander + PAIR_WANDER_HZ[index] / self.sample_rate).fract();
+                    let wandered = PAIR_WANDER_SECONDS * (std::f32::consts::TAU * *wander).sin();
+                    let wait = (PAIR_SECONDS[index] + wandered) * self.sample_rate;
+                    let late = self.lines[index].read_between(wait);
                     *second = pairs * self.channels[index].pairs.process(&self.pairs_low_cut, late);
                 }
             }
@@ -360,7 +385,7 @@ impl Effect for Acoustic {
         for (((frame, wood), strings), heard) in frames.iter_mut().zip(wood).zip(strings).zip(heard)
         {
             // Microphones hear mostly the wood.
-            let bare = (1.0 - self.body.next()).powi(2);
+            let bare = (1.0 - self.body.next()).powi(3);
             let mix = self.mix.next();
             let sides = self.channels.iter_mut().zip(wood).zip(strings);
             for (sample, ((channel, wood), strings)) in frame.iter_mut().zip(sides) {
@@ -386,6 +411,7 @@ impl Effect for Acoustic {
         self.tone.reset();
         self.age = 0.0;
         self.faded = [0.0; 2];
+        self.followers = [0.0; 2];
         self.forget();
     }
 }
