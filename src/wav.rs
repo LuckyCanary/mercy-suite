@@ -123,6 +123,13 @@ pub mod tests {
         file(FLOAT, 32, 1, rate, &data)
     }
 
+    pub fn stereo(rate: u32, [left, right]: [&[f32]; 2]) -> Vec<u8> {
+        let frames = left.iter().zip(right);
+        let data: Vec<u8> =
+            frames.flat_map(|(left, right)| [left, right]).flat_map(|x| x.to_le_bytes()).collect();
+        file(FLOAT, 32, 2, rate, &data)
+    }
+
     #[test]
     fn reads_every_common_format() {
         let wanted = [0.5f32, -0.25, 0.75, -1.0];

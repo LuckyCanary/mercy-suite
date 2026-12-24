@@ -500,6 +500,75 @@ fn synth_voice_decays_scoops_and_mellows_each_note() {
     assert!(bright(0.03) > bright(1.5) + 10.0, "mellows: {} then {}", bright(0.03), bright(1.5));
 }
 
+/// The synth voice's saw in the violin's body.
+fn violin(dynamics: f32) -> Settings {
+    let mut settings = all_off();
+    settings.layers[0].synth_voice.0 = true;
+    settings.layers[0].synth_voice.1.body = BodyKind::Violin;
+    settings.layers[0].synth_voice.1.dynamics = dynamics;
+    settings
+}
+
+#[test]
+fn synth_voice_gets_brighter_when_played_harder() {
+    let mut settings = violin(1.0);
+    settings.layers[0].synth_voice.1.body = BodyKind::None;
+    let bright = |settings: &Settings, level: f32| {
+        let output = run(settings, sine(220.0, 1.5).iter().map(|x| level * x).collect());
+        tone_db(&output, 1_760.0) - tone_db(&output, 220.0)
+    };
+    let (hard, soft) = (bright(&settings, 0.25), bright(&settings, 0.02));
+    assert!(hard > soft + 15.0, "eighth harmonic at {hard} dB hard, {soft} dB soft");
+    // Without Dynamics only the loudness changes.
+    settings.layers[0].synth_voice.1.dynamics = 0.0;
+    assert_near(bright(&settings, 0.25), bright(&settings, 0.02), 0.5, "fixed brightness");
+}
+
+#[test]
+fn violin_body_stays_put_and_keeps_the_loudness() {
+    let mut bare = violin(0.0);
+    bare.layers[0].synth_voice.1.body = BodyKind::None;
+    let notes = [196.0, 247.0, 294.0, 370.0, 440.0, 554.0, 659.0];
+    let louder = notes.map(|hz| {
+        let input: Vec<f32> = sine(hz, 1.0).iter().map(|x| 0.2 * x).collect();
+        let [with, without] = [&violin(0.0), &bare].map(|settings| run(settings, input.clone()));
+        power_db(&with[with.len() / 2..]) - power_db(&without[without.len() / 2..])
+    });
+    let mean = louder.iter().sum::<f32>() / louder.len() as f32;
+    assert_near(mean, 0.0, 1.0, "loudness over all notes");
+    let shape = |hz: f32, harmonic: f32| {
+        let input: Vec<f32> = sine(hz, 1.0).iter().map(|x| 0.2 * x).collect();
+        let [with, without] = [&violin(0.0), &bare].map(|settings| run(settings, input.clone()));
+        tone_db(&with, hz * harmonic) - tone_db(&without, hz * harmonic)
+    };
+    // 2.5 kHz from two notes sounds alike, and stands out over 1.2 kHz.
+    assert_near(shape(500.0, 5.0), shape(625.0, 4.0), 1.0, "the bridge");
+    assert!(shape(500.0, 5.0) > shape(300.0, 4.0) + 3.0, "no bridge");
+}
+
+#[test]
+fn changing_the_body_while_playing_does_not_click() {
+    let mut settings = violin(0.5);
+    let input: Vec<f32> = sine(220.0, 1.0).iter().map(|x| 0.2 * x).collect();
+    let half = input.len() / 2;
+    let mut chain = Chain::new(RATE);
+    let mut output = vec![];
+    settings.layers[0].synth_voice.1.wave = Wave::Sine;
+    for (kind, part) in [(BodyKind::None, &input[..half]), (BodyKind::Violin, &input[half..])] {
+        settings.layers[0].synth_voice.1.body = kind;
+        let (mut left, mut right) = (part.to_vec(), part.to_vec());
+        chain.process(&settings, &mut left, &mut right, None);
+        output.extend(left);
+    }
+    let bend = |part: &[f32]| {
+        part.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f32::max)
+    };
+    let around = bend(&output[half - 4_800..half + 9_600]);
+    let steady =
+        bend(&output[half - 9_600..half - 4_800]).max(bend(&output[output.len() - 4_800..]));
+    assert!(around < 3.0 * steady, "bends by {around}, steady {steady}");
+}
+
 #[test]
 fn sustainer_holds_a_note_until_it_is_muted() {
     let mut settings = all_off();
@@ -1907,6 +1976,8 @@ fn everything_on() -> Settings {
     s.layers[0].sequencer.0 = true;
     s.layers[0].synth_filter.0 = true;
     s.layers[0].synth_voice.0 = true;
+    s.layers[0].synth_voice.1.body = BodyKind::Violin;
+    s.layers[0].synth_voice.1.dynamics = 0.5;
     s.layers[0].sustainer.0 = true;
     s.layers[0].octaver.0 = true;
     s.layers[0].ring_mod.0 = true;

@@ -143,7 +143,8 @@ USE
   for flute), Octave shifts it, Sub adds a square an octave below, Detune
   thickens it, Glide slides between notes, Vibrato comes in after each
   note settles, Breath adds bow or breath noise, and Attack/Release shape
-  each note. A compressor in front makes it sustain.
+  each note. Body lets it resonate like a violin, and Dynamics makes it
+  brighter when you play harder. A compressor in front makes it sustain.
 - Synth Filter: a resonant low-, band- or high-pass filter like a
   synthesizer's. Envelope opens it the harder you pick (or closes it when
   turned below the middle), LFO sweeps it in time with the song at Rate,

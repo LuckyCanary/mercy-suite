@@ -1,11 +1,12 @@
 use std::f32::consts::TAU;
 
+use super::body::{Body, BodyKind};
 use super::layer::Heard;
 use super::pitch::tracker::Tracker;
 use super::slot::Effect;
 use super::smooth::Smooth;
-use super::svf::{Coefficients, Svf};
-use super::{BLOCK, Frame, keep, lerp};
+use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
+use super::{BLOCK, Frame, gain_to_db, keep, lerp};
 
 /// How long after a new note the vibrato takes to come in, as a player's does.
 const VIBRATO_ONSET_SECONDS: f32 = 0.35;
@@ -31,6 +32,21 @@ const ONSET_FLOOR: f32 = 1e-3;
 /// How quickly a scooped note rises to pitch, and the attack noise dies away.
 const SCOOP_MS: f32 = 50.0;
 const CHIFF_MS: f32 = 25.0;
+/// Peaks this loud (in dB) are played as hard as it gets, which is where Set gain by playing puts
+/// the hardest picking, and those this much quieter as softly as it gets.
+const HARDEST_DB: f32 = -12.0;
+const SOFTEST_BELOW_DB: f32 = 24.0;
+/// How quickly the voice brightens when played harder, and mellows as the string dies away.
+const EFFORT_RISE_MS: f32 = 4.0;
+const EFFORT_FALL_MS: f32 = 400.0;
+/// Played hardest, the voice is cut only this many octaves above the note. At full Dynamics the
+/// softest playing takes the second number off that.
+const OPEN_OCTAVES: f32 = 5.5;
+const SHUT_OCTAVES: f32 = 4.0;
+/// Below this Dynamics the cut itself fades away, since it isn't quite open at its highest.
+const FAINT_DYNAMICS: f32 = 0.1;
+/// How long the sound takes to go or come back when the body is changed.
+const CHANGE_MS: f32 = 10.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Wave {
@@ -83,6 +99,9 @@ pub struct SynthVoiceSettings {
     /// Infinite holds it as long as the guitar's note.
     pub decay_seconds: f32,
     pub release_ms: f32,
+    pub body: BodyKind,
+    /// How much brighter the tone, and stronger the breath, gets when played harder, from 0 to 1.
+    pub dynamics: f32,
     pub mix: f32,
 }
 
@@ -122,6 +141,14 @@ pub struct SynthVoice {
     breath_filter: Svf,
     breath_band: Coefficients,
     noise: u32,
+    /// The level as played, which takes its time to fall: how hard the note is played.
+    effort: f32,
+    dynamics: Smooth,
+    brightness: Glide,
+    brightness_filter: Svf,
+    body: Body,
+    /// Fades the voice out and in around a change of the body.
+    change: Smooth,
     mix: Smooth,
 }
 
@@ -149,6 +176,12 @@ impl SynthVoice {
             breath_filter: Svf::default(),
             breath_band: Coefficients::band_pass(sample_rate, BREATH_HZ, 0.8),
             noise: 0x9e37_79b9,
+            effort: 0.0,
+            dynamics: Smooth::new(sample_rate, 20.0),
+            brightness: Glide::default(),
+            brightness_filter: Svf::default(),
+            body: Body::new(sample_rate),
+            change: Smooth::new(sample_rate, CHANGE_MS),
             mix: Smooth::new(sample_rate, 20.0),
         }
     }
@@ -215,12 +248,35 @@ impl Effect for SynthVoice {
         let decay_rate = 6.9 / settings.decay_seconds;
         self.mix.set(settings.mix);
 
+        let effort_rise = keep(self.sample_rate, EFFORT_RISE_MS);
+        let effort_fall = keep(self.sample_rate, EFFORT_FALL_MS);
+        self.dynamics.set(settings.dynamics);
+        let dynamics = self.dynamics.advance(frames.len());
+        let effort =
+            ((gain_to_db(self.effort) - HARDEST_DB) / SOFTEST_BELOW_DB + 1.0).clamp(0.0, 1.0);
+        let octaves = OPEN_OCTAVES - SHUT_OCTAVES * dynamics * (1.0 - effort);
+        let cut_hz = (self.pitch + octaves).exp2().clamp(20.0, 0.45 * self.sample_rate);
+        let cut = Coefficients::low_pass(self.sample_rate, cut_hz, BUTTERWORTH_Q);
+        self.brightness.aim(cut, frames.len());
+        let cut_share = (dynamics / FAINT_DYNAMICS).min(1.0);
+        // From half to one and a half times as strong at full Dynamics.
+        let pressure = 1.0 + dynamics * (effort - 0.5);
+
+        let is_same = self.body.kind() == settings.body;
+        self.change.set(if is_same { 1.0 } else { 0.0 });
+        if !is_same && self.change.is_settled() {
+            self.body.take(settings.body);
+            self.change.set(1.0);
+        }
+
         for (index, frame) in frames.iter_mut().enumerate() {
             self.tracker.push(self.played[index]);
             let played = self.played[index].abs();
             let keep = if played > self.fast { fast_attack } else { fast_release };
             self.fast = played + keep * (self.fast - played);
             self.slow = self.fast + slow_keep * (self.slow - self.fast);
+            let keep = if self.fast > self.effort { effort_rise } else { effort_fall };
+            self.effort = self.fast + keep * (self.effort - self.fast);
             self.hold = self.hold.saturating_sub(1);
             self.listening = self.listening.saturating_sub(1);
             if self.hold == 0 && self.fast > ONSET_FLOOR && self.fast > ONSET_JUMP * self.slow {
@@ -299,15 +355,18 @@ impl Effect for SynthVoice {
                 tone += main;
             }
             tone += settings.sub * oscillator(Wave::Square, self.phases[2], steps[2], 0.0, 0.0);
+            let cut = self.brightness_filter.process(&self.brightness.next(), tone);
+            tone = lerp(tone, cut, cut_share);
             let noise = self.next_noise();
             let noise = 2.0 * self.breath_filter.process(&self.breath_band, noise);
-            tone += settings.breath * noise;
+            tone += pressure * settings.breath * noise;
 
             // The attack noise comes in at the level played, ahead of the voice's own attack.
             let burst = if sounding && self.listening == 0 { self.level } else { 0.0 };
             self.burst = burst + ease * (self.burst - burst);
             let chiff = settings.chiff * 3.0 * (-1_000.0 * self.since_note / CHIFF_MS).exp();
-            let synth = tone * self.amplitude + chiff * self.burst * noise;
+            let synth = tone * self.amplitude + pressure * chiff * self.burst * noise;
+            let synth = self.change.next() * self.body.process(synth);
             let mix = self.mix.next();
             for sample in frame.iter_mut() {
                 *sample = lerp(*sample, synth, mix);
@@ -328,6 +387,12 @@ impl Effect for SynthVoice {
         self.hold = 0;
         self.level = 0.0;
         self.breath_filter = Svf::default();
+        self.effort = 0.0;
+        self.dynamics.reset();
+        self.brightness.reset();
+        self.brightness_filter = Svf::default();
+        self.body.reset();
+        self.change.reset();
         self.mix.reset();
     }
 

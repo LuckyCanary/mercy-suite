@@ -11,7 +11,7 @@ use crate::dsp::copies::{Knobs, Moved, Owner, Placed, Publisher, Within};
 use crate::dsp::modulation::{MovedKnobs, Source};
 use crate::dsp::subchain::Amount;
 use crate::dsp::{
-    AcousticKind, AcousticSettings, AmpKind, AmpSettings, AutotuneSettings, CabinetKind,
+    AcousticKind, AcousticSettings, AmpKind, AmpSettings, AutotuneSettings, BodyKind, CabinetKind,
     CabinetSettings, Capture, ChorusSettings, CompressorSettings, Convolver, CrusherSettings,
     Cycles, DelaySettings, DriveKind, DriveSettings, EffectSettings, EqSettings, FilterKind,
     FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT,
@@ -847,7 +847,7 @@ fn files_key(layer: usize) -> String {
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 6] = ["am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_"];
+const LATER: [&str; 8] = ["am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy"];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
 unsafe impl Params for EightfoldParams {
@@ -1486,6 +1486,10 @@ pub struct SynthVoiceParams {
     pub release: FloatParam,
     #[id = "sv_mx"]
     pub mix: FloatParam,
+    #[id = "sv_bd"]
+    pub body: EnumParam<BodyType>,
+    #[id = "sv_dy"]
+    pub dynamics: FloatParam,
 }
 
 #[derive(Params)]
@@ -2139,6 +2143,23 @@ impl WaveShape {
             Self::Sine => Wave::Sine,
             Self::Tine => Wave::Tine,
             Self::Bell => Wave::Bell,
+        }
+    }
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum BodyType {
+    #[id = "non"]
+    None,
+    #[id = "vln"]
+    Violin,
+}
+
+impl BodyType {
+    fn kind(self) -> BodyKind {
+        match self {
+            Self::None => BodyKind::None,
+            Self::Violin => BodyKind::Violin,
         }
     }
 }
@@ -3215,6 +3236,8 @@ impl EffectKnobs for SynthVoiceParams {
             })),
             release: milliseconds(&name("Synth Voice Release"), 120.0, 10.0, 2_000.0),
             mix: percent(&name("Synth Voice Mix"), 1.0),
+            body: EnumParam::new(name("Synth Voice Body"), BodyType::None),
+            dynamics: percent(&name("Synth Voice Dynamics"), 0.0),
         }
     }
 
@@ -3238,6 +3261,8 @@ impl EffectKnobs for SynthVoiceParams {
                     seconds => seconds,
                 },
                 release_ms: self.release.value(),
+                body: self.body.value().kind(),
+                dynamics: self.dynamics.value(),
                 mix: self.mix.value(),
             },
         )

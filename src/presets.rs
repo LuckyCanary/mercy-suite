@@ -779,15 +779,15 @@ pub const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Violin",
-        about: "Single notes.",
+        about: "Single notes. Brighter when played harder.",
         bank: Bank::Instruments,
         values: &[
-            ("ly_lv", -2.5),
+            ("ly_lv", -6.4),
             ("su_on", 1.0),
             ("su_su", 0.8),
             ("cp_on", 1.0),
             ("cp_th", -40.0),
-            ("cp_ra", 8.0),
+            ("cp_ra", 5.0),
             ("cp_at", 10.0),
             ("cp_re", 300.0),
             ("cp_mk", 14.0),
@@ -800,18 +800,8 @@ pub const PRESETS: &[Preset] = &[
             ("sv_sc", 12.0),
             ("sv_br", 0.06),
             ("sv_ch", 0.3),
-            ("sf_on", 1.0),
-            ("sf_ct", 3_000.0),
-            ("sf_rs", 0.7),
-            ("sf_ev", 0.45),
-            ("eq_on", 1.0),
-            ("eq_lo", -5.0),
-            ("eq_lf", 300.0),
-            ("eq_md", 5.0),
-            ("eq_mf", 2_600.0),
-            ("eq_mq", 1.2),
-            ("eq_hi", -4.0),
-            ("eq_hf", 7_000.0),
+            ("sv_bd", 1.0),
+            ("sv_dy", 0.6),
             ("dl_on", 0.0),
             ("rv_pd", 25.0),
             ("rv_sz", 0.7),
@@ -1588,6 +1578,21 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
         "Bass",
         &[("sv_oc", -1.0), ("sv_sb", 0.6), ("sv_at", 2.0), ("sv_re", 80.0)],
     ),
+    (
+        Stage::SynthVoice,
+        "Violin",
+        &[
+            ("sv_at", 60.0),
+            ("sv_re", 220.0),
+            ("sv_gl", 35.0),
+            ("sv_vb", 24.0),
+            ("sv_vr", 5.8),
+            ("sv_br", 0.06),
+            ("sv_ch", 0.3),
+            ("sv_bd", 1.0),
+            ("sv_dy", 0.6),
+        ],
+    ),
     (Stage::SynthVoice, "Supersaw", &[("sv_dt", 25.0), ("sv_sb", 0.3), ("sv_re", 300.0)]),
     (Stage::SynthVoice, "Pad", &[("sv_dt", 12.0), ("sv_at", 600.0), ("sv_re", 1_500.0)]),
     (Stage::SynthVoice, "Pluck", &[("sv_at", 1.0), ("sv_dc", 0.5), ("sv_re", 100.0)]),
@@ -1828,6 +1833,7 @@ pub(crate) mod report {
     use crate::dsp::chain::Chain;
     use crate::library::Sound;
     use crate::params::EightfoldParams;
+    use crate::wav::tests as wav;
 
     const RATE: f32 = 48_000.0;
     /// Seconds of each recording used.
@@ -1954,6 +1960,7 @@ pub(crate) mod report {
             "preset", "loud", "quiet", "hiss", "peak", "over", "clicks", "cpu"
         );
         let wanted = std::env::var("EIGHTFOLD_PRESETS").unwrap_or_default();
+        let renders = std::env::var_os("EIGHTFOLD_RENDER").map(std::path::PathBuf::from);
         let listed = |preset: &&Preset| wanted.split(';').any(|part| preset.name.contains(part));
         for preset in PRESETS.iter().filter(listed) {
             let params = EightfoldParams::default();
@@ -1961,7 +1968,7 @@ pub(crate) mod report {
             let settings = params.settings(120.0);
             let (mut loud, mut quiet, mut peak, mut overs, mut extra, mut seconds, mut busy) =
                 (0.0, 0.0, 0.0f32, 0, 0isize, 0.0, 0.0);
-            for (_, input) in &takes {
+            for (take, input) in &takes {
                 let mut chain = Chain::new(RATE);
                 params.attach(chain.publisher(RATE));
                 let (mut left, mut right) = (input.clone(), input.clone());
@@ -1973,6 +1980,11 @@ pub(crate) mod report {
                 seconds += input.len() as f32 / RATE;
                 assert!(left.iter().all(|x| x.is_finite()), "{}: not finite", preset.name);
                 let latency = chain.latency();
+                if let Some(folder) = &renders {
+                    let path = folder.join(format!("{} - {take}", preset.name));
+                    let sides = [&left[latency..], &right[latency..]];
+                    std::fs::write(path, wav::stereo(RATE as u32, sides)).unwrap();
+                }
                 let output = &left[latency..];
                 let input = &input[..input.len() - latency];
                 // Loudness where the input is loud, noise where it is quiet.

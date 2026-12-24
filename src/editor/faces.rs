@@ -332,6 +332,8 @@ fn sequencer(p: &SequencerParams) -> Face<'_> {
 fn synth_voice(p: &SynthVoiceParams) -> Face<'_> {
     Face::default()
         .knob("Wave", &p.wave)
+        .knob("Body", &p.body)
+        .knob("Dynamics", &p.dynamics)
         .centred_knob("Octave", &p.octave)
         .knob("Sub", &p.sub)
         .knob("Detune", &p.detune)

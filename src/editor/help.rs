@@ -60,6 +60,18 @@ const MORE: &[(&str, &str, &str)] = &[
     ),
     ("Synth Voice", "Attack", "Short is plucked, long is bowed or blown."),
     (
+        "Synth Voice",
+        "Body",
+        "Some notes come out fuller than others, as on the real instrument, and vibrato shimmers. \
+         Violin goes with the saw. None is the bare synthesizer.",
+    ),
+    (
+        "Synth Voice",
+        "Dynamics",
+        "At 0 only the loudness follows you. Turned up, soft notes are dark and hard ones bright, \
+         even behind a compressor. Set gain by playing first, so that hard is where it should be.",
+    ),
+    (
         "Compressor",
         "Threshold",
         "Lower catches more of your playing and evens it out further. At the top it does nothing.",
@@ -785,6 +797,8 @@ pub fn of(stage: Stage) -> &'static Help {
                     "Wave",
                     "The raw tone: saw for strings and brass, square for clarinet, sine for flute.",
                 ),
+                ("Body", "The instrument the tone resonates in, which stays put as notes change."),
+                ("Dynamics", "How much brighter and breathier it gets when you play harder."),
                 ("Octave", "Plays octaves above or below your note."),
                 ("Sub", "Adds a square wave an octave below."),
                 ("Detune", "Adds a second, slightly sharp voice for a thicker sound."),

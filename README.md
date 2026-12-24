@@ -143,6 +143,9 @@ changed.
 - The acoustic guitars (`dsp/acoustic.rs`) are filters and resonators tuned by hand, not measured
   instruments. The 12-string can't know which string plays, so every note gets some octave and some
   unison. Sound above the reach of the pickup has to be made up, since the takes hold almost none.
+- The bodies of the synth voice (`dsp/body.rs`) are fixed resonances tuned by hand. How hard a note
+  is played (Dynamics) is taken from the guitar as played, not from what reaches the voice, because
+  the compressor and sustainer in front of it even that out.
 - Captures run in the `nam-rs` crate, one for each side, but only one while both sides are the same.
   `dsp/capture.rs` measures how loud a capture gets at each gain when it is loaded, so Gain drives
   it without changing the loudness; at the knob's default it plays as it was made. If the project
@@ -169,7 +172,8 @@ changed.
   with input too small to be sound. `preset_report` (same flags, with `EIGHTFOLD_AUDIO` listing WAV takes,
   `;`-separated) runs every preset over real playing and prints level, noise between phrases,
   hiss, peaks, clicks and load, for evening out the presets; `EIGHTFOLD_PRESETS` limits it to
-  names containing one of its `;`-separated parts. `drive_report` (same way) prints how
+  names containing one of its `;`-separated parts, and `EIGHTFOLD_RENDER` names a folder it writes
+  what it played to, for listening. `drive_report` (same way) prints how
   loud and how bright each drive and acoustic guitar makes the takes; after changing one, set its `trim_db` so its
   loudness stays, or every preset with it shifts. `tracker_report` (same way) counts
   how often the pitch tracker briefly loses a ringing note or flips an octave over those takes.

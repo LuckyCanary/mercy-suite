@@ -2,6 +2,7 @@
 
 mod acoustic;
 mod amp;
+mod body;
 mod cabinet;
 mod capture;
 pub mod chain;
@@ -63,6 +64,7 @@ mod width;
 
 pub use acoustic::{AcousticKind, AcousticSettings};
 pub use amp::{AmpKind, AmpSettings};
+pub use body::BodyKind;
 pub use cabinet::{CabinetKind, CabinetSettings, HIGHEST_CUT, LOWEST_CUT, MOST_ALIGN_MS};
 pub use capture::Capture;
 #[cfg(test)]
