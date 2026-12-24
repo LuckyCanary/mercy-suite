@@ -67,7 +67,11 @@ USE
 - Autotune: pulls single notes to the nearest one in the Key and Scale. Off
   takes all twelve notes. Speed 0 is the robot voice, 100 ms and more sound
   natural. Chords pass uncorrected.
-- Drive: the Type knob picks Overdrive, Distortion or Fuzz.
+- Drive: Type picks the pedal. Overdrive is warm and open, Distortion
+  scooped, Fuzz thick. Screamer pushes the mids and lets some clean bass
+  through, for tightening an amp. Hard clip is gritty, Big fuzz smooth and
+  hollow. Octave fuzz sings an octave up on single notes, and Folder rings
+  like metal. Mid works where each type has its own.
 - Compressor: "HPF" stops bass from pumping it. Mix below 100% is parallel
   compression.
 - Gate: low Ratios gently turn down noise, high Ratios cut it off.

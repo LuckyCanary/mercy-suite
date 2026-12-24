@@ -664,7 +664,10 @@ pub fn of(stage: Stage) -> &'static Help {
                     "Bias",
                     "How lopsided the clipping is: even to the left, warmer and more broken to the right.",
                 ),
-                ("Mid", "Lifts or scoops the mids after the clipping."),
+                (
+                    "Mid",
+                    "Lifts or scoops the mids after the clipping, where each type has its own.",
+                ),
                 ("Tone", "Rounds off the highs after the clipping."),
                 ("Level", "How loud the effect is."),
             ],

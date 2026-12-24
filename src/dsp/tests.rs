@@ -5,9 +5,11 @@ use std::f32::consts::TAU;
 use nice_plug::prelude::{Param, Params};
 
 use super::chain::{Chain, Levels, Settings};
+use super::svf::{BUTTERWORTH_Q, Coefficients, Svf};
 use super::*;
 use crate::modulation::{Assignment, Target};
 use crate::params::{CopyParams, EffectParams, EightfoldParams, Link, Subchain};
+use crate::presets::report::read_wav;
 
 const RATE: f32 = 48_000.0;
 
@@ -2413,7 +2415,7 @@ fn tuner_reads_the_note_within_a_cent() {
 fn tracker_report() {
     let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
     for path in paths.split(';') {
-        let take = crate::presets::report::read_wav(path);
+        let take = read_wav(path);
         let mut tracker = pitch::tracker::Tracker::new(RATE);
         let mut estimates = Vec::new();
         for chunk in take.chunks(384) {
@@ -2792,6 +2794,50 @@ fn with_saturation(settings: SaturationSettings) -> Settings {
     all
 }
 
+/// Plays takes (see `preset_report`) through every drive at three settings. Prints how much louder
+/// each makes them to the ear, which the trims in its voicings keep alike, then how far its lows,
+/// mids and highs stand from the whole. Run it like `cpu_cost`.
+#[test]
+#[ignore]
+fn drive_report() {
+    let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+    let takes: Vec<Vec<f32>> = paths.split(';').map(read_wav).collect();
+    let through = |sound: &[f32], filters: &[Coefficients]| {
+        let mut sound = sound.to_vec();
+        for filter in filters {
+            let mut state = Svf::default();
+            sound.iter_mut().for_each(|x| *x = state.process(filter, *x));
+        }
+        sound
+    };
+    // About as ITU-R BS.1770 weighs them.
+    let ear = [
+        Coefficients::high_shelf(RATE, 1_500.0, 0.7, 4.0),
+        Coefficients::high_pass(RATE, 38.0, 0.5),
+    ];
+    let low = |hz| Coefficients::low_pass(RATE, hz, BUTTERWORTH_Q);
+    let high = |hz| Coefficients::high_pass(RATE, hz, BUTTERWORTH_Q);
+    let bands = [vec![low(250.0)], vec![high(250.0), low(2_000.0)], vec![high(2_000.0)]];
+    println!("kind drive louder   lows   mids  highs");
+    for kind in DRIVES {
+        for drive_db in [8.0, 18.0, 28.0] {
+            let mut sums = [0.0; 4];
+            for take in &takes {
+                let output = run(&with_drive(drive(kind, drive_db)), take.clone());
+                sums[0] += power_db(&through(&output, &ear)) - power_db(&through(take, &ear));
+                for (sum, band) in sums[1..].iter_mut().zip(&bands) {
+                    *sum += power_db(&through(&output, band)) - power_db(&output);
+                }
+            }
+            let [louder, lows, mids, highs] = sums.map(|sum| sum / takes.len() as f32);
+            println!(
+                "{:>4} {drive_db:>5} {louder:>6.1} {lows:>6.1} {mids:>6.1} {highs:>6.1}",
+                kind as u8
+            );
+        }
+    }
+}
+
 #[test]
 fn drive_types_differ_as_promised() {
     let [octave, ..] = harmonics(&with_drive(drive(DriveKind::Octave, 24.0)), 0.15);
@@ -2839,6 +2885,24 @@ fn drive_knobs_shape_the_clipping() {
     // From 100 to 400 Hz: a twelve dB per octave slope starts four times higher.
     assert!(gained(60.0, |drive| drive.low_cut_octaves = 2.0) < -20.0, "low cut up");
     assert!(gained(60.0, |drive| drive.low_cut_octaves = -2.0) > 6.0, "low cut down");
+}
+
+#[test]
+fn drive_types_have_their_own_tone() {
+    // Too quiet to clip.
+    let level = |kind, hz: f32, mid_db| {
+        let settings = DriveSettings { mid_db, ..drive(kind, 0.0) };
+        let input = sine(hz, 1.0).iter().map(|x| x * 0.005).collect();
+        tone_db(&run(&with_drive(settings), input), hz)
+    };
+    for (kind, hz) in [(DriveKind::Distortion, 550.0), (DriveKind::BigFuzz, 900.0)] {
+        assert_near(level(kind, hz, 6.0) - level(kind, hz, 0.0), 6.0, 0.3, "mid");
+        let hollow = level(kind, hz, 0.0) - level(kind, 150.0, 0.0);
+        assert!(hollow < -1.5, "{}: mids at {hollow} dB", kind as u8);
+    }
+    // The bass cut before its clipping would leave 28 dB less, but some passes beside it.
+    let bass = level(DriveKind::Screamer, 60.0, 0.0) - level(DriveKind::Screamer, 720.0, 0.0);
+    assert!((-20.0..-8.0).contains(&bass), "bass at {bass} dB");
 }
 
 #[test]

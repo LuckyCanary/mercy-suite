@@ -165,7 +165,9 @@ changed.
   with input too small to be sound. `preset_report` (same flags, with `EIGHTFOLD_AUDIO` listing WAV takes,
   `;`-separated) runs every preset over real playing and prints level, noise between phrases,
   hiss, peaks, clicks and load, for evening out the presets; `EIGHTFOLD_PRESETS` limits it to
-  names containing one of its `;`-separated parts. `tracker_report` (same way) counts
+  names containing one of its `;`-separated parts. `drive_report` (same way) prints how
+  loud and how bright each drive makes the takes; after changing one, set its `trim_db` so its
+  loudness stays, or every preset with it shifts. `tracker_report` (same way) counts
   how often the pitch tracker briefly loses a ringing note or flips an octave over those takes.
 - Pull requests and pushes to `main` run `.github/workflows/ci.yml` on Windows: formatting,
   clippy with warnings as errors, the tests, then pluginval (VST3) and clap-validator (CLAP) on a
