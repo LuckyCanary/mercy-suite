@@ -162,7 +162,8 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
     (
         Topic::Movement,
         "Letting something move a knob",
-        "Right-click a knob or an effect's name and pick what moves it: a wave (LFO), how loud you \
+        "Click Connect next to a source on the Motion page, then click or drag the knobs it should \
+         move. Or right-click a knob or an effect's name and pick what moves it: a wave (LFO), how loud you \
          play (Envelope), each note (Note), how high it is (Pitch), a macro or a trigger. Drag the \
          amount to set how far and which way. The ring around the knob shows the range.",
     ),
@@ -277,7 +278,9 @@ pub fn draw(ui: &mut Ui, guide: &mut Guide, top_left: Pos2) -> Option<Wish> {
     let side = |top: f32, height: f32| {
         Rect::from_min_size(area.min + vec2(0.0, top), vec2(SIDE_WIDTH, height))
     };
-    let field = TextEdit::singleline(&mut guide.search).hint_text("Search the help");
+    let field = TextEdit::singleline(&mut guide.search)
+        .hint_text("Search the help")
+        .align(egui::Align2::LEFT_CENTER);
     if ui.put(side(0.0, FIELD_HEIGHT), field).changed() {
         guide.article = None;
     }

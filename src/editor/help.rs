@@ -540,7 +540,7 @@ pub const MACROS: Help = Help {
 };
 
 pub const TRIGGER: Help = Help {
-    about: "Switches effects by how you play. Right-click any effect's name or knob and pick the trigger.",
+    about: "Switches effects by how you play. Click Connect, then the effects it should switch.",
     controls: &[
         ("When", "What it waits for in your playing or in the song."),
         ("Level", "How loud that is. Play it, then use the button on the right."),

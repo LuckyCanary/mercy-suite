@@ -138,6 +138,11 @@ pub struct KnobMoves {
 }
 
 impl KnobMoves {
+    /// How far a source moves it, if it does.
+    pub fn pull(&self, source: Source) -> Option<f32> {
+        self.pulls.iter().find(|(other, _)| *other == source).map(|(_, amount)| *amount)
+    }
+
     /// Between which positions the sources can move the knob from where it is set.
     pub fn range(&self, set: f32) -> (f32, f32) {
         let (mut low, mut high) = (set, set);

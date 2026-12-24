@@ -87,6 +87,20 @@ enum Item {
     Trigger(usize),
 }
 
+impl Item {
+    /// The one source it is about, if it is.
+    fn source(self) -> Option<Source> {
+        match self {
+            Item::Lfo(0) => Some(Source::Lfo1),
+            Item::Lfo(_) => Some(Source::Lfo2),
+            Item::Envelope => Some(Source::Envelope),
+            Item::Note => Some(Source::Note),
+            Item::Trigger(index) => Some(Source::ALL[Source::Trigger1 as usize + index]),
+            Item::Trim | Item::Limiter | Item::Macros => None,
+        }
+    }
+}
+
 impl Page {
     const ALL: [Page; 4] = [Page::Chain, Page::Levels, Page::Motion, Page::Triggers];
 
@@ -304,9 +318,12 @@ impl EightfoldEditor {
         if self.bars.are_moving() || self.needle.is_showing() {
             ui.request_repaint();
         }
-        let shows_triggers =
-            self.page == Page::Triggers && !self.browser.is_open && !self.guide.is_open;
-        self.meters.watch(shows_triggers.then_some(self.layer));
+        let covered = self.browser.is_open || self.guide.is_open;
+        let shows_sources = matches!(self.page, Page::Motion | Page::Triggers) && !covered;
+        self.meters.watch(shows_sources.then_some(self.layer));
+        if covered {
+            self.notes.connecting.set(None);
+        }
         self.chain.track(&self.params, ui.input(|input| input.time));
         self.notes.start(self.guide.explains);
 
@@ -400,6 +417,8 @@ impl EightfoldEditor {
             return menus.request.into_inner();
         }
 
+        // Another page ends it, and only a button on this one starts it again.
+        self.notes.connecting.set(None);
         for (index, row) in self.page.rows().iter().enumerate() {
             let cards: Vec<Card> = row.iter().map(|item| self.card(*item)).collect();
             // Every row fills the page, shared out by how much each card has to show.
@@ -409,7 +428,12 @@ impl EightfoldEditor {
             for (item, card) in row.iter().zip(cards) {
                 let width = room * card.places() as f32 / total as f32;
                 let rect = Rect::from_min_size(corner, vec2(width, CARD_HEIGHT));
-                card.draw(ui, hand, rect, 1);
+                let room = card.draw(ui, hand, rect, 1);
+                if matches!(item, Item::Macros) {
+                    modulation::draw_macros(ui, hand, room);
+                } else if let Some(source) = item.source() {
+                    modulation::draw_source(ui, hand, room, source, self.meters.source(source));
+                }
                 if matches!(item, Item::Trim) {
                     level::draw(ui, hand, card.aside(rect), &self.meters, &params.trim.gain);
                 }
@@ -424,7 +448,11 @@ impl EightfoldEditor {
         let request = menus.request.into_inner();
         if self.page == Page::Motion {
             let below = top_left + vec2(0.0, 2.0 * (CARD_HEIGHT + GAP));
-            modulation::draw_list(ui, hand, self.layer, below);
+            let pitch = self.meters.source(Source::Pitch);
+            modulation::draw_list(ui, hand, self.layer, pitch, below);
+        }
+        if self.notes.connecting.get().is_some() {
+            self.go_to(Page::Chain);
         }
         request
     }
@@ -490,8 +518,32 @@ impl EightfoldEditor {
             );
             return;
         }
+        if let Some(source) = self.notes.connecting.get() {
+            self.draw_connecting(
+                ui,
+                Rect::from_min_max(footer.min, pos2(load.left() - 12.0, footer.max.y)),
+                source,
+            );
+            return;
+        }
         let text = footer.min + vec2(2.0, 4.0);
         cut_text(ui, text, load.left() - text.x - 12.0, self.notes.hint.get(), theme::TEXT_WEAK);
+    }
+
+    /// Says what clicks do while a source is being connected, and ends it.
+    fn draw_connecting(&self, ui: &Ui, rect: Rect, source: Source) {
+        ui.painter().rect_filled(rect, 4.0, theme::MOTION.gamma_multiply(0.2));
+        ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, theme::MOTION), StrokeKind::Inside);
+        let text = format!(
+            "Connecting {}: click a knob or switch to connect it or let it go, drag a knob to set how far.",
+            source_name(source)
+        );
+        let done = Rect::from_min_max(pos2(rect.right() - 74.0, rect.top()), rect.max).shrink(2.0);
+        let place = rect.min + vec2(8.0, 4.0);
+        cut_text(ui, place, done.left() - place.x - 8.0, &text, theme::TEXT);
+        if text_button(ui, done, egui::Id::unique("connected"), "Done").clicked() {
+            self.notes.connecting.set(None);
+        }
     }
 
     /// Says that the effects are stopped, instead of any hint, and what to do about it.
@@ -649,7 +701,7 @@ impl EightfoldEditor {
                 Rect::from_min_size(pos2(strip.left() + from, top), vec2(width, height))
             };
             let panel = Panel { ui, hand, color: theme::ACCENT, on };
-            let light = panel.light(at(6.0, 20.0, 24.0), (&mix.on).into());
+            let light = panel.light(at(6.0, 20.0, 24.0), (&mix.on).into(), None);
             hand.explain(&light, "Switches the whole layer on or off.");
             ui.painter().text(
                 pos2(strip.left() + 32.0, strip.center().y),

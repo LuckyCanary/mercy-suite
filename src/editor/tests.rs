@@ -1662,6 +1662,12 @@ fn draw_pages() {
     window.click(pos2(5.0, 5.0));
     window.show(Page::Motion);
     save(&mut window, "motion-list");
+    let first = window.centre_of("Connect");
+    window.click(first);
+    window.frame(vec![]);
+    save(&mut window, "connect");
+    let done = window.centre_of("Done");
+    window.click(done);
     window.editor.browser.is_open = true;
     save(&mut window, "browser");
     window.editor.guide.grant(guide::Wish::Lesson(2));
@@ -1727,4 +1733,86 @@ fn a_speaker_file_is_chosen_from_the_list() {
     let requests = window.requests();
     assert!(requests.iter().all(|(_, name, _)| name == "Chain Edits"), "{requests:?}");
     assert_eq!(requests.iter().filter(|(action, ..)| *action == "set").count(), 2);
+}
+
+#[test]
+fn connecting_a_source_takes_clicks_and_drags_on_knobs() {
+    let mut window = Window::with_host();
+    window.select(Stage::Saturation);
+    let knob = window.on_card("Drive") - vec2(0.0, 35.0);
+    window.show(Page::Motion);
+    let buttons: Vec<Rect> = window
+        .texts()
+        .into_iter()
+        .filter(|(text, _)| text == "Connect")
+        .map(|(_, rect)| rect)
+        .collect();
+    // Two waves, two of the playing, the macros and the pitch.
+    assert_eq!(buttons.len(), 6);
+    window.click(buttons[0].center());
+    window.frame(vec![]);
+    assert_eq!(window.editor.page, Page::Chain);
+    assert_eq!(window.editor.notes.connecting.get(), Some(Source::Lfo1));
+    let params = window.editor.params.clone();
+    let set = params.layers[0].saturation.drive.value();
+    let link = Link::First(Stage::Saturation);
+    let pull = |window: &Window, id: &str| moves(window, &link, id).pull(Source::Lfo1);
+
+    window.click(knob);
+    assert_eq!(pull(&window, "st_dr"), Some(0.5));
+    window.drag(knob, knob + vec2(0.0, 30.0));
+    let less = pull(&window, "st_dr").unwrap();
+    assert!(less < 0.5, "dragged down to {less}");
+    window.click(knob);
+    assert_eq!(pull(&window, "st_dr"), None);
+    let on = params.layers[0].saturation.on.value();
+    let name = window.on_card("Saturation");
+    window.click(name);
+    assert_eq!(pull(&window, "st_on"), Some(0.5));
+    assert_eq!(params.layers[0].saturation.on.value(), on, "the switch itself stays");
+    assert_eq!(params.layers[0].saturation.drive.value(), set, "the knob itself stays");
+
+    let done = window.centre_of("Done");
+    window.click(done);
+    assert_eq!(window.editor.notes.connecting.get(), None);
+    window.click(name);
+    assert_ne!(params.layers[0].saturation.on.value(), on);
+}
+
+#[test]
+fn turning_to_another_page_ends_connecting() {
+    let mut window = Window::new();
+    window.show(Page::Motion);
+    let third = window.centre_of("3");
+    window.click(third);
+    window.frame(vec![]);
+    assert_eq!(window.editor.notes.connecting.get(), Some(Source::Macro3));
+    window.show(Page::Levels);
+    window.frame(vec![]);
+    assert_eq!(window.editor.notes.connecting.get(), None);
+}
+
+#[test]
+fn the_motion_page_shows_where_sources_are_that_move_nothing() {
+    let mut window = Window::new();
+    window.show(Page::Motion);
+    window.frame(vec![]);
+    let params = window.editor.params.clone();
+    let mut chain = crate::dsp::chain::Chain::new(48_000.0);
+    params.attach(chain.publisher(48_000.0));
+    let mut settings = params.settings(120.0);
+    // A quarter of the LFO's second, at the top of its wave.
+    let mut play = |settings: &crate::dsp::chain::Settings| {
+        let (mut left, mut right) = (vec![0.5; 12_000], vec![0.5; 12_000]);
+        chain.process(settings, &mut left, &mut right, None)
+    };
+    assert!(play(&settings).sources.is_none());
+    settings.watched = window.editor.meters.watched();
+    assert_eq!(settings.watched, Some(0));
+    window.editor.meters.raise(&play(&settings));
+    assert!(window.editor.meters.source(Source::Lfo1) > 0.95);
+    assert!(window.editor.meters.source(Source::Envelope) > 0.5);
+    window.show(Page::Chain);
+    window.frame(vec![]);
+    assert_eq!(window.editor.meters.source(Source::Lfo1), 0.0);
 }

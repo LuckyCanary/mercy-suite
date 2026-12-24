@@ -1,14 +1,17 @@
 //! What moves which knob, and how far: in the menu of each knob, and all of a layer's in a list.
 
-use egui::{Align2, Id, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder, Vec2, pos2, vec2};
+use egui::{
+    Align2, Id, PointerButton, Pos2, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, Ui,
+    UiBuilder, Vec2, pos2, vec2,
+};
 
 use nice_plug::prelude::ParamPtr;
 
 use super::browser::line;
 use super::chain::all_names;
-use super::controls::{Hand, cut_text, draw_cross};
+use super::controls::{Hand, Kind, cut_text, draw_cross, text_button};
 use super::{CARD_HEIGHT, ROW_WIDTH, theme};
-use crate::dsp::modulation::Source;
+use crate::dsp::modulation::{MACROS, Source};
 use crate::modulation::{Assignment, KnobMoves, source_name};
 use crate::params::{EightfoldParams, Link, stage_name};
 
@@ -32,6 +35,86 @@ fn first_amount(source: Source, moves: &KnobMoves) -> f32 {
             if (*switch).value() { -1.0 } else { 1.0 }
         },
         _ => FIRST_AMOUNT,
+    }
+}
+
+const CONNECT_SIZE: Vec2 = vec2(62.0, 20.0);
+const NUMBER_SIZE: Vec2 = vec2(24.0, 20.0);
+const METER_WIDTH: f32 = 48.0;
+
+pub fn amount_text(amount: f32) -> String {
+    format!("{:+.0}%", 100.0 * amount)
+}
+
+/// What a knob or switch does while a source is being connected: a click connects it or lets it go,
+/// and a drag sets how far it moves. `moved` is how far the pointer went, as a share of the range.
+pub fn connect(
+    ui: &Ui,
+    hand: Hand,
+    source: Source,
+    moves: &KnobMoves,
+    response: &Response,
+    moved: f32,
+) {
+    let pull = moves.pull(source);
+    let assign = |amount: f32| {
+        hand.params.assign(moves.layer, Assignment::new(source, moves.target.clone(), amount));
+    };
+    if response.clicked() {
+        match pull {
+            Some(_) => hand.params.unassign(moves.layer, source, &moves.target),
+            None => assign(first_amount(source, moves)),
+        }
+    } else if response.dragged_by(PointerButton::Primary) && moved != 0.0 {
+        assign(pull.unwrap_or(0.0) + moved);
+    }
+    if response.clicked() || response.drag_stopped_by(PointerButton::Primary) {
+        hand.mark_edit();
+    }
+    let strength = if pull.is_some() || response.hovered() { 1.0 } else { 0.35 };
+    let stroke = Stroke::new(1.0, theme::MOTION.gamma_multiply(strength));
+    ui.painter().rect_stroke(response.rect, 4.0, stroke, StrokeKind::Inside);
+}
+
+fn connect_button(ui: &Ui, hand: Hand, rect: Rect, source: Source, text: &str) {
+    let response = text_button(ui, rect, Id::unique(("connect", source as usize)), text);
+    let hint = "Shows the chain, where you click or drag every knob this should move.";
+    hand.notes.point(&response, Kind::Button, "Connect", hint);
+    if response.clicked() {
+        hand.notes.connecting.set(Some(source));
+    }
+}
+
+/// At the right of a free part of a title: where the source is now, and the button to connect it.
+pub fn draw_source(ui: &Ui, hand: Hand, room: Rect, source: Source, now: f32) {
+    let button = Rect::from_center_size(
+        pos2(room.right() - CONNECT_SIZE.x / 2.0, room.center().y),
+        CONNECT_SIZE,
+    );
+    connect_button(ui, hand, button, source, "Connect");
+    let track = Rect::from_center_size(
+        pos2(button.left() - 8.0 - METER_WIDTH / 2.0, room.center().y),
+        vec2(METER_WIDTH, 4.0),
+    );
+    let at = |share: f32| track.left() + share.clamp(0.0, 1.0) * track.width();
+    let (from, to) =
+        if source.goes_both_ways() { (at(0.5), at(0.5 + 0.5 * now)) } else { (at(0.0), at(now)) };
+    ui.painter().rect_filled(track, 2.0, theme::TRACK);
+    let bar = Rect::from_x_y_ranges(from.min(to)..=from.max(to), track.y_range());
+    ui.painter().rect_filled(bar, 2.0, theme::MOTION);
+}
+
+/// One button per macro, at the right of the free part of their title.
+pub fn draw_macros(ui: &Ui, hand: Hand, room: Rect) {
+    let macros = &Source::ALL[Source::Macro1 as usize..][..MACROS];
+    let mut left = room.right() - MACROS as f32 * (NUMBER_SIZE.x + 4.0) + 4.0;
+    let text = pos2(left - 8.0, room.center().y);
+    ui.painter().text(text, Align2::RIGHT_CENTER, "Connect", theme::small(), theme::TEXT_WEAK);
+    for (index, source) in macros.iter().enumerate() {
+        let rect =
+            Rect::from_min_size(pos2(left, room.center().y - NUMBER_SIZE.y / 2.0), NUMBER_SIZE);
+        connect_button(ui, hand, rect, *source, &(index + 1).to_string());
+        left = rect.right() + 4.0;
     }
 }
 
@@ -75,8 +158,9 @@ pub fn draw_menu(ui: &mut Ui, hand: Hand, moves: &KnobMoves) {
     }
 }
 
-/// Everything that moves in a layer, from `top_left` down.
-pub fn draw_list(ui: &mut Ui, hand: Hand, layer: usize, top_left: Pos2) {
+/// Everything that moves in a layer, from `top_left` down. The pitch has no settings and so no card,
+/// so it is connected from here.
+pub fn draw_list(ui: &mut Ui, hand: Hand, layer: usize, pitch: f32, top_left: Pos2) {
     let area = Rect::from_min_size(top_left, vec2(ROW_WIDTH, CARD_HEIGHT));
     ui.painter().rect_filled(area, theme::CORNER, theme::CARD);
     let assignments = hand.params.assignments(layer);
@@ -87,13 +171,21 @@ pub fn draw_list(ui: &mut Ui, hand: Hand, layer: usize, top_left: Pos2) {
         pos2(title.right() + 14.0, head.y),
         Align2::LEFT_CENTER,
         if assignments.is_empty() {
-            "Nothing yet. Right-click a knob or switch of any effect to choose what moves it."
+            "Nothing yet. Click Connect above, then the knobs to move. Or right-click any knob."
         } else {
-            "Drag an amount to change it, double-click it for 0%. Right-click any effect's knob to add more."
+            "Drag an amount to change it, double-click it for 0%."
         },
         theme::small(),
         theme::TEXT_WEAK,
     );
+
+    let end = Rect::from_min_max(
+        pos2(area.right() - 180.0, area.top() + 4.0),
+        pos2(area.right() - PADDING, area.top() + HEAD_HEIGHT),
+    );
+    let label = pos2(end.right() - CONNECT_SIZE.x - METER_WIDTH - 16.0, end.center().y);
+    ui.painter().text(label, Align2::RIGHT_CENTER, "Pitch", theme::small(), theme::TEXT);
+    draw_source(ui, hand, end, Source::Pitch, pitch);
 
     // Only the effects with something to show are looked up, once each.
     let effects: Vec<(Link, String, Vec<KnobMoves>)> = all_names(hand.params, layer)
@@ -175,7 +267,7 @@ fn draw_amount(
         let ends = [pos2(x, rect.top()), pos2(x, rect.top() + 4.0)];
         painter.line_segment(ends, Stroke::new(2.0, theme::TEXT));
     }
-    let text = format!("{:+.0}%", 100.0 * amount);
+    let text = amount_text(*amount);
     painter.text(rect.center(), Align2::CENTER_CENTER, text, theme::small(), theme::TEXT);
 
     let assign = |amount: f32| {

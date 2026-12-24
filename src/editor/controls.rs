@@ -15,6 +15,7 @@ use nice_plug::prelude::{Param, ParamPtr};
 
 use super::help::Help;
 use super::{modulation, theme};
+use crate::dsp::modulation::Source;
 use crate::library::Targets;
 use crate::modulation::KnobMoves;
 use crate::params::{EDITS, EightfoldParams};
@@ -157,6 +158,8 @@ pub struct Notes {
     pub help: Cell<Option<&'static Help>>,
     /// Whether clicks explain, so that targets need their values.
     pub explains: Cell<bool>,
+    /// The source that clicked and dragged knobs are connected to, instead of being turned.
+    pub connecting: Cell<Option<Source>>,
     last_edit: Cell<i32>,
     /// Whether anything was changed by hand since this was last reset.
     pub edited: Cell<bool>,
@@ -334,11 +337,18 @@ impl Panel<'_> {
         let hovered = response.hovered() || response.dragged();
         let place = response.interact_rect;
         hand.notes.note(place, hovered, Kind::Knob, label, hint, Some(setting));
-        self.turn(setting, &response, -response.drag_delta().y / DRAG_DISTANCE);
+        let moved = -response.drag_delta().y / DRAG_DISTANCE;
+        let connects = hand.notes.connecting.get().zip(moves);
+        match connects {
+            Some((source, moves)) => modulation::connect(ui, hand, source, moves, &response, moved),
+            None => self.turn(setting, &response, moved),
+        }
         let value_rect =
             Rect::from_min_max(pos2(rect.left(), rect.bottom() - VALUE_HEIGHT), rect.max);
-        let over_value = !response.dragged() && ui.rect_contains_pointer(value_rect);
-        let typing = self.edit_value(setting, &response, value_rect, over_value, moves);
+        let over_value =
+            connects.is_none() && !response.dragged() && ui.rect_contains_pointer(value_rect);
+        let typing = connects.is_none()
+            && self.edit_value(setting, &response, value_rect, over_value, moves);
 
         let value = setting.value();
         let painter = ui.painter();
@@ -382,12 +392,13 @@ impl Panel<'_> {
         if over_value {
             painter.rect_filled(value_rect.shrink2(vec2(2.0, 1.0)), 4.0, theme::RAISED);
         }
+        let pull = connects.and_then(|(source, moves)| moves.pull(source));
         painter.text(
             value_rect.center(),
             Align2::CENTER_CENTER,
-            setting.text(value),
+            pull.map_or_else(|| setting.text(value), modulation::amount_text),
             theme::value(),
-            theme::dim_unless(on, theme::TEXT),
+            if pull.is_some() { theme::MOTION } else { theme::dim_unless(on, theme::TEXT) },
         );
     }
 
@@ -586,29 +597,34 @@ impl Panel<'_> {
         }
     }
 
-    fn toggle(&self, rect: Rect, setting: Setting) -> Response {
+    /// `moves` is what moves it, which can be changed here, or nothing if it can't be moved.
+    fn toggle(&self, rect: Rect, setting: Setting, moves: Option<&KnobMoves>) -> Response {
         let response = self.ui.interact(rect, setting.id(), Sense::click());
-        if response.clicked() {
-            self.hand.change(setting, if setting.is_on() { 0.0 } else { 1.0 });
+        match self.hand.notes.connecting.get().zip(moves) {
+            Some((source, moves)) => {
+                modulation::connect(self.ui, self.hand, source, moves, &response, 0.0);
+            }
+            None if response.clicked() => {
+                self.hand.change(setting, if setting.is_on() { 0.0 } else { 1.0 });
+            }
+            None => {}
+        }
+        if let Some(moves) = moves {
+            if !moves.pulls.is_empty() {
+                let corner = response.rect.right_top() + vec2(-1.0, 1.0);
+                self.ui.painter().circle_filled(corner, 3.0, theme::MOTION);
+            }
+            context_menu(&response, |ui| modulation::draw_menu(ui, self.hand, moves));
         }
         response
     }
 
     /// An on/off light at the left of the area that switches it.
-    pub fn light(&self, rect: Rect, setting: Setting) -> Response {
-        let response = self.toggle(rect, setting);
+    pub fn light(&self, rect: Rect, setting: Setting, moves: Option<&KnobMoves>) -> Response {
+        let response = self.toggle(rect, setting, moves);
         let centre = pos2(rect.left() + 9.0, rect.center().y);
         draw_light(self.ui, centre, self.color, setting.is_on(), response.hovered());
         response
-    }
-
-    /// Lets a switch be moved too. Marks it if it is.
-    pub fn switch_moves(&self, response: &Response, moves: &KnobMoves) {
-        if !moves.pulls.is_empty() {
-            let corner = response.rect.right_top() + vec2(-1.0, 1.0);
-            self.ui.painter().circle_filled(corner, 3.0, theme::MOTION);
-        }
-        context_menu(response, |ui| modulation::draw_menu(ui, self.hand, moves));
     }
 
     pub fn chip(
@@ -618,7 +634,7 @@ impl Panel<'_> {
         hint: &'static str,
         moves: Option<&KnobMoves>,
     ) {
-        let response = self.toggle(rect, control.setting);
+        let response = self.toggle(rect, control.setting, moves);
         let (place, hovered) = (response.interact_rect, response.hovered());
         let setting = Some(control.setting);
         self.hand.notes.note(place, hovered, Kind::Switch, control.label, hint, setting);
@@ -632,9 +648,6 @@ impl Panel<'_> {
             theme::dim_unless(self.on, theme::TEXT_WEAK)
         };
         frame_text(self.ui, rect, control.label, color);
-        if let Some(moves) = moves {
-            self.switch_moves(&response, moves);
-        }
     }
 }
 

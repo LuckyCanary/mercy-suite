@@ -228,7 +228,12 @@ impl Chain {
         ui.painter().rect_filled(rect, theme::CORNER, theme::CARD);
         let inner = rect.shrink(8.0);
         let field = Rect::from_min_size(inner.min, vec2(inner.width(), FIELD_HEIGHT));
-        let search = ui.put(field, TextEdit::singleline(&mut self.search).hint_text("Add effect"));
+        let search = ui.put(
+            field,
+            TextEdit::singleline(&mut self.search)
+                .hint_text("Add effect")
+                .align(Align2::LEFT_CENTER),
+        );
         let words = self.search.to_lowercase();
         // A path holds no paths of its own. Another split in the chain gives one more.
         let matches = |stage: &Stage| {
@@ -541,7 +546,7 @@ impl Chain {
                 look.draw(ui.painter(), limiter);
                 let light = Rect::from_min_size(limiter.min + Vec2::splat(2.0), Vec2::splat(22.0));
                 let panel = Panel { ui, hand, color: look.color, on: true };
-                panel.light(light.translate(vec2(2.0, 0.0)), Setting::from(on));
+                panel.light(light.translate(vec2(2.0, 0.0)), Setting::from(on), None);
             });
         });
     }

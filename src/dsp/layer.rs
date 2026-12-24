@@ -15,7 +15,7 @@ use super::filter::FilterSettings;
 use super::flanger::FlangerSettings;
 use super::gate::GateSettings;
 use super::glitch::GlitchSettings;
-use super::modulation::{MACROS, MovedKnobs, SourceSettings, Sources, layer_presence};
+use super::modulation::{MACROS, MovedKnobs, SourceSettings, Sources, Values, layer_presence};
 use super::octaver::OctaverSettings;
 use super::phaser::PhaserSettings;
 use super::pitch::{AutotuneSettings, PitchSettings};
@@ -243,6 +243,10 @@ impl Layer {
 
     pub fn sights(&self, settings: &LayerSettings) -> [Sight; TRIGGERS] {
         self.sources.sights(&settings.sources)
+    }
+
+    pub fn source_values(&self) -> Values {
+        self.sources.now()
     }
 
     /// Moves the sources on by the block of input about to be processed, in mono, and puts the

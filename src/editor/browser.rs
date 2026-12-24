@@ -180,7 +180,8 @@ impl Browser {
         let place = |left: f32, width: f32| {
             Rect::from_min_size(area.min + vec2(left, 0.0), vec2(width, BAR_HEIGHT))
         };
-        let search = TextEdit::singleline(&mut self.search).hint_text("Search");
+        let search =
+            TextEdit::singleline(&mut self.search).hint_text("Search").align(Align2::LEFT_CENTER);
         let search = ui.put(place(0.0, BANKS_WIDTH), search);
         notes.point(&search, Kind::Button, "Search", "Lists only sounds with these words.");
         ui.painter().text(

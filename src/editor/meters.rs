@@ -7,6 +7,7 @@ use nice_plug::prelude::AtomicF32;
 use super::theme;
 use crate::cost;
 use crate::dsp::chain::Levels;
+use crate::dsp::modulation::{Source, Values};
 use crate::dsp::triggers::{Sight, TRIGGERS};
 use crate::dsp::{LAYERS, Reduction, Stage, gain_to_db};
 use crate::guard::MOST_LOAD;
@@ -41,9 +42,10 @@ pub struct Meters {
     listening: AtomicBool,
     /// The loudest sample that came in since the window began to listen for one.
     loudest: AtomicF32,
-    /// The number of the layer whose triggers are in sight, from 1, or 0.
+    /// The number of the layer whose sources are in sight, from 1, or 0.
     watched: AtomicUsize,
     triggers: [SightMeter; TRIGGERS],
+    sources: [AtomicF32; Source::ALL.len()],
 }
 
 /// A [`Sight`], with NaN for none.
@@ -55,7 +57,7 @@ struct SightMeter {
 }
 
 impl Meters {
-    /// The layer whose triggers the window shows. Those that move nothing listen only then.
+    /// The layer whose sources the window shows. Those that move nothing listen only then.
     pub fn watched(&self) -> Option<usize> {
         self.watched.load(Ordering::Relaxed).checked_sub(1)
     }
@@ -64,6 +66,7 @@ impl Meters {
         let number = layer.map_or(0, |layer| layer + 1);
         if self.watched.swap(number, Ordering::Relaxed) != number {
             self.show_triggers(&Default::default());
+            self.show_sources(&Default::default());
         }
     }
 
@@ -73,6 +76,17 @@ impl Meters {
             meter.last.store(sight.last.unwrap_or(f32::NAN), Ordering::Relaxed);
             meter.on.store(sight.on, Ordering::Relaxed);
         }
+    }
+
+    fn show_sources(&self, values: &Values) {
+        for (meter, value) in self.sources.iter().zip(values) {
+            meter.store(*value, Ordering::Relaxed);
+        }
+    }
+
+    /// Where a source of the watched layer is now.
+    pub(super) fn source(&self, source: Source) -> f32 {
+        self.sources[source as usize].load(Ordering::Relaxed)
     }
 
     pub(super) fn trigger(&self, index: usize) -> Sight {
@@ -141,6 +155,9 @@ impl Meters {
         }
         if let Some(sights) = &levels.triggers {
             self.show_triggers(sights);
+        }
+        if let Some(values) = &levels.sources {
+            self.show_sources(values);
         }
     }
 }

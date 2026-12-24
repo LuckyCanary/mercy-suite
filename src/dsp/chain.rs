@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::copies::{Lines, Mailbox, Plan, Publisher};
 use super::layer::{Cycles, Heard, Layer, LayerSettings, Reduction};
 use super::limiter::{Limiter, LimiterSettings};
-use super::modulation::MACROS;
+use super::modulation::{MACROS, Values};
 use super::slot::Fader;
 use super::smooth::Smooth;
 use super::triggers::{Sight, TRIGGERS};
@@ -29,7 +29,7 @@ pub struct Settings {
     pub limiter: (bool, LimiterSettings),
     /// From 0 to 1.
     pub macros: [f32; MACROS],
-    /// The layer whose triggers the window shows.
+    /// The layer whose sources the window shows.
     pub watched: Option<usize>,
     pub layers: [LayerSettings; LAYERS],
 }
@@ -59,6 +59,8 @@ pub struct Levels {
     pub layers: [Reduction; LAYERS],
     /// Those of the layer that is watched.
     pub triggers: Option<[Sight; TRIGGERS]>,
+    /// Where its sources are.
+    pub sources: Option<Values>,
 }
 
 impl Chain {
@@ -187,6 +189,7 @@ impl Chain {
         }
         levels.triggers =
             settings.watched.map(|layer| self.layers[layer].sights(&settings.layers[layer]));
+        levels.sources = settings.watched.map(|layer| self.layers[layer].source_values());
         levels
     }
 

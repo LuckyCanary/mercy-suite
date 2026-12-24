@@ -103,11 +103,8 @@ impl<'a> Card<'a> {
         );
         let response = match self.power {
             Some(power) => {
-                let response = panel.light(title.translate(vec2(6.0, 0.0)), power.into());
-                if let Some(moves) = self.moves(power.into()) {
-                    panel.switch_moves(&response, moves);
-                }
-                response
+                let place = title.translate(vec2(6.0, 0.0));
+                panel.light(place, power.into(), self.moves(power.into()))
             }
             None => ui.interact(title, egui::Id::unique(&self.name), Sense::hover()),
         };

@@ -342,6 +342,8 @@ pub struct Sources {
     pitch: Pitch,
     macros: [Smooth; MACROS],
     triggers: Triggers,
+    /// Where they were at the end of the last block.
+    now: Values,
 }
 
 impl Sources {
@@ -357,6 +359,7 @@ impl Sources {
             pitch: Pitch::new(sample_rate),
             macros: std::array::from_fn(|_| Smooth::new(sample_rate, 10.0)),
             triggers: Triggers::new(sample_rate),
+            now: [0.0; Source::ALL.len()],
         }
     }
 
@@ -369,7 +372,7 @@ impl Sources {
     }
 
     /// Moves on by a block of input, in mono, and returns where the sources are at its end.
-    /// Triggers that are `watched` listen even if they move nothing.
+    /// Those that are `watched` run even if they move nothing.
     pub fn advance(
         &mut self,
         settings: &SourceSettings,
@@ -384,7 +387,7 @@ impl Sources {
         let song = self.song.take();
         let mut values = [0.0; Source::ALL.len()];
         for ((source, value), used) in Source::ALL.into_iter().zip(&mut values).zip(self.used) {
-            if !used {
+            if !(used || watched) {
                 continue;
             }
             *value = match source {
@@ -416,7 +419,12 @@ impl Sources {
             let on = self.triggers.advance(&settings.triggers, used, threshold, input, song, tempo);
             values[first..].copy_from_slice(&on);
         }
+        self.now = values;
         values
+    }
+
+    pub fn now(&self) -> Values {
+        self.now
     }
 
     pub fn sights(&self, settings: &SourceSettings) -> [Sight; TRIGGERS] {
@@ -428,6 +436,7 @@ impl Sources {
         if std::mem::replace(&mut self.is_reset, true) {
             return;
         }
+        self.now = [0.0; Source::ALL.len()];
         for lfo in &mut self.lfos {
             lfo.position = 0.0;
             lfo.glide.reset();

@@ -24,6 +24,10 @@ changed.
   `dsp/tests.rs` that measures what its knobs promise. New settings must default to the sound
   without them, so existing projects keep sounding the same.
 
+- Help: every control needs a text in `editor/help.rs`, short and long, which tooltips, the manual
+  (`editor/manual.rs`) and Explain (`editor/guide.rs`) share. Tutorials (`editor/lessons.rs`) find
+  what they point at by its name in the window, so a renamed control needs its lesson changed too.
+
 - Presets: `PRESETS` in `presets.rs` are whole sounds, by the parameter ids of the first layer, and
   `EFFECT_PRESETS` settings of a single effect. The menu on an effect's card also offers what each
   whole sound does with that effect, so an effect only needs its own where that is little. What
@@ -70,7 +74,7 @@ changed.
   played, and the pitch of the note (`dsp/modulation.rs`); the plugin has eight macros for the
   host's automation, which also reach the knobs of copies. Any of them can move any knob of the
   layer's effects by an amount either way, in shares of the knob's range (`modulation.rs`, the
-  Motion page and the right-click menu of every effect's knob or switch).
+  Motion page, its Connect buttons and the right-click menu of every effect's knob or switch).
   - A knob is addressed by its layer, the copy it is on or none for the first of an effect, and its
     parameter id in the first layer. Copies have a number for that, the one in `c0`, which they keep
     when saved, moved, or when others go (`Copies::set` in `params.rs`). Older versions numbered

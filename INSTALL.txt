@@ -31,6 +31,9 @@ USE
   gain by playing" there finds the right gain for your guitar.
 - A light on a tab means something on it is in use. Delay and Reverb start
   switched on.
+- Click "Help" at the top for tutorials, a manual to search, and "Explain a
+  control", which tells you about anything you click. Nothing in it interrupts
+  the sound.
 - Click "Tuner" at the top to show the tuner, and again to hide it.
 - Click an effect's name to switch it on or off.
 - Drag a knob up or down. Hold Shift for fine steps, double-click to reset,
@@ -41,8 +44,9 @@ USE
   (Note), how high it is (Pitch), or one of eight macros. Drag the amount in
   that menu to set how far, to the left for the other way. The ring around the
   knob shows the range, the dot where it is now.
-- The Motion tab has the settings of these sources and a list of everything
-  that moves. Macros do nothing by themselves: automate one in your DAW and it
+- The Motion tab has the settings of these sources, a bar that shows what each
+  is doing, and a list of everything that moves. Click Connect on one to go to
+  the chain, where each knob you click or drag is moved by it, then Done. Macros do nothing by themselves: automate one in your DAW and it
   moves every knob you gave it, also on copies.
 - CPU at the bottom right is how much of the time it has the plugin needs.
   Size next to it makes the whole window larger or smaller, also next time.
