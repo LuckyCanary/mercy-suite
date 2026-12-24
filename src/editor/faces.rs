@@ -92,6 +92,7 @@ faces! {
     Split split,
     Return rejoin,
     Autotune autotune,
+    Acoustic acoustic,
 }
 
 pub fn trim(p: &TrimParams) -> Face<'_> {
@@ -464,6 +465,16 @@ fn autotune(p: &AutotuneParams) -> Face<'_> {
         .knob("Scale", &p.scale)
         .knob("Speed", &p.speed)
         .knob("Amount", &p.amount)
+        .knob("Mix", &p.mix)
+}
+
+fn acoustic(p: &AcousticParams) -> Face<'_> {
+    Face::default()
+        .knob("Type", &p.kind)
+        .knob("Body", &p.body)
+        .centred_knob("Tone", &p.tone)
+        .knob("Attack", &p.attack)
+        .knob("Pairs", &p.pairs)
         .knob("Mix", &p.mix)
 }
 

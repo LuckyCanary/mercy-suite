@@ -11,16 +11,16 @@ use crate::dsp::copies::{Knobs, Moved, Owner, Placed, Publisher, Within};
 use crate::dsp::modulation::{MovedKnobs, Source};
 use crate::dsp::subchain::Amount;
 use crate::dsp::{
-    AmpKind, AmpSettings, AutotuneSettings, CabinetKind, CabinetSettings, Capture, ChorusSettings,
-    CompressorSettings, Convolver, CrusherSettings, Cycles, DelaySettings, DriveKind,
-    DriveSettings, EffectSettings, EqSettings, FilterKind, FilterSettings, FlangerSettings,
-    GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic,
-    LAYERS, LOWEST_CUT, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS,
-    OctaverSettings, Order, PhaserSettings, PitchSettings, PumpSettings, ReturnSettings,
-    ReverbKind, ReverbSettings, RingModSettings, RingMode, RotarySettings, STEPS,
-    SaturationSettings, Scale, SequencerSettings, SplitSettings, Stage, SustainerSettings,
-    SwellSettings, SynthFilterSettings, SynthVoiceSettings, TranceGateSettings, TremoloSettings,
-    VocoderSettings, Voice, WahSettings, Wave, WidthSettings, convolver,
+    AcousticKind, AcousticSettings, AmpKind, AmpSettings, AutotuneSettings, CabinetKind,
+    CabinetSettings, Capture, ChorusSettings, CompressorSettings, Convolver, CrusherSettings,
+    Cycles, DelaySettings, DriveKind, DriveSettings, EffectSettings, EqSettings, FilterKind,
+    FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT,
+    HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LOWEST_CUT, LayerSettings, LimiterSettings,
+    MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order, PhaserSettings, PitchSettings,
+    PumpSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings, RingMode,
+    RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings, SplitSettings, Stage,
+    SustainerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings, TranceGateSettings,
+    TremoloSettings, VocoderSettings, Voice, WahSettings, Wave, WidthSettings, convolver,
 };
 use crate::files::{self, FileSlot};
 use crate::modulation::{
@@ -847,7 +847,7 @@ fn files_key(layer: usize) -> String {
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 5] = ["am_pr", "cb_mc", "sp_", "rt_", "at_"];
+const LATER: [&str; 6] = ["am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_"];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
 unsafe impl Params for EightfoldParams {
@@ -1013,6 +1013,8 @@ pub struct LayerParams {
     pub rejoin: ReturnParams,
     #[nested(group = "Autotune")]
     pub autotune: AutotuneParams,
+    #[nested(group = "Acoustic")]
+    pub acoustic: AcousticParams,
     #[nested(group = "Order")]
     pub places: PlaceParams,
     #[nested(group = "Mix")]
@@ -1074,6 +1076,7 @@ const PLACES: [(&str, &str); Stage::ALL.len()] = [
     ("sp_pl", "Split"),
     ("rt_pl", "Return"),
     ("at_pl", "Autotune"),
+    ("ac_pl", "Acoustic"),
 ];
 
 pub fn stage_name(stage: Stage) -> &'static str {
@@ -1730,6 +1733,24 @@ pub struct AutotuneParams {
 }
 
 #[derive(Params)]
+pub struct AcousticParams {
+    #[id = "ac_on"]
+    pub on: BoolParam,
+    #[id = "ac_ty"]
+    pub kind: EnumParam<AcousticType>,
+    #[id = "ac_bd"]
+    pub body: FloatParam,
+    #[id = "ac_tn"]
+    pub tone: FloatParam,
+    #[id = "ac_at"]
+    pub attack: FloatParam,
+    #[id = "ac_pr"]
+    pub pairs: FloatParam,
+    #[id = "ac_mx"]
+    pub mix: FloatParam,
+}
+
+#[derive(Params)]
 pub struct SplitParams {
     #[id = "sp_on"]
     pub on: BoolParam,
@@ -2016,6 +2037,29 @@ impl ScaleKind {
             Self::Blues => &[0, 3, 5, 6, 7, 10],
         };
         Some(degrees.iter().fold(0, |notes, degree| notes | 1 << degree))
+    }
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum AcousticType {
+    #[id = "stl"]
+    #[name = "Steel"]
+    Steel,
+    #[id = "twl"]
+    #[name = "12-string"]
+    Twelve,
+    #[id = "nyl"]
+    #[name = "Nylon"]
+    Nylon,
+}
+
+impl AcousticType {
+    fn kind(self) -> AcousticKind {
+        match self {
+            Self::Steel => AcousticKind::Steel,
+            Self::Twelve => AcousticKind::Twelve,
+            Self::Nylon => AcousticKind::Nylon,
+        }
     }
 }
 
@@ -2489,6 +2533,7 @@ effects! {
     Split split: SplitParams,
     Return rejoin: ReturnParams,
     Autotune autotune: AutotuneParams,
+    Acoustic acoustic: AcousticParams,
 }
 
 /// How many beats a note length lasts, as the effects play it.
@@ -2570,6 +2615,7 @@ impl LayerParams {
             split: SplitParams::new(prefix),
             rejoin: ReturnParams::new(prefix),
             autotune: AutotuneParams::new(prefix),
+            acoustic: AcousticParams::new(prefix),
             places: PlaceParams::new(prefix),
             mix: MixParams {
                 on: BoolParam::new(layer("On"), on),
@@ -3656,6 +3702,37 @@ impl EffectKnobs for AutotuneParams {
                 scale: Scale { key: self.key.value() as u8, notes },
                 speed_ms: self.speed.value(),
                 amount: self.amount.value(),
+                mix: self.mix.value(),
+            },
+        )
+    }
+}
+
+impl EffectKnobs for AcousticParams {
+    type Settings = AcousticSettings;
+
+    fn new(prefix: &str) -> Self {
+        let name = |name: &str| format!("{prefix}{name}");
+        Self {
+            on: switch(&name("Acoustic"), false),
+            kind: EnumParam::new(name("Acoustic Type"), AcousticType::Steel),
+            body: percent(&name("Acoustic Body"), 0.5),
+            tone: decibels(&name("Acoustic Tone"), 0.0, -12.0, 12.0),
+            attack: percent(&name("Acoustic Attack"), 0.5),
+            pairs: percent(&name("Acoustic Second Strings"), 0.6),
+            mix: percent(&name("Acoustic Mix"), 1.0),
+        }
+    }
+
+    fn settings(&self, _tempo: f32) -> (bool, AcousticSettings) {
+        (
+            self.on.value(),
+            AcousticSettings {
+                kind: self.kind.value().kind(),
+                body: self.body.value(),
+                tone_db: self.tone.value(),
+                attack: self.attack.value(),
+                pairs: self.pairs.value(),
                 mix: self.mix.value(),
             },
         )

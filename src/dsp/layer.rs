@@ -1,6 +1,7 @@
 use std::mem::swap;
 use std::sync::Arc;
 
+use super::acoustic::AcousticSettings;
 use super::amp::AmpSettings;
 use super::cabinet::CabinetSettings;
 use super::chorus::ChorusSettings;
@@ -90,6 +91,7 @@ pub struct LayerSettings {
     pub split: (bool, SplitSettings),
     pub rejoin: (bool, ReturnSettings),
     pub autotune: (bool, AutotuneSettings),
+    pub acoustic: (bool, AcousticSettings),
 }
 
 /// How many beats the wave of the first of each effect lasts, by [`Stage::ALL`]. None for those

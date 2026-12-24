@@ -72,6 +72,11 @@ USE
   through, for tightening an amp. Hard clip is gritty, Big fuzz smooth and
   hollow. Octave fuzz sings an octave up on single notes, and Folder rings
   like metal. Mid works where each type has its own.
+- Acoustic: makes an electric guitar sound like a steel-string, a 12-string
+  or a nylon-string one. Use a clean sound without an amp, on the neck
+  pickup with its tone up. Body sets how much wood you hear, Attack how far
+  each pick stands out, and Pairs how loud the 12-string's second strings
+  are. The sounds under Acoustic in Presets are ready to play.
 - Compressor: "HPF" stops bass from pumping it. Mix below 100% is parallel
   compression.
 - Gate: low Ratios gently turn down noise, high Ratios cut it off.

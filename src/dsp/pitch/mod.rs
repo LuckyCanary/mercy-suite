@@ -1,5 +1,5 @@
 mod autotune;
-mod mono;
+pub(super) mod mono;
 mod poly;
 pub(super) mod tracker;
 

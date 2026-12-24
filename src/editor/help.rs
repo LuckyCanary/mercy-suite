@@ -70,6 +70,16 @@ const MORE: &[(&str, &str, &str)] = &[
         "Set it between your soft and your hard playing. The bar on the right shows where you are now.",
     ),
     (
+        "Acoustic",
+        "Body",
+        "The neck pickup with its tone up gives the most to work with. Turn this down if low notes boom.",
+    ),
+    (
+        "Acoustic",
+        "Pairs",
+        "Only for the 12-string: its low strings are doubled an octave up, its high ones in unison. Down for solos, up for strumming.",
+    ),
+    (
         "Autotune",
         "Speed",
         "Fast flattens every slide and wobble into steps, which is the known effect. Slow only corrects where a note settles.",
@@ -933,6 +943,22 @@ pub fn of(stage: Stage) -> &'static Help {
                     "How fast notes snap: 0 ms is the robot voice, slower keeps vibrato and slides.",
                 ),
                 ("Amount", "How far notes are pulled. 100% is all the way."),
+            ],
+        },
+        Stage::Acoustic => &Help {
+            about: "Makes an electric guitar sound like an acoustic one. Best with a clean sound, without an amp.",
+            controls: &[
+                ("Type", "Steel strings, a 12-string, or nylon strings on a classical guitar."),
+                (
+                    "Body",
+                    "How much of the wooden body is heard. Less is thin and close, more is big and woody.",
+                ),
+                ("Tone", "Lifts or softens the highs."),
+                ("Attack", "How far each pick stands out."),
+                (
+                    "Pairs",
+                    "How loud the second strings of the 12-string are. The other types have none.",
+                ),
             ],
         },
         Stage::Split => &Help {

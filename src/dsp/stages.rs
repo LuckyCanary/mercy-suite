@@ -1,4 +1,5 @@
 use super::Frame;
+use super::acoustic::Acoustic;
 use super::amp::Amp;
 use super::cabinet::Cabinet;
 use super::chorus::Chorus;
@@ -227,4 +228,5 @@ stages! {
     Split split: Split,
     Return rejoin: Return,
     Autotune autotune: Autotune,
+    Acoustic acoustic: Acoustic,
 }

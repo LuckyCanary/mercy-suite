@@ -1,5 +1,6 @@
 //! The effects themselves. Nothing here knows about the plugin framework, so it can be tested offline.
 
+mod acoustic;
 mod amp;
 mod cabinet;
 mod capture;
@@ -60,6 +61,7 @@ mod vocoder;
 mod wah;
 mod width;
 
+pub use acoustic::{AcousticKind, AcousticSettings};
 pub use amp::{AmpKind, AmpSettings};
 pub use cabinet::{CabinetKind, CabinetSettings, HIGHEST_CUT, LOWEST_CUT, MOST_ALIGN_MS};
 pub use capture::Capture;

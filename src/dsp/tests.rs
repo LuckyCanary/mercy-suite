@@ -1894,6 +1894,8 @@ fn drives_follow_dying_notes_behind_a_wah() {
 fn everything_on() -> Settings {
     let mut s = EightfoldParams::default().settings(120.0);
     s.layers[0].gate.0 = true;
+    s.layers[0].acoustic.0 = true;
+    s.layers[0].acoustic.1.kind = AcousticKind::Twelve;
     s.layers[0].filter.0 = true;
     s.layers[0].eq.0 = true;
     s.layers[0].compressor.0 = true;
@@ -2794,7 +2796,8 @@ fn with_saturation(settings: SaturationSettings) -> Settings {
     all
 }
 
-/// Plays takes (see `preset_report`) through every drive at three settings. Prints how much louder
+/// Plays takes (see `preset_report`) through every drive at three settings and every
+/// acoustic guitar. Prints how much louder
 /// each makes them to the ear, which the trims in its voicings keep alike, then how far its lows,
 /// mids and highs stand from the whole. Run it like `cpu_cost`.
 #[test]
@@ -2819,22 +2822,25 @@ fn drive_report() {
     let high = |hz| Coefficients::high_pass(RATE, hz, BUTTERWORTH_Q);
     let bands = [vec![low(250.0)], vec![high(250.0), low(2_000.0)], vec![high(2_000.0)]];
     println!("kind drive louder   lows   mids  highs");
-    for kind in DRIVES {
-        for drive_db in [8.0, 18.0, 28.0] {
-            let mut sums = [0.0; 4];
-            for take in &takes {
-                let output = run(&with_drive(drive(kind, drive_db)), take.clone());
-                sums[0] += power_db(&through(&output, &ear)) - power_db(&through(take, &ear));
-                for (sum, band) in sums[1..].iter_mut().zip(&bands) {
-                    *sum += power_db(&through(&output, band)) - power_db(&output);
-                }
+    let drives = DRIVES.iter().flat_map(|kind| {
+        [8.0, 18.0, 28.0]
+            .map(|db| (format!("{:>4} {db:>5}", *kind as u8), with_drive(drive(*kind, db))))
+    });
+    let guitars =
+        ACOUSTICS.map(|kind| (format!("acoustic {}", kind as u8), acoustic(kind, |_| ())));
+    for (name, settings) in
+        std::iter::once(("untreated".to_owned(), all_off())).chain(drives).chain(guitars)
+    {
+        let mut sums = [0.0; 4];
+        for take in &takes {
+            let output = run(&settings, take.clone());
+            sums[0] += power_db(&through(&output, &ear)) - power_db(&through(take, &ear));
+            for (sum, band) in sums[1..].iter_mut().zip(&bands) {
+                *sum += power_db(&through(&output, band)) - power_db(&output);
             }
-            let [louder, lows, mids, highs] = sums.map(|sum| sum / takes.len() as f32);
-            println!(
-                "{:>4} {drive_db:>5} {louder:>6.1} {lows:>6.1} {mids:>6.1} {highs:>6.1}",
-                kind as u8
-            );
         }
+        let [louder, lows, mids, highs] = sums.map(|sum| sum / takes.len() as f32);
+        println!("{name} {louder:>6.1} {lows:>6.1} {mids:>6.1} {highs:>6.1}");
     }
 }
 
@@ -2885,6 +2891,80 @@ fn drive_knobs_shape_the_clipping() {
     // From 100 to 400 Hz: a twelve dB per octave slope starts four times higher.
     assert!(gained(60.0, |drive| drive.low_cut_octaves = 2.0) < -20.0, "low cut up");
     assert!(gained(60.0, |drive| drive.low_cut_octaves = -2.0) > 6.0, "low cut down");
+}
+
+const ACOUSTICS: [AcousticKind; 3] =
+    [AcousticKind::Steel, AcousticKind::Twelve, AcousticKind::Nylon];
+
+fn acoustic(kind: AcousticKind, change: impl Fn(&mut AcousticSettings)) -> Settings {
+    let mut all = all_off();
+    let mut settings =
+        AcousticSettings { kind, body: 0.5, tone_db: 0.0, attack: 0.5, pairs: 0.6, mix: 1.0 };
+    change(&mut settings);
+    all.layers[0].acoustic = (true, settings);
+    all
+}
+
+#[test]
+fn acoustic_types_differ_as_promised() {
+    // The highs against the middle.
+    let bright = |kind| {
+        let level = |hz: f32| {
+            let input = sine(hz, 1.0).iter().map(|x| x * 0.01).collect();
+            tone_db(&run(&acoustic(kind, |guitar| guitar.pairs = 0.0), input), hz)
+        };
+        level(6_000.0) - level(700.0)
+    };
+    let [steel, _, nylon] = ACOUSTICS.map(bright);
+    assert!(steel > 6.0 && nylon < 0.0, "steel at {steel} dB, nylon at {nylon} dB");
+
+    let octave = |kind, pairs| {
+        let settings = acoustic(kind, |guitar| guitar.pairs = pairs);
+        let output = run(&settings, sine(330.0, 2.0).iter().map(|x| x * 0.1).collect());
+        // Slightly sharp, so a little beside the exact octave.
+        tone_db(&output, 2.004 * 330.0) - tone_db(&output, 330.0)
+    };
+    assert!(octave(AcousticKind::Twelve, 1.0) > -15.0, "{}", octave(AcousticKind::Twelve, 1.0));
+    assert!(octave(AcousticKind::Steel, 1.0) < -40.0, "{}", octave(AcousticKind::Steel, 1.0));
+}
+
+#[test]
+fn acoustic_bodies_ring_and_picks_stand_out() {
+    // How much is left right after a low note is cut off.
+    let ringing = |body| {
+        let mut input: Vec<f32> = sine(100.0, 0.5).iter().map(|x| x * 0.2).collect();
+        let end = input.len();
+        input.resize(end + RATE as usize / 4, 0.0);
+        let output = run(&acoustic(AcousticKind::Steel, |guitar| guitar.body = body), input);
+        power_db(&output[end + 480..end + 2_400])
+    };
+    assert!(ringing(1.0) > ringing(0.0) + 12.0, "{} and {} dB", ringing(1.0), ringing(0.0));
+
+    // The start of a note against its middle.
+    let snap = |attack| {
+        let settings = acoustic(AcousticKind::Steel, |guitar| guitar.attack = attack);
+        let output = run(&settings, plucks(2.0));
+        let note = &output[RATE as usize..];
+        power_db(&note[..480]) - power_db(&note[7_200..9_600])
+    };
+    assert!(snap(1.0) > snap(0.0) + 2.0, "{} and {} dB", snap(1.0), snap(0.0));
+}
+
+#[test]
+fn changing_the_acoustic_does_not_click() {
+    let input: Vec<f32> = sine(220.0, 1.0).iter().map(|x| x * 0.2).collect();
+    let mut chain = Chain::new(RATE);
+    let mut output = Vec::new();
+    for (part, input) in input.chunks(4_800).enumerate() {
+        let (mut left, mut right) = (input.to_vec(), input.to_vec());
+        let settings = acoustic(ACOUSTICS[(part / 3) % 3], |guitar| guitar.pairs = 0.0);
+        chain.process(&settings, &mut left, &mut right, None);
+        output.extend(left);
+    }
+    let most = |sound: &[f32]| sound.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
+    let steady = [9_600, 24_000, 38_400].map(|at| most(&output[at..at + 4_400]));
+    let steady = steady.into_iter().fold(0.0, f32::max);
+    assert!(most(&output[14_000..]) < 1.5 * steady, "{} of {steady}", most(&output[14_000..]));
 }
 
 #[test]

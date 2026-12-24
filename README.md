@@ -2,7 +2,7 @@
 
 A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver, wah,
 drive, saturation, bitcrusher, amp, cabinet, pitch shifter with harmony voices, pitch sequencer,
-synth voice, swell, vocoder, synth filter, autotune, ring mod, chorus, flanger, phaser, tremolo, rotary,
+synth voice, swell, vocoder, synth filter, autotune, acoustic, ring mod, chorus, flanger, phaser, tremolo, rotary,
 trance gate, delay, reverb, pump, width, limiter and output trim. That is the default order: the
 trance gate comes before the delay so its echoes fill the gaps, and the pump after the reverb so the
 tail ducks with the beat. Everything between the trims except the limiter can be moved on the Chain
@@ -140,6 +140,9 @@ changed.
 - Speaker responses play without latency. The long part of a response is worked on in blocks whose
   work is spread over the time they last (`dsp/convolver.rs`); `speaker_spikes` (run like
   `cpu_cost`) prints the worst 32 samples beside the average.
+- The acoustic guitars (`dsp/acoustic.rs`) are filters and resonators tuned by hand, not measured
+  instruments. The 12-string can't know which string plays, so every note gets some octave and some
+  unison. Sound above the reach of the pickup has to be made up, since the takes hold almost none.
 - Captures run in the `nam-rs` crate, one for each side, but only one while both sides are the same.
   `dsp/capture.rs` measures how loud a capture gets at each gain when it is loaded, so Gain drives
   it without changing the loudness; at the knob's default it plays as it was made. If the project
@@ -167,7 +170,7 @@ changed.
   `;`-separated) runs every preset over real playing and prints level, noise between phrases,
   hiss, peaks, clicks and load, for evening out the presets; `EIGHTFOLD_PRESETS` limits it to
   names containing one of its `;`-separated parts. `drive_report` (same way) prints how
-  loud and how bright each drive makes the takes; after changing one, set its `trim_db` so its
+  loud and how bright each drive and acoustic guitar makes the takes; after changing one, set its `trim_db` so its
   loudness stays, or every preset with it shifts. `tracker_report` (same way) counts
   how often the pitch tracker briefly loses a ringing note or flips an octave over those takes.
 - Pull requests and pushes to `main` run `.github/workflows/ci.yml` on Windows: formatting,
