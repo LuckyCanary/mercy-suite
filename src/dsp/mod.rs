@@ -22,6 +22,7 @@ mod glitch;
 mod handover;
 mod layer;
 mod limiter;
+pub mod loudness;
 pub mod modulation;
 mod octaver;
 mod onsets;

@@ -17,6 +17,7 @@ use nice_plug::prelude::*;
 use nice_plug_egui::{EguiEditor, EguiEditorState, RepaintNotifier};
 
 use dsp::chain::Chain;
+use dsp::loudness::Matcher;
 use dsp::tuner::Tuner;
 use editor::{EightfoldEditor, Meters};
 use guard::Guard;
@@ -36,6 +37,9 @@ struct Eightfold {
     repaint: RepaintNotifier,
     chain: Chain,
     tuner: Tuner,
+    matcher: Matcher,
+    /// A render has to sound as the project will, not as two sounds compare.
+    is_live: bool,
     guard: Guard,
     mono_input: bool,
     /// The latency the host was last told, in samples.
@@ -52,6 +56,8 @@ impl Default for Eightfold {
             // The host's sample rate replaces this one in `activate`.
             chain: Chain::new(48_000.0),
             tuner: Tuner::new(48_000.0),
+            matcher: Matcher::new(48_000.0),
+            is_live: true,
             guard: Guard::new(ProcessMode::Realtime),
             mono_input: false,
             latency: 0,
@@ -118,6 +124,8 @@ impl Plugin for Eightfold {
         self.chain = Chain::new(buffer_config.sample_rate);
         self.params.attach(self.chain.publisher(buffer_config.sample_rate));
         self.tuner = Tuner::new(buffer_config.sample_rate);
+        self.matcher = Matcher::new(buffer_config.sample_rate);
+        self.is_live = buffer_config.process_mode == ProcessMode::Realtime;
         self.guard = Guard::new(buffer_config.process_mode);
         self.latency = self.chain.latency();
         context.set_latency_samples(self.latency as u32);
@@ -127,6 +135,7 @@ impl Plugin for Eightfold {
     fn reset(&mut self) {
         self.chain.reset();
         self.tuner.reset();
+        self.matcher.reset();
     }
 
     fn process(
@@ -167,7 +176,11 @@ impl Plugin for Eightfold {
         if editor_open && self.meters.is_listening() {
             self.meters.hear(left, right);
         }
+        let compared = self.meters.compared();
+        let compared = compared.filter(|_| editor_open && self.is_live && !settings.bypass);
+        self.matcher.before(compared, left, right);
         let levels = self.chain.process(&settings, left, right, sidechain);
+        self.meters.show_matched(self.matcher.after(left, right));
         // Switching the pitch shifter to Poly delays the sound by its frame.
         if self.chain.latency() != self.latency {
             self.latency = self.chain.latency();

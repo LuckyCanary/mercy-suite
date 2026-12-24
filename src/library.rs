@@ -87,6 +87,11 @@ impl From<&Preset> for Sound {
 }
 
 impl Sound {
+    /// What a layer plays now, under the name it goes by.
+    pub fn of_layer(params: &EightfoldParams, layer: usize) -> Self {
+        Self::parse(params.sound_name(layer), &write_sound(params, layer, None))
+    }
+
     fn target(&self, id: &str, param: ParamPtr) -> f32 {
         // SAFETY: callers pass settings of parameters they hold a reference to.
         unsafe {
@@ -292,7 +297,10 @@ impl Sound {
     /// settings only a later version knows once the sound is loaded.
     fn read(path: &Path) -> Option<Self> {
         let name = path.file_stem()?.to_str()?.to_owned();
-        let text = std::fs::read_to_string(path).ok()?;
+        Some(Self::parse(name, &std::fs::read_to_string(path).ok()?))
+    }
+
+    fn parse(name: String, text: &str) -> Self {
         let values = text
             .lines()
             .filter_map(|line| {
@@ -301,9 +309,38 @@ impl Sound {
                 value.is_finite().then(|| (id.to_owned(), value))
             })
             .collect();
-        let copies = write_copies(&read_copies(&text));
-        Some(Self { name, bank: None, values, files: files::parse(&text), copies })
+        let copies = write_copies(&read_copies(text));
+        Self { name, bank: None, values, files: files::parse(text), copies }
     }
+}
+
+/// A layer's whole sound, or one of its effects, as [`Sound::read`] takes it.
+fn write_sound(params: &EightfoldParams, layer: usize, link: Option<&Link>) -> String {
+    let shown = &params.layers[layer];
+    let (settings, files) = match link {
+        Some(link) => (link.knobs(shown), link.files(shown)),
+        None => (sound_params(params, layer, true), shown.files()),
+    };
+    let mut text = String::new();
+    for (id, param) in settings {
+        // SAFETY: `params` is borrowed for the whole call.
+        let (now, default, value) = unsafe {
+            (
+                param.unmodulated_normalized_value(),
+                param.default_normalized_value(),
+                param.unmodulated_plain_value(),
+            )
+        };
+        if now != default {
+            text += &format!("{id} {value}\n");
+        }
+    }
+    text += &files::write(files.iter().map(Arc::as_ref));
+    if link.is_none() {
+        text += &write_copies(&params.copies(layer));
+        text += &write_assignments(&params.assignments(layer));
+    }
+    text
 }
 
 /// What a whole sound is made of, by the ids of the first layer.
@@ -490,30 +527,7 @@ impl Library {
         link: Option<&Link>,
         name: &str,
     ) -> io::Result<()> {
-        let shown = &params.layers[layer];
-        let (settings, files) = match link {
-            Some(link) => (link.knobs(shown), link.files(shown)),
-            None => (sound_params(params, layer, true), shown.files()),
-        };
-        let mut text = String::new();
-        for (id, param) in settings {
-            // SAFETY: `params` is borrowed for the whole call.
-            let (now, default, value) = unsafe {
-                (
-                    param.unmodulated_normalized_value(),
-                    param.default_normalized_value(),
-                    param.unmodulated_plain_value(),
-                )
-            };
-            if now != default {
-                text += &format!("{id} {value}\n");
-            }
-        }
-        text += &files::write(files.iter().map(Arc::as_ref));
-        if link.is_none() {
-            text += &write_copies(&params.copies(layer));
-            text += &write_assignments(&params.assignments(layer));
-        }
+        let text = write_sound(params, layer, link);
         let path = self.path(link.map(Link::stage), name)?;
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;

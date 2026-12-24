@@ -87,6 +87,7 @@ impl Window {
             layer: 0,
             library: Library::open(None),
             browser: Browser::default(),
+            compare: Compare::default(),
             picker: Picker::default(),
             stopped_at: None,
             notice: String::new(),
@@ -1172,6 +1173,50 @@ fn the_arrows_go_through_the_sounds_the_browser_lists() {
 }
 
 #[test]
+fn two_versions_of_a_sound_are_kept_with_their_chains() {
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    params.set_copies(0, vec![copy(Stage::Eq, Some(Stage::Delay))]);
+    let click = |window: &mut Window, text: &str| {
+        let at = window.centre_of(text);
+        window.click(at);
+        window.frame(vec![]);
+        window.frame(vec![]);
+    };
+    // One that is switched off keeps its tile too.
+    window.editor.params.show(0, Stage::Gate, true);
+    let before = window.chain();
+    assert_eq!(window.editor.meters.compared(), None);
+    click(&mut window, "A / B");
+    assert_eq!(window.editor.meters.compared(), Some((0, 1)));
+    assert_eq!(window.chain(), before, "B starts as a copy");
+    window.requests();
+
+    params.set_copies(0, Vec::new());
+    let drive = window.entry("Drive");
+    window.click(drive);
+    let changed = window.chain();
+    assert_ne!(changed, before);
+    click(&mut window, "A");
+    assert_eq!(window.editor.meters.compared(), Some((0, 0)));
+    assert_eq!(window.chain(), before);
+    assert!(!params.layers[0].drive.on.value());
+    click(&mut window, "B");
+    assert_eq!(window.chain(), changed);
+    assert!(params.layers[0].drive.on.value() && params.copies(0).is_empty());
+
+    click(&mut window, "Copy");
+    click(&mut window, "A");
+    assert_eq!(window.chain(), changed, "both are the same now");
+    click(&mut window, "Keep");
+    assert_eq!(window.editor.meters.compared(), None);
+    window.centre_of("A / B");
+    click(&mut window, "A / B");
+    window.editor.editor_closed();
+    assert_eq!(window.editor.meters.compared(), None, "nothing is turned down unseen");
+}
+
+#[test]
 fn searching_narrows_the_sounds() {
     let mut window = Window::new();
     let menu = window.centre_of("Presets");
@@ -1703,6 +1748,10 @@ fn draw_pages() {
     save(&mut window, "path-drag");
     window.frame(vec![button(lane + vec2(40.0, 0.0), false)]);
     save(&mut window, "path-dropped");
+    let compare = window.centre_of("A / B");
+    window.click(compare);
+    window.editor.meters.show_matched(true);
+    save(&mut window, "compare");
     let tile = window.tile("Reverb");
     window.frame(vec![Event::PointerMoved(tile)]);
     window.frame(vec![button(tile, true)]);

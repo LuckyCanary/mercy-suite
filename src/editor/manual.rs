@@ -162,6 +162,15 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
          files where they are, as projects look for them there.",
     ),
     (
+        Topic::Sounds,
+        "Comparing two versions",
+        "Click A / B at the top to keep the sound as A and change a copy of it, B. Click A and B to \
+         go back and forth. The louder one usually seems better, so once you have played for a \
+         second or two on both, the louder one is turned down to the other, and a line below both \
+         shows it. Copy makes the other version the same as the one you hear. Keep stays with the one \
+         you hear, at its own loudness again. Renders are never turned down.",
+    ),
+    (
         Topic::Movement,
         "Letting something move a knob",
         "Click Connect next to a source on the Motion page, then click or drag the knobs it should \

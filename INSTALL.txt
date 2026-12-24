@@ -59,8 +59,9 @@ USE
   "Other path", to put effects there. A Return further along adds both up
   again; without one that happens at the end of the layer. For more paths,
   add more Splits. A Return brings back every path before it, or with "Last
-  only" just the latest, so that others can go on to a later Return. Lines
-  below the tiles show how many paths run beside them. Mix sets how much of
+  only" just the latest, so that others can go on to a later Return. Cables
+  below the tiles show each path with its effects, which work like tiles;
+  drag effects onto a cable or off it. Mix sets how much of
   each comes back, Spread moves them apart. The paths are kept in time with
   each other, whatever is on them.
 - Autotune: pulls single notes to the nearest one in the Key and Scale. Off
@@ -160,6 +161,10 @@ USE
   left. Click one to load it into the layer you have selected. The arrows
   beside the name go through the sounds listed. A * means you have changed
   something since.
+- "A / B" at the top keeps the sound as A and lets you change a copy, B.
+  Click A and B to go back and forth. Play a second or two on both, and the
+  louder one is turned down to the other. "Copy" makes the other the same as
+  the one you hear, "Keep" stays with that one at its own loudness.
 - To stack sounds, click the + beside one: it brings its own effects and
   leaves the others you already have alone.
 - The small arrow on each effect's title has presets for that effect only,

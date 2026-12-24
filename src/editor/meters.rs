@@ -44,6 +44,10 @@ pub struct Meters {
     loudest: AtomicF32,
     /// The number of the layer whose sources are in sight, from 1, or 0.
     watched: AtomicUsize,
+    /// The layer whose sound is compared and which of the two is heard, from 1, or 0.
+    compared: AtomicUsize,
+    /// Whether the two are equally loud by now.
+    matched: AtomicBool,
     triggers: [SightMeter; TRIGGERS],
     sources: [AtomicF32; Source::ALL.len()],
 }
@@ -68,6 +72,25 @@ impl Meters {
             self.show_triggers(&Default::default());
             self.show_sources(&Default::default());
         }
+    }
+
+    /// The layer with two versions of its sound, and which of them is heard.
+    pub fn compared(&self) -> Option<(usize, usize)> {
+        let number = self.compared.load(Ordering::Relaxed).checked_sub(1)?;
+        Some((number / 2, number % 2))
+    }
+
+    pub(super) fn compare(&self, playing: Option<(usize, usize)>) {
+        let number = playing.map_or(0, |(layer, side)| 2 * layer + side + 1);
+        self.compared.store(number, Ordering::Relaxed);
+    }
+
+    pub fn show_matched(&self, is_matched: bool) {
+        self.matched.store(is_matched, Ordering::Relaxed);
+    }
+
+    pub(super) fn is_matched(&self) -> bool {
+        self.matched.load(Ordering::Relaxed)
     }
 
     fn show_triggers(&self, sights: &[Sight; TRIGGERS]) {

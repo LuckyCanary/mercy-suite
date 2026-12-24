@@ -1,6 +1,7 @@
 mod browser;
 mod cards;
 mod chain;
+mod compare;
 mod controls;
 mod faces;
 mod files;
@@ -34,12 +35,13 @@ use crate::cost;
 use crate::dsp::modulation::Source;
 use crate::dsp::triggers::OnLayer;
 use crate::dsp::{LAYERS, Stage};
-use crate::library::{self, Library};
+use crate::library::{self, Library, Sound};
 use crate::modulation::source_name;
 use crate::params::{EightfoldParams, LayerParams, Link};
 use browser::{Browser, EffectMenus, Request};
 use cards::{CARD_HEIGHT, Card};
 use chain::Chain;
+use compare::Compare;
 use controls::{Control, Hand, Kind, Notes, Origin, Panel, arrow, cut_text, text_button};
 use files::Picker;
 use guide::Guide;
@@ -218,6 +220,7 @@ pub struct EightfoldEditor {
     layer: usize,
     library: Library,
     browser: Browser,
+    compare: Compare,
     picker: Picker,
     /// What the effects cost when they were stopped, and the parameter that counts edits then.
     stopped_at: Option<(f32, i32)>,
@@ -245,6 +248,7 @@ pub fn create(
         layer: 0,
         library: Library::open(library::default_folder()),
         browser: Browser::default(),
+        compare: Compare::default(),
         picker: Picker::default(),
         stopped_at: None,
         notice: String::new(),
@@ -285,6 +289,7 @@ impl NiceEguiApp for EightfoldEditor {
     fn editor_closed(&mut self) {
         self.meters.listen(false);
         self.meters.watch(None);
+        self.meters.compare(None);
         self.host = None;
     }
 }
@@ -365,6 +370,7 @@ impl EightfoldEditor {
         guide.draw(self, ui);
         self.guide = guide;
         self.handle(request, host);
+        self.meters.compare(self.compare.playing(self.layer));
     }
 
     /// Shows a page in place of anything else.
@@ -578,20 +584,7 @@ impl EightfoldEditor {
         match request {
             Request::Load(index) => {
                 let sound = &self.library.sounds[index];
-                self.chain.keep_only(params, self.layer, &sound.effects(layer));
-                let (copies, assignments) = (sound.copies(), sound.assignments());
-                let targets = sound.targets(params, self.layer);
-                let changes_chain = targets.changes_files()
-                    || !(copies.is_empty()
-                        && assignments.is_empty()
-                        && params.copies(self.layer).is_empty()
-                        && params.assignments(self.layer).is_empty());
-                params.set_chain(self.layer, copies, assignments);
-                params.set_sound_name(self.layer, sound.name.clone());
-                library::apply(&targets, host);
-                if changes_chain {
-                    hand.mark_edit();
-                }
+                play(&mut self.chain, hand, self.layer, sound, &sound.effects(layer));
             }
             Request::Add(index) => {
                 let sound = &self.library.sounds[index];
@@ -818,7 +811,7 @@ impl EightfoldEditor {
         if previous.clicked() {
             self.step(false, host);
         }
-        let next = arrow(ui, place(954.0, 20.0), egui::Id::unique("next sound"), Vec2::RIGHT);
+        let next = arrow(ui, place(784.0, 20.0), egui::Id::unique("next sound"), Vec2::RIGHT);
         self.notes.point(&next, Kind::Button, "Next sound", "Loads the sound after.");
         if next.clicked() {
             self.step(true, host);
@@ -832,13 +825,31 @@ impl EightfoldEditor {
             (false, false) => name,
         };
         let button = egui::Button::selectable(self.browser.is_open, label).truncate();
-        let response = ui.put(place(614.0, 334.0), button.frame_when_inactive(true));
+        let response = ui.put(place(614.0, 166.0), button.frame_when_inactive(true));
         let hint = "The sound of this layer. Click to choose another or save your own.";
         self.notes.point(&response, Kind::Button, "Presets", hint);
         if response.clicked() {
             self.browser.is_open = !self.browser.is_open;
             self.guide.is_open = false;
             self.library.refresh();
+        }
+        let version = self.compare.draw(
+            ui,
+            &self.notes,
+            place(810.0, 148.0).shrink2(vec2(0.0, 1.0)),
+            &self.params,
+            self.layer,
+            self.meters.is_matched(),
+        );
+        if let Some(version) = version {
+            self.notes.edited.set(true);
+            let params = &*self.params;
+            let hand = Hand { host, params, notes: &self.notes, for_copy: false };
+            play(&mut self.chain, hand, self.layer, &version.sound, &version.shown);
+            for stage in version.shown {
+                params.show(self.layer, stage, true);
+            }
+            params.load_files();
         }
 
         let output = Rect::from_min_max(
@@ -856,5 +867,24 @@ impl EightfoldEditor {
         let hint = "How loud the plugin plays, left and right. Red means it is too loud.";
         let over = ui.rect_contains_pointer(output);
         self.notes.note(output, over, Kind::Button, "Output", hint, None);
+    }
+}
+
+/// Puts a sound in place of what a layer plays. Only the tiles of the effects `shown` stay.
+fn play(chain: &mut Chain, hand: Hand, layer: usize, sound: &Sound, shown: &[Stage]) {
+    let params = hand.params;
+    chain.keep_only(params, layer, shown);
+    let (copies, assignments) = (sound.copies(), sound.assignments());
+    let targets = sound.targets(params, layer);
+    let changes_chain = targets.changes_files()
+        || !(copies.is_empty()
+            && assignments.is_empty()
+            && params.copies(layer).is_empty()
+            && params.assignments(layer).is_empty());
+    params.set_chain(layer, copies, assignments);
+    params.set_sound_name(layer, sound.name.clone());
+    library::apply(&targets, hand.host);
+    if changes_chain {
+        hand.mark_edit();
     }
 }
