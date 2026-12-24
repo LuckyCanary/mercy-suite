@@ -12,8 +12,8 @@ use nice_plug::prelude::Param;
 use super::browser::EffectMenus;
 use super::cards::{self, Card};
 use super::controls::{
-    Control, Hand, Kind, Origin, Panel, Setting, chip_width, cut_text, draw_cross, draw_light,
-    menu_entry, text_button,
+    self, Control, Hand, Kind, Origin, Panel, Setting, chip_width, cut_text, draw_cross,
+    draw_light, menu_entry, text_button,
 };
 use super::meters::Bars;
 use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, help, theme};
@@ -33,7 +33,11 @@ const HEAD_HEIGHT: f32 = 30.0;
 const COLUMNS: usize = 7;
 /// Between tiles, where the arrows are.
 const TILE_GAP: Vec2 = vec2(16.0, 10.0);
-const TILE_HEIGHT: f32 = 58.0;
+const TILE_HEIGHT: f32 = 48.0;
+/// For each path that runs below a row of tiles.
+const LANE_HEIGHT: f32 = 22.0;
+const CHIP_HEIGHT: f32 = 18.0;
+const CHIP_GAP: f32 = 10.0;
 const PADDING: f32 = 10.0;
 /// How long the host may take to switch an effect off.
 const LEAVING_SECONDS: f64 = 1.0;
@@ -50,7 +54,6 @@ const FULL: &str = "There is no room for another copy. Remove one first.";
 pub const TOO_HEAVY: &str =
     "Adding it is probably too much for this computer, going by the load now.";
 
-const DETAIL_HEIGHT: f32 = cards::height(KNOB_ROWS);
 const CHAIN_WIDTH: f32 = ROW_WIDTH - LIST_WIDTH - GAP;
 const TILE: Vec2 = vec2(
     (CHAIN_WIDTH - 2.0 * PADDING - (COLUMNS - 1) as f32 * TILE_GAP.x) / COLUMNS as f32,
@@ -93,6 +96,8 @@ enum Action {
     Remove(Link),
     /// Shows the subchain of an effect, or the whole layer again.
     Open(Option<Link>),
+    /// Shows the subchain of the first, with the second selected.
+    OpenAt(Link, Link),
     /// Out of its subchain, behind the effect that holds it.
     MoveOut(Link),
     /// To a place among the effects shown.
@@ -170,13 +175,26 @@ impl Chain {
         }
         .or_else(|| links.first().cloned().map(Selected::Link));
 
+        // Tiles that need more room get what the card has to spare.
+        let settings = &params.layers[layer];
+        let turns: Vec<Turn> = match inside {
+            Some(_) => Vec::new(),
+            None => links.iter().map(|link| Turn::of(link, settings)).collect(),
+        };
+        let grid = Grid::new(top_left, links.len() + 1, links.len(), &routes(&turns));
+        let needed = HEAD_HEIGHT + 4.0 + grid.height() + PADDING;
+        let most = PAGE_HEIGHT - cards::height(KNOB_ROWS) - GAP;
+        let rows = match &selected {
+            Some(Selected::Link(link)) => knob_rows(link.face(settings).knobs.len()),
+            _ => 1,
+        };
+        let height = needed.clamp(most, PAGE_HEIGHT - cards::height(rows) - GAP);
+
         let mut action = None;
         let mut held = None;
         let list = Rect::from_min_size(top_left, vec2(LIST_WIDTH, PAGE_HEIGHT));
-        let area = Rect::from_min_size(
-            top_left + vec2(LIST_WIDTH + GAP, 0.0),
-            vec2(CHAIN_WIDTH, PAGE_HEIGHT - DETAIL_HEIGHT - GAP),
-        );
+        let area =
+            Rect::from_min_size(top_left + vec2(LIST_WIDTH + GAP, 0.0), vec2(CHAIN_WIDTH, height));
         // New effects go behind the selected one, where the eye already is.
         let next = match &selected {
             Some(Selected::Link(link)) => {
@@ -338,6 +356,8 @@ impl Chain {
             )
         } else if inside.is_some() && links.len() == 1 {
             ("Click an effect on the left to add it here.", theme::TEXT_WEAK)
+        } else if inside.is_some_and(|holder| holder.stage() == Stage::Split) {
+            ("These run beside the chain, up to the next Return.", theme::TEXT_WEAK)
         } else if inside.is_some() {
             ("These only work on the sound that comes from the first.", theme::TEXT_WEAK)
         } else if hand.params.layers[layer].mix.on.value() {
@@ -363,16 +383,21 @@ impl Chain {
         ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
             ScrollArea::vertical().id_salt("chain").auto_shrink(false).show(ui, |ui| {
                 let origin = ui.max_rect().min;
-                let count = links.len() + usize::from(held.is_some());
+                let settings = &hand.params.layers[layer];
+                let turn = |link: &Link| match inside {
+                    None => Turn::of(link, settings),
+                    Some(_) => Turn::None,
+                };
+                // Where the pointer is goes by the tiles at rest, which stay put during a drag.
+                let resting = routes(&links.iter().map(turn).collect::<Vec<_>>());
+                let slots = links.len() + usize::from(held.is_some()) + 1;
+                let grid = Grid::new(origin, slots, links.len(), &resting);
                 // Inside a subchain its holder stays in front.
                 let fixed = usize::from(inside.is_some());
-                // The limiter has a place of its own at the end.
-                let lines = (count + 1).div_ceil(COLUMNS) as f32;
-                let height = lines * (TILE.y + TILE_GAP.y) - TILE_GAP.y;
-                ui.allocate_exact_size(vec2(inner.width(), height), Sense::hover());
+                ui.allocate_exact_size(vec2(inner.width(), grid.height()), Sense::hover());
 
                 for (index, link) in links.iter().enumerate() {
-                    let place = tile(origin, index);
+                    let place = grid.tile(index);
                     let response = ui.interact(place, link_id(link), Sense::click_and_drag());
                     let about = help::of(link.stage());
                     hand.notes.help.set(Some(about));
@@ -431,7 +456,7 @@ impl Chain {
                     if let Some(from) = from {
                         order.remove(from);
                     }
-                    let to = nearest(origin, *pointer, order.len() + 1).max(fixed);
+                    let to = grid.nearest(*pointer, order.len() + 1).max(fixed);
                     if *dropped {
                         *action = Some(match what {
                             Held::Link(link) => Action::Move(link.clone(), to),
@@ -441,21 +466,40 @@ impl Chain {
                     order.insert(to, None);
                 }
 
-                let mut paths = 0;
-                for (index, of) in order.iter().enumerate() {
-                    let place = tile(origin, index);
-                    if inside.is_none() {
-                        let link = of.map(|of| &links[of]);
-                        paths = draw_paths(ui, place, paths, link, &hand.params.layers[layer]);
+                // The one held is drawn as if it was dropped already, with its path.
+                let turns: Vec<Turn> = order
+                    .iter()
+                    .map(|of| match (of, &held) {
+                        (Some(of), _) => turn(&links[*of]),
+                        (None, Some((Held::Link(link), ..))) => turn(link),
+                        (None, Some((Held::New(stage), ..))) if inside.is_none() => {
+                            Turn::of_new(*stage)
+                        }
+                        _ => Turn::None,
+                    })
+                    .collect();
+                let routes = routes(&turns);
+                let grid = Grid::new(origin, order.len() + 1, order.len(), &routes);
+                for route in &routes {
+                    let holder = order[route.from].map(|of| &links[of]);
+                    let is_picked =
+                        matches!(selected, Some(Selected::Link(link)) if Some(link) == holder);
+                    let spans = grid.spans(route, order.len());
+                    draw_route(ui, &grid, route, &spans, order.len(), is_picked);
+                    if let Some(holder) = holder {
+                        let idle = held.is_none();
+                        draw_path_effects(ui, hand, layer, name, holder, &spans, idle, action);
                     }
-                    draw_arrow(ui, origin, index);
+                }
+                for (index, of) in order.iter().enumerate() {
+                    let place = grid.tile(index);
+                    draw_cable(ui, &grid, index);
                     let Some(of) = of else {
                         let outline = Stroke::new(1.5, theme::ACCENT);
                         ui.painter().rect_stroke(place, 6.0, outline, StrokeKind::Inside);
                         continue;
                     };
                     let link = &links[*of];
-                    let settings = &hand.params.layers[layer];
                     let look = Look {
                         name: name(link),
                         color: if left_out(link) { theme::WARNING } else { color_of(link.stage()) },
@@ -463,14 +507,30 @@ impl Chain {
                         selected: matches!(selected, Some(Selected::Link(other)) if other == link),
                         hovered: held.is_none() && ui.rect_contains_pointer(place),
                     };
+                    let members = hand.params.members(layer, link);
+                    let holds = !members.is_empty() && inside.is_none();
+                    // The effects of a path are on its lane.
+                    let has_lane = routes.iter().any(|route| route.from == index);
+                    if holds && !has_lane {
+                        // Another tile that looks out from under it.
+                        let under = place.shrink2(vec2(6.0, 0.0)).translate(vec2(0.0, 3.0));
+                        ui.painter().rect_filled(
+                            under,
+                            6.0,
+                            theme::dim_unless(look.on, look.color).gamma_multiply(0.6),
+                        );
+                    }
                     look.draw(ui.painter(), place);
-                    let members = hand.params.members(layer, link).len();
-                    if members > 0 && inside.is_none() && !look.hovered {
-                        ui.painter().text(
-                            pos2(place.right() - 7.0, place.top() + 13.0),
-                            Align2::RIGHT_CENTER,
-                            format!("+{members}"),
-                            theme::small(),
+                    if holds && !has_lane && !look.hovered {
+                        let members: Vec<&str> = members
+                            .iter()
+                            .map(|copy| name(&Link::Copy(copy.knobs.clone())))
+                            .collect();
+                        cut_text(
+                            ui,
+                            place.min + vec2(28.0, 6.0),
+                            TILE.x - 34.0,
+                            &format!("+ {}", members.join(", ")),
                             theme::dim_unless(look.on, look.color),
                         );
                     }
@@ -525,8 +585,8 @@ impl Chain {
                 if inside.is_some() {
                     return;
                 }
-                let limiter = tile(origin, order.len());
-                draw_arrow(ui, origin, order.len());
+                let limiter = grid.tile(order.len());
+                draw_cable(ui, &grid, order.len());
                 let response = ui.interact(limiter, Id::unique("limiter tile"), Sense::click());
                 hand.explain(
                     &response,
@@ -574,6 +634,10 @@ impl Chain {
                     self.selected[layer] = Some(Selected::Link(link));
                 }
                 self.inside[layer] = holder;
+            }
+            Action::OpenAt(holder, member) => {
+                self.selected[layer] = Some(Selected::Link(member));
+                self.inside[layer] = Some(holder);
             }
             Action::Switch(link) => {
                 let switch = link.switch(&params.layers[layer]);
@@ -831,60 +895,322 @@ fn names(links: &[Link]) -> Vec<String> {
         .collect()
 }
 
-/// Where the tile at `index` goes, row by row.
-fn tile(origin: Pos2, index: usize) -> Rect {
-    let cell = vec2((index % COLUMNS) as f32, (index / COLUMNS) as f32);
-    Rect::from_min_size(origin + cell * (TILE + TILE_GAP), TILE)
+/// What an effect does to the paths beside the chain.
+#[derive(Clone, Copy)]
+enum Turn {
+    None,
+    Split,
+    Return { last_only: bool },
 }
 
-/// The one of so many places whose tile is closest to the pointer.
-fn nearest(origin: Pos2, pointer: Pos2, count: usize) -> usize {
-    let distance = |index: &usize| tile(origin, *index).center().distance_sq(pointer);
-    (0..count).min_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap_or(0)
-}
-
-/// From the tile before to the one at `index`, unless that starts a row.
-fn draw_arrow(ui: &Ui, origin: Pos2, index: usize) {
-    if index.is_multiple_of(COLUMNS) {
-        return;
-    }
-    let tip = tile(origin, index).left_center() - vec2(5.0, 0.0);
-    let points = vec![tip - vec2(5.0, 5.0), tip, tip - vec2(5.0, -5.0)];
-    ui.painter().add(Shape::line(points, Stroke::new(2.0, theme::TRACK)));
-}
-
-/// Lines below a tile for the paths beside it. Returns how many go on after it.
-fn draw_paths(
-    ui: &Ui,
-    place: Rect,
-    before: usize,
-    link: Option<&Link>,
-    layer: &LayerParams,
-) -> usize {
-    let on = link.filter(|link| link.switch(layer).value());
-    let after = match on.map(|link| (link.stage(), link)) {
-        Some((Stage::Split, _)) => before + 1,
-        Some((Stage::Return, link)) => {
-            let last_only = match link {
-                Link::Copy(knobs) => match &**knobs {
-                    EffectParams::Return(knobs) => knobs.last_only.value(),
-                    _ => false,
-                },
-                Link::First(_) => layer.rejoin.last_only.value(),
-            };
-            if last_only { before.saturating_sub(1) } else { 0 }
+impl Turn {
+    fn of(link: &Link, layer: &LayerParams) -> Self {
+        if !link.switch(layer).value() {
+            return Self::None;
         }
-        _ => before,
-    };
-    // More than fit between two rows look like as many as do.
-    for line in 0..before.max(after).min(3) {
-        let left = if line < before { place.left() - TILE_GAP.x / 2.0 } else { place.center().x };
-        let right = if line < after { place.right() + TILE_GAP.x / 2.0 } else { place.center().x };
-        let y = place.bottom() + 2.5 + 2.5 * line as f32;
-        let stroke = Stroke::new(1.5, color_of(Stage::Split));
-        ui.painter().line_segment([pos2(left, y), pos2(right, y)], stroke);
+        match (link.stage(), link) {
+            (Stage::Split, _) => Self::Split,
+            (Stage::Return, Link::First(_)) => {
+                Self::Return { last_only: layer.rejoin.last_only.value() }
+            }
+            (Stage::Return, Link::Copy(knobs)) => match &**knobs {
+                EffectParams::Return(knobs) => Self::Return { last_only: knobs.last_only.value() },
+                _ => Self::None,
+            },
+            _ => Self::None,
+        }
     }
-    after
+
+    fn of_new(stage: Stage) -> Self {
+        match stage {
+            Stage::Split => Self::Split,
+            Stage::Return => Self::Return { last_only: false },
+            _ => Self::None,
+        }
+    }
+}
+
+/// A path beside the chain, by the places of the tiles where it leaves and comes back.
+#[derive(Debug, PartialEq)]
+struct Route {
+    from: usize,
+    /// None for the end of the layer.
+    to: Option<usize>,
+    /// How many lanes are between it and the tiles: those of the paths that start and end within.
+    lane: usize,
+}
+
+/// The paths as `route` in `layer.rs` leads them: those split off later come back first.
+fn routes(turns: &[Turn]) -> Vec<Route> {
+    let mut routes: Vec<Route> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let close = |routes: &mut Vec<Route>, open: &mut Vec<usize>, to, most| {
+        for _ in 0..most {
+            let Some(route) = open.pop() else { break };
+            routes[route].to = to;
+            if let Some(around) = open.last() {
+                routes[*around].lane = routes[*around].lane.max(routes[route].lane + 1);
+            }
+        }
+    };
+    for (index, turn) in turns.iter().enumerate() {
+        match turn {
+            Turn::None => {}
+            Turn::Split => {
+                open.push(routes.len());
+                routes.push(Route { from: index, to: None, lane: 0 });
+            }
+            Turn::Return { last_only } => {
+                let most = if *last_only { 1 } else { usize::MAX };
+                close(&mut routes, &mut open, Some(index), most);
+            }
+        }
+    }
+    close(&mut routes, &mut open, None, usize::MAX);
+    routes
+}
+
+/// The part of a path below one row of tiles.
+struct Span {
+    left: f32,
+    right: f32,
+    y: f32,
+}
+
+/// Where the tiles go, row by row, with lanes below each row for the paths that pass it.
+struct Grid {
+    origin: Pos2,
+    /// The top of each row, from the origin, and where the next one would be.
+    tops: Vec<f32>,
+    /// Those of the paths that pass each row, from the tiles down.
+    lanes: Vec<Vec<usize>>,
+}
+
+impl Grid {
+    /// For so many tiles, of which the first `effects` are the layer's.
+    fn new(origin: Pos2, tiles: usize, effects: usize, routes: &[Route]) -> Self {
+        let mut tops = vec![0.0];
+        let mut lanes = Vec::new();
+        for row in 0..tiles.div_ceil(COLUMNS) {
+            let passes = |route: &&Route| {
+                (route.from / COLUMNS..=route.last(effects) / COLUMNS).contains(&row)
+            };
+            let mut passing: Vec<usize> =
+                routes.iter().filter(passes).map(|route| route.lane).collect();
+            passing.sort_unstable();
+            passing.dedup();
+            let below = match passing.len() {
+                0 => 0.0,
+                count => count as f32 * LANE_HEIGHT + 4.0,
+            };
+            tops.push(tops[row] + TILE.y + below + TILE_GAP.y);
+            lanes.push(passing);
+        }
+        Self { origin, tops, lanes }
+    }
+
+    fn height(&self) -> f32 {
+        self.tops.last().map_or(0.0, |end| end - TILE_GAP.y)
+    }
+
+    fn tile(&self, index: usize) -> Rect {
+        let row = index / COLUMNS;
+        let top = self.tops.get(row).or(self.tops.last()).copied().unwrap_or(0.0);
+        let left = (index % COLUMNS) as f32 * (TILE.x + TILE_GAP.x);
+        Rect::from_min_size(self.origin + vec2(left, top), TILE)
+    }
+
+    /// The one of so many places whose tile is closest to the pointer.
+    fn nearest(&self, pointer: Pos2, count: usize) -> usize {
+        let distance = |index: &usize| self.tile(*index).center().distance_sq(pointer);
+        (0..count).min_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap_or(0)
+    }
+
+    fn spans(&self, route: &Route, effects: usize) -> Vec<Span> {
+        let last = route.last(effects);
+        let (first_row, last_row) = (route.from / COLUMNS, last / COLUMNS);
+        (first_row..=last_row)
+            .map(|row| {
+                let start = self.tile(row * COLUMNS);
+                let end = self.tile(row * COLUMNS + COLUMNS - 1);
+                let left = if row == first_row {
+                    self.tile(route.from).center().x
+                } else {
+                    start.left() - 4.0
+                };
+                let right = match route.to {
+                    _ if row < last_row => end.right() + 3.0,
+                    // Beside each other where several come back at once.
+                    Some(to) => self.tile(to).center().x + 9.0 * route.lane as f32,
+                    None => self.tile(last).right() + 5.0,
+                };
+                // Rows leave out the lanes that nothing passes on.
+                let lane = self.lanes[row].iter().position(|lane| *lane == route.lane);
+                let y = start.bottom() + 4.0 + (lane.unwrap_or(0) as f32 + 0.5) * LANE_HEIGHT;
+                Span { left, right, y }
+            })
+            .collect()
+    }
+}
+
+impl Route {
+    /// The last tile it passes, in a layer of so many effects.
+    fn last(&self, effects: usize) -> usize {
+        self.to.unwrap_or(effects.saturating_sub(1))
+    }
+}
+
+/// The chain's own cable from the tile before to the one at `index`, also around to a new row.
+fn draw_cable(ui: &Ui, grid: &Grid, index: usize) {
+    let Some(before) = index.checked_sub(1).map(|before| grid.tile(before)) else { return };
+    let place = grid.tile(index);
+    let stroke = Stroke::new(2.0, theme::TRACK);
+    let from = before.right_center();
+    let tip = place.left_center() - vec2(2.0, 0.0);
+    let mut points = vec![from];
+    if index.is_multiple_of(COLUMNS) {
+        let (right, left) = (from.x + 8.0, place.left() - 7.0);
+        let between = place.top() - TILE_GAP.y / 2.0;
+        points.extend([
+            pos2(right, from.y),
+            pos2(right, between),
+            pos2(left, between),
+            pos2(left, tip.y),
+        ]);
+    }
+    points.push(tip);
+    ui.painter().add(Shape::line(points, stroke));
+    let head = vec![tip - vec2(4.0, 4.0), tip, tip - vec2(4.0, -4.0)];
+    ui.painter().add(Shape::line(head, stroke));
+}
+
+/// The cable of a path: down from its split, along below the tiles and up to where it comes back.
+fn draw_route(
+    ui: &Ui,
+    grid: &Grid,
+    route: &Route,
+    spans: &[Span],
+    effects: usize,
+    is_picked: bool,
+) {
+    const BEND: f32 = 6.0;
+    let color = color_of(Stage::Split);
+    let stroke = Stroke::new(if is_picked { 3.0 } else { 2.0 }, color);
+    for (index, Span { left, right, y }) in spans.iter().enumerate() {
+        let mut points = Vec::new();
+        if index == 0 {
+            let top = grid.tile(route.from).bottom();
+            points.extend([pos2(*left, top), pos2(*left, y - BEND), pos2(left + BEND, *y)]);
+        } else {
+            points.push(pos2(*left, *y));
+        }
+        if index + 1 == spans.len() {
+            let last = grid.tile(route.last(effects));
+            let top = if route.to.is_some() { last.bottom() } else { last.center().y };
+            points.extend([pos2(right - BEND, *y), pos2(*right, y - BEND), pos2(*right, top)]);
+            match route.to {
+                Some(_) => {
+                    controls::draw_arrow(ui, pos2(*right, top + 5.0), vec2(0.0, -1.0), color);
+                }
+                None => {
+                    ui.painter().circle_filled(pos2(*right, top), 3.5, color);
+                }
+            }
+        } else {
+            points.push(pos2(*right, *y));
+        }
+        ui.painter().add(Shape::line(points, stroke));
+    }
+}
+
+/// The effects on a path, on its cable. A click opens the path.
+#[expect(clippy::too_many_arguments, reason = "the state of one frame")]
+fn draw_path_effects<'a>(
+    ui: &Ui,
+    hand: Hand,
+    layer: usize,
+    name: &dyn Fn(&Link) -> &'a str,
+    holder: &Link,
+    spans: &[Span],
+    idle: bool,
+    action: &mut Option<Action>,
+) {
+    let settings = &hand.params.layers[layer];
+    let color = color_of(Stage::Split);
+    let open = || Action::Open(Some(holder.clone()));
+    let members = hand.params.members(layer, holder);
+    let mut chips: Vec<(String, Color32, bool, Action)> = members
+        .iter()
+        .map(|copy| {
+            let link = Link::Copy(copy.knobs.clone());
+            let color = if hand.params.is_left_out(layer, &link) {
+                theme::WARNING
+            } else {
+                color_of(link.stage())
+            };
+            let on = link.switch(settings).value();
+            (name(&link).to_owned(), color, on, Action::OpenAt(holder.clone(), link))
+        })
+        .collect();
+    if chips.is_empty() {
+        chips.push(("+ Add".to_owned(), color, true, open()));
+    }
+    let fit = |texts: &[&str]| {
+        let widths: Vec<f32> = texts.iter().map(|text| chip_width(ui, text)).collect();
+        fit_chips(spans, &widths)
+    };
+    let texts: Vec<&str> = chips.iter().map(|(text, ..)| text.as_str()).collect();
+    let mut places = fit(&texts);
+    // Where there is no room for all, one stands for them.
+    let count = members.len();
+    for text in [format!("{count} effects"), format!("+{count}")] {
+        if places.is_none() {
+            places = fit(&[&text]);
+            chips = vec![(text, color, true, open())];
+        }
+    }
+    for (index, (place, (text, color, on, wanted))) in
+        places.into_iter().flatten().zip(chips).enumerate()
+    {
+        let id = link_id(holder).with(("path", index));
+        let sense = if idle { Sense::click() } else { Sense::hover() };
+        let response = ui.interact(place, id, sense);
+        hand.explain(&response, PATH);
+        let is_hovered = idle && response.hovered();
+        let body = if is_hovered { theme::TRACK } else { theme::RAISED };
+        ui.painter().rect_filled(place, CHIP_HEIGHT / 2.0, body);
+        let edge = Stroke::new(1.5, theme::dim_unless(on, color));
+        ui.painter().rect_stroke(place, CHIP_HEIGHT / 2.0, edge, StrokeKind::Inside);
+        ui.painter().text(
+            place.center(),
+            Align2::CENTER_CENTER,
+            text,
+            theme::small(),
+            if on { theme::TEXT } else { theme::TEXT_WEAK },
+        );
+        if response.clicked() {
+            *action = Some(wanted);
+        }
+    }
+}
+
+/// Places for chips of these widths along a path, or None if they need more room.
+fn fit_chips(spans: &[Span], widths: &[f32]) -> Option<Vec<Rect>> {
+    const END: f32 = 9.0;
+    let mut spans = spans.iter();
+    let mut span = spans.next()?;
+    let mut left = span.left + END;
+    let mut places = Vec::new();
+    for width in widths {
+        while left + width > span.right - END {
+            span = spans.next()?;
+            left = span.left + END;
+        }
+        let min = pos2(left, span.y - CHIP_HEIGHT / 2.0);
+        places.push(Rect::from_min_size(min, vec2(*width, CHIP_HEIGHT)));
+        left += width + CHIP_GAP;
+    }
+    Some(places)
 }
 
 struct Look<'a> {
@@ -944,6 +1270,10 @@ fn draw_entry(
     response
 }
 
+fn knob_rows(knobs: usize) -> usize {
+    if knobs > COLUMNS { KNOB_ROWS } else { 1 }
+}
+
 /// The card of the selected effect, with room for all its knobs.
 #[expect(clippy::too_many_arguments, reason = "the state of one frame")]
 fn draw_detail(
@@ -989,7 +1319,7 @@ fn draw_detail(
         reduction_db: bars.reduction(layer, link),
         menu: Some((menus, link.clone())),
     };
-    let rows = if card.face.knobs.len() > COLUMNS { KNOB_ROWS } else { 1 };
+    let rows = knob_rows(card.face.knobs.len());
     let rest = card.draw(ui, Hand { for_copy: link.is_copy(), ..hand }, rect, rows);
 
     let mut left = rest.left() + 8.0;
@@ -1047,5 +1377,32 @@ fn draw_detail(
             theme::small(),
             theme::TEXT_WEAK,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_come_back_at_their_return_with_inner_ones_closer_to_the_tiles() {
+        use Turn::{None as Other, Return, Split};
+        let route = |from, to, lane| Route { from, to, lane };
+        let all = Return { last_only: false };
+        let last = Return { last_only: true };
+        assert_eq!(
+            routes(&[Split, Other, Split, Other, last, Other, all, Split]),
+            [route(0, Some(6), 1), route(2, Some(4), 0), route(7, None, 0)]
+        );
+        assert_eq!(routes(&[Split, Split, all]), [route(0, Some(2), 1), route(1, Some(2), 0)]);
+        assert_eq!(routes(&[all, Other]), []);
+    }
+
+    #[test]
+    fn chips_go_on_in_the_next_row_or_not_at_all() {
+        let span = |y| Span { left: 0.0, right: 118.0, y };
+        let places = fit_chips(&[span(10.0), span(50.0)], &[60.0, 60.0]).unwrap();
+        assert_eq!(places.iter().map(|place| place.center().y).collect::<Vec<_>>(), [10.0, 50.0]);
+        assert!(fit_chips(&[span(10.0)], &[60.0, 60.0]).is_none());
     }
 }

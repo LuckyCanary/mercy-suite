@@ -553,7 +553,7 @@ fn an_effect_has_a_chain_of_its_own() {
     window.right_click(drive);
     let out = window.centre_of("Move out of the subchain");
     window.click(out);
-    assert_eq!(window.chain(), ["+1", "Delay", "Drive", "Reverb", "Limiter"]);
+    assert_eq!(window.chain(), ["+ Filter", "Delay", "Drive", "Reverb", "Limiter"]);
 
     // The subchain comes along with a duplicate, and what moves it too.
     let member = Link::Copy(params.members(0, &holder)[0].knobs.clone());
@@ -586,7 +586,8 @@ fn a_split_has_another_path_that_holds_no_splits() {
     }
     assert_eq!(
         window.chain(),
-        ["Delay", "Split 1", "Drive", "Return", "Split 2", "Reverb", "Limiter"]
+        ["Delay", "Split 1", "Drive", "Return", "Split 2", "Reverb", "Limiter", "+ Add", "+ Add"],
+        "each path shows below the tiles"
     );
     let split = window.tile("Split 1");
     window.click(split);
@@ -601,6 +602,14 @@ fn a_split_has_another_path_that_holds_no_splits() {
     window.click(chorus);
     let members = params.members(0, &Link::First(Stage::Split));
     assert_eq!(members.iter().map(CopyParams::stage).collect::<Vec<_>>(), [Stage::Chorus]);
+
+    // Its effects can be clicked on its cable too.
+    let back = window.centre_of("Back to layer 1");
+    window.click(back);
+    let chorus = window.tile("Chorus");
+    window.click(chorus);
+    window.centre_of("Other path of Split 1");
+    window.on_card("Chorus");
 }
 
 #[test]
@@ -1624,6 +1633,16 @@ fn draw_pages() {
     let split = window.tile("Split 1");
     window.click(split);
     save(&mut window, "chain-split");
+    let path = window.on_card("Other path");
+    window.click(path);
+    for name in ["EQ", "Phaser"] {
+        let entry = window.entry(name);
+        window.click(entry);
+    }
+    save(&mut window, "path");
+    let back = window.centre_of("Back to layer 1");
+    window.click(back);
+    save(&mut window, "chain-path");
     let tile = window.tile("Reverb");
     window.frame(vec![Event::PointerMoved(tile)]);
     window.frame(vec![button(tile, true)]);
