@@ -1000,8 +1000,12 @@ impl EightfoldEditor {
             vec2(88.0, HEADER_HEIGHT),
         );
         let response = ui.interact(tuner, egui::Id::unique("tuner"), Sense::click());
-        let hint =
-            "Opens the tuner. On another page it goes on here, small. Click again to stop it.";
+        let drift = self.params.report.drift.load(Ordering::Relaxed);
+        let hint = if drift != 0.0 && !self.meters.is_tuning() {
+            "Your last notes were all off by about this much. Click to open the tuner."
+        } else {
+            "Opens the tuner. On another page it goes on here, small. Click again to stop it."
+        };
         self.notes.point(&response, Kind::Button, "Tuner", hint);
         if response.clicked() {
             self.meters.toggle_tuner();
@@ -1014,7 +1018,7 @@ impl EightfoldEditor {
         if self.meters.is_tuning() {
             self.needle.draw(ui, tuner);
         } else {
-            tuner::draw_button(ui, tuner);
+            tuner::draw_button(ui, tuner, drift);
         }
 
         let middle = header.center().y;

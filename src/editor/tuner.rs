@@ -25,12 +25,25 @@ pub fn note(semitones: f32) -> (&'static str, i32, f32) {
     (NAMES[index.rem_euclid(12) as usize], index.div_euclid(12) - 1, 100.0 * (semitones - nearest))
 }
 
-/// What shows in the tuner's place until a click starts it.
-pub fn draw_button(ui: &Ui, rect: Rect) {
-    let button = Rect::from_center_size(rect.center(), vec2(60.0, 24.0));
-    let color = if ui.rect_contains_pointer(rect) { theme::TEXT } else { theme::TEXT_WEAK };
+/// How far the strings are off, in cents, in words.
+pub fn off_by(cents: f32) -> String {
+    format!("{:.0} cents {}", cents.abs(), if cents < 0.0 { "flat" } else { "sharp" })
+}
+
+/// What shows in the tuner's place until a click starts it: its name, or how far the strings are off
+/// in cents, unless that is zero.
+pub fn draw_button(ui: &Ui, rect: Rect, drift: f32) {
+    let is_off = drift != 0.0;
+    let button =
+        Rect::from_center_size(rect.center(), vec2(if is_off { 86.0 } else { 60.0 }, 24.0));
+    let color = match (is_off, ui.rect_contains_pointer(rect)) {
+        (true, _) => theme::WARNING,
+        (false, true) => theme::TEXT,
+        (false, false) => theme::TEXT_WEAK,
+    };
+    let text = if is_off { off_by(drift) } else { "Tuner".to_owned() };
     ui.painter().rect_stroke(button, 4.0, Stroke::new(1.0, color), StrokeKind::Inside);
-    ui.painter().text(button.center(), Align2::CENTER_CENTER, "Tuner", theme::small(), color);
+    ui.painter().text(button.center(), Align2::CENTER_CENTER, text, theme::small(), color);
 }
 
 /// The pitch as drawn, in semitones on the MIDI scale (A4 is 69).

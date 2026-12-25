@@ -58,6 +58,7 @@ mod tests;
 mod tremolo;
 pub mod triggers;
 pub mod tuner;
+pub mod tuning;
 mod twins;
 mod vocoder;
 mod wah;

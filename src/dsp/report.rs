@@ -1,14 +1,14 @@
-//! Listens to the guitar while the host records, and tells afterwards what went wrong and when.
+//! Listens to the guitar while the host records, and tells afterwards what went wrong and when. While
+//! the window is open it also tells at once when the strings are out of tune.
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use nice_plug::prelude::AtomicF32;
 
+use super::gain_to_db;
 use super::handover::Shared;
-use super::onsets::Onsets;
-use super::pitch::tracker::Tracker;
-use super::{db_to_gain, gain_to_db};
+use super::tuning::{Drift, Tuning};
 
 /// Shorter recordings are false starts.
 const SHORTEST_SECONDS: f32 = 4.0;
@@ -28,15 +28,6 @@ const STILL: usize = 8;
 const STILL_DB: f32 = 1.0;
 /// Noise this far below the peaks isn't worth a word.
 const CLEAN_DB: f32 = 48.0;
-/// How far off a string may be, in cents, and over how many held notes that is judged.
-const TUNED_CENTS: f32 = 12.0;
-const NOTES: usize = 9;
-/// A note is held once its pitch stays within so many cents for so many looks, 5 ms apart.
-const HELD_CENTS: f32 = 6.0;
-const HELD_LOOKS: usize = 40;
-const LOOK_SECONDS: f32 = 0.005;
-/// Quieter than this below the peaks is hum rather than a note, and hum is never in tune.
-const NOTE_DB: f32 = -36.0;
 /// How long the window shows it.
 const NEWS_LASTS: Duration = Duration::from_secs(90);
 
@@ -49,8 +40,8 @@ pub struct Findings {
     quiet_db: Option<f32>,
     /// How far the noise is below the peaks, if that isn't far.
     noise_db: Option<f32>,
-    /// How far the notes were off in the end, in cents, and since when.
-    off: Option<(f32, f64)>,
+    /// How far the notes were off in the end.
+    off: Drift,
 }
 
 fn clock(seconds: f64) -> String {
@@ -89,12 +80,15 @@ pub struct ReportControl {
     news: Shared<Option<(Instant, String)>>,
     /// What A4 is tuned to, in hertz.
     pub reference: AtomicF32,
+    /// How far the strings are off right now, in cents, or zero while they aren't.
+    pub drift: AtomicF32,
 }
 
 impl Default for ReportControl {
     fn default() -> Self {
         let reference = AtomicF32::new(440.0);
-        Self { found: Shared::default(), news: Shared::default(), reference }
+        let drift = AtomicF32::new(0.0);
+        Self { found: Shared::default(), news: Shared::default(), reference, drift }
     }
 }
 
@@ -119,12 +113,12 @@ impl ReportControl {
 pub struct Reporter {
     rate: f32,
     is_recording: bool,
+    is_watched: bool,
+    tuning: Tuning,
     seconds: f32,
     findings: Findings,
     last_clip: f64,
     full: usize,
-    peak: f32,
-    onsets: Onsets,
     /// The stretch that isn't over yet: its power and length.
     power: f32,
     count: usize,
@@ -132,16 +126,6 @@ pub struct Reporter {
     levels: [f32; STILL],
     stretches: usize,
     noise_db: Option<f32>,
-    tracker: Tracker,
-    look: usize,
-    /// The pitch that is being held, in semitones, for so many looks.
-    held: f32,
-    looks: usize,
-    /// Whether the last pick has yet to be judged.
-    is_picked: bool,
-    /// How far the last held notes were off, in cents, and when each was.
-    offs: [(f32, f64); NOTES],
-    notes: usize,
 }
 
 impl Reporter {
@@ -149,24 +133,17 @@ impl Reporter {
         Self {
             rate,
             is_recording: false,
+            is_watched: false,
+            tuning: Tuning::new(rate),
             seconds: 0.0,
             findings: Findings::default(),
             last_clip: f64::NEG_INFINITY,
             full: 0,
-            peak: 0.0,
-            onsets: Onsets::new(rate),
             power: 0.0,
             count: 0,
             levels: [0.0; STILL],
             stretches: 0,
             noise_db: None,
-            tracker: Tracker::new(rate),
-            look: 0,
-            held: 0.0,
-            looks: 0,
-            is_picked: false,
-            offs: [(0.0, 0.0); NOTES],
-            notes: 0,
         }
     }
 
@@ -174,37 +151,53 @@ impl Reporter {
     fn start(&mut self) {
         self.is_recording = true;
         (self.seconds, self.findings) = (0.0, Findings::default());
-        (self.last_clip, self.full, self.peak) = (f64::NEG_INFINITY, 0, 0.0);
-        self.onsets.reset();
+        (self.last_clip, self.full) = (f64::NEG_INFINITY, 0);
         (self.power, self.count, self.stretches, self.noise_db) = (0.0, 0, 0, None);
-        self.tracker.reset();
-        (self.look, self.looks, self.notes, self.is_picked) = (0, 0, 0, false);
+        self.tuning.reset();
     }
 
     /// Takes in the guitar as it comes in, before any gain, with its place in the song in seconds
-    /// while the host records.
+    /// while the host records. While watched, the tuning is followed without a recording, too.
     pub fn hear(
         &mut self,
         control: &ReportControl,
         recording: Option<f64>,
+        is_watched: bool,
         left: &[f32],
         right: &[f32],
     ) {
-        let Some(song) = recording else {
-            if self.is_recording {
-                self.is_recording = false;
-                self.finish(control);
-            }
-            return;
-        };
-        if !self.is_recording {
-            self.start();
+        if recording.is_none() && self.is_recording {
+            self.is_recording = false;
+            self.finish(control);
         }
-        let reference = control.reference.load(Ordering::Relaxed);
+        // Who comes back from the tuner has tuned.
+        if is_watched && !self.is_watched && !self.is_recording {
+            self.tuning.reset();
+        }
+        self.is_watched = is_watched;
+        if let Some(song) = recording {
+            if !self.is_recording {
+                self.start();
+            }
+            self.check(song, left, right);
+        }
+        if recording.is_some() || is_watched {
+            let reference = control.reference.load(Ordering::Relaxed);
+            let song = recording.unwrap_or(0.0);
+            for (index, (left, right)) in left.iter().zip(right).enumerate() {
+                let at = song + index as f64 / f64::from(self.rate);
+                self.tuning.hear(*left, *right, at, reference);
+            }
+        }
+        let drift = self.tuning.drift().filter(|_| is_watched);
+        control.drift.store(drift.map_or(0.0, |(cents, _)| cents), Ordering::Relaxed);
+    }
+
+    /// Looks for what else can go wrong in a recording.
+    fn check(&mut self, song: f64, left: &[f32], right: &[f32]) {
         for (index, (left, right)) in left.iter().zip(right).enumerate() {
             let at = song + index as f64 / f64::from(self.rate);
             let size = left.abs().max(right.abs());
-            self.peak = self.peak.max(size);
             self.full = if size >= FULL { self.full + 1 } else { 0 };
             if self.full == FULL_SAMPLES {
                 self.clip(at);
@@ -214,15 +207,6 @@ impl Reporter {
             self.count += 1;
             if self.count as f32 >= STRETCH_SECONDS * self.rate {
                 self.end_stretch();
-            }
-            if self.onsets.hear(size, db_to_gain(NOTHING_DB)) {
-                (self.looks, self.is_picked) = (0, true);
-            }
-            self.tracker.push(mono);
-            self.look += 1;
-            if self.look as f32 >= LOOK_SECONDS * self.rate {
-                self.look = 0;
-                self.follow_pitch(at, reference);
             }
         }
         self.seconds += left.len() as f32 / self.rate;
@@ -254,55 +238,13 @@ impl Reporter {
         }
     }
 
-    fn follow_pitch(&mut self, at: f64, reference: f32) {
-        let is_note = self.is_picked && self.onsets.level() > db_to_gain(NOTE_DB) * self.peak;
-        let Some(period) = self.tracker.period().filter(|_| is_note) else {
-            self.looks = 0;
-            return;
-        };
-        let pitch = 12.0 * (self.rate / period / reference).log2();
-        if self.looks == 0 || 100.0 * (pitch - self.held).abs() > HELD_CENTS {
-            (self.held, self.looks) = (pitch, 1);
-            return;
-        }
-        self.looks += 1;
-        // Slow, so that it ends up in the middle of what was held.
-        self.held += (pitch - self.held) / self.looks as f32;
-        // Once for each note.
-        if self.looks == HELD_LOOKS {
-            self.is_picked = false;
-            self.offs[self.notes % NOTES] = (100.0 * (self.held - self.held.round()), at);
-            self.notes += 1;
-            self.judge_tuning();
-        }
-    }
-
-    /// By the median of the last held notes, so that no bend and no wrong note counts.
-    fn judge_tuning(&mut self) {
-        if self.notes < NOTES {
-            return;
-        }
-        let mut cents = self.offs.map(|(cents, _)| cents);
-        cents.sort_unstable_by(f32::total_cmp);
-        let middle = cents[NOTES / 2];
-        // Notes that are off to both sides are fingers, not strings.
-        let agree = cents.iter().filter(|cents| (*cents - middle).abs() < TUNED_CENTS).count();
-        let is_off = middle.abs() > TUNED_CENTS && 3 * agree >= 2 * NOTES;
-        let oldest = self.offs[self.notes % NOTES].1;
-        self.findings.off = match (is_off, self.findings.off) {
-            (true, Some((_, since))) => Some((middle, since)),
-            (true, None) => Some((middle, oldest)),
-            // Tuned up since.
-            (false, _) => None,
-        };
-    }
-
     fn finish(&mut self, control: &ReportControl) {
-        let peak_db = gain_to_db(self.peak);
+        let peak_db = self.tuning.peak_db();
         if self.seconds < SHORTEST_SECONDS || peak_db < NOTHING_DB {
             return;
         }
         let mut findings = self.findings;
+        findings.off = self.tuning.drift();
         findings.quiet_db = (peak_db < QUIET_DB).then_some(peak_db);
         findings.noise_db =
             self.noise_db.map(|noise| peak_db - noise).filter(|below| *below < CLEAN_DB);
@@ -352,9 +294,9 @@ mod tests {
     fn report_on(control: &ReportControl, sound: &[f32], from: f64) {
         let mut reporter = Reporter::new(RATE);
         for (index, block) in sound.chunks(480).enumerate() {
-            reporter.hear(control, Some(from + index as f64 * 0.01), block, block);
+            reporter.hear(control, Some(from + index as f64 * 0.01), false, block, block);
         }
-        reporter.hear(control, None, &[0.0; 64], &[0.0; 64]);
+        reporter.hear(control, None, false, &[0.0; 64], &[0.0; 64]);
     }
 
     const RIFF: [f32; 12] =
@@ -370,7 +312,7 @@ mod tests {
         let loud = [1.0; 480];
         let mut reporter = Reporter::new(RATE);
         for _ in 0..1_000 {
-            reporter.hear(&control, None, &loud, &loud);
+            reporter.hear(&control, None, false, &loud, &loud);
         }
         assert_eq!(control.news(), None);
     }
@@ -439,6 +381,37 @@ mod tests {
         assert_eq!(control.news(), None);
     }
 
+    #[test]
+    fn a_drift_shows_at_once_while_watched_until_it_is_tuned() {
+        let control = ReportControl::default();
+        let mut reporter = Reporter::new(RATE);
+        let mut hear = |sound: &[f32], recording: Option<f64>, is_watched: bool| {
+            for block in sound.chunks(480) {
+                reporter.hear(&control, recording, is_watched, block, block);
+            }
+            control.drift.load(Ordering::Relaxed)
+        };
+        let good = play(&RIFF, 0.4, 0.000_2);
+        let flat = play(&RIFF.map(|note| note - 0.22), 0.4, 0.000_2);
+        let is_told = |cents: f32| (cents + 22.0).abs() < 3.0;
+        assert_eq!(hear(&good, None, true), 0.0);
+        assert!(is_told(hear(&flat, None, true)));
+        assert_eq!(hear(&good, None, true), 0.0, "tuned up");
+        assert!(is_told(hear(&flat, Some(3.0), true)), "while recording, too");
+        assert_eq!(hear(&flat[..480], None, false), 0.0, "the tuner is open");
+        assert_eq!(hear(&good[..4_800], None, true), 0.0, "and starts anew after it");
+        // Vibrato as wide as a quarter tone.
+        let sway = |i: usize| 0.25 * (TAU * 5.5 * i as f32 / RATE).sin();
+        let mut phase = 0.0;
+        let mut singing = play(&[0.0; 20], 0.0, 0.000_2);
+        for (i, sample) in singing.iter_mut().enumerate().take(10 * RATE as usize) {
+            phase = (phase + 220.0 * ((sway(i) + 0.25) / 12.0).exp2() / RATE).fract();
+            let t = i as f32 / RATE % 0.5;
+            *sample += 0.3 * (-3.0 * t).exp() * (t / 0.003).min(1.0) * (TAU * phase).sin();
+        }
+        assert_eq!(hear(&singing, None, true), 0.0, "vibrato");
+    }
+
     /// Prints what it says about the takes in `EIGHTFOLD_AUDIO`.
     #[test]
     #[ignore = "prints numbers"]
@@ -448,18 +421,21 @@ mod tests {
             let file = crate::wav::read(&std::fs::read(path).unwrap()).unwrap();
             let control = ReportControl::default();
             let mut reporter = Reporter::new(file.sample_rate);
+            let mut shown = 0;
             let started = Instant::now();
             for (index, block) in file.frames.chunks(480).enumerate() {
                 let (left, right): (Vec<f32>, Vec<f32>) =
                     block.iter().map(|x| (x[0], x[1])).unzip();
                 let at = index as f64 * 480.0 / f64::from(file.sample_rate);
-                reporter.hear(&control, Some(at), &left, &right);
+                reporter.hear(&control, Some(at), true, &left, &right);
+                shown += usize::from(control.drift.load(Ordering::Relaxed) != 0.0);
             }
             let load =
                 started.elapsed().as_secs_f32() * file.sample_rate / file.frames.len() as f32;
-            reporter.hear(&control, None, &[0.0], &[0.0]);
+            reporter.hear(&control, None, false, &[0.0], &[0.0]);
             let said = control.news();
-            println!("{path}: {:.2}% load, {} held notes: {said:?}", 100.0 * load, reporter.notes);
+            let shown = 480.0 * shown as f32 / file.sample_rate;
+            println!("{path}: {:.2}% load, off for {shown:.1} s: {said:?}", 100.0 * load);
         }
     }
 }

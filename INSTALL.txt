@@ -43,7 +43,9 @@ USE
   the sound.
 - Click "Tuner" at the top to open the tuner, and again to stop it. It knows the strings
   of common tunings, can go by another A than 440 Hz, and mutes the plugin while its
-  page is open. On the other pages it goes on at the top.
+  page is open. On the other pages it goes on at the top. While it is off, its
+  button turns red and tells how far your strings are off, once several held
+  notes in a row were. Bends, vibrato and chords don't count.
 - Click an effect's name to switch it on or off.
 - Drag a knob up or down. Hold Shift for fine steps, double-click to reset,
   or use the mouse wheel. Click the value below a knob to type one or choose

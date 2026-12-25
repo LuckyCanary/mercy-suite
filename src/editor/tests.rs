@@ -1225,6 +1225,19 @@ fn every_effect_is_in_one_group_with_all_its_settings() {
 }
 
 #[test]
+fn strings_out_of_tune_show_in_the_tuners_place() {
+    let mut window = Window::with_host();
+    window.editor.params.report.drift.store(-22.4, Ordering::Relaxed);
+    let texts = window.texts();
+    let (_, sign) = texts.iter().find(|(text, _)| text == "22 cents flat").expect("the sign");
+    for (text, place) in &texts {
+        assert!(place == sign || !place.intersects(*sign), "it touches {text}");
+    }
+    window.click(sign.center());
+    assert!(window.editor.tuner.is_open && window.editor.meters.is_tuning());
+}
+
+#[test]
 fn the_tuner_only_shows_once_clicked() {
     let mut window = Window::new();
     let shows_note = |window: &mut Window| {

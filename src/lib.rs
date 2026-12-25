@@ -259,7 +259,9 @@ impl Plugin for Eightfold {
             let transport = context.transport();
             let is_recording = transport.playing && transport.recording;
             let recording = transport.pos_seconds().filter(|_| is_recording);
-            self.reporter.hear(&self.params.report, recording, left, right);
+            // The tuner tells better itself, and tuning isn't playing out of tune.
+            let is_watched = self.editor_state.is_open() && !self.meters.is_tuning();
+            self.reporter.hear(&self.params.report, recording, is_watched, left, right);
         }
         let sidechain = aux.inputs.first().and_then(|voice| match voice.as_slice_immutable() {
             [left, right] => Some([&**left, &**right]),
