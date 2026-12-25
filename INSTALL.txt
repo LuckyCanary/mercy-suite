@@ -42,7 +42,7 @@ USE
   or use the mouse wheel. Click the value below a knob to type one or choose
   from a list, and right-click the knob for a menu.
 - Knobs can move by themselves. Right-click any effect's knob or switch and
-  pick what moves it: two LFOs, how loud you play (Envelope), each picked note
+  pick what moves it: two LFOs, whose wave you can draw, how loud you play (Envelope), each picked note
   (Note), how high it is (Pitch), or one of eight macros. Drag the amount in
   that menu to set how far, to the left for the other way. The ring around the
   knob shows the range, the dot where it is now.

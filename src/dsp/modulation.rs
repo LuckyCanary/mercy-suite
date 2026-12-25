@@ -7,6 +7,7 @@ use super::onsets::Onsets;
 use super::pitch::tracker::Tracker;
 use super::smooth::Smooth;
 use super::stages::EffectSettings;
+use super::tremolo::STEPS;
 use super::triggers::{OnLayer, Sight, TRIGGERS, TriggerSettings, Triggers, presence};
 use super::{db_to_gain, keep, lerp};
 
@@ -88,6 +89,38 @@ pub enum LfoWave {
     Hold,
     /// The same, gliding from one to the next.
     Drift,
+    /// The drawn steps, one after the other.
+    Steps,
+    /// The same as points of a curve.
+    Curve,
+}
+
+impl LfoWave {
+    /// Its level in a cycle at `phase`, from 0 to 1, or nothing if every cycle is another.
+    pub fn at(self, phase: f32, drawn: &[f32; STEPS]) -> Option<f32> {
+        Some(match self {
+            Self::Sine => (TAU * phase).sin(),
+            Self::Triangle => 1.0 - 4.0 * ((phase + 0.25).fract() - 0.5).abs(),
+            Self::Rise => 2.0 * phase - 1.0,
+            Self::Fall => 1.0 - 2.0 * phase,
+            Self::Square => {
+                if phase < 0.5 {
+                    1.0
+                } else {
+                    -1.0
+                }
+            }
+            Self::Steps => drawn[(phase * STEPS as f32) as usize % STEPS],
+            Self::Curve => {
+                // Each point is in the middle of its step.
+                let place = phase * STEPS as f32 + STEPS as f32 - 0.5;
+                let step = place as usize;
+                let round = 0.5 - 0.5 * (PI * place.fract()).cos();
+                lerp(drawn[step % STEPS], drawn[(step + 1) % STEPS], round)
+            }
+            Self::Hold | Self::Drift => return None,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -100,6 +133,8 @@ pub enum LfoRate {
 #[derive(Clone)]
 pub struct LfoSettings {
     pub wave: LfoWave,
+    /// For the waves that are drawn, from -1 to 1.
+    pub drawn: [f32; STEPS],
     pub rate: LfoRate,
 }
 
@@ -167,21 +202,12 @@ impl Lfo {
             }
         };
         let phase = self.position.rem_euclid(1.0) as f32;
-        self.glide.set(match settings.wave {
-            LfoWave::Sine => (TAU * phase).sin(),
-            LfoWave::Triangle => 1.0 - 4.0 * ((phase + 0.25).fract() - 0.5).abs(),
-            LfoWave::Rise => 2.0 * phase - 1.0,
-            LfoWave::Fall => 1.0 - 2.0 * phase,
-            LfoWave::Square => {
-                if phase < 0.5 {
-                    1.0
-                } else {
-                    -1.0
-                }
-            }
-            LfoWave::Hold => self.random(0),
-            LfoWave::Drift => lerp(self.random(0), self.random(1), 0.5 - 0.5 * (PI * phase).cos()),
+        let level = settings.wave.at(phase, &settings.drawn).unwrap_or_else(|| {
+            let round = 0.5 - 0.5 * (PI * phase).cos();
+            let later = if settings.wave == LfoWave::Drift { round } else { 0.0 };
+            lerp(self.random(0), self.random(1), later)
         });
+        self.glide.set(level);
         self.glide.advance(count)
     }
 

@@ -803,7 +803,7 @@ pub const LFO: Help = Help {
         ("Sync", "Follows the song's tempo."),
         (
             "Shape",
-            "The shape of the wave. Random jumps to a new place each time, Drift glides there.",
+            "The shape of the wave. Random jumps to a new place each time, Drift glides there. Draw your own beside it.",
         ),
         ("Length", "How long one wave lasts in the song."),
         ("Rate", "How fast the wave is."),

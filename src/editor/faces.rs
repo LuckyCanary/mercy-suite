@@ -119,7 +119,9 @@ pub fn limiter(p: &LimiterParams) -> Face<'_> {
 
 pub fn lfo(p: &LfoParams) -> Face<'_> {
     let face = Face::default().chip("Sync", &p.sync).knob("Shape", &p.shape);
-    if p.sync.value() { face.knob("Length", &p.length) } else { face.knob("Rate", &p.rate) }
+    let face =
+        if p.sync.value() { face.knob("Length", &p.length) } else { face.knob("Rate", &p.rate) };
+    Face { aside: 2, ..face }
 }
 
 pub fn follower(p: &FollowerParams) -> Face<'_> {

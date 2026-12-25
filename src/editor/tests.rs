@@ -873,6 +873,22 @@ fn a_value_can_be_typed_and_the_keyboard_is_given_back() {
 }
 
 #[test]
+fn drawing_on_an_lfo_turns_its_shape_into_a_curve() {
+    let mut window = Window::with_host();
+    window.show(Page::Motion);
+    let shape = |window: &Window| window.editor.params.layers[0].sources.lfo1.shape.to_string();
+    let steps = |window: &Window| window.editor.params.layers[0].sources.lfo1.steps();
+    let sine = steps(&window);
+    // On the last bar of the first card, near the top.
+    window.click(pos2(309.0, 168.0));
+    assert_eq!(shape(&window), "Drawn curve");
+    let drawn = steps(&window);
+    assert!(drawn[15] > 0.5, "{drawn:?}");
+    let apart = drawn[..15].iter().zip(&sine).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    assert!(apart < 0.01, "the rest is the sine it was");
+}
+
+#[test]
 fn choices_open_as_a_list() {
     let mut window = Window::with_host();
     window.select(Stage::Drive);

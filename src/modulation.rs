@@ -12,7 +12,7 @@ use crate::dsp::modulation::{
     FollowerSettings, LfoRate, LfoSettings, LfoWave, MACROS, MovedKnobs, NoteSettings, Source,
     SourceSettings, Values,
 };
-use crate::dsp::{EffectSettings, Stage};
+use crate::dsp::{EffectSettings, STEPS, Stage};
 use crate::params::{EffectParams, decibels, milliseconds, percent, rate, stage_prefix};
 use crate::triggers::TriggersParams;
 
@@ -280,10 +280,19 @@ pub struct SourceParams {
     pub note: NoteParams,
 }
 
+/// One step of a wave the user draws. Its id ends in its number, from 1.
+#[derive(Params)]
+pub struct LfoStep {
+    #[id = "d"]
+    pub value: FloatParam,
+}
+
 #[derive(Params)]
 pub struct LfoParams {
     #[id = "sh"]
     pub shape: EnumParam<LfoShape>,
+    #[nested(array)]
+    pub drawn: [LfoStep; STEPS],
     #[id = "sy"]
     pub sync: BoolParam,
     #[id = "rt"]
@@ -384,6 +393,12 @@ pub enum LfoShape {
     Hold,
     #[id = "drift"]
     Drift,
+    #[id = "steps"]
+    #[name = "Drawn steps"]
+    Steps,
+    #[id = "curve"]
+    #[name = "Drawn curve"]
+    Curve,
 }
 
 impl LfoShape {
@@ -396,6 +411,8 @@ impl LfoShape {
             Self::Square => LfoWave::Square,
             Self::Hold => LfoWave::Hold,
             Self::Drift => LfoWave::Drift,
+            Self::Steps => LfoWave::Steps,
+            Self::Curve => LfoWave::Curve,
         }
     }
 }
@@ -465,15 +482,38 @@ impl LfoParams {
     fn new(name: &str) -> Self {
         Self {
             shape: EnumParam::new(format!("{name} Shape"), LfoShape::Sine),
+            drawn: std::array::from_fn(|step| {
+                // Something to hear and to change when a drawn shape is chosen.
+                let sine = (std::f32::consts::TAU * (step as f32 + 0.5) / STEPS as f32).sin();
+                let range = FloatRange::Linear { min: -1.0, max: 1.0 };
+                let level = (100.0 * sine).round() / 100.0;
+                let value = FloatParam::new(format!("{name} Step {}", step + 1), level, range)
+                    .with_unit("%")
+                    .with_value_to_string(formatters::v2s_f32_percentage(0))
+                    .with_string_to_value(formatters::s2v_f32_percentage());
+                LfoStep { value }
+            }),
             sync: BoolParam::new(format!("{name} Sync"), false),
             rate: rate(&format!("{name} Rate"), 1.0, 0.02, 20.0),
             length: EnumParam::new(format!("{name} Length"), LfoLength::Bar),
         }
     }
 
+    /// The steps as drawn, or those that come closest to the shape, from -1 to 1.
+    pub fn steps(&self) -> [f32; STEPS] {
+        let LfoSettings { wave, drawn, .. } = self.settings();
+        if matches!(wave, LfoWave::Steps | LfoWave::Curve) {
+            return drawn;
+        }
+        std::array::from_fn(|step| {
+            wave.at((step as f32 + 0.5) / STEPS as f32, &drawn).unwrap_or(0.0)
+        })
+    }
+
     fn settings(&self) -> LfoSettings {
         LfoSettings {
             wave: self.shape.value().wave(),
+            drawn: self.drawn.each_ref().map(|step| step.value.value()),
             rate: if self.sync.value() {
                 LfoRate::Beats(self.length.value().beats())
             } else {
@@ -640,6 +680,21 @@ mod tests {
                     let time = cycle as f32 + (2 * index + 1) as f32 / 8.0;
                     assert_near(at(&values, time), expected, 0.03);
                 }
+            }
+        }
+
+        // One high step among low ones, held or as the top of a hill.
+        let mut drawn = vec![("la_rt".to_owned(), 1.0), ("la_sh".to_owned(), 7.0)];
+        drawn.extend(
+            (1..=16).map(|step| (format!("la_d_{step}"), if step == 5 { 1.0 } else { -0.5 })),
+        );
+        for (shape, beside) in [(7.0, 1.0), (8.0, 0.75)] {
+            drawn[1].1 = shape;
+            let knobs: Vec<(&str, f32)> = drawn.iter().map(|(id, x)| (id.as_str(), *x)).collect();
+            let values = follow(&with(&knobs), Source::Lfo1, &silence);
+            for (step, expected) in [(4.5, 1.0), (4.8, beside), (2.5, -0.5), (15.9, -0.5)] {
+                assert_near(at(&values, step / 16.0), expected, 0.12);
+                assert_near(at(&values, 1.0 + step / 16.0), expected, 0.12);
             }
         }
 

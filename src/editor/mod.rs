@@ -479,6 +479,12 @@ impl EightfoldEditor {
                 if matches!(item, Item::Trim) {
                     level::draw(ui, hand, card.aside(rect), &self.meters, &params.trim.gain);
                 }
+                if let Item::Lfo(index) = item {
+                    let sources = &self.shown().sources;
+                    let lfo = [&sources.lfo1, &sources.lfo2][*index];
+                    let panel = Panel { ui, hand, color: theme::MOTION, on: true };
+                    steps::lfo(&panel, card.aside(rect), lfo);
+                }
                 if matches!(item, Item::Ranges) {
                     ranges::draw(ui, card.aside(rect), params);
                 }

@@ -6,10 +6,14 @@ use nice_plug::prelude::{EnumParam, FloatParam, IntParam, Param};
 use super::controls::{Kind, Panel, Setting};
 use super::theme;
 use crate::dsp::STEPS;
+use crate::modulation::{LfoParams, LfoShape};
 use crate::params::{GatePattern, SequencerParams, StepPattern, TremoloParams};
 
 const HINT: &str = "Draw the steps with the mouse. A built-in pattern is where you start, and \
                     turns into Drawn. Right-click a bar to put it back.";
+
+const LFO_HINT: &str = "Draw the wave with the mouse. A built-in shape is where you start, and turns \
+                        into a drawn one. Right-click a bar to put it in the middle.";
 
 /// A pattern as the window sees it, whatever its steps mean.
 struct Pattern<'a> {
@@ -20,6 +24,27 @@ struct Pattern<'a> {
     rest: f32,
     /// What turns a built-in pattern into a drawn one, or nothing if it is one.
     start: Vec<(Setting<'a>, f32)>,
+    hint: &'static str,
+}
+
+pub fn lfo(panel: &Panel, rect: Rect, params: &LfoParams) {
+    let knob = &params.drawn[0].value;
+    let start = match params.shape.value() {
+        LfoShape::Steps | LfoShape::Curve => Vec::new(),
+        LfoShape::Square | LfoShape::Hold => choose(&params.shape, LfoShape::Steps),
+        _ => choose(&params.shape, LfoShape::Curve),
+    };
+    draw(
+        panel,
+        rect,
+        Pattern {
+            knobs: params.drawn.each_ref().map(|step| &step.value),
+            shown: params.steps().iter().map(|step| knob.preview_normalized(*step)).collect(),
+            rest: knob.preview_normalized(0.0),
+            start,
+            hint: LFO_HINT,
+        },
+    );
 }
 
 pub fn tremolo(panel: &Panel, rect: Rect, params: &TremoloParams) {
@@ -33,6 +58,7 @@ pub fn tremolo(panel: &Panel, rect: Rect, params: &TremoloParams) {
             shown: steps.to_vec(),
             rest: 0.0,
             start: if is_drawn { Vec::new() } else { choose(&params.pattern, GatePattern::Drawn) },
+            hint: HINT,
         },
     );
 }
@@ -55,6 +81,7 @@ pub fn sequencer(panel: &Panel, rect: Rect, params: &SequencerParams) {
             shown: shown.map(|step| knob.preview_normalized(f32::from(*step))).collect(),
             rest: knob.preview_normalized(0.0),
             start,
+            hint: HINT,
         },
     );
 }
@@ -78,7 +105,7 @@ fn draw(panel: &Panel, rect: Rect, pattern: Pattern) {
 
     let id: Id = Setting::from(pattern.knobs[0]).id().with("steps");
     let response = ui.interact(rect, id, Sense::click_and_drag());
-    hand.notes.point(&response, Kind::Button, "Steps", HINT);
+    hand.notes.point(&response, Kind::Button, "Steps", pattern.hint);
     let pointer = response.hover_pos().or_else(|| response.interact_pointer_pos());
     let under = pointer.map(|at| {
         let step = (((at.x - rect.left()) / width).max(0.0) as usize).min(count - 1);
