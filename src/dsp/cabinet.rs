@@ -253,7 +253,7 @@ impl Microphone {
         let was_moving = self.shape.iter().any(|shape| !shape.is_settled());
         let [off_centre, lows_db, bite_db, air_db, top_octaves, level, distance] =
             self.shape.each_mut().map(|shape| shape.advance(frames.len()));
-        if !self.is_shaped || changes_box {
+        if !self.is_shaped {
             self.glides.iter_mut().for_each(Glide::reset);
         }
         let gains = [level, distance];
@@ -438,6 +438,7 @@ pub struct Cabinet {
     level: f32,
     /// Presence, low cut and bells.
     coefficients: [Coefficients; FILTERS],
+    glides: [Glide; FILTERS],
     filters: [[Svf; FILTERS]; 2],
     mics: [Microphone; 2],
     /// The second microphone while it can be heard, and how much of it.
@@ -462,6 +463,7 @@ impl Cabinet {
             presence: Smooth::new(sample_rate, 30.0),
             level: 1.0,
             coefficients: [Coefficients::default(); FILTERS],
+            glides: Default::default(),
             filters: Default::default(),
             mics: std::array::from_fn(|_| Microphone::new(sample_rate)),
             second_mic: None,
@@ -475,7 +477,8 @@ impl Cabinet {
         }
     }
 
-    fn aim(&mut self, kind: CabinetKind, presence_db: f32) {
+    /// Works out the filters, and returns them once the level is set.
+    fn aim(&mut self, kind: CabinetKind, presence_db: f32) -> [Coefficients; FILTERS] {
         let rate = self.sample_rate;
         let v = kind.voicing();
         let shapes = [
@@ -483,13 +486,11 @@ impl Cabinet {
             Coefficients::high_pass(rate, v.low_hz, v.low_q),
         ];
         let bells = v.bells.map(|[hz, q, db]| Coefficients::bell(rate, hz, q, db));
-        let all = shapes.into_iter().chain(bells);
-        for (coefficients, shape) in self.coefficients.iter_mut().zip(all) {
-            *coefficients = shape;
-        }
+        let mut all = shapes.into_iter().chain(bells);
         self.level = v.level;
         self.kind = Some(kind);
         self.shaped_for = presence_db;
+        std::array::from_fn(|_| all.next().unwrap_or_default())
     }
 
     pub fn shape_built_in(
@@ -500,19 +501,37 @@ impl Cabinet {
         blend: f32,
         frames: &mut [Frame],
     ) {
-        // A different cabinet is a different box: it changes at once, as switching one would.
+        let (is_first, before) = (self.kind.is_none(), self.level);
         let changes_box = self.kind != Some(kind);
+        let mut wanted = None;
         if changes_box || (presence_db - self.shaped_for).abs() > 0.05 {
-            self.aim(kind, presence_db);
+            let shapes = self.aim(kind, presence_db);
+            for ((glide, now), shape) in self.glides.iter_mut().zip(self.coefficients).zip(shapes) {
+                glide.reset();
+                glide.aim(if is_first { shape } else { now }, frames.len());
+                glide.aim(shape, frames.len());
+            }
+            wanted = Some(shapes);
         }
-        for frame in &mut *frames {
+        // Another box takes its place within a block, which is quick but doesn't click.
+        let before = if is_first { self.level } else { before };
+        let count = frames.len() as f32;
+        for (index, frame) in frames.iter_mut().enumerate() {
+            let level = lerp(before, self.level, (index + 1) as f32 / count);
+            if wanted.is_some() {
+                for (now, glide) in self.coefficients.iter_mut().zip(&mut self.glides) {
+                    *now = glide.next();
+                }
+            }
             for (sample, filters) in frame.iter_mut().zip(&mut self.filters) {
                 *sample = filters
                     .iter_mut()
                     .zip(&self.coefficients)
-                    .fold(self.level * *sample, |sound, (filter, c)| filter.process(c, sound));
+                    .fold(level * *sample, |sound, (filter, c)| filter.process(c, sound));
             }
         }
+
+        self.coefficients = wanted.unwrap_or(self.coefficients);
 
         let top_hz = kind.voicing().top_hz;
         let (first, second) = mics;

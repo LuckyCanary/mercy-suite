@@ -154,8 +154,11 @@ struct Voice<E: Effect> {
     fader: Fader,
     /// How much of the effect is heard. Follows `fader`, but stays up while the effect rings out.
     heard: Fader,
-    /// What it was set to when it was last on, so other settings don't bend what rings out.
+    /// What it was set to when it was last on, so other settings don't bend what fades or rings
+    /// out. Files in there are never freed here, as the parameters hold them for longer.
     last: Option<E::Settings>,
+    /// Whether it rings out once it is switched off.
+    rings: bool,
     /// How long it has been ringing out, and how much of that it was silent, in seconds.
     ringing: f32,
     silent: f32,
@@ -177,6 +180,7 @@ impl<E: Effect> Voice<E> {
             fader: Fader::new(sample_rate),
             heard: Fader::new(sample_rate),
             last: None,
+            rings: false,
             ringing: 0.0,
             silent: 0.0,
         }
@@ -212,18 +216,18 @@ impl<E: Effect> Voice<E> {
         self.fader.set(on);
         let mut settings = settings;
         let mut last = None;
-        if let Some(gap) = E::RINGS_OUT {
-            if on {
-                self.last = (rings && E::dies_away(settings)).then(|| settings.clone());
-                (self.ringing, self.silent) = (0.0, 0.0);
-            } else {
-                last = self.last.take().filter(|_| !held && self.silent <= gap);
-            }
+        if on {
+            self.last = Some(settings.clone());
+            self.rings = rings && E::RINGS_OUT.is_some() && E::dies_away(settings);
+            (self.ringing, self.silent) = (0.0, 0.0);
+        } else {
+            last = self.last.take();
+            self.rings &= !held && E::RINGS_OUT.is_some_and(|gap| self.silent <= gap);
         }
         if let Some(last) = &last {
             settings = last;
         }
-        self.heard.set(on || last.is_some());
+        self.heard.set(on || self.rings);
         if self.is_off() {
             return;
         }
@@ -255,7 +259,7 @@ impl<E: Effect> Voice<E> {
                 *mixed += heard * *wet;
             }
         }
-        if last.is_some() {
+        if !on {
             self.ringing += seconds;
             // While it still fades, the sound at its end is in there too.
             let is_silent = loudest < SILENT && self.fader.is_off();
@@ -301,7 +305,8 @@ impl<E: Effect> Slot<E> {
         if self.changing > 0.0
             && let Some(old) = &mut self.old
         {
-            let last = self.voice.last.as_ref().filter(|_| on && !held && rings);
+            let last =
+                self.voice.last.as_ref().filter(|_| on && !held && rings && self.voice.rings);
             if last.is_none_or(|last| E::is_same(last, settings)) {
                 self.changing -= seconds;
             } else if old.is_off() {

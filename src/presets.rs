@@ -2609,6 +2609,193 @@ pub(crate) mod report {
         params.set_chain(0, sound.copies(), sound.assignments());
     }
 
+    /// One chain through a whole evening: from sound to sound without a pause, in buffers of any
+    /// size, with the looper at work, and quiet again in the end.
+    fn play_session(seed: u32, rate: f32, changes: usize) {
+        use crate::dsp::looper::{Command, LoopControl};
+        let mut state = seed;
+        let mut random = |below: usize| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as usize % below
+        };
+        let sounds: Vec<Sound> =
+            PRESETS.iter().map(Sound::from).chain(EFFECT_PRESETS.iter().map(alone)).collect();
+        let params = EightfoldParams::default();
+        let mut chain = Chain::new(rate);
+        params.attach(chain.publisher(rate));
+        let control = std::sync::Arc::new(LoopControl::default());
+        chain.attach_looper(control.clone());
+
+        let mut time = 0usize;
+        // A pluck every third of a second, up and down two octaves.
+        let mut pluck = move || {
+            let every = (rate / 3.0) as usize;
+            let (index, at) = (time / every, (time % every) as f32 / rate);
+            time += 1;
+            let hz = 82.4 * ((index * 7 % 25) as f32 / 12.0).exp2();
+            0.4 * (at / 0.002).min(1.0)
+                * (-5.0 * at).exp()
+                * (1..=5)
+                    .map(|h| {
+                        (std::f32::consts::TAU * (hz * at * h as f32).fract()).sin() / h as f32
+                    })
+                    .sum::<f32>()
+        };
+        let mut play = |chain: &mut Chain, samples: usize, loud: bool, size: usize| {
+            let mut left: Vec<f32> =
+                (0..samples).map(|_| if loud { pluck() } else { 0.0 }).collect();
+            let mut right = left.clone();
+            for (left, right) in left.chunks_mut(size).zip(right.chunks_mut(size)) {
+                chain.process(&params.settings(120.0), left, right, None);
+            }
+            left.extend(right);
+            left
+        };
+        let mut name = String::new();
+        for change in 0..changes {
+            let before = std::mem::replace(&mut name, sounds[random(sounds.len())].name.clone());
+            let sound = sounds.iter().find(|sound| sound.name == name).unwrap();
+            chain.change_sound(0);
+            set(&params, sound);
+            if random(3) == 0 {
+                let commands = [Command::Record, Command::Record, Command::Stop, Command::Undo];
+                control.send(commands[random(4)]);
+            }
+            let samples = (rate * [0.005, 0.03, 0.2, 0.7][random(4)]) as usize;
+            let size = [1, 17, 64, 480, 2_048][random(5)];
+            let output = play(&mut chain, samples, true, size);
+            let peak = output.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+            assert!(
+                output.iter().all(|x| x.is_finite()) && peak < 16.0,
+                "{peak} at change {change} of seed {seed}, from {before} to {name}"
+            );
+        }
+        control.send(Command::Clear);
+        chain.change_sound(0);
+        let quiet = Sound::parse("Quiet".to_owned(), "dl_on 0\nrv_on 0\n");
+        set(&params, &quiet);
+        play(&mut chain, (26.0 * rate) as usize, false, 512);
+        let left = play(&mut chain, 4_800, false, 512);
+        let peak = left.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+        assert!(peak < 1e-4, "{peak} is left after seed {seed}, last {name}");
+    }
+
+    /// A held chord over two seconds of each of two sounds.
+    fn change_over_a_chord(before: &Sound, after: &Sound) -> Vec<f32> {
+        let chord = |i: usize| {
+            [110.0f32, 164.8, 220.0, 277.2]
+                .map(|hz| 0.1 * (std::f32::consts::TAU * (hz * i as f32 / RATE).fract()).sin())
+                .iter()
+                .sum::<f32>()
+        };
+        let params = EightfoldParams::default();
+        let mut chain = Chain::new(RATE);
+        params.attach(chain.publisher(RATE));
+        let mut output = Vec::new();
+        for sound in [before, after] {
+            chain.change_sound(0);
+            set(&params, sound);
+            let start = output.len();
+            let mut left: Vec<f32> = (start..start + 2 * RATE as usize).map(chord).collect();
+            let mut right = left.clone();
+            for (left, right) in left.chunks_mut(256).zip(right.chunks_mut(256)) {
+                chain.process(&params.settings(120.0), left, right, None);
+            }
+            output.extend(left);
+        }
+        output
+    }
+
+    /// The most the sound bends from one sample to the next, which a click does far more.
+    fn roughest(sound: &[f32]) -> f32 {
+        let bends = sound.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs());
+        bends.fold(1e-4, f32::max)
+    }
+
+    #[test]
+    fn effects_leave_with_a_sound_without_a_click() {
+        // From a synth voice, a pitch, a cabinet and a delay to sounds that set them differently.
+        for (before, after) in [
+            ("Synth Pluck", "Robot Voice"),
+            ("Endless Rise", "Freeze Pad"),
+            ("Funk Clean", "Blooming Hall"),
+            ("Talking Guitar", "American Clean"),
+            ("Dotted Echoes", "Freeze Pad"),
+        ] {
+            let find = |name: &str| {
+                Sound::from(PRESETS.iter().find(|preset| preset.name == name).unwrap())
+            };
+            let output = change_over_a_chord(&find(before), &find(after));
+            let second = RATE as usize;
+            let usual = roughest(&output[second..2 * second]);
+            let change = roughest(&output[2 * second - 64..2 * second + second / 10]);
+            assert!(
+                change < 1.5 * usual + 0.004,
+                "{change} from {before} to {after}, {usual} before"
+            );
+        }
+    }
+
+    /// How far a change of sound stands out: its loudest moment against those of the sound before
+    /// and after, and its roughest, over a held chord. The worst changes first.
+    #[test]
+    #[ignore = "prints numbers"]
+    fn change_report() {
+        let sounds: Vec<Sound> = PRESETS.iter().map(Sound::from).collect();
+        let half = RATE as usize;
+        let mut found = Vec::new();
+        for step in [1, 7, 23] {
+            for from in 0..sounds.len() {
+                let (before, after) = (&sounds[from], &sounds[(from + step) % sounds.len()]);
+                let output = change_over_a_chord(before, after);
+                let peak = |range: std::ops::Range<usize>| {
+                    output[range].iter().fold(1e-3f32, |most, x| most.max(x.abs()))
+                };
+                let rough = |range: std::ops::Range<usize>| roughest(&output[range]);
+                let (old, change, new) =
+                    (half..2 * half, 2 * half - 64..2 * half + half / 4, 3 * half..4 * half);
+                let louder = peak(change.clone()) / peak(old.clone()).max(peak(new.clone()));
+                let rougher = rough(change) / rough(old).max(rough(new));
+                found.push((db(louder * louder), db(rougher * rougher), &before.name, &after.name));
+            }
+        }
+        for (what, by) in [("louder", 0), ("rougher", 1)] {
+            found.sort_by(|a, b| [b.0, b.1][by].total_cmp(&[a.0, a.1][by]));
+            println!("{what}:");
+            for (louder, rougher, before, after) in &found[..14] {
+                println!(
+                    "  {louder:>5.1} dB louder {rougher:>5.1} dB rougher: {before} -> {after}"
+                );
+            }
+            let over = found.iter().filter(|x| [x.0, x.1][by] > 6.0).count();
+            println!("  {over} of {} by more than 6 dB", found.len());
+        }
+    }
+
+    #[test]
+    fn a_long_session_never_breaks() {
+        std::thread::scope(|threads| {
+            for (seed, rate) in [(1, 48_000.0), (2, 44_100.0), (3, 96_000.0)] {
+                threads.spawn(move || play_session(seed, rate, 60));
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "takes minutes"]
+    fn many_long_sessions_never_break() {
+        std::thread::scope(|threads| {
+            for thread in 0..6u32 {
+                threads.spawn(move || {
+                    for seed in 0..10 {
+                        let rate = [48_000.0, 44_100.0, 96_000.0][seed as usize % 3];
+                        play_session(100 * thread + seed + 10, rate, 200);
+                    }
+                });
+            }
+        });
+    }
+
     #[test]
     fn sounds_tell_how_late_they_play() {
         let latency = |sound: Option<&Sound>| {
