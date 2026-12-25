@@ -123,6 +123,8 @@ pub struct LoopControl {
     plays_opened: AtomicBool,
     /// Whether the loop was cleared since anyone asked.
     is_cleared: AtomicBool,
+    /// Whether the loop is another than when it was saved or opened.
+    is_changed: AtomicBool,
     sample_rate: AtomicF32,
     state: AtomicU8,
     /// In samples.
@@ -148,6 +150,7 @@ impl Default for LoopControl {
             is_opened: AtomicBool::new(false),
             plays_opened: AtomicBool::new(false),
             is_cleared: AtomicBool::new(false),
+            is_changed: AtomicBool::new(false),
             sample_rate: AtomicF32::new(0.0),
             state: AtomicU8::new(0),
             position: AtomicU32::new(0),
@@ -201,6 +204,8 @@ impl LoopControl {
         let frames = vec![[0.0; 2]; length];
         let copy = LoopCopy { frames, done: 0, undone: false, is_whole: false };
         *self.wanted.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(copy));
+        // What changes from here on isn't in it, or spoils it.
+        self.is_changed.store(false, Ordering::Relaxed);
         self.is_wanted.store(true, Ordering::Release);
     }
 
@@ -242,6 +247,16 @@ impl LoopControl {
     /// Has the next loop that is opened play right away.
     pub fn play_opened(&self) {
         self.plays_opened.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether something was added or taken out since the loop was saved or opened.
+    pub fn is_changed(&self) -> bool {
+        self.is_changed.load(Ordering::Relaxed)
+    }
+
+    /// Also for when saving it failed.
+    pub fn mark_changed(&self) {
+        self.is_changed.store(true, Ordering::Relaxed);
     }
 
     /// Whether the loop was cleared since this was last asked.
@@ -395,6 +410,7 @@ impl Looper {
             (Command::Stop, State::Playing | State::Adding) => self.state = State::Stopped,
             (Command::Undo, _) if self.has_added => {
                 self.undone = !self.undone;
+                self.note_change();
                 self.pending = false;
                 if self.state == State::Adding {
                     self.state = State::Playing;
@@ -445,6 +461,12 @@ impl Looper {
         self.playing.set(next == State::Playing);
     }
 
+    fn note_change(&self) {
+        if let Some(control) = &self.control {
+            control.mark_changed();
+        }
+    }
+
     fn add(&mut self) {
         if self.settled < self.length {
             // Too early for an addition of its own, so it joins the last, unless that is out.
@@ -458,6 +480,7 @@ impl Looper {
         self.pending = false;
         self.has_added = true;
         self.state = State::Adding;
+        self.note_change();
     }
 
     /// Takes a loop that was opened, once the one before has gone quiet.
@@ -474,6 +497,7 @@ impl Looper {
         let Ok(mut opened) = control.opened.try_lock() else { return };
         control.is_opened.store(false, Ordering::Relaxed);
         control.is_cleared.store(false, Ordering::Relaxed);
+        control.is_changed.store(false, Ordering::Relaxed);
         let Some(opened) = opened.as_mut() else { return };
         std::mem::swap(&mut self.tape, &mut opened.tape);
         for (peak, new) in control.peaks.iter().zip(&opened.peaks) {

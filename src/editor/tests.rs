@@ -2196,6 +2196,19 @@ fn a_loop_is_opened_and_comes_back_with_the_project() {
     };
     assert!(told(&mut window, "Comes back with the project"));
 
+    // What is added to it isn't in the file.
+    for _ in 0..2 {
+        own.control.send(Command::Record);
+        play(&mut looper, 5);
+    }
+    assert!(told(&mut window, "Changed since it was saved"));
+    own.control.send(Command::Undo);
+    play(&mut looper, 100);
+    own.control.ask_copy();
+    play(&mut looper, 5);
+    own.control.take_copy().unwrap().unwrap();
+    assert!(told(&mut window, "Comes back with the project"));
+
     // The project opened again, by a plugin that already runs or doesn't yet.
     let saved = params.serialize_fields();
     let again = EightfoldParams::default();

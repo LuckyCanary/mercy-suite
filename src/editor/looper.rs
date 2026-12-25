@@ -59,6 +59,7 @@ impl Saver {
             }
             Err(why) => {
                 self.message = why;
+                params.control.mark_changed();
                 false
             }
         }
@@ -213,6 +214,12 @@ pub fn draw(panel: &Panel, rect: Rect, params: &LooperParams, saver: &mut Saver)
         Status::Loading => {
             ui.request_repaint();
             tell("Opening...", theme::TEXT_WEAK);
+        }
+        Status::Ready if control.is_changed() => {
+            tell(
+                "Changed since it was saved. Save it again to bring it back like this.",
+                theme::WARNING,
+            );
         }
         Status::Ready => {
             tell(&format!("Comes back with the project, from {}", name()), theme::TEXT_WEAK);
