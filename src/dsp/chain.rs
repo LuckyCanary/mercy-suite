@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::copies::{Lines, Mailbox, Plan, Publisher};
+use super::crossover::{Crossover, Range};
 use super::layer::{Cycles, Heard, Layer, LayerSettings, Reduction};
 use super::limiter::{Limiter, LimiterSettings};
 use super::modulation::{MACROS, Values};
@@ -37,6 +38,8 @@ pub struct Settings {
 /// Layers that all play the same input, mixed into one limiter.
 pub struct Chain {
     input: Smooth,
+    /// Gives each layer the frequencies it hears.
+    crossover: Crossover,
     layers: [Layer; LAYERS],
     limiter: Limiter,
     output: Smooth,
@@ -70,6 +73,7 @@ impl Chain {
         let longest = limiter.latency() + layers[0].longest_latency();
         Self {
             input: Smooth::new(sample_rate, 20.0),
+            crossover: Crossover::new(sample_rate),
             layers,
             output: Smooth::new(sample_rate, 20.0),
             bypass: Fader::new(sample_rate),
@@ -235,10 +239,16 @@ impl Chain {
         let mut mix = [[0.0; 2]; BLOCK];
         let mix = &mut mix[..frames.len()];
         let Lines { played, voice, waiting, .. } = &mut self.lines;
-        let heard = Heard { frames, played, voice };
+        let ranges = settings.layers.each_ref().map(|layer| match layer.on {
+            true => layer.range,
+            false => Range::default(),
+        });
+        let mut ranged = [[[0.0; 2]; BLOCK]; LAYERS];
+        self.crossover.split(ranges, frames, &mut ranged);
         let any_solo = settings.layers.iter().any(|layer| layer.on && layer.solo);
         let layers = self.layers.iter_mut().zip(waiting);
-        for ((layer, waiting), settings) in layers.zip(&settings.layers) {
+        for (((layer, waiting), settings), ranged) in layers.zip(&settings.layers).zip(&ranged) {
+            let heard = Heard { frames: &ranged[..frames.len()], played, voice };
             let audible = !settings.mute && (settings.solo || !any_solo);
             layer.process(settings, audible, self.layer_latency, &heard, waiting, mix);
         }
@@ -259,6 +269,7 @@ impl Chain {
 
     pub fn reset(&mut self) {
         self.input.reset();
+        self.crossover.reset();
         for (layer, waiting) in self.layers.iter_mut().zip(&mut self.lines.waiting) {
             layer.reset(waiting);
         }

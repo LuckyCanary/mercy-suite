@@ -203,6 +203,24 @@ const MORE: &[(&str, &str, &str)] = &[
         "Shift Up by half a hertz to two, with this at 70% and Mix at 50%, is the endlessly rising flanger.",
     ),
     (
+        "Layer ranges",
+        "1 lowest",
+        "Give this the same value as the highest of another layer, and the two together sound like the original.",
+    ),
+    (
+        "Layer ranges",
+        "1 highest",
+        "For a bass, keep layer 1 clean below 200 Hz and drive layer 2 above it. The lows stay firm however hard the highs are driven.",
+    ),
+    ("Layer ranges", "2 lowest", "The counterpart of the first layer's highest."),
+    ("Layer ranges", "2 highest", "Set it when a third layer takes over the highs."),
+    (
+        "Layer ranges",
+        "3 lowest",
+        "Only the highs into a long reverb make a shimmer that never gets muddy.",
+    ),
+    ("Layer ranges", "3 highest", "Usually left open, so nothing is missing at the top."),
+    (
         "Trigger",
         "Level",
         "Set it between your soft and your hard playing. The bar on the right shows where you are now.",
@@ -689,6 +707,18 @@ pub const TRIM: Help = Help {
             "Output",
             "The level after everything else. Above 0 dB the sound can pass the limiter's ceiling.",
         ),
+    ],
+};
+
+pub const RANGES: Help = Help {
+    about: "Splits the guitar or bass between layers by frequency. Where two layers meet nothing is lost.",
+    controls: &[
+        ("1 lowest", "Layer 1 hears only what is above this. All the way down it hears all lows."),
+        ("1 highest", "Layer 1 hears only what is below this. All the way up it hears all highs."),
+        ("2 lowest", "Layer 2 hears only what is above this. All the way down it hears all lows."),
+        ("2 highest", "Layer 2 hears only what is below this. All the way up it hears all highs."),
+        ("3 lowest", "Layer 3 hears only what is above this. All the way down it hears all lows."),
+        ("3 highest", "Layer 3 hears only what is below this. All the way up it hears all highs."),
     ],
 };
 

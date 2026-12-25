@@ -94,6 +94,21 @@ pub fn trim(p: &TrimParams) -> Face<'_> {
     Face { aside: 3, ..face }
 }
 
+/// The names of each layer's lowest and highest frequency.
+const RANGE_NAMES: [[&str; 2]; crate::dsp::LAYERS] =
+    [["1 lowest", "1 highest"], ["2 lowest", "2 highest"], ["3 lowest", "3 highest"]];
+
+pub fn ranges(p: &EightfoldParams) -> Face<'_> {
+    let mut face = Face { aside: 5, ..Face::default() };
+    for (layer, [lowest, highest]) in p.layers.iter().zip(RANGE_NAMES) {
+        face = face.knob(lowest, &layer.mix.lowest).knob(highest, &layer.mix.highest);
+        if !layer.mix.on.value() {
+            face.idle.extend([lowest, highest]);
+        }
+    }
+    face
+}
+
 pub fn limiter(p: &LimiterParams) -> Face<'_> {
     Face::default()
         .chip("True peak", &p.true_peak)

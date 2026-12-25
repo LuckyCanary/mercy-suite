@@ -1172,6 +1172,38 @@ fn a_reverb_rings_out_unless_it_would_never_end() {
 }
 
 #[test]
+fn layers_with_ranges_add_up_to_the_original() {
+    let mut settings = all_off();
+    for (layer, (lowest, highest)) in settings.layers.iter_mut().zip([
+        (None, Some(200.0)),
+        (Some(200.0), Some(1_500.0)),
+        (Some(1_500.0), None),
+    ]) {
+        layer.on = true;
+        layer.delay.0 = false;
+        layer.reverb.0 = false;
+        layer.range = Range { lowest, highest };
+    }
+    for hz in [50.0, 200.0, 550.0, 1_500.0, 6_000.0] {
+        let level = tone_db(&run(&settings, sine(hz, 1.0)), hz);
+        assert_near(level, 0.0, 0.05, &format!("{hz} Hz in three layers"));
+    }
+    // Each on its own hears only its part, 24 dB less an octave away and 6 at the edge.
+    settings.layers[0].solo = true;
+    for (hz, expected) in [(50.0, 0.0), (200.0, -6.0), (800.0, -48.0)] {
+        assert_near(tone_db(&run(&settings, sine(hz, 1.0)), hz), expected, 1.0, "the lows alone");
+    }
+    // A layer that hears everything still fits the others.
+    settings.layers[0].solo = false;
+    settings.layers[0].range = Range::default();
+    settings.layers[1].mute = true;
+    settings.layers[2].range = Range { lowest: None, highest: None };
+    settings.layers[1].range = Range { lowest: Some(700.0), highest: None };
+    let level = tone_db(&run(&settings, sine(700.0, 1.0)), 700.0);
+    assert_near(level, 6.0, 0.1, "two whole layers");
+}
+
+#[test]
 fn reverb_freeze_holds_the_tail_and_shimmer_raises_it_an_octave() {
     let mut settings = all_off();
     settings.layers[0].reverb =

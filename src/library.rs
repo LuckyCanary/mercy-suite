@@ -22,7 +22,7 @@ use crate::presets::{Bank, EFFECT_PRESETS, PRESETS, Preset};
 const EXTENSION: &str = "preset";
 const LONGEST_NAME: usize = 60;
 /// Where a layer is heard beside the others, which is no part of its sound.
-const MIX_IDS: [&str; 4] = ["ly_on", "ly_pn", "ly_mt", "ly_so"];
+const MIX_IDS: [&str; 6] = ["ly_on", "ly_pn", "ly_mt", "ly_so", "ly_lo", "ly_hi"];
 
 /// What belongs to the instrument that is plugged in and not to any sound.
 const INSTRUMENT_ID: &str = "tm_gn";

@@ -18,7 +18,7 @@ use crate::dsp::{
     GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic,
     LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS,
     MOST_ALIGN_MS, ModulatorSettings, OctaveSettings, Order, PhaserKind, PhaserSettings, PitchKind,
-    PitchSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings, RingMode,
+    PitchSettings, Range, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings, RingMode,
     RotarySettings, RotarySpeed, STEPS, Scale, SequencerSettings, SplitSettings, Stage,
     SustainerSettings, SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings,
     VocoderSettings, Voice, WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings,
@@ -853,15 +853,15 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 75] = [
-    "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl", "vc_fm", "ps_p1", "ps_p2", "ps_p3", "ps_ls",
-    "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb",
-    "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2",
-    "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs",
-    "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm",
-    "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk",
-    "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_",
-    "at_", "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 77] = [
+    "ly_lo", "ly_hi", "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl", "vc_fm", "ps_p1", "ps_p2",
+    "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn",
+    "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty",
+    "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc",
+    "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt",
+    "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty",
+    "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr",
+    "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1036,6 +1036,17 @@ pub struct MixParams {
     pub mute: BoolParam,
     #[id = "ly_so"]
     pub solo: BoolParam,
+    #[id = "ly_lo"]
+    pub lowest: FloatParam,
+    #[id = "ly_hi"]
+    pub highest: FloatParam,
+}
+
+impl MixParams {
+    pub fn range(&self) -> Range {
+        let edge = |knob: &FloatParam, off: f32| Some(knob.value()).filter(|hz| !is_off(*hz, off));
+        Range { lowest: edge(&self.lowest, LOWEST_HZ), highest: edge(&self.highest, HIGHEST_HZ) }
+    }
 }
 
 /// The id of each effect's place in the order, and the effect's name, in the default order.
@@ -2600,6 +2611,7 @@ macro_rules! effects {
                 LayerSettings {
                     on: mix.on.value(),
                     level_db: mix.level.value(),
+                    range: mix.range(),
                     pan: mix.pan.value(),
                     mute: mix.mute.value(),
                     solo: mix.solo.value(),
@@ -2793,6 +2805,8 @@ impl LayerParams {
                 pan: panning(&layer("Pan")),
                 mute: BoolParam::new(layer("Mute"), false),
                 solo: BoolParam::new(layer("Solo"), false),
+                lowest: cut(&layer("Lowest"), LOWEST_HZ, HIGHEST_HZ, LOWEST_HZ),
+                highest: cut(&layer("Highest"), LOWEST_HZ, HIGHEST_HZ, HIGHEST_HZ),
             },
             sources: SourceParams::new(prefix),
             triggers: TriggersParams::new(prefix),

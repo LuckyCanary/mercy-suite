@@ -192,6 +192,12 @@ changed.
   effect does when they move in the order, when they hold a subchain, and when the reverb is frozen.
   A sound that has them on with other settings changes what still rings.
 
+- Layer ranges (`dsp/crossover.rs`): each layer can hear only part of the input by frequency. The edges
+  are fourth-order crossovers, so layers that meet at the same frequency add up to the original.
+  They turn the phase, so every layer also goes through the allpass of the edges of the others, whole
+  layers included. What notes are found by (triggers, the synth voice, the gate's key) is still the
+  whole guitar. Like the pan, a range belongs to the layer's place in the mix and not to its sound.
+
 - Test: `cargo test`. The tests measure the sound, run the window without a display, and fail if
   processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints
   the processor load. `tail_cost` (same way) compares it while playing, in the silence after and

@@ -33,7 +33,7 @@ use super::triggers::{Sight, TRIGGERS};
 use super::vocoder::VocoderSettings;
 use super::wah::WahSettings;
 use super::width::WidthSettings;
-use super::{BLOCK, Frame, Order, Stage, db_to_gain};
+use super::{BLOCK, Frame, Order, Range, Stage, db_to_gain};
 
 /// How a layer sits in the mix, and the switch and settings of the first of each effect. Its
 /// copies have their own [`Knobs`](super::copies::Knobs).
@@ -45,6 +45,8 @@ pub struct LayerSettings {
     pub pan: f32,
     pub mute: bool,
     pub solo: bool,
+    /// What it hears of the input.
+    pub range: Range,
     pub order: Order,
     pub sources: SourceSettings,
     /// How much of it its triggers let through, from 0 to 1.
@@ -89,6 +91,7 @@ pub struct Reduction {
 
 /// What every layer hears.
 pub struct Heard<'a> {
+    /// What the layer hears, by its range.
     pub frames: &'a [Frame],
     /// The input in mono, for the swell to find notes by and the synth voice to find their pitch.
     /// After compression and drive notes hardly stand out, and their pitch is harder to tell.
@@ -308,11 +311,14 @@ impl Layer {
     /// Whether an effect that can sound on forever is on, or a source may switch one on.
     pub fn rings(&self, settings: &LayerSettings) -> bool {
         let endless = |copy: &EffectCopy| {
-            copy.on && matches!(copy.knobs.stage(), Stage::Delay | Stage::Reverb)
+            let is_heard = copy.on || !copy.slot.get().is_off();
+            is_heard && matches!(copy.knobs.stage(), Stage::Delay | Stage::Reverb)
         };
         settings.on
             && (settings.delay.0
                 || settings.reverb.0
+                || !self.slots.delay.is_off()
+                || !self.slots.reverb.is_off()
                 || self.is_moved(settings)
                 || self.copies.iter().any(endless))
     }

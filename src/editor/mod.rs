@@ -13,6 +13,7 @@ mod level;
 mod manual;
 mod meters;
 mod modulation;
+mod ranges;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -81,6 +82,8 @@ enum Page {
 #[derive(Clone, Copy)]
 enum Item {
     Trim,
+    /// The frequencies each layer hears.
+    Ranges,
     Limiter,
     /// The first or second LFO.
     Lfo(usize),
@@ -99,7 +102,7 @@ impl Item {
             Item::Envelope => Some(Source::Envelope),
             Item::Note => Some(Source::Note),
             Item::Trigger(index) => Some(Source::ALL[Source::Trigger1 as usize + index]),
-            Item::Trim | Item::Limiter | Item::Macros => None,
+            Item::Trim | Item::Ranges | Item::Limiter | Item::Macros => None,
         }
     }
 }
@@ -127,7 +130,9 @@ impl Page {
     fn hint(self) -> &'static str {
         match self {
             Page::Chain => "The effects of the layer, in the order they play.",
-            Page::Levels => "Sets the gain for your guitar, and the level and limiter at the end.",
+            Page::Levels => {
+                "Sets the gain for your guitar, what each layer hears of it, and the limiter at the end."
+            }
             Page::Motion => "What moves knobs for you: waves, your playing and macros.",
             Page::Triggers => "Switch effects by how and what you play.",
         }
@@ -135,11 +140,11 @@ impl Page {
 
     /// The page's cards, row by row.
     fn rows(self) -> &'static [&'static [Item]] {
-        use Item::{Envelope, Lfo, Limiter, Macros, Note, Trigger, Trim};
+        use Item::{Envelope, Lfo, Limiter, Macros, Note, Ranges, Trigger, Trim};
         match self {
             // It has tiles of its own.
             Page::Chain => &[],
-            Page::Levels => &[&[Trim], &[Limiter]],
+            Page::Levels => &[&[Trim], &[Ranges], &[Limiter]],
             // What they move goes below them.
             Page::Motion => &[&[Lfo(0), Lfo(1), Envelope, Note], &[Macros]],
             Page::Triggers => &[&[Trigger(0)], &[Trigger(1)], &[Trigger(2)]],
@@ -456,6 +461,9 @@ impl EightfoldEditor {
                 if matches!(item, Item::Trim) {
                     level::draw(ui, hand, card.aside(rect), &self.meters, &params.trim.gain);
                 }
+                if matches!(item, Item::Ranges) {
+                    ranges::draw(ui, card.aside(rect), params);
+                }
                 if let Item::Trigger(index) = item {
                     let trigger = self.shown().triggers.all()[*index];
                     let sight = self.meters.trigger(*index);
@@ -496,6 +504,7 @@ impl EightfoldEditor {
                         let trigger = self.shown().triggers.all()[index];
                         (source_name(source), &help::TRIGGER, faces::trigger(trigger))
                     }
+                    Item::Ranges => ("Layer ranges", &help::RANGES, faces::ranges(params)),
                     _ => ("Trim", &help::TRIM, faces::trim(&params.trim)),
                 };
                 Card {
@@ -775,7 +784,13 @@ impl EightfoldEditor {
             );
             // So that it can't be forgotten behind another tab.
             let in_use = match page {
-                Page::Levels => self.params.limiter.on.value(),
+                Page::Levels => {
+                    let mut mixes = self.params.layers.iter().map(|layer| &layer.mix);
+                    let is_ranged = |mix: &crate::params::MixParams| {
+                        mix.on.value() && mix.range() != crate::dsp::Range::default()
+                    };
+                    self.params.limiter.on.value() || mixes.any(is_ranged)
+                }
                 Page::Motion => !self.params.assignments(self.layer).is_empty(),
                 Page::Triggers => {
                     let mut own = self.params.assignments(self.layer).into_iter();

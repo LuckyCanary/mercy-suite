@@ -248,6 +248,7 @@ pub fn articles() -> &'static [Article] {
         };
         let cards = [
             card(Topic::Start, "Trim", &help::TRIM),
+            card(Topic::Start, "Layer ranges", &help::RANGES),
             card(Topic::Start, "Limiter", &help::LIMITER),
             card(Topic::Movement, "LFO", &help::LFO),
             card(Topic::Movement, "Envelope", &help::ENVELOPE),

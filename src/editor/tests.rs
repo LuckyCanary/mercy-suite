@@ -955,6 +955,7 @@ fn every_control_is_explained() {
     }
     explained(&help::MACROS, faces::macros(&params.macros), "Macros");
     explained(&help::TRIM, faces::trim(&params.trim), "Trim");
+    explained(&help::RANGES, faces::ranges(&params), "Layer ranges");
     explained(&help::LIMITER, faces::limiter(&params.limiter), "Limiter");
 }
 
