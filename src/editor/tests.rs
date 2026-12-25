@@ -1,6 +1,7 @@
 //! Runs the window without a display.
 
 mod canvas;
+mod mix;
 mod takes;
 
 use std::sync::Mutex;

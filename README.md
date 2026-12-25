@@ -265,6 +265,14 @@ changed.
   (`editor/steps.rs`). The steps are parameters, so automation, presets and undo know them. Drawing on
   a built-in pattern copies it into the steps first and changes the pattern to Drawn.
 
+- Mercy Mix (`mix/`, its window in `editor/mix.rs`) is a third plugin in the same file. All plugins on
+  tracks join one list in the process (`Tracks`), so each window can show and set every track. That
+  can't work where a host runs plugins in processes of their own. A level isn't a parameter, since only
+  a plugin's own window can move its parameters, but part of the state. It is measured before that
+  level and set behind everything, so Balance can be clicked again without measuring anew. Balance
+  goes by loudness and role; the peak of the sum is a guess (`sum_peak_db`) that a test holds against
+  real sums. Mercy Notes isn't in the list, as other effects follow it.
+
 - Test: `cargo test`. The tests measure the sound, run the window without a display, and fail if
   processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints
   the processor load. `tail_cost` (same way) compares it while playing, in the silence after and

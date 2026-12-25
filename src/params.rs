@@ -29,6 +29,7 @@ use crate::dsp::{
     WahSettings, Wave, WidthKind, WidthSettings, convolver, on_heap,
 };
 use crate::files::{self, FileSlot};
+use crate::mix::Track;
 use crate::modulation::{
     Assignment, KnobMoves, LfoLength, MacroParams, MovedEffect, SourceParams, Target, copy_number,
     read_assignments, write_assignments,
@@ -43,6 +44,8 @@ pub struct EightfoldParams {
     pub bypass: BoolParam,
     pub trim: TrimParams,
     pub auto_level: AutoLevelParams,
+    /// Its place in Mercy Mix.
+    pub track: Arc<Track>,
     pub limiter: LimiterParams,
     pub looper: LooperParams,
     pub tempo: TempoParams,
@@ -858,6 +861,7 @@ fn files_key(layer: usize) -> String {
 
 /// Where the file of the loop is.
 const AUTO_LEVEL_KEY: &str = "auto_level";
+const TRACK_KEY: &str = "track";
 const LOOP_KEY: &str = "loop_file";
 pub const LOOP_FILE: &str = "lp_f1";
 
@@ -949,6 +953,7 @@ unsafe impl Params for EightfoldParams {
             .chain([
                 (LOOP_KEY.to_owned(), files::write([&*self.looper.file])),
                 (AUTO_LEVEL_KEY.to_owned(), self.auto_level.save()),
+                (TRACK_KEY.to_owned(), self.track.save()),
             ])
             .collect()
     }
@@ -979,6 +984,7 @@ unsafe impl Params for EightfoldParams {
         }
         all.publish(&self.layers);
         drop(all);
+        self.track.restore(saved.get(TRACK_KEY).map_or("", String::as_str));
         self.auto_level.restore(saved.get(AUTO_LEVEL_KEY).map_or("", String::as_str));
         self.looper.forget_cleared();
         // The host's undo comes through here too. It must not take away a loop that is there, which
@@ -3078,6 +3084,7 @@ impl Default for EightfoldParams {
             pedal: PedalParams::default(),
             looper: LooperParams::new(),
             auto_level: AutoLevelParams::new(),
+            track: Arc::default(),
             macros: MacroParams::default(),
             layers: Arc::from(on_heap(|index| match index {
                 0 => LayerParams::new("", true),

@@ -260,5 +260,20 @@ a recorded part: vocals, leads or bass, one note at a time, no chords.
   keep those files. If you move or cut the recording in the song, record the
   take again: it stays where it was.
 
+MERCY MIX
+A third plugin in the same file, for the levels between tracks.
+1. Put "Mercy Mix" last on every track without Mercy Suite, such as the
+   drums, and one on the master. Tracks with Mercy Suite are in the list already.
+2. Open any of them: it shows all tracks. Check their roles, which come from
+   the names of the tracks.
+3. Play the song through its loud parts, then click "Balance". It sets every
+   level by role and leaves about 6 dB of headroom. Fine-tune by dragging the
+   levels, and "Undo balance" goes back and forth.
+- The line at the bottom says which track takes the most room, or which two
+  share the lows.
+- Leave Reaper's faders at 0 dB at first, as it doesn't see them.
+- Tracks missing? Reaper may run plugins in separate processes: right-click the
+  plugin in the FX browser > Run as > Same process as REAPER.
+
 UNINSTALL
 Delete the "Mercy Suite.vst3" folder again.

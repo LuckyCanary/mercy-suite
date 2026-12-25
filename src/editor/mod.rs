@@ -15,6 +15,7 @@ mod level;
 mod looper;
 mod manual;
 mod meters;
+pub mod mix;
 mod modulation;
 mod ranges;
 mod spectrum;
@@ -36,6 +37,7 @@ use std::sync::atomic::Ordering;
 use egui::{self, Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
+use nice_plug::prelude::TrackInfo;
 use nice_plug_egui::{
     EguiEditor, EguiEditorState, EguiNiceSettings, Frame, NiceEguiApp, RepaintNotifier, baseview,
     create_egui_editor,
@@ -311,6 +313,10 @@ impl NiceEguiApp for EightfoldEditor {
         {
             return_keyboard_focus();
         }
+    }
+
+    fn track_info_changed(&mut self, info: TrackInfo) {
+        self.params.track.tell_name(info.name());
     }
 
     fn editor_closed(&mut self) {

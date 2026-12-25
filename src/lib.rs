@@ -4,6 +4,7 @@ mod editor;
 mod files;
 mod guard;
 mod library;
+mod mix;
 mod modulation;
 mod params;
 mod pedal;
@@ -25,6 +26,7 @@ use dsp::tempo::TempoFinder;
 use dsp::tuner::Tuner;
 use editor::{EightfoldEditor, Meters};
 use guard::Guard;
+use mix::MercyMix;
 use params::EightfoldParams;
 use pedal::{Press, Presses};
 use takes::MercyNotes;
@@ -54,6 +56,8 @@ struct Eightfold {
     guard: Guard,
     is_following: bool,
     presses: Presses,
+    /// Its place in Mercy Mix.
+    channel: mix::Channel,
     /// How much is heard while the tuner mutes the plugin or lets go, so neither clicks.
     heard: f32,
     mono_input: bool,
@@ -77,6 +81,7 @@ impl Default for Eightfold {
             guard: Guard::new(ProcessMode::Realtime),
             is_following: false,
             presses: Presses::default(),
+            channel: mix::Channel::new(48_000.0),
             heard: 1.0,
             mono_input: false,
             latency: 0,
@@ -154,6 +159,8 @@ impl Plugin for Eightfold {
         self.tuner = Tuner::new(buffer_config.sample_rate);
         self.tempo = TempoFinder::new(buffer_config.sample_rate);
         self.matcher = Matcher::new(buffer_config.sample_rate);
+        self.channel = mix::Channel::new(buffer_config.sample_rate);
+        mix::Tracks::shared().join(&self.params.track);
         self.is_live = buffer_config.process_mode == ProcessMode::Realtime;
         self.guard = Guard::new(buffer_config.process_mode);
         self.latency = self.chain.latency();
@@ -166,6 +173,7 @@ impl Plugin for Eightfold {
         self.tuner.reset();
         self.tempo.reset();
         self.matcher.reset();
+        self.channel.reset();
     }
 
     fn process(
@@ -239,6 +247,7 @@ impl Plugin for Eightfold {
         self.matcher.before(compared, left, right);
         let levels = self.chain.process(&settings, left, right, sidechain);
         self.meters.show_matched(self.matcher.after(left, right));
+        self.channel.process(&self.params.track, song.is_some(), left, right);
         let silenced = editor_open && self.is_live && self.meters.is_silenced();
         if silenced || self.heard < 1.0 {
             let step = 1.0 / (MUTE_SECONDS * context.transport().sample_rate);
@@ -346,8 +355,8 @@ impl Vst3Plugin for Eightfold {
     ];
 }
 
-nice_export_clap!(Eightfold, MercyNotes);
-nice_export_vst3!(Eightfold, MercyNotes);
+nice_export_clap!(Eightfold, MercyNotes, MercyMix);
+nice_export_vst3!(Eightfold, MercyNotes, MercyMix);
 
 #[cfg(test)]
 mod tests {
