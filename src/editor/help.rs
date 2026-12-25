@@ -350,6 +350,26 @@ const MORE: &[(&str, &str, &str)] = &[
     ),
     (
         "Cabinet",
+        "Mic type",
+        "For a thick lead or heavy rhythm, take a Dynamic near the middle and add a Ribbon as Mic 2. A Condenser suits clean sounds.",
+    ),
+    (
+        "Cabinet",
+        "Distance",
+        "Above half it starts to sound like a speaker in a room rather than one at your ear. Room is all the way back already.",
+    ),
+    (
+        "Cabinet",
+        "Place 2",
+        "One microphone in the middle and one at the edge, blended to taste, does more than an EQ after it.",
+    ),
+    (
+        "Cabinet",
+        "Mic 2",
+        "Room gives a dry sound some air without any reverb. How much of it you hear is up to Blend 1-2.",
+    ),
+    (
+        "Cabinet",
         "Level 2",
         "Only a balance between the two files. Alone, neither gets louder by it.",
     ),
@@ -1030,10 +1050,23 @@ pub fn of(stage: Stage) -> &'static Help {
                     "Mic",
                     "Where the microphone stands: the bright middle of the speaker to the left, its dark edge to the right.",
                 ),
+                (
+                    "Mic type",
+                    "Dynamic bites, Ribbon is soft and full, Condenser clear, Room stands well back.",
+                ),
+                (
+                    "Distance",
+                    "Moves the microphone back: fewer lows, more even, and some of the floor in it.",
+                ),
                 ("Presence", "Lifts or cuts the bite of the pick."),
                 ("Low cut", "Takes out rumble and boom below it."),
                 ("High cut", "Takes out fizz above it."),
-                ("Blend 1-2", "From only the first speaker file to only the second."),
+                ("Mic 2", "Puts a second microphone in front of the same speaker."),
+                (
+                    "Place 2",
+                    "Where the second microphone stands, from the speaker's middle to its edge.",
+                ),
+                ("Blend 1-2", "From only the first microphone or speaker file to only the second."),
                 ("Level 2", "How loud the second speaker file is beside the first."),
                 (
                     "Align 2",

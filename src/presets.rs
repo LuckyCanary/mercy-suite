@@ -2001,6 +2001,22 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
     (Stage::Cabinet, "8x10 Bass", &[("cb_ty", 3.0)]),
     (Stage::Cabinet, "British Bright", &[("cb_ty", 1.0), ("cb_mc", 0.25)]),
     (Stage::Cabinet, "British Dark", &[("cb_ty", 1.0), ("cb_mc", 0.75)]),
+    (
+        Stage::Cabinet,
+        "Two Microphones",
+        &[("cb_ty", 1.0), ("cb_mc", 0.3), ("cb_m2", 2.0), ("cb_p2", 0.4), ("cb_bl", 0.45)],
+    ),
+    (Stage::Cabinet, "Soft Ribbon", &[("cb_ty", 1.0), ("cb_mt", 1.0), ("cb_mc", 0.3)]),
+    (
+        Stage::Cabinet,
+        "Clear Condenser",
+        &[("cb_ty", 2.0), ("cb_mt", 2.0), ("cb_mc", 0.55), ("cb_di", 0.2)],
+    ),
+    (
+        Stage::Cabinet,
+        "In the Room",
+        &[("cb_ty", 0.0), ("cb_mc", 0.4), ("cb_m2", 4.0), ("cb_bl", 0.4)],
+    ),
     (Stage::Pitch, "Octave Up", &[("ps_st", 12.0), ("ps_mx", 0.4)]),
     (Stage::Pitch, "Octave Down", &[("ps_st", -12.0), ("ps_mx", 0.4)]),
     (Stage::Pitch, "Fifth Up", &[("ps_st", 7.0), ("ps_mx", 0.4)]),

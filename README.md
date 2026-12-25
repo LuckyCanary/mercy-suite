@@ -187,6 +187,11 @@ changed.
   drops the old tail with a short fade. Without Modulation, cuts and Ducking the natural type must
   sound exactly as it did before there were others.
 
+- The cabinets are voiced for the dynamic microphone. The other kinds and the distance are filters and
+  a few reflections on top (`Microphone` in `cabinet.rs`), and leave a dynamic one at the grille
+  exactly as it was. `response.rs` tests that all are about as loud. Two microphones share the
+  cabinet's filters and are lined up in time, so blending them makes no holes.
+
 - Switched off, the delay and the reverb ring out (`RINGS_OUT` in `slot.rs`): they take no new sound
   and keep the settings they had, then cost nothing again. They stop within 20 ms as every other
   effect does when they move in the order, when they hold a subchain, and when the reverb is frozen.

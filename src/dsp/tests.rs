@@ -1780,7 +1780,7 @@ fn microphone_and_presence_move_the_highs() {
     let bright = |mic: f32| {
         let mut settings = all_off();
         settings.layers[0].cabinet.0 = true;
-        settings.layers[0].cabinet.1.mic = mic;
+        settings.layers[0].cabinet.1.mic.place = mic;
         level(4_000.0, &settings) - level(300.0, &settings)
     };
     let [middle, halfway, edge] = [0.0, 0.5, 1.0].map(bright);
@@ -1793,6 +1793,39 @@ fn microphone_and_presence_move_the_highs() {
         level(9_000.0, &settings)
     };
     assert_near(top(6.0) - top(0.0), 6.0, 0.5, "presence");
+}
+
+#[test]
+fn microphones_differ_in_kind_and_distance_and_blend() {
+    let level = |hz: f32, change: &dyn Fn(&mut CabinetSettings)| {
+        let mut settings = all_off();
+        settings.layers[0].cabinet.0 = true;
+        change(&mut settings.layers[0].cabinet.1);
+        tone_db(&run(&settings, sine(hz, 1.0).iter().map(|x| x * 0.01).collect()), hz)
+    };
+    let of = |kind: MicKind, distance: f32| {
+        [90.0, 800.0, 6_000.0]
+            .map(|hz| level(hz, &|cabinet| cabinet.mic = Mic { kind, place: 0.5, distance }))
+    };
+    let dynamic = of(MicKind::Dynamic, 0.0);
+    let ribbon = of(MicKind::Ribbon, 0.0);
+    let condenser = of(MicKind::Condenser, 0.0);
+    let far = of(MicKind::Dynamic, 1.0);
+    assert!(ribbon[0] > dynamic[0] + 1.0 && ribbon[2] < dynamic[2] - 4.0, "{ribbon:?}");
+    assert!(condenser[2] > dynamic[2] + 4.0, "{condenser:?} against {dynamic:?}");
+    assert!(far[0] - far[1] < dynamic[0] - dynamic[1] - 1.0, "{far:?} against {dynamic:?}");
+
+    // Two microphones on one speaker add up without holes: between the two all the way up.
+    for hz in [120.0, 400.0, 1_500.0, 3_000.0] {
+        let alone = |kind| level(hz, &|c| c.mic = Mic { kind, place: 0.5, distance: 0.0 });
+        let (one, other) = (alone(MicKind::Dynamic), alone(MicKind::Ribbon));
+        let both = level(hz, &|cabinet| {
+            cabinet.second_mic = Some(Mic { kind: MicKind::Ribbon, place: 0.5, distance: 0.0 });
+            cabinet.blend = 0.5;
+        });
+        let (low, high) = (one.min(other) - 1.0, one.max(other) + 0.5);
+        assert!((low..high).contains(&both), "{both} dB of {one} and {other} at {hz} Hz");
+    }
 }
 
 #[test]

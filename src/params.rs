@@ -18,12 +18,12 @@ use crate::dsp::{
     DriveKind, DriveSettings, EffectSettings, EqSettings, FlangerKind, FlangerSettings,
     GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic,
     LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS,
-    MOST_ALIGN_MS, ModulatorSettings, OctaveSettings, Order, PhaserKind, PhaserSettings, PitchKind,
-    PitchSettings, Range, Restart, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings,
-    RingMode, RotarySettings, RotarySpeed, STEPS, Scale, SequencerSettings, SplitSettings, Stage,
-    Steps, SustainerSettings, SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings,
-    VocoderSettings, Voice, WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings,
-    convolver, on_heap,
+    MOST_ALIGN_MS, Mic, MicKind, ModulatorSettings, OctaveSettings, Order, PhaserKind,
+    PhaserSettings, PitchKind, PitchSettings, Range, Restart, ReturnSettings, ReverbKind,
+    ReverbSettings, RingModSettings, RingMode, RotarySettings, RotarySpeed, STEPS, Scale,
+    SequencerSettings, SplitSettings, Stage, Steps, SustainerSettings, SwellSettings,
+    SynthVoiceSettings, TremoloKind, TremoloSettings, VocoderSettings, Voice, WahKind, WahMover,
+    WahSettings, Wave, WidthKind, WidthSettings, convolver, on_heap,
 };
 use crate::files::{self, FileSlot};
 use crate::modulation::{
@@ -855,16 +855,16 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 84] = [
-    "am_br", "tr_s", "sq_s", "sq_n", "cp_ky", "cp_hf", "tr_st", "ly_lo", "ly_hi", "rm_nt", "rm_iv",
-    "rm_fb", "vc_fb", "vc_cl", "vc_fm", "ps_p1", "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am",
-    "cp_ar", "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs",
-    "ch_bk", "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn",
-    "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy",
-    "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty",
-    "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp",
-    "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_",
-    "sv_bd", "sv_dy",
+const LATER: [&str; 88] = [
+    "cb_mt", "cb_di", "cb_m2", "cb_p2", "am_br", "tr_s", "sq_s", "sq_n", "cp_ky", "cp_hf", "tr_st",
+    "ly_lo", "ly_hi", "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl", "vc_fm", "ps_p1", "ps_p2",
+    "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn",
+    "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty",
+    "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc",
+    "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt",
+    "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty",
+    "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr",
+    "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1388,6 +1388,14 @@ pub struct CabinetParams {
     pub presence: FloatParam,
     #[id = "cb_mc"]
     pub mic: FloatParam,
+    #[id = "cb_mt"]
+    pub mic_kind: EnumParam<MicType>,
+    #[id = "cb_di"]
+    pub distance: FloatParam,
+    #[id = "cb_m2"]
+    pub second_mic: EnumParam<SecondMic>,
+    #[id = "cb_p2"]
+    pub second_place: FloatParam,
     #[id = "cb_mx"]
     pub mix: FloatParam,
     #[id = "cb_lc"]
@@ -2268,6 +2276,55 @@ impl AmpType {
             Self::Bass => AmpKind::Bass,
             Self::Chime => AmpKind::Chime,
             Self::Modern => AmpKind::Modern,
+        }
+    }
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum MicType {
+    #[id = "dyn"]
+    Dynamic,
+    #[id = "rib"]
+    Ribbon,
+    #[id = "con"]
+    Condenser,
+    #[id = "rom"]
+    Room,
+}
+
+impl MicType {
+    fn kind(self) -> MicKind {
+        match self {
+            Self::Dynamic => MicKind::Dynamic,
+            Self::Ribbon => MicKind::Ribbon,
+            Self::Condenser => MicKind::Condenser,
+            Self::Room => MicKind::Room,
+        }
+    }
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum SecondMic {
+    #[id = "off"]
+    Off,
+    #[id = "dyn"]
+    Dynamic,
+    #[id = "rib"]
+    Ribbon,
+    #[id = "con"]
+    Condenser,
+    #[id = "rom"]
+    Room,
+}
+
+impl SecondMic {
+    fn kind(self) -> Option<MicKind> {
+        match self {
+            Self::Off => None,
+            Self::Dynamic => Some(MicKind::Dynamic),
+            Self::Ribbon => Some(MicKind::Ribbon),
+            Self::Condenser => Some(MicKind::Condenser),
+            Self::Room => Some(MicKind::Room),
         }
     }
 }
@@ -3326,6 +3383,10 @@ impl EffectKnobs for CabinetParams {
             kind: EnumParam::new(name("Cabinet Type"), CabinetType::British),
             presence: decibels(&name("Cabinet Presence"), 0.0, -6.0, 6.0),
             mic: percent(&name("Cabinet Mic"), 0.5),
+            mic_kind: EnumParam::new(name("Cabinet Mic Type"), MicType::Dynamic),
+            distance: percent(&name("Cabinet Distance"), 0.0),
+            second_mic: EnumParam::new(name("Cabinet Mic 2"), SecondMic::Off),
+            second_place: percent(&name("Cabinet Place 2"), 0.5),
             mix: percent(&name("Cabinet Mix"), 1.0),
             low_cut: cut(&name("Cabinet Low Cut"), LOWEST_CUT, 800.0, LOWEST_CUT),
             high_cut: cut(&name("Cabinet High Cut"), 1_000.0, HIGHEST_CUT, HIGHEST_CUT),
@@ -3352,7 +3413,16 @@ impl EffectKnobs for CabinetParams {
             CabinetSettings {
                 kind: self.kind.value().kind(),
                 presence_db: self.presence.value(),
-                mic: self.mic.value(),
+                mic: Mic {
+                    kind: self.mic_kind.value().kind(),
+                    place: self.mic.value(),
+                    distance: self.distance.value(),
+                },
+                second_mic: self.second_mic.value().kind().map(|kind| Mic {
+                    kind,
+                    place: self.second_place.value(),
+                    distance: 0.0,
+                }),
                 mix: self.mix.value(),
                 low_cut: self.low_cut.value(),
                 high_cut: self.high_cut.value(),
@@ -4580,7 +4650,7 @@ mod tests {
                 idle.push(knob.target.clone());
             }
         }
-        assert_eq!(idle.len(), 18, "seven of each amp, two of each cabinet with both files");
+        assert_eq!(idle.len(), 26, "seven of each amp, six of each cabinet with both files");
         let saved = params.serialize_fields();
         let assign = |amount: f32| {
             for target in &idle {

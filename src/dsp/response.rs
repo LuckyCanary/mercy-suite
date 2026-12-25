@@ -90,7 +90,8 @@ fn measure(response: &[Frame], sample_rate: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsp::cabinet::{Cabinet, CabinetKind};
+    use crate::dsp::BLOCK;
+    use crate::dsp::cabinet::{Cabinet, CabinetKind, Mic, MicKind};
 
     /// A decaying tone that sets in within a few samples, the way a speaker rings.
     fn ring(rate: f32, hz: f32, silence: usize) -> Audio {
@@ -143,12 +144,22 @@ mod tests {
             assert!((loudness / LOUDNESS - 1.0).abs() < 0.01, "{loudness} at {hz} Hz");
         }
         use CabinetKind::{American, Bass, British, Combo};
-        let loudness = [Combo, British, American, Bass].map(|kind| {
+        let play = |cabinet: CabinetKind, kind: MicKind, distance: f32| {
             let mut built_in = vec![[0.0; 2]; 8_192];
             built_in[0] = [1.0; 2];
-            Cabinet::new(48_000.0).shape_built_in(kind, 0.0, 0.5, &mut built_in);
+            let mics = (Mic { kind, place: 0.5, distance }, None);
+            let mut playing = Cabinet::new(48_000.0);
+            for frames in built_in.chunks_mut(BLOCK) {
+                playing.shape_built_in(cabinet, 0.0, mics, 0.0, frames);
+            }
             measure(&built_in, 48_000.0).0 / LOUDNESS
-        });
+        };
+        let mics = [MicKind::Dynamic, MicKind::Ribbon, MicKind::Condenser, MicKind::Room]
+            .map(|kind| [0.0, 0.5, 1.0].map(|distance| play(British, kind, distance)));
+        println!("{mics:?}");
+        assert!(mics.iter().flatten().all(|share| (share - 1.0).abs() < 0.06), "{mics:?}");
+        let loudness =
+            [Combo, British, American, Bass].map(|kind| play(kind, MicKind::Dynamic, 0.0));
         assert!(loudness.iter().all(|share| (share - 1.0).abs() < 0.02), "{loudness:?}");
     }
 

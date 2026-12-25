@@ -313,22 +313,35 @@ fn amp(p: &AmpParams) -> Face<'_> {
 fn cabinet(p: &CabinetParams) -> Face<'_> {
     let face = Face::default()
         .knob("Type", &p.kind)
+        .knob("Mic type", &p.mic_kind)
         .knob("Mic", &p.mic)
+        .knob("Distance", &p.distance)
         .centred_knob("Presence", &p.presence)
         .knob("Low cut", &p.low_cut)
         .knob("High cut", &p.high_cut)
+        .knob("Mic 2", &p.second_mic)
+        .knob("Place 2", &p.second_place)
         .knob("Blend 1-2", &p.blend)
         .centred_knob("Level 2", &p.second)
         .centred_knob("Align 2", &p.align)
         .knob("Mix", &p.mix);
     let [first, second] = p.responses.each_ref().map(|response| &response.file);
-    let idle = match (first.is_ready(), second.is_ready()) {
-        (true, true) => vec!["Type", "Mic"],
-        (false, false) => vec!["Blend 1-2", "Level 2", "Align 2"],
+    let mut idle = match (first.is_ready(), second.is_ready()) {
+        (true, true) => vec![],
+        (false, false) if p.second_mic.value() == SecondMic::Off => {
+            vec!["Place 2", "Blend 1-2", "Level 2", "Align 2"]
+        }
+        (false, false) => vec!["Level 2", "Align 2"],
         // The first alone takes no notice of the second's level.
-        (true, false) => vec!["Type", "Mic", "Blend 1-2", "Level 2", "Align 2"],
-        (false, true) => vec!["Type", "Mic", "Blend 1-2", "Align 2"],
+        (true, false) => vec!["Blend 1-2", "Level 2", "Align 2"],
+        (false, true) => vec!["Blend 1-2", "Align 2"],
     };
+    if first.is_ready() || second.is_ready() {
+        // The recordings have a cabinet and microphones of their own.
+        idle.extend(["Type", "Mic type", "Mic", "Distance", "Mic 2", "Place 2"]);
+    } else if p.mic_kind.value() == MicType::Room {
+        idle.push("Distance");
+    }
     Face { files: vec![("Speaker 1", first), ("Speaker 2", second)], idle, ..face }
 }
 

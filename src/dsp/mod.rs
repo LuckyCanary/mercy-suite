@@ -62,7 +62,9 @@ mod wood;
 pub use acoustic::{AcousticKind, AcousticSettings};
 pub use amp::{AmpKind, AmpSettings};
 pub use body::BodyKind;
-pub use cabinet::{CabinetKind, CabinetSettings, HIGHEST_CUT, LOWEST_CUT, MOST_ALIGN_MS};
+pub use cabinet::{
+    CabinetKind, CabinetSettings, HIGHEST_CUT, LOWEST_CUT, MOST_ALIGN_MS, Mic, MicKind,
+};
 pub use capture::Capture;
 #[cfg(test)]
 pub use capture::tests as capture_files;
