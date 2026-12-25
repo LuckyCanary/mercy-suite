@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 use super::super::Frame;
 use super::super::delay_line::DelayLine;
 use super::tracker::{LOWEST_HZ, Tracker};
-use super::{HIGHEST_RATIO, VOICES};
+use super::{HIGHEST_RATIO, LATEST_SECONDS, VOICES};
 
 /// Longer grains sound smoother on held notes, shorter ones smear fast notes less.
 const GRAIN_SECONDS: f32 = 0.03;
@@ -71,7 +71,9 @@ impl Splicer {
             span,
             longest,
             stride: ((sample_rate / SEARCH_RATE).round() as usize).max(1),
-            lines: std::array::from_fn(|_| DelayLine::new(longest as usize + 4)),
+            lines: std::array::from_fn(|_| {
+                DelayLine::new((longest + LATEST_SECONDS * sample_rate) as usize + 4)
+            }),
             mono: DelayLine::new(longest as usize + 4),
             tracker,
             readers: Default::default(),
@@ -159,8 +161,15 @@ impl Splicer {
         best.0
     }
 
-    /// The voices together, each at its level. A voice at level 0 is skipped.
-    pub fn process(&mut self, ratios: [f32; VOICES], levels: [f32; VOICES], frame: Frame) -> Frame {
+    /// The voices together, each at its level on either side and that many samples late. A voice
+    /// at level 0 on both is skipped.
+    pub fn process(
+        &mut self,
+        ratios: [f32; VOICES],
+        levels: [Frame; VOICES],
+        late: [f32; VOICES],
+        frame: Frame,
+    ) -> Frame {
         for (line, sample) in self.lines.iter_mut().zip(frame) {
             line.push(sample);
         }
@@ -170,9 +179,9 @@ impl Splicer {
 
         let mut shifted = [0.0; 2];
         for voice in 0..VOICES {
-            let (ratio, level) = (ratios[voice], levels[voice]);
+            let (ratio, levels, late) = (ratios[voice], levels[voice], late[voice]);
             let mut reader = self.readers[voice];
-            if level == 0.0 {
+            if levels == [0.0; 2] {
                 self.readers[voice].primed = false;
                 continue;
             }
@@ -195,12 +204,13 @@ impl Splicer {
                     reader.grains[index] = Grain { delay: start, age };
                 }
             }
-            for (sample, line) in shifted.iter_mut().zip(&self.lines) {
+            for ((sample, line), level) in shifted.iter_mut().zip(&self.lines).zip(levels) {
                 let voice: f32 = reader
                     .grains
                     .iter()
                     .map(|grain| {
-                        grain.fade() * line.read_between(grain.delay.clamp(1.0, self.longest))
+                        grain.fade()
+                            * line.read_between(grain.delay.clamp(1.0, self.longest) + late)
                     })
                     .sum();
                 *sample += level * voice;

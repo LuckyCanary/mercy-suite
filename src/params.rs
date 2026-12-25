@@ -853,14 +853,14 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 65] = [
-    "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb",
-    "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2",
-    "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs",
-    "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm",
-    "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk",
-    "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_",
-    "at_", "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 69] = [
+    "ps_p1", "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy", "ch_dv",
+    "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr", "ch_ds",
+    "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2",
+    "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo",
+    "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at",
+    "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty",
+    "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1431,6 +1431,14 @@ pub struct PitchParams {
     pub semitones_3: FloatParam,
     #[id = "ps_l3"]
     pub level_3: FloatParam,
+    #[id = "ps_p1"]
+    pub pan: FloatParam,
+    #[id = "ps_p2"]
+    pub pan_2: FloatParam,
+    #[id = "ps_p3"]
+    pub pan_3: FloatParam,
+    #[id = "ps_ls"]
+    pub loose: FloatParam,
     #[id = "ps_ky"]
     pub key: EnumParam<KeyNote>,
     #[id = "ps_sc"]
@@ -2592,6 +2600,7 @@ macro_rules! effects {
 
         /// The knobs of a copy, which the host doesn't know. They have the ids of the first
         /// layer's.
+        #[expect(clippy::large_enum_variant, reason = "at most 64 copies, never moved while playing")]
         pub enum EffectParams {
             $($stage($params),)*
         }
@@ -2768,9 +2777,7 @@ impl LayerParams {
             mix: MixParams {
                 on: BoolParam::new(layer("On"), on),
                 level: decibels(&layer("Level"), 0.0, -40.0, 12.0),
-                pan: FloatParam::new(layer("Pan"), 0.0, FloatRange::Linear { min: -1.0, max: 1.0 })
-                    .with_value_to_string(formatters::v2s_f32_panning())
-                    .with_string_to_value(formatters::s2v_f32_panning()),
+                pan: panning(&layer("Pan")),
                 mute: BoolParam::new(layer("Mute"), false),
                 solo: BoolParam::new(layer("Solo"), false),
             },
@@ -3236,6 +3243,10 @@ impl EffectKnobs for PitchParams {
             level_2: percent(&name("Pitch Voice 2 Level"), 0.0),
             semitones_3: semitones(&name("Pitch Voice 3"), 12.0),
             level_3: percent(&name("Pitch Voice 3 Level"), 0.0),
+            pan: panning(&name("Pitch Pan")),
+            pan_2: panning(&name("Pitch Voice 2 Pan")),
+            pan_3: panning(&name("Pitch Voice 3 Pan")),
+            loose: percent(&name("Pitch Loose"), 0.0),
             key: EnumParam::new(name("Pitch Key"), KeyNote::C),
             scale: EnumParam::new(name("Pitch Scale"), ScaleKind::Chromatic),
             kind: EnumParam::new(name("Pitch Type"), PitchType::Shift),
@@ -3262,15 +3273,25 @@ impl EffectKnobs for PitchParams {
                     Voice {
                         semitones: self.semitones.value() + self.fine.value() / 100.0,
                         level: 1.0,
+                        pan: self.pan.value(),
                     },
-                    Voice { semitones: self.semitones_2.value(), level: self.level_2.value() },
-                    Voice { semitones: self.semitones_3.value(), level: self.level_3.value() },
+                    Voice {
+                        semitones: self.semitones_2.value(),
+                        level: self.level_2.value(),
+                        pan: self.pan_2.value(),
+                    },
+                    Voice {
+                        semitones: self.semitones_3.value(),
+                        level: self.level_3.value(),
+                        pan: self.pan_3.value(),
+                    },
                 ],
                 scale: self
                     .scale
                     .value()
                     .notes()
                     .map(|notes| Scale { key: self.key.value() as u8, notes }),
+                loose: self.loose.value(),
                 mix: self.mix.value(),
             },
         )
@@ -3868,6 +3889,13 @@ const DECAY_HELD: f32 = 12.0;
 
 fn switch(effect: &str, on: bool) -> BoolParam {
     BoolParam::new(format!("{effect} On"), on)
+}
+
+/// From the left to the right, in the middle by default.
+fn panning(name: &str) -> FloatParam {
+    FloatParam::new(name, 0.0, FloatRange::Linear { min: -1.0, max: 1.0 })
+        .with_value_to_string(formatters::v2s_f32_panning())
+        .with_string_to_value(formatters::s2v_f32_panning())
 }
 
 /// A harmony voice's interval, two octaves either way.

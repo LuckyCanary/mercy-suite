@@ -49,11 +49,18 @@ impl Effect for Sequencer {
             if glide_samples < 1.0 { 0.0 } else { (-(frames.len() as f32) / glide_samples).exp() };
         self.semitones = target + keep * (self.semitones - target);
 
-        let mut voices = [Voice { semitones: 0.0, level: 0.0 }; VOICES];
-        voices[0] = Voice { semitones: self.semitones, level: 1.0 };
+        let mut voices = [Voice::OUT; VOICES];
+        voices[0] = Voice { semitones: self.semitones, level: 1.0, pan: 0.0 };
         let (kind, octaves) = (PitchKind::Shift, OctaveSettings::default());
-        let pitch =
-            PitchSettings { kind, octaves, poly: false, voices, scale: None, mix: settings.mix };
+        let pitch = PitchSettings {
+            kind,
+            octaves,
+            poly: false,
+            voices,
+            scale: None,
+            loose: 0.0,
+            mix: settings.mix,
+        };
         self.shifter.process(&pitch, frames);
 
         let advance = settings.rate_hz / count / self.sample_rate;

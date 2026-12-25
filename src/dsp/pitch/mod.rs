@@ -5,6 +5,8 @@ mod octaves;
 mod poly;
 pub(super) mod tracker;
 
+use std::f32::consts::{FRAC_PI_4, SQRT_2, TAU};
+
 use super::delay_line::DelayLine;
 use super::slot::{Effect, Fader};
 use super::smooth::Smooth;
@@ -21,12 +23,35 @@ use tracker::Tracker;
 pub const VOICES: usize = 3;
 /// Two octaves up.
 const HIGHEST_RATIO: f32 = 4.0;
+/// How far behind the guitar each voice comes when it is as loose as it gets, and how far it is
+/// off, in semitones. All differ, or they would sound like one player again.
+const LATE_SECONDS: [f32; VOICES] = [0.018, 0.031, 0.024];
+const LATEST_SECONDS: f32 = 0.032;
+const OFF_SEMITONES: [f32; VOICES] = [0.05, -0.07, 0.09];
+/// Each voice also drifts in pitch by two slow waves that never line up, up to this far.
+const DRIFT_SEMITONES: f32 = 0.09;
+const DRIFT_HZ: [[f32; 2]; VOICES] = [[0.31, 0.83], [0.43, 0.71], [0.37, 0.97]];
 
 #[derive(Clone, Copy)]
 pub struct Voice {
     pub semitones: f32,
     /// 0 leaves the voice out.
     pub level: f32,
+    /// From -1 on the left to 1 on the right.
+    pub pan: f32,
+}
+
+impl Voice {
+    pub const OUT: Self = Self { semitones: 0.0, level: 0.0, pan: 0.0 };
+
+    /// The level on either side. The loudness stays even from side to side.
+    fn levels(self) -> Frame {
+        if self.pan == 0.0 {
+            return [self.level; 2];
+        }
+        let angle = (self.pan + 1.0) * FRAC_PI_4;
+        [angle.cos(), angle.sin()].map(|side| self.level * SQRT_2 * side)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -61,6 +86,9 @@ pub struct PitchSettings {
     /// Keeps the voices in a key: each interval is moved by a semitone where the note it lands
     /// on is outside the scale, as a player harmonising in that key would.
     pub scale: Option<Scale>,
+    /// From 0, where the voices follow the guitar exactly, to 1, where each comes late and drifts
+    /// a little out of tune like a player of its own.
+    pub loose: f32,
     pub mix: f32,
 }
 
@@ -123,7 +151,9 @@ const ANALOG: usize = 3;
 /// single notes with no delay; Poly also shifts chords, and delays the plugin by its frame.
 pub struct PitchShifter {
     ratios: [Smooth; VOICES],
-    levels: [Smooth; VOICES],
+    levels: [[Smooth; 2]; VOICES],
+    loose: Smooth,
+    drift: [[f32; 2]; VOICES],
     mix: Smooth,
     /// How much of each is heard, so a change fades instead of clicking.
     modes: [Fader; 4],
@@ -152,7 +182,12 @@ impl PitchShifter {
         let vocoder = PhaseVocoder::new(sample_rate);
         Self {
             ratios: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
-            levels: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
+            levels: std::array::from_fn(|_| {
+                std::array::from_fn(|_| Smooth::new(sample_rate, 20.0))
+            }),
+            // The voices bend while it moves, so it takes its time.
+            loose: Smooth::new(sample_rate, 150.0),
+            drift: Default::default(),
             mix: Smooth::new(sample_rate, 20.0),
             modes: std::array::from_fn(|_| Fader::new(sample_rate)),
             stale: [false; 4],
@@ -218,9 +253,8 @@ impl Effect for PitchShifter {
                 self.played = Some(note.round() as i32);
             }
         }
-        for ((ratio, level), voice) in
-            self.ratios.iter_mut().zip(&mut self.levels).zip(settings.voices)
-        {
+        let seconds = frames.len() as f32 / self.sample_rate;
+        for (index, voice) in settings.voices.into_iter().enumerate() {
             let semitones = match (settings.scale, self.played) {
                 (Some(scale), Some(played)) => {
                     let whole = voice.semitones.round();
@@ -229,9 +263,18 @@ impl Effect for PitchShifter {
                 }
                 _ => voice.semitones,
             };
-            ratio.set((semitones / 12.0).exp2().min(HIGHEST_RATIO));
-            level.set(voice.level);
+            let mut wave = 0.0;
+            for (phase, hz) in self.drift[index].iter_mut().zip(DRIFT_HZ[index]) {
+                *phase = (*phase + hz * seconds).fract();
+                wave += 0.5 * (*phase * TAU).sin();
+            }
+            let off = settings.loose * (OFF_SEMITONES[index] + DRIFT_SEMITONES * wave);
+            self.ratios[index].set(((semitones + off) / 12.0).exp2().min(HIGHEST_RATIO));
+            for (level, target) in self.levels[index].iter_mut().zip(voice.levels()) {
+                level.set(target);
+            }
         }
+        self.loose.set(settings.loose);
         self.mix.set(settings.mix);
         let playing = match settings.kind {
             PitchKind::Shift if settings.poly => POLY,
@@ -262,7 +305,9 @@ impl Effect for PitchShifter {
 
         for frame in frames {
             let ratios = self.ratios.each_mut().map(Smooth::next);
-            let levels = self.levels.each_mut().map(Smooth::next);
+            let levels = self.levels.each_mut().map(|sides| sides.each_mut().map(Smooth::next));
+            let loose = self.loose.next() * self.sample_rate;
+            let late = LATE_SECONDS.map(|seconds| seconds * loose);
             let (dry, wet) = mix_gains(self.mix.next());
             let shares = self.modes.each_mut().map(Fader::next);
             let input = *frame;
@@ -274,11 +319,11 @@ impl Effect for PitchShifter {
             };
 
             if heard[MONO] {
-                let shifted = self.splicer.process(ratios, levels, input);
+                let shifted = self.splicer.process(ratios, levels, late, input);
                 add(MONO, std::array::from_fn(|side| dry * input[side] + wet * shifted[side]));
             }
             if heard[POLY] {
-                let shifted = self.vocoder.process(ratios, levels, input);
+                let shifted = self.vocoder.process(ratios, levels, late, input);
                 let late = self.vocoder.latency();
                 add(
                     POLY,
@@ -311,8 +356,9 @@ impl Effect for PitchShifter {
     }
 
     fn reset(&mut self) {
-        let voices = self.ratios.iter_mut().chain(&mut self.levels);
-        for smooth in voices.chain(&mut self.octave_levels).chain([&mut self.mix]) {
+        let voices = self.ratios.iter_mut().chain(self.levels.as_flattened_mut());
+        for smooth in voices.chain(&mut self.octave_levels).chain([&mut self.mix, &mut self.loose])
+        {
             smooth.reset();
         }
         for mode in &mut self.modes {

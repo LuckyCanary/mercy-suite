@@ -161,6 +161,18 @@ const MORE: &[(&str, &str, &str)] = &[
         "Release then sets how it lets go of short peaks. After loud passages it takes about six times as long, so the level doesn't pump between chords.",
     ),
     (
+        "Pitch",
+        "Pan",
+        "Your own guitar stays in the middle. Two voices, one on each side, sound like three players.",
+    ),
+    ("Pitch", "Pan 2", "Put it opposite the first voice to hear both apart."),
+    ("Pitch", "Pan 3", "Often best in the middle, for an octave that carries the others."),
+    (
+        "Pitch",
+        "Loose",
+        "At 0 the voices move exactly with you and melt into one thick note. A third of the way sounds like a tight band, all the way up like a loose choir.",
+    ),
+    (
         "Trigger",
         "Level",
         "Set it between your soft and your hard playing. The bar on the right shows where you are now.",
@@ -944,6 +956,13 @@ pub fn of(stage: Stage) -> &'static Help {
                 ),
                 ("Semitones", "How far the first voice is shifted."),
                 ("Fine", "Fine tuning of the first voice, in hundredths of a semitone."),
+                ("Pan", "Where the first voice sits, from left to right."),
+                ("Pan 2", "Where the second voice sits."),
+                ("Pan 3", "Where the third voice sits."),
+                (
+                    "Loose",
+                    "Lets each voice come a little late and drift out of tune, like other players.",
+                ),
                 ("Voice 2", "The interval of the second voice."),
                 ("Level 2", "How loud the second voice is. 0% leaves it out."),
                 ("Voice 3", "The interval of the third voice."),

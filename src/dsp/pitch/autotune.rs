@@ -83,12 +83,12 @@ impl Effect for Autotune {
         self.correction = wanted + (self.correction - wanted) * keep;
         self.ratio.set((settings.amount * self.correction / 12.0).exp2());
         self.mix.set(settings.mix);
-        let mut levels = [0.0; VOICES];
-        levels[0] = 1.0;
+        let mut levels = [[0.0; 2]; VOICES];
+        levels[0] = [1.0; 2];
         for frame in frames {
             let mut ratios = [1.0; VOICES];
             ratios[0] = self.ratio.next();
-            let tuned = self.splicer.process(ratios, levels, *frame);
+            let tuned = self.splicer.process(ratios, levels, [0.0; VOICES], *frame);
             let mix = self.mix.next();
             for (sample, tuned) in frame.iter_mut().zip(tuned) {
                 *sample = lerp(*sample, tuned, mix);

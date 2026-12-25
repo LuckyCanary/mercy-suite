@@ -562,12 +562,63 @@ fn crusher_holds_and_rounds_samples() {
 
 /// Voices as (semitones, level), the rest left out.
 fn shifter(poly: bool, voices: &[(f32, f32)], mix: f32) -> PitchSettings {
-    let mut all = [Voice { semitones: 0.0, level: 0.0 }; 3];
+    let mut all = [Voice::OUT; 3];
     for (voice, (semitones, level)) in all.iter_mut().zip(voices) {
-        *voice = Voice { semitones: *semitones, level: *level };
+        *voice = Voice { semitones: *semitones, level: *level, pan: 0.0 };
     }
     let (kind, octaves) = (PitchKind::Shift, OctaveSettings::default());
-    PitchSettings { kind, octaves, poly, voices: all, scale: None, mix }
+    PitchSettings { kind, octaves, poly, voices: all, scale: None, loose: 0.0, mix }
+}
+
+#[test]
+fn harmony_voices_sit_where_they_are_panned() {
+    for poly in [false, true] {
+        let mut settings = all_off();
+        let mut pitch = shifter(poly, &[(12.0, 1.0), (7.0, 1.0), (-12.0, 1.0)], 1.0);
+        for (voice, pan) in pitch.voices.iter_mut().zip([-1.0, 1.0, 0.0]) {
+            voice.pan = pan;
+        }
+        settings.layers[0].pitch = (true, pitch);
+        let input = sine(220.0, 2.0);
+        let sides = run_stereo(&settings, input.clone(), input);
+        let [up, fifth, down] =
+            [440.0, 329.6, 110.0].map(|hz| sides.each_ref().map(|side| tone_db(side, hz)));
+        assert_near(up[0], 3.0, 1.0, "the first on its side");
+        assert_near(fifth[1], 3.0, 1.0, "the second on its side");
+        assert!(up[1] < -30.0 && fifth[0] < -30.0, "{up:?}, {fifth:?}");
+        assert_near(down[0], 0.0, 1.0, "the third on the left");
+        assert_near(down[0], down[1], 0.01, "the third in the middle");
+    }
+}
+
+#[test]
+fn loose_voices_come_one_after_the_other_and_out_of_tune() {
+    // Without Poly a tone fades in with the grain that reads it first, anywhere in its 30 ms.
+    for (poly, tolerance) in [(false, 12.0), (true, 4.0)] {
+        // One voice at a time over the start of a tone, against the same voice held tight.
+        let start = |voice: usize, loose: f32| {
+            let mut settings = all_off();
+            let mut pitch = shifter(poly, &[(0.0, 0.0); 3], 1.0);
+            pitch.voices[voice].level = 1.0;
+            pitch.loose = loose;
+            settings.layers[0].pitch = (true, pitch);
+            let mut input = vec![0.0; (0.2 * RATE) as usize];
+            input.extend(sine(440.0, 4.0));
+            let output = run(&settings, input);
+            let start = output.iter().position(|x| x.abs() > 0.3).unwrap();
+            (start as f32 * 1_000.0 / RATE, mean_hz(&output[output.len() - 96_000..]))
+        };
+        let mut late = [0.0; 3];
+        for (voice, late) in late.iter_mut().enumerate() {
+            let ((tight, exact), (loose, off)) = (start(voice, 0.0), start(voice, 1.0));
+            *late = loose - tight;
+            let cents = 1_200.0 * (off / exact).log2();
+            assert!((2.0..20.0).contains(&cents.abs()), "voice {voice} is off by {cents} cents");
+        }
+        for (late, expected) in late.into_iter().zip([18.0, 31.0, 24.0]) {
+            assert_near(late, expected, tolerance, "milliseconds late");
+        }
+    }
 }
 
 fn octaves(kind: PitchKind, first: f32, second: f32, dry: f32) -> PitchSettings {
