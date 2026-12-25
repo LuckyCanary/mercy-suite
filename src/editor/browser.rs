@@ -169,6 +169,10 @@ impl Browser {
                     Some(about) => format!("{about} ({effects})"),
                     None => format!("{}: {effects}", sound.name),
                 };
+                let text = match sound.late_ms() {
+                    0 => text,
+                    late => format!("{text}. Plays {late} ms late"),
+                };
                 if bars.has_room_for(params, sound.cost(&params.layers[layer])) {
                     text
                 } else {

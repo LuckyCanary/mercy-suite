@@ -131,6 +131,28 @@ impl Sound {
         read_copies(&self.copies)
     }
 
+    /// How much later than played it comes out, in milliseconds.
+    pub fn late_ms(&self) -> u32 {
+        let own = self.values.iter().map(|(id, value)| (id.as_str(), *value));
+        let copies = self.copies.lines().filter_map(|line| line.split_once(' '));
+        let copies = copies.filter_map(|(id, value)| Some((id, value.trim().parse().ok()?)));
+        let all: BTreeMap<&str, f32> = own.chain(copies).collect();
+        let late = all.iter().filter(|(_, value)| **value > 0.5).map(|(id, _)| {
+            if id.ends_with("sw_on") {
+                return 5;
+            }
+            let Some(prefix) = id.strip_suffix("ps_on") else { return 0 };
+            let is = |id: &str| all.get(format!("{prefix}{id}").as_str()).copied().unwrap_or(0.0);
+            // Only the first type shifts by frames.
+            match (is("ps_ty") < 0.5 && is("ps_py") > 0.5, is("ps_qk") > 0.5) {
+                (true, true) => 21,
+                (true, false) => 85,
+                (false, _) => 0,
+            }
+        });
+        late.sum()
+    }
+
     /// What moves its knobs.
     pub fn assignments(&self) -> Vec<Assignment> {
         self.values.iter().filter_map(|(id, amount)| Assignment::read(id, *amount)).collect()
@@ -759,6 +781,21 @@ pub(crate) mod tests {
         assert_eq!((copies.len(), copy.stage()), (2, Stage::Drive));
         set(&[(lfo(1), 0.2)]);
         assert!(moving.added_sources(&other, 1).knobs.is_empty(), "it already moves something");
+    }
+
+    #[test]
+    fn copies_count_towards_how_late_a_sound_is() {
+        let sound = |values: &[(&str, f32)], copies: &str| Sound {
+            name: String::new(),
+            bank: None,
+            values: values.iter().map(|(id, value)| ((*id).to_owned(), *value)).collect(),
+            files: BTreeMap::new(),
+            copies: copies.to_owned(),
+        };
+        let poly = [("ps_on", 1.0), ("ps_py", 1.0)];
+        assert_eq!(sound(&poly, "").late_ms(), 85);
+        assert_eq!(sound(&poly, "c0 ps_ -\nc0_ps_on 1\nc0_ps_py 1\nc0_ps_qk 1\n").late_ms(), 106);
+        assert_eq!(sound(&[("ps_py", 1.0)], "c0 sw_ -\nc0_sw_on 1\n").late_ms(), 5);
     }
 
     #[test]

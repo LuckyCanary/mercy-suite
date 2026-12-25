@@ -2610,6 +2610,30 @@ pub(crate) mod report {
     }
 
     #[test]
+    fn sounds_tell_how_late_they_play() {
+        let latency = |sound: Option<&Sound>| {
+            let params = EightfoldParams::default();
+            if let Some(sound) = sound {
+                set(&params, sound);
+            }
+            let mut chain = Chain::new(RATE);
+            let silence = &mut [0.0; 64];
+            chain.process(&params.settings(120.0), silence, &mut [0.0; 64], None);
+            chain.latency() as f32 / RATE * 1_000.0
+        };
+        let least = latency(None);
+        let mut late = 0;
+        for sound in PRESETS.iter().map(Sound::from).chain(EFFECT_PRESETS.iter().map(alone)) {
+            let told = sound.late_ms();
+            let real = latency(Some(&sound)) - least;
+            // The tape flanger's millisecond isn't worth telling.
+            assert!((told as f32 - real).abs() < 1.5, "{}: {told} for {real}", sound.name);
+            late += usize::from(told > 0);
+        }
+        assert!(late > 8, "only {late} play late");
+    }
+
+    #[test]
     #[ignore]
     fn preset_report() {
         let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
