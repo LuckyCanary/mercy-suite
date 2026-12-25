@@ -8,6 +8,8 @@ mod modulation;
 mod params;
 mod pedal;
 mod presets;
+#[cfg(test)]
+mod takes;
 mod triggers;
 mod wav;
 

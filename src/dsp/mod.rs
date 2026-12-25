@@ -50,7 +50,7 @@ mod swell;
 mod synth_voice;
 pub mod tempo;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod tremolo;
 pub mod triggers;
 pub mod tuner;

@@ -3881,9 +3881,15 @@ fn tracker_report() {
     }
 }
 
+/// Plays blocks through a pitch shifter of its own.
+pub(crate) fn pitch_shifter(rate: f32) -> impl FnMut(&PitchSettings, &mut [Frame]) {
+    let mut shifter = pitch::PitchShifter::new(rate);
+    move |settings, frames| slot::Effect::process(&mut shifter, settings, frames)
+}
+
 /// Pitch worked out with the sound before and after each moment at hand, every 5 ms: the period in
 /// samples and how unlike itself the wave is a period later. Only where it is sure of a note.
-fn sung_pitch(input: &[f32], rate: f32) -> Vec<Option<(f32, f32)>> {
+pub(crate) fn sung_pitch(input: &[f32], rate: f32) -> Vec<Option<(f32, f32)>> {
     const FACTOR: usize = 4;
     let low = input.as_chunks::<FACTOR>().0.iter().map(|x| x.iter().sum::<f32>() / FACTOR as f32);
     // Without the rumble below any voice.

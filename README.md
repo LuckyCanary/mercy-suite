@@ -111,6 +111,10 @@ changed.
   is all that tells a tempo from its double. Without a steady beat it says nothing and the project's
   tempo stays. `tempo_report` (run like `drive_report`) prints what it finds in takes.
 
+- `takes.rs` is the engine of a note editor for recorded takes, only built for tests so far: it finds
+  the notes, and moves each, its drift and its vibrato through the pitch shifter. `takes_report`
+  (run like `drive_report`, with `EIGHTFOLD_RENDER` for a folder) tunes takes with it.
+
 - Pedals (`pedal.rs`): hosts can only teach a pedal what is a parameter, so the looper's buttons and
   the arrows between sounds are parameters too, which act as they go on. A right click on one of
   those buttons moves its parameter to where it is, so that the host takes it for the last touched.
