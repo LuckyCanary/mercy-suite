@@ -47,7 +47,7 @@ impl Saver {
         self.is_waiting = false;
         let saved = copy.map_err(str::to_owned).and_then(|(sample_rate, frames)| {
             let folder = files::music_folder().ok_or("There is no folder for music")?;
-            files::save_new(&folder, "Loop", &wav::write(sample_rate as u32, &frames))
+            files::save_new(&folder, "Loop", "wav", &wav::write(sample_rate as u32, &frames))
                 .map_err(|error| format!("Can't save in {}: {error}", folder.display()))
         });
         match saved {

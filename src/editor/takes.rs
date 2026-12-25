@@ -1,10 +1,12 @@
 //! The window of the note editor: the notes of a take as blocks over time and pitch.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{
-    Align2, Color32, Id, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align2, Color32, Id, Popup, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2,
+    vec2,
 };
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
@@ -13,10 +15,11 @@ use nice_plug_egui::{
     create_egui_editor,
 };
 
-use super::controls::{Notes, text_button};
-use super::tuner::note_name;
+use super::controls::{Notes, menu_entry, text_button};
+use super::tuner::{note_name, tunings};
 use super::{return_keyboard_focus, theme, zoom};
-use crate::takes::{EDITS, LONGEST_SECONDS, Note, STEP, Stage, Take, TakeParams};
+use crate::files;
+use crate::takes::{EDITS, LONGEST_SECONDS, Note, STEP, Stage, Take, TakeParams, View, tab};
 
 pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(1000.0, 620.0);
 const MARGIN: f32 = 12.0;
@@ -107,6 +110,10 @@ pub struct TakeEditor {
     undone: Vec<Vec<Note>>,
     done: Vec<Vec<Note>>,
     last_edit: i32,
+    /// What the last export came to.
+    notice: String,
+    /// Where exports go.
+    pub folder: Option<PathBuf>,
     host: Option<GuiContext>,
 }
 
@@ -160,6 +167,8 @@ impl TakeEditor {
             undone: Vec::new(),
             done: Vec::new(),
             last_edit: 0,
+            notice: String::new(),
+            folder: files::music_folder().map(|folder| folder.join("Tabs")),
             host: None,
         }
     }
@@ -219,6 +228,7 @@ impl TakeEditor {
             self.undone.clear();
             self.chosen.clear();
             (self.draft, self.drag, self.sight) = (None, None, None);
+            self.notice.clear();
             // A new recording is a change the project has to keep.
             if self.version.is_some() && !view.notes.is_empty() {
                 self.mark_edit(host);
@@ -239,7 +249,7 @@ impl TakeEditor {
             Some(take) => self.draw_roll(ui, roll, take, &view.notes, view.start, host),
             None => draw_welcome(ui, row(roll.top(), roll.height()), control.stage()),
         }
-        self.draw_header(ui, row(inner.top(), 32.0), &view.notes, &view.message, host);
+        self.draw_header(ui, row(inner.top(), 32.0), &view, host);
         self.draw_tools(ui, row(roll.bottom() + 12.0, 60.0), &view.notes, host);
         let footer = row(inner.bottom() - 18.0, 18.0);
         let hint = "Drag a note to another pitch, with Shift for fine steps. Double-click tunes it. \
@@ -250,14 +260,8 @@ impl TakeEditor {
         zoom::draw(ui, &self.notes, size);
     }
 
-    fn draw_header(
-        &mut self,
-        ui: &Ui,
-        rect: Rect,
-        notes: &[Note],
-        message: &str,
-        host: &GuiContext,
-    ) {
+    fn draw_header(&mut self, ui: &Ui, rect: Rect, view: &View, host: &GuiContext) {
+        let (notes, message) = (&view.notes, &view.message);
         let control = self.params.control.clone();
         let painter = ui.painter();
         let title = rect.left_center();
@@ -284,18 +288,30 @@ impl TakeEditor {
         }
         let say = |text: &str, color| {
             let place = pos2(rect.left() + 234.0, rect.center().y);
-            super::cut_text(ui, place - vec2(0.0, 8.0), 390.0, text, color);
+            super::cut_text(ui, place - vec2(0.0, 8.0), 300.0, text, color);
         };
         match stage {
             Stage::Armed => say("Now press play. The take ends when you stop.", theme::WARNING),
             Stage::Recording => say("Recording. Stop the song to end the take.", theme::WARNING),
             Stage::Finished => say("Finding the notes...", theme::TEXT_WEAK),
             Stage::Idle if !message.is_empty() => say(message, theme::WARNING),
-            Stage::Idle => {}
+            Stage::Idle => say(&self.notice, theme::TEXT_WEAK),
         }
         if stage != Stage::Idle {
             ui.request_repaint();
         }
+
+        let export = text_button(ui, at(552.0, 76.0), Id::unique("take export"), "Export");
+        Popup::menu(&export).show(|ui| {
+            for (name, strings) in tunings() {
+                if menu_entry(ui, &format!("Tab, {name}")) {
+                    self.export(view, Some(strings));
+                }
+            }
+            if menu_entry(ui, "MIDI") {
+                self.export(view, None);
+            }
+        });
 
         let original = self.params.bypass.value();
         let place = at(640.0, 110.0);
@@ -323,6 +339,33 @@ impl TakeEditor {
         if text_button(ui, at(900.0, 76.0), Id::unique("take fit"), "Show all").clicked() {
             self.sight = None;
         }
+    }
+
+    /// Writes the notes as tab for these strings, or as MIDI without any.
+    fn export(&mut self, view: &View, strings: Option<&[i32]>) {
+        self.notice = self.write_file(view, strings).unwrap_or_else(|why| why);
+    }
+
+    fn write_file(&self, view: &View, strings: Option<&[i32]>) -> Result<String, String> {
+        if view.notes.is_empty() {
+            return Err("There are no notes yet. Record a take first.".to_owned());
+        }
+        let grid = view.grid.ok_or("Record it again: the tempo of this take isn't known.")?;
+        let (extension, bytes, missing) = match strings {
+            Some(strings) => {
+                let (xml, missing) = tab::music_xml(&view.notes, &grid, strings);
+                ("musicxml", xml.into_bytes(), missing)
+            }
+            None => ("mid", tab::midi(&view.notes, &grid), 0),
+        };
+        let folder = self.folder.as_deref().ok_or("There is no folder for music")?;
+        let path = files::save_new(folder, "Tab", extension, &bytes)
+            .map_err(|error| format!("Can't save in {}: {error}", folder.display()))?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        Ok(match missing {
+            0 => format!("Saved {name} in Music, Mercy Suite, Tabs"),
+            _ => format!("Saved {name}. {missing} notes don't fit the tuning."),
+        })
     }
 
     fn draw_tools(&mut self, ui: &Ui, rect: Rect, saved: &[Note], host: &GuiContext) {

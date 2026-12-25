@@ -120,6 +120,9 @@ changed.
     moves the changes of an old project to other notes.
   - It knows the whole take, so it shifts without delay (`takes/shift.rs`), unlike the effects that
     play live. Only stretches with changes are worked out (`Patch`); the rest is the recording itself.
+  - Exports (`takes/tab.rs`) put the notes on a grid of sixteenths or eighth triplets, beat by beat,
+    by the tempo and time signature the host gave when the recording started. Frets come from the
+    cheapest way to move the hand over the whole take. Bends, slides and vibrato aren't written yet.
   - `takes_report` (run like `drive_report`, with `EIGHTFOLD_RENDER` for a folder) tunes takes with it,
     and `draw_takes` draws its window like `draw_pages`.
 

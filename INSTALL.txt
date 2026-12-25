@@ -252,6 +252,10 @@ a recorded part: vocals, leads or bass, one note at a time, no chords.
 - Drift is how far a note wanders, Vibrato how much it shakes. 100% is as
   played.
 - "Hear original" plays the track as it is, for comparing.
+- "Export" writes the notes as tab for the tuning you choose, which Guitar Pro
+  opens with File > Import > MusicXML, or as MIDI. The files are in
+  Music\Mercy Suite\Tabs. Play to the project's tempo, and keep one tempo and
+  time signature through the take, as the rhythm is read from them.
 - Takes are saved in Music\Mercy Suite\Takes and come back with the project, so
   keep those files. If you move or cut the recording in the song, record the
   take again: it stays where it was.

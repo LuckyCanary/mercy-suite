@@ -4,8 +4,8 @@ use std::sync::Arc;
 use nice_plug::prelude::*;
 use nice_plug_egui::{EguiEditor, EguiEditorState, RepaintNotifier};
 
-use super::TakeControl;
 use super::control::Rendered;
+use super::{Grid, TakeControl};
 use crate::dsp::{BLOCK, Frame, Received};
 use crate::editor::takes::{self, TakeEditor};
 
@@ -139,6 +139,19 @@ impl Default for MercyNotes {
     }
 }
 
+/// Where the song is, from the start of its bar.
+fn grid(transport: &Transport) -> Option<Grid> {
+    let (count, unit) = (transport.time_sig_numerator?, transport.time_sig_denominator?);
+    let beats = transport.pos_beats()?;
+    let bar = 4.0 * f64::from(count) / f64::from(unit);
+    let beat = match transport.bar_start_pos_beats {
+        // Some hosts are a bar behind here at the bar line itself.
+        Some(start) => (beats - start).rem_euclid(bar),
+        None => beats.rem_euclid(bar),
+    };
+    Grid::new(transport.tempo?, beat, count, unit)
+}
+
 pub enum Task {
     /// Goes through what was just recorded.
     Finish,
@@ -206,6 +219,7 @@ impl Plugin for MercyNotes {
         let transport = context.transport();
         let rate = transport.sample_rate;
         let song = transport.pos_samples().filter(|_| transport.playing);
+        let grid = grid(transport);
         let [left, right] = buffer.as_slice() else {
             return ProcessStatus::Error("Mercy Notes needs a stereo output");
         };
@@ -214,7 +228,7 @@ impl Plugin for MercyNotes {
             right.copy_from_slice(left);
         }
         let control = &self.params.control;
-        if control.hear(song, left, right, rate) {
+        if control.hear(song, grid, left, right, rate) {
             context.execute_background(Task::Finish);
         }
         let plays = !self.params.bypass.value() && control.stage() == super::Stage::Idle;

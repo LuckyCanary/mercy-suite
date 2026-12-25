@@ -5,9 +5,10 @@ use std::f32::consts::TAU;
 use super::super::takes::{TakeEditor, WINDOW_SIZE};
 use super::*;
 use crate::dsp::Frame;
-use crate::takes::{Note, TakeControl, TakeParams};
+use crate::takes::{Grid, Note, TakeControl, TakeParams};
 
 const RATE: f32 = 48_000.0;
+const GRID: Grid = Grid { tempo: 100.0, beat: 0.0, count: 4, unit: 4 };
 
 struct Roll {
     context: Context,
@@ -62,6 +63,7 @@ impl Roll {
             canvas: Canvas::default(),
             folder,
         };
+        roll.editor.folder = Some(roll.folder.clone());
         theme::apply(&roll.context);
         roll.frame(vec![]);
         roll
@@ -73,8 +75,8 @@ impl Roll {
         control.arm();
         let sound = melody(&MELODY, 4.4);
         let (left, right): (Vec<f32>, Vec<f32>) = sound.iter().map(|x| (x[0], x[1])).unzip();
-        control.hear(Some(0), &left, &right, RATE);
-        assert!(control.hear(None, &[0.0], &[0.0], RATE));
+        control.hear(Some(0), Some(GRID), &left, &right, RATE);
+        assert!(control.hear(None, None, &[0.0], &[0.0], RATE));
         control.finish();
         roll.frame(vec![]);
         assert_eq!(roll.notes().len(), MELODY.len());
@@ -254,7 +256,29 @@ fn a_slider_sets_the_vibrato_of_the_chosen_note() {
     assert!(notes.iter().enumerate().all(|(index, note)| index == 3 || note.vibrato == 1.0));
 }
 
-/// Draws the note editor into `target/window`.
+#[test]
+fn a_take_is_exported_as_tab_and_as_midi() {
+    let mut roll = Roll::with_take("export");
+    for (entry, file) in [("Tab, Standard", "Tab 1.musicxml"), ("MIDI", "Tab 1.mid")] {
+        let export = roll.centre_of("Export");
+        roll.click(export);
+        roll.frame(vec![]);
+        let entry = roll.centre_of(entry);
+        roll.click(entry);
+        let written = std::fs::read(roll.folder.join(file)).unwrap();
+        assert!(!written.is_empty());
+        let texts = roll.texts();
+        assert!(
+            texts.iter().any(|(text, _)| text.starts_with(&format!("Saved {file}"))),
+            "{texts:?}"
+        );
+    }
+    let xml = std::fs::read_to_string(roll.folder.join("Tab 1.musicxml")).unwrap();
+    // At 100 beats a minute 0.6 s are a quarter note, as the first three notes last.
+    assert!(xml.matches("<type>quarter</type>").count() >= 3, "{xml}");
+}
+
+/// Draws the note editor into `target/window`, with the tab of what it shows beside it.
 #[test]
 #[ignore = "draws files"]
 fn draw_takes() {
@@ -271,6 +295,9 @@ fn draw_takes() {
     let mut roll = Roll::with_take("drawn");
     let (note, semitone) = roll.place(2);
     roll.drag(note, vec2(0.0, 1.4 * semitone));
-    roll.params.control.hear(Some(120_000), &[0.0], &[0.0], RATE);
+    roll.params.control.hear(Some(120_000), None, &[0.0], &[0.0], RATE);
     save(&mut roll, "notes");
+    let strings = [40, 45, 50, 55, 59, 64];
+    let (xml, _) = crate::takes::tab::music_xml(&roll.notes(), &GRID, &strings);
+    std::fs::write(folder.join("notes.musicxml"), xml).unwrap();
 }

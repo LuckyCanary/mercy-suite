@@ -4,11 +4,13 @@
 mod control;
 mod plugin;
 mod shift;
+pub mod tab;
 #[cfg(test)]
 mod tests;
 
-pub use control::{LONGEST_SECONDS, Stage, TakeControl};
+pub use control::{LONGEST_SECONDS, Stage, TakeControl, View};
 pub use plugin::{EDITS, MercyNotes, TakeParams};
+pub use tab::Grid;
 
 use crate::dsp::{Frame, sung_pitch};
 use shift::Move;

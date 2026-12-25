@@ -6,6 +6,7 @@ use super::plugin::Player;
 use super::*;
 
 const RATE: f32 = 48_000.0;
+const GRID: Option<Grid> = Some(Grid { tempo: 97.5, beat: 1.25, count: 3, unit: 4 });
 
 /// Sings a pitch over time, or nothing.
 fn sing(seconds: f32, pitch: impl Fn(f32) -> Option<f32>) -> Vec<Frame> {
@@ -192,7 +193,7 @@ fn play(control: &TakeControl, player: &mut Player, from: i64, track: &[Frame]) 
     for block in track.chunks(441) {
         let mut left: Vec<f32> = block.iter().map(|x| x[0]).collect();
         let mut right: Vec<f32> = block.iter().map(|x| x[1]).collect();
-        control.hear(Some(song), &left, &right, RATE);
+        control.hear(Some(song), GRID, &left, &right, RATE);
         let plays = control.stage() == Stage::Idle;
         player.process(control, Some(song), plays, &mut left, &mut right);
         output.extend(left.into_iter().zip(right).map(|(left, right)| [left, right]));
@@ -206,7 +207,7 @@ fn record(control: &TakeControl, player: &mut Player, from: i64, track: &[Frame]
     assert_eq!(control.stage(), Stage::Armed);
     assert_eq!(play(control, player, from, track), track, "it only listens");
     assert_eq!(control.stage(), Stage::Recording);
-    assert!(control.hear(None, &[0.0; 64], &[0.0; 64], RATE), "the song stopped");
+    assert!(control.hear(None, None, &[0.0; 64], &[0.0; 64], RATE), "the song stopped");
     control.finish();
     assert_eq!(control.stage(), Stage::Idle);
 }
@@ -235,7 +236,7 @@ fn a_recorded_take_plays_in_its_place_and_comes_back_with_the_project() {
     control.set_notes(notes.clone());
     params.deserialize_fields(&[("take".to_owned(), control.save())].into());
     let loaded = params.control.view();
-    assert_eq!((loaded.notes, loaded.start), (notes.clone(), 2.0));
+    assert_eq!((loaded.notes, loaded.start, loaded.grid), (notes.clone(), 2.0, GRID));
     let mut player = Player::new(RATE);
     let heard = play(&params.control, &mut player, start, &silence[..track.len()]);
     let expected = render(&Take::new(track.clone(), RATE), &notes);
@@ -256,14 +257,14 @@ fn a_recording_ends_when_the_song_jumps_and_short_ones_are_dropped() {
     let track = phrase();
     control.arm();
     play(&control, &mut player, 0, &track[..48_000]);
-    assert!(control.hear(Some(0), &[0.5; 64], &[0.5; 64], RATE), "the song looped");
+    assert!(control.hear(Some(0), None, &[0.5; 64], &[0.5; 64], RATE), "the song looped");
     control.finish();
     assert_eq!(control.view().take.unwrap().sound.len(), 48_000);
 
     control.arm();
     play(&control, &mut player, 0, &track[..4_800]);
     control.stop();
-    assert!(control.hear(Some(4_800), &[0.0; 64], &[0.0; 64], RATE));
+    assert!(control.hear(Some(4_800), None, &[0.0; 64], &[0.0; 64], RATE));
     control.finish();
     let view = control.view();
     assert!(view.message.starts_with("Too short"), "{}", view.message);

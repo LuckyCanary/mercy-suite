@@ -174,11 +174,16 @@ pub fn music_folder() -> Option<PathBuf> {
 }
 
 /// Writes the first file whose name is free.
-pub fn save_new(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+pub fn save_new(
+    folder: &Path,
+    name: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
     let mut number = 1;
     loop {
-        let path = folder.join(format!("{name} {number}.wav"));
+        let path = folder.join(format!("{name} {number}.{extension}"));
         match std::fs::File::create_new(&path) {
             Ok(mut file) => return file.write_all(bytes).map(|()| path),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
@@ -219,8 +224,8 @@ mod tests {
     #[test]
     fn a_saved_recording_never_replaces_another() {
         let folder = std::env::temp_dir().join(format!("eightfold loops {}", std::process::id()));
-        let first = save_new(&folder, "Loop", b"one").unwrap();
-        let second = save_new(&folder, "Loop", b"two").unwrap();
+        let first = save_new(&folder, "Loop", "wav", b"one").unwrap();
+        let second = save_new(&folder, "Loop", "wav", b"two").unwrap();
         assert_ne!(first, second);
         assert_eq!(std::fs::read(first).unwrap(), b"one");
         assert_eq!(std::fs::read(second).unwrap(), b"two");

@@ -132,6 +132,12 @@ const TUNINGS: [Tuning; 14] = [
     Tuning { name: "Bass, five strings", strings: &[23, 28, 33, 38, 43] },
 ];
 
+/// The tunings of instruments, each with its open strings from the lowest up.
+pub fn tunings() -> impl Iterator<Item = (&'static str, &'static [i32])> {
+    let known = TUNINGS.iter().filter(|tuning| !tuning.strings.is_empty());
+    known.map(|tuning| (tuning.name, tuning.strings))
+}
+
 const LOWEST_REFERENCE: i32 = 430;
 const HIGHEST_REFERENCE: i32 = 450;
 

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use nice_plug::prelude::AtomicF32;
 
-use super::{Note, Patch, Take};
+use super::{Grid, Note, Patch, Take};
 use crate::dsp::resample::resample_loop;
 use crate::dsp::{Frame, Handover, Shared};
 use crate::{files, wav};
@@ -34,6 +34,8 @@ struct Kept {
     path: String,
     /// Where in the song it starts, in seconds.
     start: f64,
+    /// Its place in the beats of the song, if the host told.
+    grid: Option<Grid>,
     notes: Vec<Note>,
 }
 
@@ -43,6 +45,9 @@ impl Kept {
             return String::new();
         }
         let mut text = format!("file {}\nstart {}\n", self.path, self.start);
+        if let Some(Grid { tempo, beat, count, unit }) = self.grid {
+            text += &format!("grid {tempo} {beat} {count} {unit}\n");
+        }
         for Note { from, to, pitch, shift, drift, vibrato } in &self.notes {
             text += &format!("note {from} {to} {pitch} {shift} {drift} {vibrato}\n");
         }
@@ -56,12 +61,19 @@ impl Kept {
             match line.split_once(' ') {
                 Some(("file", path)) => kept.path = path.to_owned(),
                 Some(("start", start)) => kept.start = start.parse().unwrap_or(0.0),
+                Some(("grid", grid)) => kept.grid = read_grid(grid),
                 Some(("note", note)) => kept.notes.extend(read_note(note)),
                 _ => {}
             }
         }
         kept
     }
+}
+
+fn read_grid(text: &str) -> Option<Grid> {
+    let mut words = text.split(' ');
+    let (tempo, beat) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+    Grid::new(tempo, beat, words.next()?.parse().ok()?, words.next()?.parse().ok()?)
 }
 
 fn read_note(text: &str) -> Option<Note> {
@@ -123,6 +135,7 @@ pub struct View {
     pub take: Option<Arc<Take>>,
     pub notes: Vec<Note>,
     pub start: f64,
+    pub grid: Option<Grid>,
     pub message: String,
 }
 
@@ -131,6 +144,7 @@ struct Tape {
     frames: Vec<Frame>,
     start: i64,
     rate: f32,
+    grid: Option<Grid>,
 }
 
 pub struct TakeControl {
@@ -199,6 +213,7 @@ impl TakeControl {
             take: held.take.as_ref().map(|(_, take)| take.clone()),
             notes: held.kept.notes.clone(),
             start: held.kept.start,
+            grid: held.kept.grid,
             message: held.message.clone(),
         }
     }
@@ -222,7 +237,7 @@ impl TakeControl {
         // audio thread.
         frames.iter_mut().step_by(256).for_each(|frame| *std::hint::black_box(frame) = [0.0; 2]);
         frames.clear();
-        *self.tape.wait() = Some(Tape { frames, start: 0, rate });
+        *self.tape.wait() = Some(Tape { frames, start: 0, rate, grid: None });
         self.is_stopping.store(false, Ordering::Relaxed);
         lock(&self.held).message.clear();
         self.advance(Stage::Idle, Stage::Armed);
@@ -240,7 +255,14 @@ impl TakeControl {
     /// For the audio thread: takes in what the track plays, from this place in the song on, or
     /// nothing while it stands. Returns whether a recording just ended, which
     /// [`finish`](Self::finish) has to follow.
-    pub fn hear(&self, song: Option<i64>, left: &[f32], right: &[f32], rate: f32) -> bool {
+    pub fn hear(
+        &self,
+        song: Option<i64>,
+        grid: Option<Grid>,
+        left: &[f32],
+        right: &[f32],
+        rate: f32,
+    ) -> bool {
         let place = song.map_or(f64::NAN, |place| place as f64 / f64::from(rate));
         self.place.store(place.to_bits(), Ordering::Relaxed);
         if self.stage() == Stage::Armed
@@ -249,7 +271,7 @@ impl TakeControl {
             && let Some(tape) = &mut *tape
             && self.advance(Stage::Armed, Stage::Recording)
         {
-            tape.start = song;
+            (tape.start, tape.grid) = (song, grid);
         }
         if self.stage() != Stage::Recording {
             return false;
@@ -277,22 +299,22 @@ impl TakeControl {
             return;
         }
         let tape = self.tape.wait().take();
-        if let Some(Tape { frames, start, rate }) = tape {
-            if (frames.len() as f32) < SHORTEST_SECONDS * rate {
+        if let Some(tape) = tape {
+            if (tape.frames.len() as f32) < SHORTEST_SECONDS * tape.rate {
                 lock(&self.held).message = "Too short. Nothing was kept.".to_owned();
             } else {
-                self.keep(frames, start, rate);
+                self.keep(tape);
             }
         }
         self.advance(Stage::Finished, Stage::Idle);
     }
 
-    fn keep(&self, frames: Vec<Frame>, start: i64, rate: f32) {
+    fn keep(&self, Tape { frames, start, rate, grid }: Tape) {
         // Without the room that was left.
         let frames = frames.into_boxed_slice().into_vec();
         let folder = self.folder.as_deref().ok_or("There is no folder for music".to_owned());
         let saved = folder.and_then(|folder| {
-            files::save_new(folder, "Take", &wav::write(rate as u32, &frames))
+            files::save_new(folder, "Take", "wav", &wav::write(rate as u32, &frames))
                 .map_err(|error| format!("Can't save in {}: {error}", folder.display()))
         });
         let (path, message) = match saved {
@@ -302,7 +324,7 @@ impl TakeControl {
         let take = Arc::new(Take::new(frames, rate));
         let notes = take.find_notes();
         let mut held = lock(&self.held);
-        held.kept = Kept { path: path.clone(), start: start as f64 / f64::from(rate), notes };
+        held.kept = Kept { path: path.clone(), start: start as f64 / f64::from(rate), grid, notes };
         held.take = Some((path, take));
         held.message = message;
         drop(held);
