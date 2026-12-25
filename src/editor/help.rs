@@ -787,9 +787,12 @@ pub const LOOP_ADD: &str =
     "Records on top of the loop while it plays, for as many rounds as you like.";
 pub const LOOP_STOP: &str = "Stops the loop, or plays it from the start.";
 pub const LOOP_UNDO: &str = "Takes out what you added last, or puts it back.";
-pub const LOOP_CLEAR: &str = "Forgets the loop. It isn't saved with the project either.";
+pub const LOOP_CLEAR: &str =
+    "Forgets the loop, to make room for another. A file it was saved as stays.";
 pub const LOOP_SAVE: &str =
-    "Saves the loop as a WAV file in your Music folder, under Mercy Suite, to put on a track.";
+    "Saves a WAV file in Music, under Mercy Suite. The loop then comes back with the project.";
+pub const LOOP_OPEN: &str =
+    "Plays a WAV file as the loop, up to two minutes long, which also comes back with the project.";
 pub const LOOP_LENGTH: &str =
     "Ends the recording by itself after so many bars at the project's tempo, or lets you end it.";
 pub const LOOP_WAITS: &str =

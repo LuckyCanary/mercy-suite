@@ -6,8 +6,8 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-/// More than any file an effect has use for.
-const LARGEST: u64 = 64 << 20;
+/// More than any file there is a use for: the longest loop at 192 kHz takes 184 MB.
+const LARGEST: u64 = 256 << 20;
 
 /// Builds what is in the file for a sample rate and sends it to the effect, or takes away what it
 /// has if there is no file or it can't be used.
@@ -94,6 +94,14 @@ impl FileSlot {
             choice.is_pending = true;
             choice.turn += 1;
         }
+    }
+
+    /// For a file that was made from what the effect already has.
+    pub fn adopt(&self, path: &str) {
+        let mut choice = self.choice();
+        choice.path = path.to_owned();
+        (choice.is_pending, choice.error) = (false, String::new());
+        choice.turn += 1;
     }
 
     /// Keeps the file from being loaded, with the reason, or allows it again without one. Either

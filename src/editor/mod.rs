@@ -396,9 +396,19 @@ impl EightfoldEditor {
         } else if self.loops {
             let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
             let hand = Hand { host, params: &self.params, notes: &self.notes, for_copy: false };
-            let panel = Panel { ui, hand, color: theme::ACCENT, on: true };
-            let control = &self.meters.looper;
-            looper::draw(&panel, page, &self.params.looper, control, &mut self.loop_saver);
+            let own = &self.params.looper;
+            if self.picker.is_open() {
+                let before = own.file.path();
+                self.picker.draw(ui, hand, top_left);
+                if own.file.path() != before {
+                    own.control.play_opened();
+                }
+            } else {
+                let panel = Panel { ui, hand, color: theme::ACCENT, on: true };
+                if looper::draw(&panel, page, own, &mut self.loop_saver) {
+                    looper::pick(&mut self.picker, own);
+                }
+            }
             None
         } else {
             self.draw_page(ui, host, top_left)
@@ -867,7 +877,7 @@ impl EightfoldEditor {
         }
 
         let button = Rect::from_min_size(button.right_top() + vec2(6.0, 0.0), button.size());
-        let response = looper::draw_button(ui, button, &self.meters.looper, self.loops);
+        let response = looper::draw_button(ui, button, &self.params.looper.control, self.loops);
         let hint = "Records a phrase and plays it over and over, for you to play over.";
         self.notes.point(&response, Kind::Button, "Loop", hint);
         if response.clicked() {

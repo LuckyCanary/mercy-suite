@@ -32,7 +32,7 @@ mod modulator;
 mod onsets;
 mod oversample;
 mod pitch;
-mod resample;
+pub mod resample;
 mod response;
 mod reverb;
 mod ring_mod;

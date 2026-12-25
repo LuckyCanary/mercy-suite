@@ -1963,13 +1963,13 @@ fn draw_pages() {
     save(&mut window, "tuner");
     window.editor.tuner.is_open = false;
     let mut looper = crate::dsp::looper::Looper::new(48_000.0);
-    looper.attach(window.editor.meters.looper.clone());
+    looper.attach(params.looper.control.clone());
     let own = params.settings(120.0).looper;
     let mut sound = (0..).map(|i: u32| {
         let fades = 1.0 - (i % 24_000) as f32 / 24_000.0;
         0.4 * fades * (i as f32 * 0.03).sin()
     });
-    window.editor.meters.looper.send(crate::dsp::looper::Command::Record);
+    params.looper.control.send(crate::dsp::looper::Command::Record);
     for _ in 0..500 {
         let played: Vec<f32> = sound.by_ref().take(960).collect();
         let mut frames: Vec<_> = played.iter().map(|x| [*x; 2]).collect();
@@ -2127,6 +2127,77 @@ fn draw_pages() {
     window.editor.guide.search.clear();
     window.editor.guide.topic = manual::Topic::Tutorials;
     save(&mut window, "help");
+}
+
+#[test]
+fn a_loop_is_opened_and_comes_back_with_the_project() {
+    use crate::dsp::looper::{Command, Looper, State};
+    let temporary = crate::library::tests::Folder::new("loop");
+    std::fs::create_dir_all(&temporary.0).unwrap();
+    let path = temporary.0.join("Riff.wav");
+    let sound: Vec<f32> = (0..22_050).map(|i| 0.3 * (i as f32 * 0.05).sin()).collect();
+    // At another rate than the looper's.
+    std::fs::write(&path, crate::wav::tests::mono(44_100, &sound)).unwrap();
+
+    let mut looper = Looper::new(48_000.0);
+    let mut window = Window::with_host();
+    let params = window.editor.params.clone();
+    let own = &params.looper;
+    looper.attach(own.control.clone());
+    own.file.renew(48_000.0);
+    let settings = params.settings(120.0).looper;
+    let play = |looper: &mut Looper, blocks: usize| {
+        for _ in 0..blocks {
+            looper.process(&settings, 120.0, [0.0; 480].into_iter(), &mut [[0.0; 2]; 480]);
+        }
+    };
+    window.editor.loops = true;
+    let open = window.centre_of("Open");
+    window.click(open);
+    assert!(window.editor.picker.is_open());
+    window.editor.picker.start_in(temporary.0.clone());
+    window.editor.picker.open(own.file.clone(), "Loop".to_owned());
+    let file = window.centre_of("Riff.wav");
+    window.click(file);
+    params.finish_loading();
+    play(&mut looper, 5);
+    assert_eq!(own.control.sight().state, State::Playing, "to hear which it is");
+    assert!((own.control.sight().length - 0.5).abs() < 1e-4);
+    let done = window.centre_of("Done");
+    window.click(done);
+    let told = |window: &mut Window, part: &str| {
+        window.texts().iter().any(|(text, _)| text.contains(part))
+    };
+    assert!(told(&mut window, "Comes back with the project"));
+
+    // The project opened again, by a plugin that already runs or doesn't yet.
+    let saved = params.serialize_fields();
+    let again = EightfoldParams::default();
+    let mut other = Looper::new(48_000.0);
+    other.attach(again.looper.control.clone());
+    again.deserialize_fields(&saved);
+    again.looper.file.renew(48_000.0);
+    again.looper.file.load();
+    play(&mut other, 5);
+    let sight = again.looper.control.sight();
+    assert!(sight.state == State::Stopped && sight.length > 0.0, "but not playing");
+
+    own.control.send(Command::Clear);
+    play(&mut looper, 5);
+    window.frame(vec![]);
+    assert_eq!(own.file.path(), "");
+    assert!(!told(&mut window, "Comes back with the project"));
+    // As the host's undo does.
+    params.deserialize_fields(&saved);
+    play(&mut looper, 5);
+    assert_eq!(own.control.sight().state, State::Stopped);
+    // One that was saved is kept, and an older state without it takes nothing away.
+    params.deserialize_fields(&Default::default());
+    play(&mut looper, 5);
+    assert_eq!(own.control.sight().state, State::Stopped);
+    std::fs::remove_file(&path).unwrap();
+    params.deserialize_fields(&saved);
+    assert!(told(&mut window, "file not found"));
 }
 
 #[test]

@@ -125,7 +125,8 @@ changed.
   memory aside on the first command and reads the loop back through `LoopControl`: the audio thread
   fills a copy a little at a time, and gives up on it if the loop changes meanwhile. Only the last
   addition is kept apart. The one before is mixed in as the loop goes around, or while it is stopped.
-  Loops aren't saved with the project, only as WAV files.
+  Projects keep only the path of the WAV file a loop was saved to or opened from, never the loop
+  itself. A file is read into a whole new tape, which the looper swaps for its own once that is quiet.
 
 - The window: each effect's knobs are listed once, in `editor/faces.rs`, for the first of its kind
   and its copies alike, and `Hand` in `editor/controls.rs` changes either. The host doesn't know what

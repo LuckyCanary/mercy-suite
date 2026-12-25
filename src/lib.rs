@@ -123,7 +123,7 @@ impl Plugin for Eightfold {
     }
 
     fn task_executor(&mut self) -> TaskExecutor<Self> {
-        let looper = self.meters.looper.clone();
+        let looper = self.params.looper.control.clone();
         Box::new(move |command| looper.send(command))
     }
 
@@ -148,8 +148,9 @@ impl Plugin for Eightfold {
     ) -> bool {
         self.mono_input = audio_io_layout.main_input_channels == NonZeroU32::new(1);
         self.chain = Chain::new(buffer_config.sample_rate);
+        // First, since the loop's file arrives with the others.
+        self.chain.attach_looper(self.params.looper.control.clone());
         self.params.attach(self.chain.publisher(buffer_config.sample_rate));
-        self.chain.attach_looper(self.meters.looper.clone());
         self.tuner = Tuner::new(buffer_config.sample_rate);
         self.tempo = TempoFinder::new(buffer_config.sample_rate);
         self.matcher = Matcher::new(buffer_config.sample_rate);
@@ -177,7 +178,7 @@ impl Plugin for Eightfold {
         for press in self.presses.look(&self.params.pedal) {
             match press {
                 Press::Loop(command) => {
-                    if !self.meters.looper.send_at_once(command) {
+                    if !self.params.looper.control.send_at_once(command) {
                         context.execute_background(command);
                     }
                 }

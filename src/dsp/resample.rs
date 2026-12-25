@@ -141,6 +141,35 @@ impl Stream {
     }
 }
 
+/// Changes the rate of a loop, whose end goes on with its start.
+pub fn resample_loop(frames: &[Frame], from: f64, to: f64) -> Vec<Frame> {
+    let count = (frames.len() as f64 * to / from).round() as usize;
+    // Fits the new length exactly, or the seam would be off by a part of a sample.
+    let fitted = count as f64 * from / frames.len().max(1) as f64;
+    let side = |side: usize| {
+        let mut stream = Stream::new(from, fitted, 0.0, 0);
+        let around = stream.reach;
+        stream.late = stream.first_late - around as f64;
+        let start = frames.len() - around % frames.len();
+        let samples = frames.iter().cycle().skip(start).map(move |frame| frame[side]);
+        let mut resampled = Vec::with_capacity(count + 1);
+        for sample in samples {
+            stream.push(sample);
+            while let Some(sample) = stream.pull() {
+                resampled.push(sample);
+            }
+            if resampled.len() >= count {
+                break;
+            }
+        }
+        resampled
+    };
+    if count == 0 {
+        return Vec::new();
+    }
+    side(0).into_iter().zip(side(1)).take(count).map(|(left, right)| [left, right]).collect()
+}
+
 /// Runs something at a rate of its own, in the middle of a stream at another.
 pub struct Detour {
     there: Stream,
@@ -237,6 +266,25 @@ mod tests {
                 }
                 let expected = 60_000.0 * inner / outer;
                 assert!((inside as f64 - expected).abs() < 200.0, "{inside} for {expected}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_loop_at_another_rate_still_has_no_seam() {
+        for (from, to) in [(44_100.0, 48_000.0), (48_000.0, 44_100.0), (96_000.0, 48_000.0)] {
+            // Tones that fit half a second exactly.
+            let tone =
+                |i: usize, rate: f64, hz: f64| (i as f64 / rate * hz * 2.0 * PI).sin() as f32;
+            let frame = |i: usize, rate: f64| [tone(i, rate, 442.0), tone(i, rate, 3_000.0)];
+            let count = |rate: f64| (rate / 2.0) as usize;
+            let there: Vec<Frame> = (0..count(from)).map(|i| frame(i, from)).collect();
+            let changed = resample_loop(&there, from, to);
+            assert_eq!(changed.len(), count(to));
+            for (at, found) in changed.iter().enumerate() {
+                for (found, wanted) in found.iter().zip(frame(at, to)) {
+                    assert!((found - wanted).abs() < 2e-3, "{at} from {from} to {to}: {found}");
+                }
             }
         }
     }

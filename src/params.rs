@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -8,8 +9,9 @@ use nice_plug::prelude::*;
 
 use crate::dsp::chain::Settings;
 use crate::dsp::copies::{Knobs, Moved, Owner, Placed, Publisher, Within};
-use crate::dsp::looper::LooperSettings;
+use crate::dsp::looper::{LoopControl, LooperSettings};
 use crate::dsp::modulation::{MovedKnobs, Source};
+use crate::dsp::resample::resample_loop;
 use crate::dsp::subchain::Amount;
 use crate::dsp::{
     AcousticKind, AcousticSettings, AmpKind, AmpSettings, AutotuneSettings, Bell, BodyKind,
@@ -631,7 +633,7 @@ impl EightfoldParams {
         let copies = self.all_copies();
         let copied = copies.layers.iter().flatten().flat_map(|copy| copy.knobs.files());
         let first = self.layers.iter().flat_map(LayerParams::files);
-        first.chain(copied).collect()
+        first.chain(copied).chain([self.looper.file.clone()]).collect()
     }
 
     /// Loads the files chosen since the last time on a thread of its own, for the window.
@@ -852,6 +854,10 @@ fn files_key(layer: usize) -> String {
     format!("l{}_files", layer + 1)
 }
 
+/// Where the file of the loop is.
+const LOOP_KEY: &str = "loop_file";
+pub const LOOP_FILE: &str = "lp_f1";
+
 /// Where the EQ cuts nothing, and the ends of its curve.
 pub const LOWEST_HZ: f32 = 20.0;
 pub const HIGHEST_HZ: f32 = 20_000.0;
@@ -919,6 +925,7 @@ unsafe impl Params for EightfoldParams {
     }
 
     fn serialize_fields(&self) -> BTreeMap<String, String> {
+        self.looper.forget_cleared();
         let sounds = self.sounds.lock().unwrap_or_else(|error| error.into_inner());
         let names = sounds.iter().enumerate().map(|(layer, name)| (sound_key(layer), name.clone()));
         let all = self.all_copies();
@@ -935,6 +942,7 @@ unsafe impl Params for EightfoldParams {
             .chain(self.layers.iter().enumerate().map(|(index, layer)| {
                 (files_key(index), files::write(layer.files().iter().map(Arc::as_ref)))
             }))
+            .chain([(LOOP_KEY.to_owned(), files::write([&*self.looper.file]))])
             .collect()
     }
 
@@ -964,6 +972,9 @@ unsafe impl Params for EightfoldParams {
         }
         all.publish(&self.layers);
         drop(all);
+        self.looper.forget_cleared();
+        let paths = files::parse(saved.get(LOOP_KEY).map_or("", String::as_str));
+        self.looper.file.choose(paths.get(self.looper.file.id).map_or("", String::as_str));
         let files = self.files();
         limit_captures(&files);
         files.iter().for_each(|file| file.load());
@@ -1845,6 +1856,46 @@ pub struct LooperParams {
     pub waits: BoolParam,
     #[id = "lp_lv"]
     pub level: FloatParam,
+    pub control: Arc<LoopControl>,
+    /// Where the loop is kept, if it was saved or opened, so that it comes back with the project.
+    pub file: Arc<FileSlot>,
+}
+
+impl LooperParams {
+    fn new() -> Self {
+        let control = Arc::<LoopControl>::default();
+        let to = control.clone();
+        // Without a file the loop stays, as it may be one that was never saved.
+        let deliver = move |path: Option<&Path>, sample_rate: f32| match path {
+            Some(path) => {
+                let audio = wav::read(&files::read(path)?)?;
+                let frames = match audio.sample_rate == sample_rate || audio.frames.is_empty() {
+                    true => audio.frames,
+                    false => {
+                        resample_loop(&audio.frames, audio.sample_rate.into(), sample_rate.into())
+                    }
+                };
+                to.open(sample_rate, &frames)
+            }
+            None => Ok(()),
+        };
+        Self {
+            length: EnumParam::new("Looper Length", LoopLength::Four),
+            waits: BoolParam::new("Looper Waits", true),
+            level: decibels("Looper Level", 0.0, -30.0, 6.0),
+            control,
+            file: Arc::new(FileSlot::new(LOOP_FILE, "wav", deliver)),
+        }
+    }
+
+    /// Lets go of the file of a loop that was cleared. Returns whether there was one.
+    pub fn forget_cleared(&self) -> bool {
+        let forgets = self.control.take_cleared() && !self.file.path().is_empty();
+        if forgets {
+            self.file.adopt("");
+        }
+        forgets
+    }
 }
 
 #[derive(Enum, Clone, Copy, PartialEq)]
@@ -2940,11 +2991,7 @@ impl Default for EightfoldParams {
             },
             tempo: TempoParams { follow: BoolParam::new("Follow Playing", false) },
             pedal: PedalParams::default(),
-            looper: LooperParams {
-                length: EnumParam::new("Looper Length", LoopLength::Four),
-                waits: BoolParam::new("Looper Waits", true),
-                level: decibels("Looper Level", 0.0, -30.0, 6.0),
-            },
+            looper: LooperParams::new(),
             macros: MacroParams::default(),
             layers: Arc::from(on_heap(|index| match index {
                 0 => LayerParams::new("", true),

@@ -67,6 +67,10 @@ impl Command {
     const ALL: [Self; 4] = [Self::Record, Self::Stop, Self::Undo, Self::Clear];
 }
 
+fn longest(sample_rate: f32) -> usize {
+    (LONGEST_SECONDS * sample_rate) as usize
+}
+
 /// Room for the longest loop. The last addition is kept apart, so that it can be undone.
 struct Tape {
     base: Vec<Frame>,
@@ -75,7 +79,7 @@ struct Tape {
 
 impl Tape {
     fn new(sample_rate: f32) -> Self {
-        let length = (LONGEST_SECONDS * sample_rate) as usize;
+        let length = longest(sample_rate);
         let room = || {
             let mut room = vec![[0.0; 2]; length];
             // The system only hands memory over once it is written to, which would otherwise be on
@@ -96,6 +100,13 @@ struct LoopCopy {
     is_whole: bool,
 }
 
+/// A loop from a file on its way to the looper, which leaves the tape it had before in here.
+struct Opened {
+    tape: Option<Box<Tape>>,
+    length: usize,
+    peaks: Vec<f32>,
+}
+
 /// What the window and the looper on the audio thread tell each other.
 pub struct LoopControl {
     /// One more than the command's place in the list, or 0.
@@ -106,6 +117,12 @@ pub struct LoopControl {
     wanted: Mutex<Option<Box<LoopCopy>>>,
     is_wanted: AtomicBool,
     copied: Mutex<Option<Box<LoopCopy>>>,
+    opened: Mutex<Option<Opened>>,
+    is_opened: AtomicBool,
+    /// Whether the next one opened is to play right away.
+    plays_opened: AtomicBool,
+    /// Whether the loop was cleared since anyone asked.
+    is_cleared: AtomicBool,
     sample_rate: AtomicF32,
     state: AtomicU8,
     /// In samples.
@@ -127,6 +144,10 @@ impl Default for LoopControl {
             wanted: Mutex::default(),
             is_wanted: AtomicBool::new(false),
             copied: Mutex::default(),
+            opened: Mutex::default(),
+            is_opened: AtomicBool::new(false),
+            plays_opened: AtomicBool::new(false),
+            is_cleared: AtomicBool::new(false),
             sample_rate: AtomicF32::new(0.0),
             state: AtomicU8::new(0),
             position: AtomicU32::new(0),
@@ -191,6 +212,51 @@ impl LoopControl {
         Some(if copy.is_whole { Ok((sample_rate, copy.frames)) } else { Err(changed) })
     }
 
+    /// Puts a loop in place of the one there is, in the sample rate the looper runs at. Not for the
+    /// audio thread.
+    pub fn open(&self, sample_rate: f32, frames: &[Frame]) -> Result<(), String> {
+        if (frames.len() as f32) < SHORTEST_SECONDS * sample_rate {
+            return Err("too short for a loop".to_owned());
+        }
+        // Another rate may have made it a sample longer.
+        if frames.len() > longest(sample_rate) + 1 {
+            return Err("longer than two minutes".to_owned());
+        }
+        let mut tape = Tape::new(sample_rate);
+        let length = frames.len().min(tape.base.len());
+        tape.base[..length].copy_from_slice(&frames[..length]);
+        let mut peaks = vec![0.0f32; PIECES];
+        for (at, frame) in tape.base[..length].iter().enumerate() {
+            let peak = &mut peaks[piece(at, sample_rate)];
+            *peak = peak.max(frame[0].abs()).max(frame[1].abs());
+        }
+        // The first order needs to set none aside any more.
+        self.has_tape.store(true, Ordering::Release);
+        *self.tape.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        *opened = Some(Opened { tape: Some(Box::new(tape)), length, peaks });
+        self.is_opened.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Has the next loop that is opened play right away.
+    pub fn play_opened(&self) {
+        self.plays_opened.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the loop was cleared since this was last asked.
+    pub fn take_cleared(&self) -> bool {
+        self.is_cleared.swap(false, Ordering::Relaxed)
+    }
+
+    /// Frees the memory of a loop that another was opened in place of. Not for the audio thread.
+    pub fn tidy(&self) {
+        let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.is_opened.load(Ordering::Acquire) {
+            *opened = None;
+        }
+    }
+
     pub fn sight(&self) -> Sight {
         let sample_rate = self.sample_rate.load(Ordering::Relaxed).max(1.0);
         let seconds = |samples: &AtomicU32| samples.load(Ordering::Relaxed) as f32 / sample_rate;
@@ -208,6 +274,12 @@ impl LoopControl {
         let piece = (seconds / LONGEST_SECONDS * PIECES as f32) as usize;
         self.peaks[piece.min(PIECES - 1)].load(Ordering::Relaxed)
     }
+}
+
+/// Which piece of the picture a sample is in.
+fn piece(at: usize, sample_rate: f32) -> usize {
+    let piece = (at as f32 / (LONGEST_SECONDS * sample_rate) * PIECES as f32) as usize;
+    piece.min(PIECES - 1)
 }
 
 pub struct Looper {
@@ -278,6 +350,8 @@ impl Looper {
         // A copy the looper before was making went with it.
         let none = LoopCopy { frames: Vec::new(), done: 0, undone: false, is_whole: false };
         *control.copied.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(none));
+        *control.opened.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        control.is_opened.store(false, Ordering::Relaxed);
         control.sample_rate.store(self.sample_rate, Ordering::Relaxed);
         self.control = Some(control);
         self.show();
@@ -380,6 +454,39 @@ impl Looper {
         self.state = State::Adding;
     }
 
+    /// Takes a loop that was opened, once the one before has gone quiet.
+    fn take_opened(&mut self) {
+        let Some(control) = &self.control else { return };
+        if !control.is_opened.load(Ordering::Acquire) {
+            return;
+        }
+        let has_loop = matches!(self.state, State::Playing | State::Adding | State::Stopped);
+        if has_loop && !self.playing.is_off() {
+            (self.state, self.replays) = (State::Stopped, false);
+            return;
+        }
+        let Ok(mut opened) = control.opened.try_lock() else { return };
+        control.is_opened.store(false, Ordering::Relaxed);
+        control.is_cleared.store(false, Ordering::Relaxed);
+        let Some(opened) = opened.as_mut() else { return };
+        std::mem::swap(&mut self.tape, &mut opened.tape);
+        for (peak, new) in control.peaks.iter().zip(&opened.peaks) {
+            peak.store(*new, Ordering::Relaxed);
+        }
+        (self.length, self.position, self.seam) = (opened.length, 0, 0);
+        (self.settled, self.drops, self.has_added) = (self.length, true, false);
+        (self.undone, self.pending, self.clears) = (false, false, false);
+        self.replays = control.plays_opened.swap(false, Ordering::Relaxed);
+        self.state = State::Stopped;
+        self.playing.reset();
+        self.playing.set(false);
+        self.adding.reset();
+        // A copy that is under way starts over, or is given up if its length is another.
+        if let Some(copy) = &mut self.copy {
+            (copy.done, copy.undone) = (0, false);
+        }
+    }
+
     /// Adds the loop to `frames`. `played` is the guitar as it comes in, for finding its first note.
     pub fn process(
         &mut self,
@@ -398,6 +505,7 @@ impl Looper {
         if let Some(command) = Command::ALL.get(usize::from(command).wrapping_sub(1)) {
             self.obey(*command, settings, tempo);
         }
+        self.take_opened();
         self.copy(COPIED_AT_ONCE * frames.len());
         self.level.set(db_to_gain(settings.level_db));
         for (frame, played) in frames.iter_mut().zip(played) {
@@ -435,6 +543,9 @@ impl Looper {
                 self.clears = false;
                 self.state = State::Empty;
                 (self.has_added, self.length) = (false, 0);
+                if let Some(control) = &self.control {
+                    control.is_cleared.store(true, Ordering::Relaxed);
+                }
             } else if self.settled < self.length {
                 // It starts over from the start, so this can't wait until then.
                 for _ in 0..SETTLED_AT_ONCE.min(self.length - self.settled) {
@@ -535,9 +646,7 @@ impl Looper {
 
     fn note_peak(&self, frame: Frame, at: usize) {
         if let Some(control) = &self.control {
-            let longest = LONGEST_SECONDS * self.sample_rate;
-            let piece = (at as f32 / longest * PIECES as f32) as usize;
-            let peak = &control.peaks[piece.min(PIECES - 1)];
+            let peak = &control.peaks[piece(at, self.sample_rate)];
             let level = frame[0].abs().max(frame[1].abs());
             if level > peak.load(Ordering::Relaxed) {
                 peak.store(level, Ordering::Relaxed);
@@ -765,6 +874,53 @@ mod tests {
         // Three tones of this pitch and height move by 0.012 a sample.
         assert!(jump < 0.03, "jumps by {jump}");
         assert!(output[output.len() - 1_000..].iter().all(|x| *x == 0.0));
+    }
+
+    #[test]
+    fn an_opened_loop_takes_the_place_of_the_one_before() {
+        let mut rig = Rig::new(None, false);
+        let silence = vec![0.0; 24_000];
+        let opened: Vec<Frame> = tone(500.0, 24_000).into_iter().map(|x| [x; 2]).collect();
+        // Into an empty looper, as when a project is opened.
+        rig.control.open(RATE, &opened).unwrap();
+        assert!(rig.play(&silence).iter().all(|x| *x == 0.0), "it waits");
+        assert_eq!(rig.state(), State::Stopped);
+        assert!(rig.control.peak(0.3) > 0.0 && rig.control.peak(0.6) == 0.0);
+        rig.control.send(Command::Stop);
+        rig.play(&[0.0; 32]);
+        let heard = rig.play(&silence);
+        assert_eq!(heard[2_000..20_000], tone(500.0, 24_000)[2_000 + 31..20_000 + 31]);
+
+        // Over one with an addition, which fades out first.
+        rig.control.send(Command::Record);
+        rig.play(&tone(300.0, 24_000));
+        let other: Vec<Frame> = tone(700.0, 48_000).into_iter().map(|x| [x; 2]).collect();
+        rig.control.play_opened();
+        rig.control.ask_copy();
+        rig.control.open(RATE, &other).unwrap();
+        let heard = rig.play(&vec![0.0; 48_000]);
+        let jump = heard.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0.0, f32::max);
+        assert!(jump < 0.06, "jumps by {jump}");
+        assert_eq!(rig.state(), State::Playing);
+        // Done before the old one had faded out.
+        let copy = rig.control.take_copy().unwrap().unwrap().1;
+        assert!(copy.len() == opened.len() && copy[12_000..] != opened[12_000..]);
+        assert!(!rig.control.sight().can_undo && !rig.control.take_cleared());
+        rig.control.tidy();
+        // What is added to it can be undone as ever.
+        let plain = power(&rig.play(&vec![0.0; 48_000]));
+        rig.control.send(Command::Record);
+        rig.play(&tone(300.0, 48_000));
+        rig.control.send(Command::Record);
+        assert!(power(&rig.play(&vec![0.0; 48_000])) > 1.8 * plain);
+        rig.control.send(Command::Undo);
+        assert!((power(&rig.play(&vec![0.0; 48_000])) / plain - 1.0).abs() < 0.05);
+        rig.control.send(Command::Clear);
+        rig.play(&silence);
+        assert!(rig.control.take_cleared() && !rig.control.take_cleared());
+
+        assert!(rig.control.open(RATE, &opened[..100]).is_err(), "too short");
+        assert!(rig.control.open(RATE, &vec![[0.0; 2]; 5_800_000]).is_err(), "too long");
     }
 
     #[test]

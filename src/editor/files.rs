@@ -17,6 +17,7 @@ use super::browser::line;
 use super::controls::Hand;
 use super::{GAP, PAGE_HEIGHT, ROW_WIDTH, theme};
 use crate::files::{FileSlot, Status};
+use crate::params::LOOP_FILE;
 
 const BAR_HEIGHT: f32 = 26.0;
 const LINE_HEIGHT: f32 = 22.0;
@@ -59,6 +60,11 @@ impl Picker {
         self.open = None;
     }
 
+    /// Where to look if no file was chosen before.
+    pub fn start_in(&mut self, folder: PathBuf) {
+        self.folder = Some(folder);
+    }
+
     /// Starts beside the file chosen before, or else where the last one was looked for.
     pub fn open(&mut self, slot: Arc<FileSlot>, purpose: String) {
         let path = slot.path();
@@ -99,7 +105,9 @@ impl Picker {
             Rect::from_min_size(area.min + vec2(left, 0.0), vec2(width, BAR_HEIGHT))
         };
         let up = ui.put(place(0.0, 60.0), Button::new("Up")).clicked();
-        let none = ui.put(place(ROW_WIDTH - 150.0, 80.0), Button::new("No file")).clicked();
+        // A loop isn't only there because of its file, so it is cleared instead.
+        let none = slot.id != LOOP_FILE
+            && ui.put(place(ROW_WIDTH - 150.0, 80.0), Button::new("No file")).clicked();
         let done = ui.put(place(ROW_WIDTH - 60.0, 60.0), Button::new("Done")).clicked();
         let folder = match &self.folder {
             Some(folder) => folder.display().to_string(),

@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use egui::{Align2, Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::controls::{Control, KNOB_SIZE, Kind, Notes, Origin, Panel};
+use super::files::Picker;
 use super::{help, theme};
 use crate::dsp::looper::{Command, LONGEST_SECONDS, LoopControl, State};
+use crate::files::Status;
 use crate::params::LooperParams;
 use crate::pedal::Press;
 use crate::wav;
@@ -37,21 +39,29 @@ impl Saver {
         self.message = "Saving...".to_owned();
     }
 
-    fn update(&mut self, control: &LoopControl) {
+    /// Returns whether a loop was just saved.
+    fn update(&mut self, params: &LooperParams) -> bool {
         if !self.is_waiting {
-            return;
+            return false;
         }
-        let Some(copy) = control.take_copy() else { return };
+        let Some(copy) = params.control.take_copy() else { return false };
         self.is_waiting = false;
         let saved = copy.map_err(str::to_owned).and_then(|(sample_rate, frames)| {
             let folder = folder().ok_or("There is no folder for music")?;
             save(&folder, &wav::write(sample_rate as u32, &frames))
                 .map_err(|error| format!("Can't save in {}: {error}", folder.display()))
         });
-        self.message = match saved {
-            Ok(path) => format!("Saved as {}", path.display()),
-            Err(why) => why,
-        };
+        match saved {
+            Ok(path) => {
+                self.message = format!("Saved as {}", path.display());
+                params.file.adopt(path.to_str().unwrap_or_default());
+                true
+            }
+            Err(why) => {
+                self.message = why;
+                false
+            }
+        }
     }
 }
 
@@ -59,6 +69,14 @@ impl Saver {
 fn folder() -> Option<PathBuf> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
     Some(Path::new(&home).join("Music").join("Mercy Suite"))
+}
+
+/// Has a file chosen, from where loops are saved at first.
+pub fn pick(picker: &mut Picker, params: &LooperParams) {
+    if let Some(folder) = folder().filter(|folder| folder.is_dir()) {
+        picker.start_in(folder);
+    }
+    picker.open(params.file.clone(), "Loop".to_owned());
 }
 
 /// Writes the first file whose name is free.
@@ -93,15 +111,23 @@ pub fn draw_button(ui: &Ui, rect: Rect, control: &LoopControl, is_open: bool) ->
     response
 }
 
-pub fn draw(
-    panel: &Panel,
-    rect: Rect,
-    params: &LooperParams,
-    control: &LoopControl,
-    saver: &mut Saver,
-) {
-    saver.update(control);
+#[derive(Clone, Copy)]
+enum Action {
+    Send(Command),
+    Save,
+    Open,
+}
+
+/// Returns whether to choose a file to open.
+pub fn draw(panel: &Panel, rect: Rect, params: &LooperParams, saver: &mut Saver) -> bool {
     let Panel { ui, hand, .. } = *panel;
+    let control = &*params.control;
+    // The host saves which file it is.
+    if saver.update(params) | params.forget_cleared() {
+        hand.mark_edit();
+    }
+    control.tidy();
+    let mut opens = false;
     let painter = ui.painter();
     painter.rect_filled(rect, theme::CORNER, theme::CARD);
     let sight = control.sight();
@@ -141,39 +167,58 @@ pub fn draw(
     };
     let has_loop = matches!(sight.state, State::Playing | State::Adding | State::Stopped);
     let can_save = !saver.is_waiting && matches!(sight.state, State::Playing | State::Stopped);
+    let can_stop = has_loop && sight.state != State::Stopped;
+    // Not while something is recorded, which would be gone.
+    let can_open = matches!(sight.state, State::Empty | State::Playing | State::Stopped);
     let undo = if sight.undone { "Redo" } else { "Undo" };
     let buttons = [
-        (Some(Command::Record), record.0, record.1, true),
-        (Some(Command::Stop), "Stop", help::LOOP_STOP, has_loop && sight.state != State::Stopped),
-        (Some(Command::Undo), undo, help::LOOP_UNDO, sight.can_undo),
-        (Some(Command::Clear), "Clear", help::LOOP_CLEAR, sight.state != State::Empty),
-        (None, "Save", help::LOOP_SAVE, can_save),
+        (Action::Send(Command::Record), record.0, record.1, true),
+        (Action::Send(Command::Stop), "Stop", help::LOOP_STOP, can_stop),
+        (Action::Send(Command::Undo), undo, help::LOOP_UNDO, sight.can_undo),
+        (Action::Send(Command::Clear), "Clear", help::LOOP_CLEAR, sight.state != State::Empty),
+        (Action::Save, "Save", help::LOOP_SAVE, can_save),
+        (Action::Open, "Open", help::LOOP_OPEN, can_open),
     ];
-    for (index, (command, name, hint, works)) in buttons.into_iter().enumerate() {
-        let left = middle - 371.0 + 150.0 * index as f32;
+    for (index, (action, name, hint, works)) in buttons.into_iter().enumerate() {
+        let left = middle - 446.0 + 150.0 * index as f32;
         let place = Rect::from_min_size(pos2(left, at(0.57)), vec2(142.0, 40.0));
         let response = button(ui, hand.notes, place, name, hint, works, index == 0, color);
-        if let Some(command) = command {
+        if let Action::Send(command) = action {
             hand.offer_to_pedal(&response, Press::Loop(command));
         }
         if works && response.clicked() {
-            match command {
-                Some(command) => {
+            match action {
+                Action::Send(command) => {
                     control.send(command);
                     if !saver.is_waiting {
                         saver.message.clear();
                     }
                 }
-                None => saver.ask(control),
+                Action::Save => saver.ask(control),
+                Action::Open => {
+                    saver.message.clear();
+                    opens = true;
+                }
             }
         }
     }
-    if saver.message.is_empty() {
-        saver.message = PEDAL_HINT.to_owned();
-    }
     let place = pos2(middle, at(0.57) + 54.0);
-    let (font, color) = (theme::small(), theme::TEXT_WEAK);
-    painter.text(place, Align2::CENTER_CENTER, &saver.message, font, color);
+    let tell = |text: &str, color| {
+        painter.text(place, Align2::CENTER_CENTER, text, theme::small(), color);
+    };
+    let name = || Path::new(&params.file.path()).display().to_string();
+    match params.file.status() {
+        _ if !saver.message.is_empty() => tell(&saver.message, theme::TEXT_WEAK),
+        Status::Empty => tell(PEDAL_HINT, theme::TEXT_WEAK),
+        Status::Loading => {
+            ui.request_repaint();
+            tell("Opening...", theme::TEXT_WEAK);
+        }
+        Status::Ready => {
+            tell(&format!("Comes back with the project, from {}", name()), theme::TEXT_WEAK);
+        }
+        Status::Failed(why) => tell(&format!("Can't open {}: {why}", name()), theme::WARNING),
+    }
 
     let knobs: [(Control, &str); 3] = [
         (
@@ -197,6 +242,7 @@ pub fn draw(
     let chip = Rect::from_center_size(knob(0.0).center() - vec2(0.0, 18.0), vec2(92.0, 24.0));
     panel.chip(chip, Control { label: "Wait for note", ..waits.0 }, waits.1, None);
     panel.knob(knob(1.0), level.0, level.1, None);
+    opens
 }
 
 #[expect(clippy::too_many_arguments, reason = "the state of one frame")]

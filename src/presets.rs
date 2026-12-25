@@ -2612,7 +2612,7 @@ pub(crate) mod report {
     /// One chain through a whole evening: from sound to sound without a pause, in buffers of any
     /// size, with the looper at work, and quiet again in the end.
     fn play_session(seed: u32, rate: f32, changes: usize) {
-        use crate::dsp::looper::{Command, LoopControl};
+        use crate::dsp::looper::Command;
         let mut state = seed;
         let mut random = |below: usize| {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -2623,7 +2623,7 @@ pub(crate) mod report {
         let params = EightfoldParams::default();
         let mut chain = Chain::new(rate);
         params.attach(chain.publisher(rate));
-        let control = std::sync::Arc::new(LoopControl::default());
+        let control = params.looper.control.clone();
         chain.attach_looper(control.clone());
 
         let mut time = 0usize;

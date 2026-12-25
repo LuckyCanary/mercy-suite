@@ -202,6 +202,10 @@ USE
   the layer you have selected. The arrows
   beside the name go through the sounds listed. A * means you have changed
   something since.
+- "Loop" at the top records a phrase and plays it for you to play over.
+  "Save" writes it to Music\Mercy Suite as a WAV file, and "Open" plays any
+  WAV file of up to two minutes. Either comes back, stopped, when you open
+  the project again. A loop you didn't save is gone with the project.
 - Click the star before a sound to put it among your favourites. With
   "Favourites" chosen on the left, the arrows and a pedal only go through
   those, in the order you starred them: a set list for a concert. They are
