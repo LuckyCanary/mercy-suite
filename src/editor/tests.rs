@@ -1304,6 +1304,20 @@ fn the_arrows_go_through_the_sounds_the_browser_lists() {
 }
 
 #[test]
+fn a_pedal_goes_through_the_sounds_while_the_window_is_open() {
+    let mut window = Window::new();
+    let listed = window.editor.browser.listed(&window.editor.library);
+    let third = window.editor.library.sounds[listed[2]].name.clone();
+    for _ in 0..3 {
+        window.editor.meters.step_sound(true);
+    }
+    window.frame(vec![]);
+    assert_eq!(window.editor.params.sound_name(0), third);
+    window.frame(vec![]);
+    assert_eq!(window.editor.params.sound_name(0), third, "only once");
+}
+
+#[test]
 fn two_versions_of_a_sound_are_kept_with_their_chains() {
     let mut window = Window::with_host();
     let params = window.editor.params.clone();

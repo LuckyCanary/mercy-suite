@@ -111,6 +111,11 @@ changed.
   is all that tells a tempo from its double. Without a steady beat it says nothing and the project's
   tempo stays. `tempo_report` (run like `drive_report`) prints what it finds in takes.
 
+- Pedals (`pedal.rs`): hosts can only teach a pedal what is a parameter, so the looper's buttons and
+  the arrows between sounds are parameters too, which act as they go on. A right click on one of
+  those buttons moves its parameter to where it is, so that the host takes it for the last touched.
+  The window loads the sounds, so those two need it open.
+
 - The looper (`dsp/looper.rs`) sits behind the layers and before the limiter. The window sets its
   memory aside on the first command and reads the loop back through `LoopControl`: the audio thread
   fills a copy a little at a time, and gives up on it if the loop changes meanwhile. Only the last

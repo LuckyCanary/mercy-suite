@@ -9,6 +9,7 @@ use super::controls::{Control, KNOB_SIZE, Kind, Notes, Origin, Panel};
 use super::{help, theme};
 use crate::dsp::looper::{Command, LONGEST_SECONDS, LoopControl, State};
 use crate::params::LooperParams;
+use crate::pedal::Press;
 use crate::wav;
 
 fn color(state: State) -> Color32 {
@@ -18,6 +19,9 @@ fn color(state: State) -> Color32 {
         State::Empty | State::Stopped => theme::TEXT_WEAK,
     }
 }
+
+const PEDAL_HINT: &str = "For a pedal: right-click a button, then choose Param > Learn in Reaper and \
+                          press the pedal. Set it to send only while you hold it.";
 
 /// Saves loops as files, and says how that went.
 #[derive(Default)]
@@ -148,7 +152,11 @@ pub fn draw(
     for (index, (command, name, hint, works)) in buttons.into_iter().enumerate() {
         let left = middle - 371.0 + 150.0 * index as f32;
         let place = Rect::from_min_size(pos2(left, at(0.57)), vec2(142.0, 40.0));
-        if button(ui, hand.notes, place, name, hint, works, index == 0, color) {
+        let response = button(ui, hand.notes, place, name, hint, works, index == 0, color);
+        if let Some(command) = command {
+            hand.offer_to_pedal(&response, Press::Loop(command));
+        }
+        if works && response.clicked() {
             match command {
                 Some(command) => {
                     control.send(command);
@@ -159,6 +167,9 @@ pub fn draw(
                 None => saver.ask(control),
             }
         }
+    }
+    if saver.message.is_empty() {
+        saver.message = PEDAL_HINT.to_owned();
     }
     let place = pos2(middle, at(0.57) + 54.0);
     let (font, color) = (theme::small(), theme::TEXT_WEAK);
@@ -198,9 +209,10 @@ fn button(
     works: bool,
     is_main: bool,
     color: Color32,
-) -> bool {
-    let sense = if works { Sense::click() } else { Sense::hover() };
-    let response = ui.interact(rect, Id::unique(("looper button", rect.left() as i32)), sense);
+) -> egui::Response {
+    // Also while it does nothing it can be taught to a pedal.
+    let id = Id::unique(("looper button", rect.left() as i32));
+    let response = ui.interact(rect, id, Sense::click());
     notes.point(&response, Kind::Button, name, hint);
     let lit = works && response.hovered();
     let body = match (is_main, lit) {
@@ -214,7 +226,7 @@ fn button(
     }
     let text = theme::dim_unless(works, theme::TEXT);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, name, theme::heading(), text);
-    response.clicked()
+    response
 }
 
 /// The loop from its start to its end, and where it is.

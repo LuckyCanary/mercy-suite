@@ -163,6 +163,16 @@ impl LoopControl {
         self.command.store(command as u8 + 1, Ordering::Release);
     }
 
+    /// For the audio thread. Returns whether it worked, which it doesn't before there is memory:
+    /// then [`send`](Self::send) has to do it.
+    pub fn send_at_once(&self, command: Command) -> bool {
+        let has_tape = self.has_tape.load(Ordering::Acquire);
+        if has_tape {
+            self.command.store(command as u8 + 1, Ordering::Release);
+        }
+        has_tape
+    }
+
     /// Asks for the loop as it is heard. Not for the audio thread.
     pub fn ask_copy(&self) {
         self.take_copy();
@@ -682,6 +692,19 @@ mod tests {
         for half in output.chunks(output.len() / 2) {
             assert!((power(half) / plain - 2.0).abs() < 0.1, "without the last, and only that");
         }
+    }
+
+    #[test]
+    fn the_audio_thread_can_only_give_orders_once_there_is_memory() {
+        let mut rig = Rig::new(None, false);
+        assert!(!rig.control.send_at_once(Command::Record));
+        rig.play(&[0.0; 64]);
+        assert_eq!(rig.state(), State::Empty);
+        rig.control.send(Command::Record);
+        rig.play(&tone(300.0, 24_000));
+        assert!(rig.control.send_at_once(Command::Record));
+        rig.play(&[0.0; 64]);
+        assert_eq!(rig.state(), State::Playing);
     }
 
     #[test]

@@ -30,6 +30,7 @@ use crate::modulation::{
     Assignment, KnobMoves, LfoLength, MacroParams, MovedEffect, SourceParams, Target, copy_number,
     read_assignments, write_assignments,
 };
+use crate::pedal::PedalParams;
 use crate::triggers::TriggersParams;
 use crate::wav;
 
@@ -41,6 +42,7 @@ pub struct EightfoldParams {
     pub limiter: LimiterParams,
     pub looper: LooperParams,
     pub tempo: TempoParams,
+    pub pedal: PedalParams,
     pub macros: MacroParams,
     /// Shared with the effects whose knobs are moved.
     pub layers: Arc<[LayerParams; LAYERS]>,
@@ -911,6 +913,7 @@ unsafe impl Params for EightfoldParams {
         map.extend(later);
         map.extend(group("Looper", &self.looper));
         map.extend(group("Tempo", &self.tempo));
+        map.extend(group("Pedal", &self.pedal));
         map.push(("edits".to_owned(), self.edits.as_ptr(), String::new()));
         map
     }
@@ -2936,6 +2939,7 @@ impl Default for EightfoldParams {
                 true_peak: BoolParam::new("Limiter True Peak", false),
             },
             tempo: TempoParams { follow: BoolParam::new("Follow Playing", false) },
+            pedal: PedalParams::default(),
             looper: LooperParams {
                 length: EnumParam::new("Looper Length", LoopLength::Four),
                 waits: BoolParam::new("Looper Waits", true),

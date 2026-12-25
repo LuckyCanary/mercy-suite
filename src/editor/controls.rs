@@ -19,6 +19,7 @@ use crate::dsp::modulation::Source;
 use crate::library::Targets;
 use crate::modulation::KnobMoves;
 use crate::params::{EDITS, EightfoldParams};
+use crate::pedal::Press;
 
 pub const KNOB_SIZE: Vec2 = vec2(68.0, 96.0);
 
@@ -256,6 +257,14 @@ impl Hand<'_> {
         self.begin(setting);
         self.set(setting, value);
         self.end(setting);
+    }
+
+    /// With a right click the host takes the button's parameter for the last one touched, which is
+    /// what it teaches a pedal. It stays off, so nothing happens yet.
+    pub fn offer_to_pedal(&self, button: &Response, press: Press) {
+        if button.secondary_clicked() {
+            self.change(self.params.pedal.button(press).into(), 0.0);
+        }
     }
 
     /// Changes many settings of a copy, and its files, as one step.

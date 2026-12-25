@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 
 use egui::{Align2, Rect, Ui, pos2, vec2};
 use nice_plug::prelude::AtomicF32;
@@ -35,6 +35,8 @@ pub struct Meters {
     /// The latest note in hertz, or zero for none.
     pub(super) pitch: AtomicF32,
     tuning: AtomicBool,
+    /// How many sounds forward or back a pedal asked for.
+    steps: AtomicI32,
     /// The tempo of the playing while it is followed, or zero for none yet.
     tempo: AtomicF32,
     silenced: AtomicBool,
@@ -133,6 +135,15 @@ impl Meters {
     /// The layers that get a new sound since this was last asked, for the audio thread.
     pub fn changing(&self) -> impl Iterator<Item = usize> {
         (0..LAYERS).filter(|layer| self.changing[*layer].swap(false, Ordering::Relaxed))
+    }
+
+    pub fn step_sound(&self, forward: bool) {
+        self.steps.fetch_add(if forward { 1 } else { -1 }, Ordering::Relaxed);
+    }
+
+    /// How many sounds to go on by since this was last asked.
+    pub(super) fn take_steps(&self) -> i32 {
+        self.steps.swap(0, Ordering::Relaxed)
     }
 
     /// Whether the tuner is switched on. It starts off, and costs nothing while it is.

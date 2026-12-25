@@ -6,6 +6,7 @@ mod guard;
 mod library;
 mod modulation;
 mod params;
+mod pedal;
 mod presets;
 mod triggers;
 mod wav;
@@ -17,12 +18,14 @@ use nice_plug::prelude::*;
 use nice_plug_egui::{EguiEditor, EguiEditorState, RepaintNotifier};
 
 use dsp::chain::Chain;
+use dsp::looper::Command;
 use dsp::loudness::Matcher;
 use dsp::tempo::TempoFinder;
 use dsp::tuner::Tuner;
 use editor::{EightfoldEditor, Meters};
 use guard::Guard;
 use params::EightfoldParams;
+use pedal::{Press, Presses};
 
 const DEFAULT_TEMPO: f64 = 120.0;
 /// The tempo of the playing is worked out a little with every so many samples.
@@ -48,6 +51,7 @@ struct Eightfold {
     is_live: bool,
     guard: Guard,
     is_following: bool,
+    presses: Presses,
     /// How much is heard while the tuner mutes the plugin or lets go, so neither clicks.
     heard: f32,
     mono_input: bool,
@@ -70,6 +74,7 @@ impl Default for Eightfold {
             is_live: true,
             guard: Guard::new(ProcessMode::Realtime),
             is_following: false,
+            presses: Presses::default(),
             heard: 1.0,
             mono_input: false,
             latency: 0,
@@ -108,10 +113,16 @@ impl Plugin for Eightfold {
 
     type Editor = EguiEditor<EightfoldEditor>;
     type SysExMessage = ();
-    type BackgroundTask = ();
+    /// The looper sets its memory aside with the first order, which the audio thread can't.
+    type BackgroundTask = Command;
 
     fn params(&self) -> Arc<dyn Params> {
         self.params.clone()
+    }
+
+    fn task_executor(&mut self) -> TaskExecutor<Self> {
+        let looper = self.meters.looper.clone();
+        Box::new(move |command| looper.send(command))
     }
 
     fn filter_state(state: &mut PluginState) {
@@ -161,6 +172,20 @@ impl Plugin for Eightfold {
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         let started = Instant::now();
+        for press in self.presses.look(&self.params.pedal) {
+            match press {
+                Press::Loop(command) => {
+                    if !self.meters.looper.send_at_once(command) {
+                        context.execute_background(command);
+                    }
+                }
+                // Loading a sound takes files and more, so the window does it, if it is open.
+                Press::Sound { forward } if self.editor_state.is_open() => {
+                    self.meters.step_sound(forward);
+                }
+                Press::Sound { .. } => {}
+            }
+        }
         let transport = context.transport();
         // Some hosts report a tempo of zero while stopped.
         let tempo = transport.tempo.filter(|tempo| *tempo > 0.0).unwrap_or(DEFAULT_TEMPO);

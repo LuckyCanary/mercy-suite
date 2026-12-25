@@ -43,6 +43,7 @@ use crate::dsp::{LAYERS, Stage};
 use crate::library::{self, Library, Sound};
 use crate::modulation::source_name;
 use crate::params::{EightfoldParams, LayerParams, Link};
+use crate::pedal::Press;
 use browser::{Browser, EffectMenus, Request};
 use cards::{CARD_HEIGHT, Card};
 use chain::Chain;
@@ -62,6 +63,8 @@ const LAYERS_HEIGHT: f32 = 34.0;
 /// Explains what the pointer rests on, below the page.
 const FOOTER_HEIGHT: f32 = 24.0;
 const ROW_WIDTH: f32 = 1120.0;
+/// How many sounds a pedal can go on by between two frames.
+const MOST_STEPS: u32 = 8;
 /// Room for three rows of cards.
 const PAGE_HEIGHT: f32 = 3.0 * CARD_HEIGHT + 2.0 * GAP;
 /// Around the name on a tab.
@@ -342,6 +345,10 @@ impl EightfoldEditor {
         self.loops &= !self.browser.is_open && !self.guide.is_open && !self.tuner.is_open;
         self.meters.silence(self.tuner.is_open && self.tuner.mutes);
         self.resume_if_lighter();
+        let steps = self.meters.take_steps();
+        for _ in 0..steps.unsigned_abs().min(MOST_STEPS) {
+            self.step(steps > 0, host);
+        }
         if self.bars.are_moving() || self.needle.is_showing() {
             ui.request_repaint();
         }
@@ -691,6 +698,11 @@ impl EightfoldEditor {
         self.params.load_files();
     }
 
+    fn offer_to_pedal(&self, button: &egui::Response, press: Press, host: &GuiContext) {
+        let hand = Hand { host, params: &self.params, notes: &self.notes, for_copy: false };
+        hand.offer_to_pedal(button, press);
+    }
+
     /// Loads the sound before or after the current one among those the browser lists.
     fn step(&mut self, forward: bool, host: &GuiContext) {
         let listed = self.browser.listed(&self.library);
@@ -890,12 +902,24 @@ impl EightfoldEditor {
         };
         let previous =
             arrow(ui, place(590.0, 20.0), egui::Id::unique("previous sound"), Vec2::LEFT);
-        self.notes.point(&previous, Kind::Button, "Previous sound", "Loads the sound before.");
+        self.notes.point(
+            &previous,
+            Kind::Button,
+            "Previous sound",
+            "Loads the sound before. For a pedal, right-click here, then Param > Learn in Reaper. This window must be open.",
+        );
+        self.offer_to_pedal(&previous, Press::Sound { forward: false }, host);
         if previous.clicked() {
             self.step(false, host);
         }
         let next = arrow(ui, place(784.0, 20.0), egui::Id::unique("next sound"), Vec2::RIGHT);
-        self.notes.point(&next, Kind::Button, "Next sound", "Loads the sound after.");
+        self.notes.point(
+            &next,
+            Kind::Button,
+            "Next sound",
+            "Loads the sound after. For a pedal, right-click here, then Param > Learn in Reaper. This window must be open.",
+        );
+        self.offer_to_pedal(&next, Press::Sound { forward: true }, host);
         if next.clicked() {
             self.step(true, host);
         }
