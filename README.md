@@ -147,6 +147,11 @@ changed.
   The window loads the sounds, so those two need it open. They go through what the browser lists;
   its favourites are kept by name in a file beside the presets' folder.
 
+- The take report (`dsp/report.rs`) listens to the input only while the host records, and speaks only if
+  something is wrong. Tuning goes by the median of the last held notes, noise by stretches whose level
+  holds still, which no string does. `report_report` (run like `drive_report`) prints what it says
+  about takes.
+
 - Catch (`dsp/catch.rs`) remembers the input in a ring. Saving swaps the ring for an empty one instead
   of copying it, so the audio thread never waits. The 46 MB at 48 kHz are set aside once something is
   played, not for every track that has the plugin. Renders aren't remembered.

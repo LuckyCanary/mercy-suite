@@ -35,6 +35,7 @@ mod modulator;
 mod onsets;
 mod oversample;
 mod pitch;
+pub mod report;
 pub mod resample;
 mod response;
 mod reverb;

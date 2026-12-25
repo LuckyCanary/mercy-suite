@@ -358,6 +358,7 @@ impl EightfoldEditor {
         let seconds = ui.input(|input| input.stable_dt);
         self.bars.update(&self.meters, &self.params, seconds);
         self.needle.update(&self.meters, seconds, self.tuner.reference as f32);
+        self.params.report.reference.store(self.tuner.reference as f32, Ordering::Relaxed);
         // The browser and the guide cover the page, and a note is hard to miss while they do.
         self.tuner.is_open &= !self.browser.is_open && !self.guide.is_open;
         self.loops &= !self.browser.is_open && !self.guide.is_open && !self.tuner.is_open;
@@ -689,7 +690,19 @@ impl EightfoldEditor {
                 cut_text(ui, text, room, &news, theme::ACCENT);
                 ui.request_repaint();
             }
-            None => cut_text(ui, text, room, self.notes.hint.get(), theme::TEXT_WEAK),
+            None => match self.params.report.news() {
+                Some(news) => {
+                    let place = Rect::from_min_size(footer.min, vec2(room, FOOTER_HEIGHT));
+                    let response = ui.interact(place, egui::Id::unique("report"), Sense::click());
+                    let hint = "What was wrong with the last recording. Click to hide it.";
+                    self.notes.point(&response, Kind::Button, "Take report", hint);
+                    if response.clicked() {
+                        self.params.report.dismiss();
+                    }
+                    cut_text(ui, text, room, &news, theme::WARNING);
+                }
+                None => cut_text(ui, text, room, self.notes.hint.get(), theme::TEXT_WEAK),
+            },
         }
     }
 

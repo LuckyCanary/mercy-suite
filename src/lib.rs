@@ -23,6 +23,7 @@ use dsp::catch::{Catcher, Errand};
 use dsp::chain::Chain;
 use dsp::looper::Command;
 use dsp::loudness::Matcher;
+use dsp::report::Reporter;
 use dsp::tempo::TempoFinder;
 use dsp::tuner::Tuner;
 use editor::{EightfoldEditor, Meters};
@@ -58,6 +59,7 @@ struct Eightfold {
     is_following: bool,
     presses: Presses,
     catcher: Catcher,
+    reporter: Reporter,
     /// Its place in Mercy Mix.
     channel: mix::Channel,
     /// How much is heard while the tuner mutes the plugin or lets go, so neither clicks.
@@ -72,6 +74,7 @@ impl Default for Eightfold {
         let params: Arc<EightfoldParams> = Arc::default();
         Self {
             catcher: Catcher::new(48_000.0, &params.catch),
+            reporter: Reporter::new(48_000.0),
             params,
             meters: Arc::default(),
             editor_state: EguiEditorState::from_size(editor::WINDOW_SIZE, 1.0),
@@ -177,6 +180,7 @@ impl Plugin for Eightfold {
         self.matcher = Matcher::new(buffer_config.sample_rate);
         self.channel = mix::Channel::new(buffer_config.sample_rate);
         self.catcher = Catcher::new(buffer_config.sample_rate, &self.params.catch);
+        self.reporter = Reporter::new(buffer_config.sample_rate);
         mix::Tracks::shared().join(&self.params.track);
         self.is_live = buffer_config.process_mode == ProcessMode::Realtime;
         self.guard = Guard::new(buffer_config.process_mode);
@@ -252,6 +256,10 @@ impl Plugin for Eightfold {
             if let Some(errand) = self.catcher.hear(&self.params.catch, left, right, project) {
                 context.execute_background(Task::Catch(errand));
             }
+            let transport = context.transport();
+            let is_recording = transport.playing && transport.recording;
+            let recording = transport.pos_seconds().filter(|_| is_recording);
+            self.reporter.hear(&self.params.report, recording, left, right);
         }
         let sidechain = aux.inputs.first().and_then(|voice| match voice.as_slice_immutable() {
             [left, right] => Some([&**left, &**right]),

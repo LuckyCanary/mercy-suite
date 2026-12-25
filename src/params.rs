@@ -13,6 +13,7 @@ use crate::dsp::chain::Settings;
 use crate::dsp::copies::{Knobs, Moved, Owner, Placed, Publisher, Within};
 use crate::dsp::looper::{LoopControl, LooperSettings};
 use crate::dsp::modulation::{MovedKnobs, Source};
+use crate::dsp::report::ReportControl;
 use crate::dsp::resample::resample_loop;
 use crate::dsp::subchain::Amount;
 use crate::dsp::{
@@ -48,6 +49,8 @@ pub struct EightfoldParams {
     /// Its place in Mercy Mix.
     pub track: Arc<Track>,
     pub catch: Arc<CatchControl>,
+    /// What was wrong with the last take.
+    pub report: ReportControl,
     /// Whether nobody did anything with it yet. Projects from before this was kept aren't new.
     pub is_new: AtomicBool,
     pub limiter: LimiterParams,
@@ -3094,6 +3097,7 @@ impl Default for EightfoldParams {
             auto_level: AutoLevelParams::new(),
             track: Arc::default(),
             catch: Arc::default(),
+            report: ReportControl::default(),
             is_new: AtomicBool::new(true),
             macros: MacroParams::default(),
             layers: Arc::from(on_heap(|index| match index {
