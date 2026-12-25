@@ -24,6 +24,8 @@ pub trait Knobs: Send + Sync {
 
     /// Takes how far the copy just turned the sound down, for its meter.
     fn show_reduction(&self, _db: f32) {}
+    /// Takes the loudest sample a gate listened to.
+    fn show_heard(&self, _peak: f32) {}
 }
 
 /// A copy and its place: behind the first of an effect, or at the start of the layer. Those with

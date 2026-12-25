@@ -95,7 +95,7 @@ pub fn draw(panel: &Panel, rect: Rect, params: &CompressorParams, reduction_db: 
 }
 
 /// Lets the pointer move a point, and returns whether it is on it.
-fn hold(
+pub fn hold(
     panel: &Panel,
     place: Pos2,
     name: &'static str,

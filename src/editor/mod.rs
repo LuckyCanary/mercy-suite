@@ -23,6 +23,7 @@ mod steps;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod threshold;
 mod triggers;
 mod tuner;
 mod zoom;

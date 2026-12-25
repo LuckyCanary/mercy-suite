@@ -174,7 +174,7 @@ pub fn trigger(p: &TriggerParams) -> Face<'_> {
 }
 
 fn gate(p: &GateParams) -> Face<'_> {
-    Face::default()
+    Face { aside: 5, ..Face::default() }
         .knob("Threshold", &p.threshold)
         .knob("Close", &p.close)
         .knob("Ratio", &p.ratio)

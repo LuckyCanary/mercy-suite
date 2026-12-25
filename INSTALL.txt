@@ -97,7 +97,9 @@ USE
   compression.
 - Gate: low Ratios gently turn down noise, high Ratios cut it off. Close
   lets notes ring on below the Threshold. Behind an amp or drive, set Key
-  to Guitar, so it can still tell notes from hiss.
+  to Guitar, so it can still tell notes from hiss. The bar on its card is
+  the level it hears, red while it holds the sound down: stop playing, drag
+  Opens just past the noise, and Closes left until notes ring out.
 - Width: Stereo only widens what already differs between the sides. Double
   adds a second and third player, and Spread sends different frequencies
   to each side; both work on a mono guitar.

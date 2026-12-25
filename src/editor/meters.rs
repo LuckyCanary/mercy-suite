@@ -12,13 +12,14 @@ use crate::dsp::modulation::{Source, Values};
 use crate::dsp::triggers::{Sight, TRIGGERS};
 use crate::dsp::{LAYERS, Reduction, Stage, gain_to_db};
 use crate::guard::MOST_LOAD;
-use crate::params::{EightfoldParams, Link};
+use crate::params::{EffectParams, EightfoldParams, Link};
 
 /// Quieter than this (-60 dB) the sidechain is silent, and it counts as such after this many
 /// seconds.
 const SIDECHAIN_FLOOR: f32 = 1e-3;
 const SIDECHAIN_GAP: f32 = 3.0;
 const FLOOR_DB: f32 = -60.0;
+const GATE_FLOOR_DB: f32 = -90.0;
 const REDUCTION_RANGE_DB: f32 = 20.0;
 /// How fast the bars fall back.
 const FALL_DB_PER_SECOND: f32 = 40.0;
@@ -39,6 +40,7 @@ pub struct Meters {
     /// The gate and the compressor of each layer.
     layers: [[AtomicF32; 2]; LAYERS],
     layer_peaks: [AtomicF32; LAYERS],
+    gates_heard: [AtomicF32; LAYERS],
     /// The latest note in hertz, or zero for none.
     pub(super) pitch: AtomicF32,
     tuning: AtomicBool,
@@ -243,6 +245,9 @@ impl Meters {
             gate.fetch_max(most.gate_db, Ordering::Relaxed);
             compressor.fetch_max(most.compressor_db, Ordering::Relaxed);
         }
+        for (meter, most) in self.gates_heard.iter().zip(&levels.layers) {
+            meter.fetch_max(most.gate_heard, Ordering::Relaxed);
+        }
         for (meter, peak) in self.layer_peaks.iter().zip(levels.layer_peaks) {
             meter.fetch_max(peak, Ordering::Relaxed);
         }
@@ -260,6 +265,10 @@ pub struct Bars {
     output_db: [f32; 2],
     /// How loud each layer is in the mix.
     layers_db: [f32; LAYERS],
+    /// What the first gate of each layer listens to.
+    gates_db: [f32; LAYERS],
+    /// The same of copies, by where they are in memory.
+    copied_gates_db: Vec<(usize, f32)>,
     pub limiter_db: f32,
     /// For how many seconds there was no sound on the sidechain.
     without_sidechain: f32,
@@ -278,6 +287,8 @@ impl Default for Bars {
         Self {
             output_db: [FLOOR_DB; 2],
             layers_db: [FLOOR_DB; LAYERS],
+            gates_db: [GATE_FLOOR_DB; LAYERS],
+            copied_gates_db: Vec::new(),
             limiter_db: 0.0,
             without_sidechain: SIDECHAIN_GAP,
             layers: Default::default(),
@@ -305,10 +316,20 @@ impl Bars {
         let is_silent = take(&meters.sidechain) < SIDECHAIN_FLOOR;
         self.without_sidechain = if is_silent { self.without_sidechain + seconds } else { 0.0 };
         self.limiter_db = take(&meters.limiter).max(self.limiter_db - fall).max(0.0);
+        for (bar, meter) in self.gates_db.iter_mut().zip(&meters.gates_heard) {
+            *bar = gain_to_db(take(meter)).max(*bar - fall).max(GATE_FLOOR_DB);
+        }
+        let gates_before = std::mem::take(&mut self.copied_gates_db);
         let before = std::mem::take(&mut self.copies);
         for copy in (0..LAYERS).flat_map(|layer| params.copies(layer)) {
+            let key = Arc::as_ptr(&copy.knobs) as usize;
+            if let EffectParams::Gate(own) = &*copy.knobs {
+                let shown = gates_before.iter().find(|(of, _)| *of == key);
+                let shown = shown.map_or(GATE_FLOOR_DB, |(_, db)| *db - fall);
+                let now = gain_to_db(take(&own.heard)).max(shown).max(GATE_FLOOR_DB);
+                self.copied_gates_db.push((key, now));
+            }
             if let Some(most) = copy.knobs.reduction_db() {
-                let key = Arc::as_ptr(&copy.knobs) as usize;
                 let shown = before.iter().find(|(of, _)| *of == key).map_or(0.0, |(_, db)| *db);
                 self.copies.push((key, take(most).max(shown - fall).max(0.0)));
             }
@@ -344,6 +365,18 @@ impl Bars {
             Link::Copy(knobs) => {
                 let key = Arc::as_ptr(knobs) as usize;
                 self.copies.iter().find(|(of, _)| *of == key).map(|(_, db)| *db)
+            }
+        }
+    }
+
+    /// How loud what a gate listens to is.
+    pub fn gate_heard(&self, layer: usize, link: &Link) -> f32 {
+        match link {
+            Link::First(_) => self.gates_db[layer],
+            Link::Copy(knobs) => {
+                let key = Arc::as_ptr(knobs) as usize;
+                let own = self.copied_gates_db.iter().find(|(of, _)| *of == key);
+                own.map_or(GATE_FLOOR_DB, |(_, db)| *db)
             }
         }
     }

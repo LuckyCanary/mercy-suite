@@ -1198,6 +1198,8 @@ pub struct GateParams {
     pub key: EnumParam<GateKey>,
     /// The most a copy turned the sound down since the window last looked.
     pub reduction_db: AtomicF32,
+    /// The loudest sample a copy listened to since then.
+    pub heard: AtomicF32,
 }
 
 #[derive(Params)]
@@ -2938,6 +2940,12 @@ macro_rules! effects {
                 }
             }
 
+            fn show_heard(&self, peak: f32) {
+                if let Self::Gate(params) = self {
+                    params.heard.fetch_max(peak, Ordering::Relaxed);
+                }
+            }
+
             fn show_reduction(&self, db: f32) {
                 if let Some(most) = self.reduction_db() {
                     most.fetch_max(db, Ordering::Relaxed);
@@ -3081,6 +3089,7 @@ impl EffectKnobs for GateParams {
             hold: milliseconds(&name("Gate Hold"), 20.0, 1.0, 500.0),
             key: EnumParam::new(name("Gate Key"), GateKey::Input),
             reduction_db: AtomicF32::new(0.0),
+            heard: AtomicF32::new(0.0),
         }
     }
 

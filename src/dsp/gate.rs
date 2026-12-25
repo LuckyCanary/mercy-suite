@@ -36,6 +36,8 @@ pub struct Gate {
     played: [f32; BLOCK],
     /// Deepest gain reduction in the last run of frames, for the meter.
     pub peak_reduction_db: f32,
+    /// The loudest it heard in them, to set the threshold by.
+    pub heard: f32,
 }
 
 impl Gate {
@@ -49,6 +51,7 @@ impl Gate {
             is_open: false,
             played: [0.0; BLOCK],
             peak_reduction_db: 0.0,
+            heard: 0.0,
         }
     }
 }
@@ -61,11 +64,13 @@ impl Effect for Gate {
         let release = keep(self.sample_rate, settings.release_ms);
         let hold = (settings.hold_ms * self.sample_rate / 1_000.0) as usize;
         self.peak_reduction_db = 0.0;
+        self.heard = 0.0;
 
         for (frame, played) in frames.iter_mut().zip(self.played) {
             let peak =
                 if settings.as_played { played.abs() } else { frame[0].abs().max(frame[1].abs()) };
             self.detector = peak.max(self.detector * self.detector_keep);
+            self.heard = self.heard.max(self.detector);
             let under = settings.threshold_db - gain_to_db(self.detector);
             self.is_open = under <= if self.is_open { settings.close_db } else { 0.0 };
             let wanted = if self.is_open {
@@ -96,6 +101,7 @@ impl Effect for Gate {
         self.hold = 0;
         self.is_open = false;
         self.peak_reduction_db = 0.0;
+        self.heard = 0.0;
     }
 
     fn listen(&mut self, heard: &Heard, late: usize, count: usize) {

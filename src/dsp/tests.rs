@@ -4354,6 +4354,21 @@ fn layers_mix_by_their_level_pan_mute_and_solo() {
 }
 
 #[test]
+fn the_gate_tells_how_loud_what_it_listens_to_is() {
+    let mut settings = all_off();
+    let input: Vec<f32> = sine(440.0, 0.3).iter().map(|x| 0.02 * x).collect();
+    let heard = |settings: &Settings| {
+        let (mut left, mut right) = (input.clone(), input.clone());
+        let levels = Chain::new(RATE).process(settings, &mut left, &mut right, None);
+        levels.layers[0].gate_heard
+    };
+    assert_eq!(heard(&settings), 0.0, "off");
+    settings.layers[0].gate.0 = true;
+    settings.layers[0].gate.1.threshold_db = -20.0;
+    assert_near(heard(&settings), 0.02, 0.001, "before it is turned down");
+}
+
+#[test]
 fn every_layer_is_measured_as_it_goes_into_the_mix() {
     let mut settings = all_off();
     settings.layers[1] = LayerSettings { level_db: -6.0206, ..plain_layer() };

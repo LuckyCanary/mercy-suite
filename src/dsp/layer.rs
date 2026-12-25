@@ -87,6 +87,8 @@ pub type Cycles = [Option<f64>; Stage::ALL.len()];
 pub struct Reduction {
     pub gate_db: f32,
     pub compressor_db: f32,
+    /// The loudest sample the gate listened to.
+    pub gate_heard: f32,
 }
 
 /// What every layer hears.
@@ -721,7 +723,9 @@ impl Layer {
     /// Raises `most` to what the last run of frames was turned down by. Copies keep it themselves.
     pub fn measure(&self, most: &mut Reduction) {
         if !self.slots.gate.is_off() {
-            most.gate_db = most.gate_db.max(self.slots.gate.effect().peak_reduction_db);
+            let gate = self.slots.gate.effect();
+            most.gate_db = most.gate_db.max(gate.peak_reduction_db);
+            most.gate_heard = most.gate_heard.max(gate.heard);
         }
         if !self.slots.compressor.is_off() {
             let reduction = self.slots.compressor.effect().peak_reduction_db;
@@ -729,7 +733,10 @@ impl Layer {
         }
         for copy in &self.copies {
             let reduction = match &copy.slot {
-                CopySlot::Gate(slot) if !slot.is_off() => slot.effect().peak_reduction_db,
+                CopySlot::Gate(slot) if !slot.is_off() => {
+                    copy.knobs.show_heard(slot.effect().heard);
+                    slot.effect().peak_reduction_db
+                }
                 CopySlot::Compressor(slot) if !slot.is_off() => slot.effect().peak_reduction_db,
                 _ => continue,
             };

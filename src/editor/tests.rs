@@ -264,7 +264,8 @@ fn every_text_fits_the_window_and_touches_no_other() {
     let loud = crate::dsp::chain::Levels {
         output_peak: [1.5; 2],
         limiter_db: 40.0,
-        layers: [crate::dsp::Reduction { gate_db: 40.0, compressor_db: 40.0 }; LAYERS],
+        layers: [crate::dsp::Reduction { gate_db: 40.0, compressor_db: 40.0, gate_heard: 1.0 };
+            LAYERS],
         ..Default::default()
     };
     window.editor.meters.raise(&loud);
@@ -1954,7 +1955,11 @@ fn draw_pages() {
             output_peak: [0.5, 0.4],
             layer_peaks: [0.4, 0.02, 0.0],
             limiter_db: 3.0,
-            layers: [crate::dsp::Reduction { gate_db: 12.0, compressor_db: 5.0 }; LAYERS],
+            layers: [crate::dsp::Reduction {
+                gate_db: 12.0,
+                compressor_db: 5.0,
+                gate_heard: 0.0015,
+            }; LAYERS],
             ..Default::default()
         });
         let output = window.frame(vec![]);
@@ -2145,6 +2150,13 @@ fn draw_pages() {
     save(&mut window, "autotune");
     window.select(Stage::Delay);
     save(&mut window, "delay");
+    window.select(Stage::Gate);
+    let gate = &params.layers[0].gate;
+    for (param, value) in [(gate.on.as_ptr(), 1.0), (gate.close.as_ptr(), 0.4)] {
+        // SAFETY: the parameters are alive and used on one thread.
+        unsafe { param._internal_set_normalized_value(value) };
+    }
+    save(&mut window, "gate");
     window.select(Stage::Crusher);
     window.editor.browser.is_open = true;
     for index in [3, 9, 1] {
@@ -2299,6 +2311,27 @@ fn notes_are_left_out_of_autotune_on_its_keys() {
     assert_eq!(notes(), major & !(1 << 11), "not in the scale anyway");
     window.click(key);
     assert_eq!(notes(), major);
+}
+
+#[test]
+fn a_gate_is_set_on_the_level_it_hears() {
+    let mut window = Window::with_host();
+    window.select(Stage::Gate);
+    let params = window.editor.params.clone();
+    let gate = &params.layers[0].gate;
+    let point = |window: &Window, name: &str| {
+        let targets = window.editor.notes.targets.borrow();
+        targets.iter().find(|target| target.name == name).unwrap().rect.center()
+    };
+    let (opens, closes) = (point(&window, "Opens at"), point(&window, "Closes at"));
+    assert_eq!(opens.x, closes.x);
+    window.drag(closes, closes - vec2(40.0, 0.0));
+    let close = gate.close.value();
+    assert!(close > 4.0 && gate.threshold.value() == -50.0, "{close}");
+    window.drag(opens, opens + vec2(40.0, 0.0));
+    assert!((gate.threshold.value() + 50.0 - close).abs() < 1.0, "as far the other way");
+    // Both at once, for the closing level is counted from the other.
+    assert_eq!(gate.close.value(), close);
 }
 
 #[test]

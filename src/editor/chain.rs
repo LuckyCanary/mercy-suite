@@ -16,12 +16,14 @@ use super::controls::{
     draw_light, menu_entry, text_button,
 };
 use super::meters::Bars;
-use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, curve, echoes, help, keys, squeeze, steps, theme};
+use super::{
+    GAP, Group, PAGE_HEIGHT, ROW_WIDTH, curve, echoes, help, keys, squeeze, steps, theme, threshold,
+};
 use crate::cost;
 use crate::dsp::{LAYERS, Stage};
 use crate::params::{
-    CompressorParams, CopyParams, EffectParams, EightfoldParams, LayerParams, Link, RestartBy,
-    Subchain, TremoloParams, TremoloType, stage_name,
+    CompressorParams, CopyParams, EffectParams, EightfoldParams, GateParams, LayerParams, Link,
+    RestartBy, Subchain, TremoloParams, TremoloType, stage_name,
 };
 
 const LIST_WIDTH: f32 = 236.0;
@@ -1568,6 +1570,10 @@ fn draw_detail(
     let compressor = |own: &CompressorParams| {
         squeeze::draw(&panel, aside, own, bars.reduction(layer, link).unwrap_or(0.0));
     };
+    let gate = |own: &GateParams| {
+        let reduction_db = bars.reduction(layer, link).unwrap_or(0.0);
+        threshold::draw(&panel, aside, own, bars.gate_heard(layer, link), reduction_db);
+    };
     let tremolo = |own: &TremoloParams| {
         if own.kind.value() == TremoloType::Pattern {
             steps::tremolo(&panel, aside, own);
@@ -1579,6 +1585,7 @@ fn draw_detail(
         Link::First(Stage::Tremolo) => tremolo(&settings.tremolo),
         Link::First(Stage::Autotune) => keys::draw(&panel, aside, &settings.autotune),
         Link::First(Stage::Delay) => echoes::draw(&panel, aside, &settings.delay),
+        Link::First(Stage::Gate) => gate(&settings.gate),
         Link::First(Stage::Sequencer) => steps::sequencer(&panel, aside, &settings.sequencer),
         Link::First(_) => {}
         Link::Copy(knobs) => match &**knobs {
@@ -1587,6 +1594,7 @@ fn draw_detail(
             EffectParams::Tremolo(own) => tremolo(own),
             EffectParams::Autotune(own) => keys::draw(&panel, aside, own),
             EffectParams::Delay(own) => echoes::draw(&panel, aside, own),
+            EffectParams::Gate(own) => gate(own),
             EffectParams::Sequencer(own) => steps::sequencer(&panel, aside, own),
             _ => {}
         },
