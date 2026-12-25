@@ -291,6 +291,7 @@ impl NiceEguiApp for EightfoldEditor {
         self.library.refresh();
         self.guide.load();
         self.tuner.load();
+        self.browser.load();
         Ok(())
     }
 
@@ -686,6 +687,9 @@ impl EightfoldEditor {
                     Ok(()) => {}
                     Err(error) => self.notice = format!("Could not save {name}: {error}"),
                 }
+            }
+            Request::Star(index) => {
+                self.browser.favourites.toggle(&self.library.sounds[index].name);
             }
             Request::Delete(stage, name) => {
                 if let Err(error) = self.library.delete(stage, &name) {

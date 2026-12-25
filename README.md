@@ -118,7 +118,8 @@ changed.
 - Pedals (`pedal.rs`): hosts can only teach a pedal what is a parameter, so the looper's buttons and
   the arrows between sounds are parameters too, which act as they go on. A right click on one of
   those buttons moves its parameter to where it is, so that the host takes it for the last touched.
-  The window loads the sounds, so those two need it open.
+  The window loads the sounds, so those two need it open. They go through what the browser lists;
+  its favourites are kept by name in a file beside the presets' folder.
 
 - The looper (`dsp/looper.rs`) sits behind the layers and before the limiter. The window sets its
   memory aside on the first command and reads the loop back through `LoopControl`: the audio thread

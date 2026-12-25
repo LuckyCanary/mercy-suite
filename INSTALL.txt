@@ -202,6 +202,10 @@ USE
   the layer you have selected. The arrows
   beside the name go through the sounds listed. A * means you have changed
   something since.
+- Click the star before a sound to put it among your favourites. With
+  "Favourites" chosen on the left, the arrows and a pedal only go through
+  those, in the order you starred them: a set list for a concert. They are
+  the same in every project.
 - "A / B" at the top keeps the sound as A and lets you change a copy, B.
   Click A and B to go back and forth. Play a second or two on both, and the
   louder one is turned down to the other. "Copy" makes the other the same as

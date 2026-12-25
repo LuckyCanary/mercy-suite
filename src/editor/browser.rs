@@ -1,6 +1,8 @@
 //! Choosing, stacking and saving sounds, whole or for one effect.
 
 use std::cell::RefCell;
+use std::f32::consts::TAU;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{
@@ -14,7 +16,7 @@ use super::meters::Bars;
 use super::{GAP, PAGE_HEIGHT, ROW_WIDTH, theme};
 use crate::dsp::Stage;
 use crate::files::FileSlot;
-use crate::library::{Library, Targets, are_set, clean_name, default_effect};
+use crate::library::{self, Library, Targets, are_set, clean_name, default_effect};
 use crate::params::{EightfoldParams, LayerParams, Link, stage_name};
 use crate::presets::Bank;
 
@@ -24,6 +26,7 @@ const LINE_HEIGHT: f32 = 22.0;
 const COLUMNS: usize = 4;
 const ADD_WIDTH: f32 = 24.0;
 const DELETE_WIDTH: f32 = 50.0;
+const STAR_WIDTH: f32 = 22.0;
 
 /// What a click asks for, done once the frame no longer borrows the sounds.
 pub enum Request {
@@ -31,6 +34,8 @@ pub enum Request {
     Load(usize),
     Add(usize),
     SetEffect(Link, Targets),
+    /// Puts a sound among the favourites, or takes it out.
+    Star(usize),
     /// A whole sound, or one effect's.
     Save(Option<Link>, String),
     Delete(Option<Stage>, String),
@@ -44,18 +49,20 @@ pub enum Request {
 enum Shelf {
     #[default]
     All,
+    Favourites,
     Yours,
     Bank(Bank),
 }
 
 impl Shelf {
     fn all() -> impl Iterator<Item = Self> {
-        [Self::All, Self::Yours].into_iter().chain(Bank::ALL.map(Self::Bank))
+        [Self::All, Self::Favourites, Self::Yours].into_iter().chain(Bank::ALL.map(Self::Bank))
     }
 
     fn name(self) -> &'static str {
         match self {
             Self::All => "All",
+            Self::Favourites => "Favourites",
             Self::Yours => "Yours",
             Self::Bank(bank) => bank.name(),
         }
@@ -63,10 +70,67 @@ impl Shelf {
 
     fn holds(self, bank: Option<Bank>) -> bool {
         match self {
-            Self::All => true,
+            // Those go by name instead.
+            Self::All | Self::Favourites => true,
             Self::Yours => bank.is_none(),
             Self::Bank(shown) => bank == Some(shown),
         }
+    }
+}
+
+/// The names of the sounds with a star, in the order they got it. Every window shares them.
+#[derive(Default)]
+pub struct Favourites {
+    names: Vec<String>,
+    /// Whether they were what was listed last.
+    are_listed: bool,
+    /// Not in tests, which must leave those of the user alone.
+    file: Option<PathBuf>,
+}
+
+impl Favourites {
+    /// Lines of a word and what it stands for.
+    fn read(&mut self, text: &str) {
+        self.names.clear();
+        for (word, value) in text.lines().filter_map(|line| line.split_once(' ')) {
+            match word {
+                "listed" => self.are_listed = value == "yes",
+                "sound" => self.names.push(value.to_owned()),
+                _ => {}
+            }
+        }
+    }
+
+    fn written(&self) -> String {
+        let listed = if self.are_listed { "yes" } else { "no" };
+        let names = self.names.iter().map(|name| format!("sound {name}\n"));
+        std::iter::once(format!("listed {listed}\n")).chain(names).collect()
+    }
+
+    /// Changes them as they are now, since another window may have changed them, too. Without a
+    /// file they are only forgotten with the window.
+    fn change(&mut self, change: impl FnOnce(&mut Self)) {
+        if let Some(text) = self.file.as_ref().and_then(|file| std::fs::read_to_string(file).ok()) {
+            self.read(&text);
+        }
+        change(self);
+        if let Some(file) = &self.file {
+            let _ = file.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(file, self.written());
+        }
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.names.iter().any(|other| other == name)
+    }
+
+    pub fn toggle(&mut self, name: &str) {
+        self.change(|all| match all.names.iter().position(|other| other == name) {
+            Some(index) => {
+                all.names.remove(index);
+            }
+            None => all.names.push(name.to_owned()),
+        });
     }
 }
 
@@ -79,9 +143,20 @@ pub struct Browser {
     search: String,
     /// What the sound is to be saved as.
     pub name: String,
+    pub favourites: Favourites,
 }
 
 impl Browser {
+    /// Brings back the favourites, and lists them if they were what was listed last.
+    pub fn load(&mut self) {
+        let file = library::default_folder().map(|folder| folder.with_file_name("favourites"));
+        self.favourites.file = file;
+        self.favourites.change(|_| ());
+        if self.favourites.are_listed {
+            self.shelf = Shelf::Favourites;
+        }
+    }
+
     /// The sounds that match the shelf and every word of the search.
     pub fn listed(&self, library: &Library) -> Vec<usize> {
         let words = self.search.to_lowercase();
@@ -89,6 +164,12 @@ impl Browser {
             let name = name.to_lowercase();
             words.split_whitespace().all(|word| name.contains(word))
         };
+        if self.shelf == Shelf::Favourites {
+            // In their own order, as for a concert. Those that were deleted are left out.
+            let find = |name: &String| library.sounds.iter().position(|sound| sound.name == *name);
+            let names = self.favourites.names.iter().filter(|name| matches(name));
+            return names.filter_map(find).collect();
+        }
         let sounds = library.sounds.iter().enumerate();
         sounds
             .filter(|(_, sound)| self.shelf.holds(sound.bank) && matches(&sound.name))
@@ -123,7 +204,9 @@ impl Browser {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let bank = |index: &usize| library.sounds[*index].bank;
-                let groups: Vec<_> = listed.chunk_by(|a, b| bank(a) == bank(b)).collect();
+                let groups: Vec<_> = listed
+                    .chunk_by(|a, b| self.shelf == Shelf::Favourites || bank(a) == bank(b))
+                    .collect();
                 for group in &groups {
                     if groups.len() > 1 {
                         let size = vec2(list.width(), LINE_HEIGHT + GAP);
@@ -150,7 +233,9 @@ impl Browser {
                                 hovered = Some(*index);
                             }
                             let selected = library.sounds[*index].name == current;
-                            request = draw_sound(ui, notes, library, *index, selected, tile)
+                            let star = self.favourites.has(&library.sounds[*index].name);
+                            let marks = Marks { selected, star };
+                            request = draw_sound(ui, notes, library, *index, marks, tile)
                                 .or(request.take());
                         }
                     }
@@ -178,6 +263,11 @@ impl Browser {
                 } else {
                     format!("{text}. {TOO_HEAVY}")
                 }
+            }
+            None if listed.is_empty() && self.shelf == Shelf::Favourites => {
+                "Nothing here yet. Click the star before a sound to put it here. The arrows above, \
+                 and a pedal, go through what is listed."
+                    .to_owned()
             }
             None if listed.is_empty() => "Nothing here yet.".to_owned(),
             None => String::new(),
@@ -239,6 +329,7 @@ impl Browser {
             notes.point(&response, Kind::Button, shelf.name(), "Lists only the sounds in here.");
             if response.clicked() {
                 self.shelf = shelf;
+                self.favourites.change(|all| all.are_listed = shelf == Shelf::Favourites);
             }
             line(ui, rect, shelf.name(), self.shelf == shelf, response.hovered());
         }
@@ -262,16 +353,51 @@ pub fn line(ui: &Ui, rect: Rect, text: &str, selected: bool, hovered: bool) {
     );
 }
 
+struct Marks {
+    selected: bool,
+    star: bool,
+}
+
+fn draw_star(ui: &Ui, center: Pos2, is_full: bool, color: egui::Color32) {
+    let corner = |index: usize| {
+        let reach = if index.is_multiple_of(2) { 6.0 } else { 2.6 };
+        center + reach * Vec2::angled(TAU * (index as f32 / 10.0 - 0.25))
+    };
+    let corners: Vec<Pos2> = (0..10).map(corner).collect();
+    if is_full {
+        // Shapes are only filled right when they bulge everywhere, so it is made of kites.
+        for tip in (0..10).step_by(2) {
+            let kite = vec![center, corners[(tip + 9) % 10], corners[tip], corners[tip + 1]];
+            ui.painter().add(egui::Shape::convex_polygon(kite, color, Stroke::NONE));
+        }
+    } else {
+        ui.painter().add(egui::Shape::closed_line(corners, Stroke::new(1.0, color)));
+    }
+}
+
 fn draw_sound(
     ui: &Ui,
     notes: &Notes,
     library: &Library,
     index: usize,
-    selected: bool,
+    marks: Marks,
     tile: Rect,
 ) -> Option<Request> {
     let sound = &library.sounds[index];
     let mut request = None;
+    let (star, tile) = tile.split_left_right_at_x(tile.left() + STAR_WIDTH);
+    let response = ui.interact(star, Id::unique(("star", index)), Sense::click());
+    let hint = "Puts it among your favourites, in the order you click, or takes it out.";
+    notes.point(&response, Kind::Button, "Favourite", hint);
+    let color = match (marks.star, response.hovered()) {
+        (true, _) => theme::ACCENT,
+        (false, true) => theme::TEXT,
+        (false, false) => theme::TRACK,
+    };
+    draw_star(ui, star.center(), marks.star, color);
+    if response.clicked() {
+        request = Some(Request::Star(index));
+    }
     let (mut body, add) = tile.split_left_right_at_x(tile.right() - ADD_WIDTH);
     if sound.bank.is_none() {
         let (rest, delete) = body.split_left_right_at_x(body.right() - DELETE_WIDTH);
@@ -282,7 +408,7 @@ fn draw_sound(
     }
     let response = ui.interact(body, Id::unique(("sound", index)), Sense::click());
     notes.point(&response, Kind::Button, "", "Loads this sound into the layer shown.");
-    line(ui, body, &sound.name, selected, response.hovered());
+    line(ui, body, &sound.name, marks.selected, response.hovered());
     if response.clicked() {
         request = Some(Request::Load(index));
     }
@@ -390,5 +516,25 @@ impl EffectMenus<'_> {
         if !self.notice.is_empty() {
             ui.colored_label(theme::WARNING, self.notice);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn favourites_are_remembered_in_their_order_and_shared_between_windows() {
+        let folder = std::env::temp_dir().join(format!("favourites-{}", std::process::id()));
+        let file = Some(folder.join("favourites"));
+        let mut one = Favourites { file: file.clone(), ..Default::default() };
+        let mut other = Favourites { file, ..Default::default() };
+        one.toggle("Glass Choir");
+        other.toggle("A name with spaces");
+        one.change(|all| all.are_listed = true);
+        assert_eq!(one.names, ["Glass Choir", "A name with spaces"]);
+        other.toggle("Glass Choir");
+        assert!(other.are_listed && !other.has("Glass Choir") && other.has("A name with spaces"));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

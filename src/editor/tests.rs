@@ -1324,6 +1324,39 @@ fn the_arrows_go_through_the_sounds_the_browser_lists() {
 }
 
 #[test]
+fn starred_sounds_make_a_list_for_the_arrows() {
+    let mut window = Window::with_host();
+    window.editor.browser.is_open = true;
+    let sounds = &window.editor.library.sounds;
+    let listed = window.editor.browser.listed(&window.editor.library);
+    let names = [5, 2].map(|place| sounds[listed[place]].name.clone());
+    for name in &names {
+        let texts = window.texts();
+        let (_, name) = texts.iter().rfind(|(text, _)| text == name).unwrap();
+        window.click(name.left_center() - vec2(14.0, 0.0));
+    }
+    assert_eq!(window.editor.params.sound_name(0), "", "a star does not load the sound");
+    let shelf = window.centre_of("Favourites");
+    window.click(shelf);
+    let listed = window.editor.browser.listed(&window.editor.library);
+    let sounds = &window.editor.library.sounds;
+    assert_eq!(
+        listed.iter().map(|index| &sounds[*index].name).collect::<Vec<_>>(),
+        [&names[0], &names[1]]
+    );
+    let host = GuiContext::new(window.host.clone());
+    for name in [&names[0], &names[1], &names[0]] {
+        window.editor.step(true, &host);
+        assert_eq!(window.editor.params.sound_name(0), *name);
+    }
+    // Another click takes it out.
+    let texts = window.texts();
+    let (_, name) = texts.iter().rfind(|(text, _)| *text == names[0]).unwrap();
+    window.click(name.left_center() - vec2(14.0, 0.0));
+    assert_eq!(window.editor.browser.listed(&window.editor.library).len(), 1);
+}
+
+#[test]
 fn a_pedal_goes_through_the_sounds_while_the_window_is_open() {
     let mut window = Window::new();
     let listed = window.editor.browser.listed(&window.editor.library);
@@ -2072,6 +2105,10 @@ fn draw_pages() {
     let done = window.centre_of("Done");
     window.click(done);
     window.editor.browser.is_open = true;
+    for index in [3, 9, 1] {
+        let name = window.editor.library.sounds[index].name.clone();
+        window.editor.browser.favourites.toggle(&name);
+    }
     save(&mut window, "browser");
     window.editor.guide.grant(guide::Wish::Lesson(2));
     window.frame(vec![]);
