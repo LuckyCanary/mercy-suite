@@ -4,7 +4,6 @@ use std::sync::Arc;
 use super::acoustic::AcousticSettings;
 use super::amp::AmpSettings;
 use super::cabinet::CabinetSettings;
-use super::chorus::ChorusSettings;
 use super::compressor::CompressorSettings;
 use super::copies::{EffectCopy, Key, LayerPlan, Place};
 use super::crusher::CrusherSettings;
@@ -12,15 +11,13 @@ use super::delay::DelaySettings;
 use super::delay_line::{DelayLine, Tap};
 use super::drive::DriveSettings;
 use super::eq::EqSettings;
-use super::flanger::FlangerSettings;
 use super::gate::GateSettings;
 use super::glitch::GlitchSettings;
 use super::modulation::{MACROS, MovedKnobs, SourceSettings, Sources, Values, layer_presence};
-use super::phaser::PhaserSettings;
+use super::modulator::ModulatorSettings;
 use super::pitch::{AutotuneSettings, PitchSettings};
 use super::reverb::ReverbSettings;
 use super::ring_mod::RingModSettings;
-use super::rotary::RotarySettings;
 use super::run::{EffectId, Move, Node, find_moves};
 use super::sequencer::SequencerSettings;
 use super::slot::{AnySlot, Fader};
@@ -67,11 +64,8 @@ pub struct LayerSettings {
     pub swell: (bool, SwellSettings),
     pub vocoder: (bool, VocoderSettings),
     pub ring_mod: (bool, RingModSettings),
-    pub chorus: (bool, ChorusSettings),
-    pub flanger: (bool, FlangerSettings),
-    pub phaser: (bool, PhaserSettings),
+    pub modulator: (bool, ModulatorSettings),
     pub tremolo: (bool, TremoloSettings),
-    pub rotary: (bool, RotarySettings),
     pub glitch: (bool, GlitchSettings),
     pub delay: (bool, DelaySettings),
     pub reverb: (bool, ReverbSettings),

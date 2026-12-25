@@ -2,10 +2,11 @@
 
 A VST3 (and CLAP) multi-effect: input trim, gate, EQ, compressor, sustainer, wah,
 drive, bitcrusher, amp, cabinet, pitch shifter with harmony voices and octaves, pitch sequencer,
-synth voice, swell, vocoder, autotune, acoustic, ring mod, chorus, flanger, phaser, tremolo, rotary,
-delay, reverb, width, limiter and output trim. That is the default order. The tremolo also chops
-patterns and pumps with the beat: before the delay echoes fill the gaps, moved behind the reverb the
-tail ducks too. Everything between the trims except the limiter can be moved on the Chain
+synth voice, swell, vocoder, autotune, acoustic, ring mod, modulation (chorus, flanger, phaser and
+rotary speaker), tremolo, delay, reverb, width, limiter and output trim. That is the default order.
+The tremolo also chops patterns and pumps with the beat: before the delay echoes fill the gaps,
+moved behind the reverb the tail ducks too. Everything between the trims except the limiter can be
+moved on the Chain
 page. Three such chains, the layers, can play the same input side by side, each with its own
 effects, order, level and pan. A layer can also hold any number of copies of each effect, anywhere
 in it, which the Chain page adds. The vocoder
@@ -172,6 +173,13 @@ changed.
   while no other layer is on, so its loudness belongs in `ly_lv` rather than the output trim. The
   input gain (`tm_gn`) belongs to the instrument, so no preset sets or keeps it. Set gain by
   playing (`editor/level.rs`) picks it so that the hardest picking peaks at -12 dB.
+
+- Modulation (`dsp/modulator/`) was four effects and keeps the parameter ids of the chorus. Its name
+  in the code is Modulator, as `modulation.rs` is about what moves knobs. A change of type fades the
+  old one out before the new one starts from silence. The tape flanger delays its dry sound by 1 ms,
+  so that the moving copy can overtake it, and tells the host; what goes around it in a subchain is
+  late by the same, so the sweep passes zero there too. What an effect was called before it became a
+  type of another still finds it in the search (`also_called` in `editor/chain.rs`).
 
 - The reverb types (`dsp/reverb/`) all work in the same delay lines, whose lengths come from the
   natural type, so a new one costs no memory and no time while another plays. Changing the type

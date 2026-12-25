@@ -349,11 +349,11 @@ fn dragging_a_knob_up_raises_its_value_as_one_change() {
 #[test]
 fn clicking_an_effects_name_switches_it() {
     let mut window = Window::new();
-    window.select(Stage::Chorus);
-    let name = window.on_card("Chorus");
+    window.select(Stage::Modulator);
+    let name = window.on_card("Modulation");
     window.click(name);
     let requests = window.requests();
-    assert_eq!(requests[1], ("set", "Chorus On".to_owned(), 1.0), "{requests:?}");
+    assert_eq!(requests[1], ("set", "Modulation On".to_owned(), 1.0), "{requests:?}");
 }
 
 #[test]
@@ -489,7 +489,7 @@ fn the_search_adds_the_first_effect_it_finds() {
     window.click(search);
     window.frame(vec![Event::Text("FLAN".to_owned())]);
     window.press(Key::Enter);
-    assert_eq!(window.chain(), ["Delay", "Flanger", "Reverb", "Limiter"]);
+    assert_eq!(window.chain(), ["Delay", "Modulation", "Reverb", "Limiter"]);
     assert!(!window.context.egui_wants_keyboard_input());
 }
 
@@ -515,9 +515,9 @@ fn a_dragged_copy_keeps_its_place_and_leaves_the_others_theirs() {
     assert_eq!(rest(&order), rest(&Stage::ALL), "effects that aren't in use stay in order");
 
     // One from the list goes where it is dropped.
-    let (chorus, eq) = (window.entry("Chorus"), window.tile("EQ"));
-    window.drag(chorus, eq);
-    assert_eq!(window.chain(), ["Drive", "Chorus", "EQ", "Reverb", "Delay", "Limiter"]);
+    let (modulation, eq) = (window.entry("Modulation"), window.tile("EQ"));
+    window.drag(modulation, eq);
+    assert_eq!(window.chain(), ["Drive", "Modulation", "EQ", "Reverb", "Delay", "Limiter"]);
 }
 
 #[test]
@@ -599,17 +599,17 @@ fn a_split_has_another_path_that_holds_no_splits() {
         window.texts().iter().any(|(text, at)| text == name && at.right() < 246.0)
     };
     assert!(!listed(&mut window, "Split") && !listed(&mut window, "Return"));
-    let chorus = window.entry("Chorus");
-    window.click(chorus);
+    let modulation = window.entry("Modulation");
+    window.click(modulation);
     let members = params.members(0, &Link::First(Stage::Split));
-    assert_eq!(members.iter().map(CopyParams::stage).collect::<Vec<_>>(), [Stage::Chorus]);
+    assert_eq!(members.iter().map(CopyParams::stage).collect::<Vec<_>>(), [Stage::Modulator]);
 }
 
 #[test]
 fn effects_on_a_cable_work_like_tiles() {
     let mut window = Window::with_host();
     let params = window.editor.params.clone();
-    for name in ["Split", "Drive", "Phaser", "Return"] {
+    for name in ["Split", "Drive", "Tremolo", "Return"] {
         let entry = window.entry(name);
         window.click(entry);
         window.frame(vec![]);
@@ -618,39 +618,39 @@ fn effects_on_a_cable_work_like_tiles() {
     let on_path =
         || -> Vec<Stage> { params.members(0, &split).iter().map(CopyParams::stage).collect() };
     // From the list onto the cable.
-    let (chorus, cable) = (window.entry("Chorus"), window.tile("+ Add"));
-    window.drag(chorus, cable);
-    assert_eq!(on_path(), [Stage::Chorus]);
-    assert!(!params.layers[0].chorus.on.value());
-    window.on_card("Chorus");
+    let (modulation, cable) = (window.entry("Modulation"), window.tile("+ Add"));
+    window.drag(modulation, cable);
+    assert_eq!(on_path(), [Stage::Modulator]);
+    assert!(!params.layers[0].modulator.on.value());
+    window.on_card("Modulation");
 
     // One in the chain goes there with its settings and what moves it.
     let knob = moves(&window, &Link::First(Stage::Drive), "dr_dr").target;
     params.assign(0, Assignment::new(Source::Envelope, knob, 0.5));
-    let (drive, chorus) = (window.tile("Drive"), window.tile("Chorus"));
-    window.drag(drive, chorus + vec2(15.0, 0.0));
+    let (drive, modulation) = (window.tile("Drive"), window.tile("Modulation"));
+    window.drag(drive, modulation + vec2(15.0, 0.0));
     window.frame(vec![]);
-    assert_eq!(on_path(), [Stage::Chorus, Stage::Drive]);
+    assert_eq!(on_path(), [Stage::Modulator, Stage::Drive]);
     assert!(!params.layers[0].drive.on.value(), "it is not heard twice");
     let drive = Link::Copy(params.members(0, &split)[1].knobs.clone());
     assert_eq!(moves(&window, &drive, "dr_dr").pulls, [(Source::Envelope, 0.5)]);
 
     // New ones go behind the selected one, but a split stays in the chain.
-    let chorus = window.tile("Chorus");
-    window.click(chorus);
+    let modulation = window.tile("Modulation");
+    window.click(modulation);
     let eq = window.entry("EQ");
     window.click(eq);
-    assert_eq!(on_path(), [Stage::Chorus, Stage::Eq, Stage::Drive]);
+    assert_eq!(on_path(), [Stage::Modulator, Stage::Eq, Stage::Drive]);
     let duplicate = window.on_card("Duplicate");
     window.click(duplicate);
-    assert_eq!(on_path(), [Stage::Chorus, Stage::Eq, Stage::Eq, Stage::Drive]);
+    assert_eq!(on_path(), [Stage::Modulator, Stage::Eq, Stage::Eq, Stage::Drive]);
     let remove = window.on_card("Remove");
     window.click(remove);
     assert_eq!(on_path().len(), 3);
 
     // Back into the chain, by hand and by the menu.
-    let (chorus, reverb) = (window.tile("Chorus"), window.tile("Reverb"));
-    window.drag(chorus, reverb);
+    let (modulation, reverb) = (window.tile("Modulation"), window.tile("Reverb"));
+    window.drag(modulation, reverb);
     assert_eq!(on_path(), [Stage::Eq, Stage::Drive]);
     let drive = window.tile("Drive");
     window.right_click(drive);
@@ -712,17 +712,17 @@ fn an_effect_switched_off_stays_until_it_is_removed() {
 
     // Also while the host hasn't switched it off yet.
     window.host.applies.store(false, Ordering::Relaxed);
-    let switch = window.editor.params.layers[0].chorus.on.as_ptr();
+    let switch = window.editor.params.layers[0].modulator.on.as_ptr();
     // SAFETY: the parameters are alive and used on one thread.
     unsafe { switch._internal_set_normalized_value(1.0) };
     window.frame(vec![]);
-    remove(&mut window, "Chorus");
+    remove(&mut window, "Modulation");
     assert_eq!(window.chain(), ["Limiter"]);
     // Something else holds it on, and what is heard must be seen.
     for _ in 0..12 {
         window.frame(vec![]);
     }
-    assert_eq!(window.chain(), ["Chorus", "Limiter"]);
+    assert_eq!(window.chain(), ["Modulation", "Limiter"]);
 }
 
 #[test]
@@ -785,16 +785,16 @@ fn undoing_brings_back_the_chain_and_keeps_what_plays() {
 fn a_copy_shows_how_far_it_turns_the_sound_down() {
     let mut window = Window::new();
     let params = window.editor.params.clone();
-    params.set_copies(0, vec![copy(Stage::Gate, None), copy(Stage::Chorus, None)]);
+    params.set_copies(0, vec![copy(Stage::Gate, None), copy(Stage::Modulator, None)]);
     let mut chain = crate::dsp::chain::Chain::new(48_000.0);
     params.attach(chain.publisher(48_000.0));
     let (mut left, mut right) = (vec![1e-4; 24_000], vec![1e-4; 24_000]);
     chain.process(&params.settings(120.0), &mut left, &mut right, None);
     window.frame(vec![]);
-    let [gate, chorus] = [0, 1].map(|index| Link::Copy(params.copies(0)[index].knobs.clone()));
+    let [gate, modulation] = [0, 1].map(|index| Link::Copy(params.copies(0)[index].knobs.clone()));
     let shown = window.editor.bars.reduction(0, &gate).unwrap();
     assert!((shown - 40.0).abs() < 1.0, "the gate's range, not {shown}");
-    assert_eq!(window.editor.bars.reduction(0, &chorus), None);
+    assert_eq!(window.editor.bars.reduction(0, &modulation), None);
     for _ in 0..12 {
         window.frame(vec![]);
     }
@@ -1061,6 +1061,8 @@ fn every_effect_is_in_one_group_with_all_its_settings() {
             Stage::Delay => 1,
             // And what only Pattern and Pump use.
             Stage::Tremolo => 5,
+            // What the other types use.
+            Stage::Modulator => 10,
             // What only the envelope or only Manual uses, and the wave on top of those.
             Stage::Wah => 7,
             // The levels and the tone of the octaves.
@@ -1423,8 +1425,8 @@ fn stopped_effects_wait_for_resume_or_a_lighter_chain() {
     window.show(Page::Chain);
     let knob = window.centre_of("Feedback") - vec2(0.0, 35.0);
     window.drag(knob, knob + vec2(0.0, 40.0));
-    let chorus = window.entry("Chorus");
-    window.click(chorus);
+    let modulation = window.entry("Modulation");
+    window.click(modulation);
     window.frame(vec![]);
     assert!(is_stopped(&window));
     let amp = window.tile("Amp");
@@ -1479,9 +1481,9 @@ fn the_window_says_when_no_more_fits() {
     let full = "There is no room for another copy. Remove one first.";
     assert!(window.texts().iter().any(|(text, _)| text == full));
     // The first of an effect always has a place.
-    let chorus = window.entry("Chorus");
-    window.click(chorus);
-    assert!(params.is_shown(0, Stage::Chorus));
+    let modulation = window.entry("Modulation");
+    window.click(modulation);
+    assert!(params.is_shown(0, Stage::Modulator));
     // A project may come with more.
     let mut copies = params.copies(0);
     copies.push(copy(Stage::Width, None));
@@ -1753,7 +1755,7 @@ fn draw_pages() {
     let reverb = window.tile("Reverb");
     window.click(reverb);
     window.click(reverb);
-    for name in ["EQ", "Chorus"] {
+    for name in ["EQ", "Modulation"] {
         let entry = window.entry(name);
         window.click(entry);
     }
@@ -1761,7 +1763,7 @@ fn draw_pages() {
     let back = window.centre_of("Back to layer 1");
     window.click(back);
     save(&mut window, "chain-with-subchain");
-    for name in ["Split", "Drive", "Split", "Chorus", "Return"] {
+    for name in ["Split", "Drive", "Split", "Modulation", "Return"] {
         let entry = window.entry(name);
         window.click(entry);
     }
@@ -1770,7 +1772,7 @@ fn draw_pages() {
     save(&mut window, "chain-split");
     let path = window.on_card("Other path");
     window.click(path);
-    for name in ["EQ", "Phaser"] {
+    for name in ["EQ", "Tremolo"] {
         let entry = window.entry(name);
         window.click(entry);
     }
@@ -1778,7 +1780,7 @@ fn draw_pages() {
     let back = window.centre_of("Back to layer 1");
     window.click(back);
     save(&mut window, "chain-path");
-    let (delay, lane) = (window.tile("Delay"), window.on_card("Phaser"));
+    let (delay, lane) = (window.tile("Delay"), window.on_card("Tremolo"));
     window.frame(vec![Event::PointerMoved(delay)]);
     window.frame(vec![button(delay, true)]);
     window.frame(vec![Event::PointerMoved(lane + vec2(60.0, 0.0))]);
@@ -1822,6 +1824,14 @@ fn draw_pages() {
     unsafe { params.layers[0].pitch.kind.as_ptr()._internal_set_normalized_value(0.5) };
     window.frame(vec![]);
     save(&mut window, "octaves");
+    window.select(Stage::Modulator);
+    let kind = params.layers[0].modulator.kind.as_ptr();
+    for (name, value) in [("chorus", 0.0), ("phaser", 5.0 / 7.0), ("rotary", 1.0)] {
+        // SAFETY: the parameter is alive and used on one thread.
+        unsafe { kind._internal_set_normalized_value(value) };
+        window.frame(vec![]);
+        save(&mut window, name);
+    }
     window.select(Stage::Eq);
     let map = params.layers[0].param_map();
     let preset = crate::presets::EFFECT_PRESETS.iter().find(|(_, name, _)| *name == "Fit the Mix");

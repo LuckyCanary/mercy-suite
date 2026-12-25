@@ -12,6 +12,11 @@ pub trait Effect {
     /// Whether its mix goes by [`mix_gains`](super::mix_gains), if it has one.
     const EVEN_POWER: bool = false;
 
+    /// The same for effects where it depends on the type.
+    fn even_power(_settings: &Self::Settings) -> bool {
+        Self::EVEN_POWER
+    }
+
     /// How much of the effect is blended with the sound before it, for those that do so themselves.
     /// All the way up, only the effect must be left.
     fn mix(_settings: &mut Self::Settings) -> Option<&mut f32> {
@@ -43,8 +48,9 @@ pub trait Effect {
 }
 
 pub fn mix_of<E: Effect>(settings: &E::Settings) -> Option<Mix> {
+    let even_power = E::even_power(settings);
     let mut settings = settings.clone();
-    E::mix(&mut settings).map(|amount| Mix { amount: *amount, even_power: E::EVEN_POWER })
+    E::mix(&mut settings).map(|amount| Mix { amount: *amount, even_power })
 }
 
 /// What can be done to a slot without knowing which effect is in it.

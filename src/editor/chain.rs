@@ -283,7 +283,8 @@ impl Chain {
         // A path holds no paths of its own. Another split in the chain gives one more.
         let matches = |stage: &Stage| {
             (!is_inside || goes_on_paths(*stage))
-                && stage_name(*stage).to_lowercase().contains(words.trim())
+                && (stage_name(*stage).to_lowercase().contains(words.trim())
+                    || also_called(*stage).contains(words.trim()))
         };
         if search.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
             let first = Group::ALL.iter().flat_map(|group| group.stages()).copied().find(matches);
@@ -1628,6 +1629,19 @@ fn draw_detail(
             theme::small(),
             theme::TEXT_WEAK,
         );
+    }
+}
+
+/// What people may look for an effect by that is one of its types.
+fn also_called(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Modulator => "chorus vintage ensemble flanger phaser vibe rotary leslie",
+        Stage::Tremolo => "auto-pan trance gate pump",
+        Stage::Wah => "synth filter",
+        Stage::Eq => "filter",
+        Stage::Drive => "overdrive distortion fuzz saturation tape tube",
+        Stage::Pitch => "octaver harmonizer",
+        _ => "",
     }
 }
 

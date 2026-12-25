@@ -1,7 +1,7 @@
 MERCY SUITE - a full effects chain in one plugin
 Gate, EQ, compressor, wah, drive (overdrive, distortion, fuzz),
 bitcrusher, amp and cabinet, pitch shifter and harmonizer, swell, vocoder,
-chorus, flanger, phaser, tremolo/auto-pan, delay, reverb, stereo width and
+chorus, flanger, phaser, rotary speaker, tremolo/auto-pan, delay, reverb, stereo width and
 limiter, with input and output trim.
 Needs 64-bit Windows and a DAW that loads VST3 plugins, such as Reaper.
 
@@ -104,9 +104,16 @@ USE
 - Sequencer: steps a held note through a pattern in time
   with the song, such as an arpeggio, octaves or a trill. Rate is the
   length of each step, Glide slides between them. Single notes only.
-- Rotary: a spinning-speaker cabinet with a horn for the
-  highs and a drum for the lows. Fast switches between slow (chorale) and
-  fast (tremolo); the horn changes speed quickly, the drum slowly.
+- Modulation: chorus, flanger, phaser and rotary speaker in one; add it
+  again to use two at once. Vintage chorus is dark and warm, Ensemble wide
+  like old string machines. Tape flanger sweeps right through zero, like
+  two tapes overtaking each other. Phaser has 4 to 12 Stages, and Vibe
+  throbs. Sync times the sweep to the song, up to 8 bars.
+  Rotary is a spinning-speaker cabinet with a horn for the highs and a drum
+  for the lows, best with Mix all the way up. Fast switches between slow
+  (chorale) and fast (tremolo), Brake stops both, and Ramp sets how long
+  that takes. Drive makes its amplifier growl, and Distance and Spread
+  move the microphones.
 - Glitch: while Hold is on, Stutter repeats the last Slice
   (in time with the song), Reverse plays it backwards, and Tape stop winds
   the sound down to a halt over Stop time, spinning back up when you let

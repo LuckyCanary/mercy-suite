@@ -2,21 +2,18 @@ use super::Frame;
 use super::acoustic::Acoustic;
 use super::amp::Amp;
 use super::cabinet::Cabinet;
-use super::chorus::Chorus;
 use super::compressor::Compressor;
 use super::crusher::Crusher;
 use super::delay::Delay;
 use super::drive::Drive;
 use super::eq::Eq as Equalizer;
-use super::flanger::Flanger;
 use super::gate::Gate;
 use super::glitch::Glitch;
 use super::layer::LayerSettings;
-use super::phaser::Phaser;
+use super::modulator::Modulator;
 use super::pitch::{Autotune, PitchShifter};
 use super::reverb::Reverb;
 use super::ring_mod::RingMod;
-use super::rotary::Rotary;
 use super::sequencer::Sequencer;
 use super::slot::{AnySlot, Effect, Slot, mix_of};
 use super::split::{Return, Split};
@@ -204,11 +201,8 @@ stages! {
     Swell swell: Swell,
     Vocoder vocoder: Vocoder,
     RingMod ring_mod: RingMod,
-    Chorus chorus: Chorus,
-    Flanger flanger: Flanger,
-    Phaser phaser: Phaser,
+    Modulator modulator: Modulator,
     Tremolo tremolo: Tremolo,
-    Rotary rotary: Rotary,
     Glitch glitch: Glitch,
     Delay delay: Delay,
     Reverb reverb: Reverb,

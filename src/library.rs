@@ -810,7 +810,7 @@ pub(crate) mod tests {
         assert_eq!(layer.drive.drive.value(), 10.0, "the first drive plays on");
         assert!((layer.amp.gain.value() - 25.0).abs() < 0.01, "the amp makes way");
         assert!((layer.mix.level.value() + 9.0).abs() < 0.01, "as low as the lower");
-        assert!(layer.chorus.on.value());
+        assert!(layer.modulator.on.value());
         let copies = params.copies(0);
         let drive = copies.iter().find(|copy| copy.stage() == Stage::Drive).unwrap();
         assert_eq!((copies.len(), drive.after), (2, Some(Stage::Drive)));

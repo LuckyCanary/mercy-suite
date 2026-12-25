@@ -29,6 +29,58 @@ pub const MIX: (&str, &str) =
 /// Those for one card come first.
 const MORE: &[(&str, &str, &str)] = &[
     (
+        "Modulation",
+        "Low cut",
+        "Around 200 Hz stops a deep chorus from making low strings sound out of tune.",
+    ),
+    (
+        "Modulation",
+        "Tone",
+        "Around 4 kHz sits behind a bright clean guitar instead of shimmering on top of it.",
+    ),
+    (
+        "Modulation",
+        "Stages",
+        "4 is gentle and vocal, 6 fuller, 8 and 12 thick and synthetic, most of all with Feedback.",
+    ),
+    (
+        "Modulation",
+        "Centre",
+        "Low growls along with the bass strings, high shimmers over the chords.",
+    ),
+    (
+        "Modulation",
+        "Feedback",
+        "None is soft and natural. From 70% on it whistles along like a jet.",
+    ),
+    (
+        "Modulation",
+        "Fast",
+        "Switch it in the middle of a held chord: the speeding up is the best part of the sound.",
+    ),
+    (
+        "Modulation",
+        "Brake",
+        "The sound stands still wherever the horn stops. Let go for a slow start into a chorus.",
+    ),
+    (
+        "Modulation",
+        "Drive",
+        "Around 15 dB gives the growl of an organ through a cabinet turned up too far.",
+    ),
+    (
+        "Modulation",
+        "Ramp",
+        "Short snaps between the speeds, long takes a whole phrase to get there.",
+    ),
+    ("Modulation", "Distance", "Close is dramatic and sways a lot, far sits more easily in a mix."),
+    (
+        "Modulation",
+        "Spread",
+        "Wide throws the sound from side to side. Narrow keeps only the throb.",
+    ),
+    ("Modulation", "Rate", "Below 1 Hz is a slow drift, 5 Hz and more a warble."),
+    (
         "Limiter",
         "Gain",
         "Quiet parts come up while the peaks stay where they are. Too much sounds flat and pumps.",
@@ -935,25 +987,30 @@ pub fn of(stage: Stage) -> &'static Help {
                 ),
             ],
         },
-        Stage::Chorus => &Help {
-            about: "Doubles the guitar with copies that drift in pitch.",
-            controls: &[("Rate", "How fast the copies drift."), ("Depth", "How far they drift.")],
-        },
-        Stage::Flanger => &Help {
-            about: "A jet-like sweep from a very short, moving delay.",
+        Stage::Modulator => &Help {
+            about: "Chorus, flanger, phaser and rotary speaker: a copy of the guitar that keeps moving against it.",
             controls: &[
-                ("Rate", "How fast it sweeps."),
-                ("Depth", "How far it sweeps."),
-                ("Feedback", "How sharp the sweep is. To the left it sounds hollow."),
-            ],
-        },
-        Stage::Phaser => &Help {
-            about: "A soft, swirling sweep of notches.",
-            controls: &[
-                ("Rate", "How fast it swirls."),
-                ("Depth", "How far it sweeps."),
+                (
+                    "Type",
+                    "Chorus doubles, Flanger sweeps like a jet, Phaser swirls, Vibe throbs, Rotary spins a speaker.",
+                ),
+                ("Sync", "Follows the song's tempo."),
+                ("Rate", "How fast it moves, or how long one cycle takes with Sync."),
+                ("Depth", "How far it moves."),
+                ("Low cut", "Keeps the lows out of the copies, so the bass stays firm."),
+                ("Tone", "Takes highs off the copies, for a darker, softer chorus."),
+                ("Stages", "More stages cut more notches. 4 is the classic guitar phaser."),
                 ("Centre", "The frequency it sweeps around."),
-                ("Feedback", "How pronounced the swirl is."),
+                ("Feedback", "How sharp the sweep is. To the left it sounds hollow."),
+                ("Fast", "Spins up to tremolo speed. Off slows down to chorale."),
+                ("Brake", "Stops the horn and the drum. Off spins them up again."),
+                ("Drive", "Pushes the tube amplifier inside the rotary cabinet."),
+                (
+                    "Ramp",
+                    "How long the horn takes to change speed. The drum takes five times as long.",
+                ),
+                ("Distance", "Moves the microphones away: less throb, more of the cabinet."),
+                ("Spread", "How far apart the microphones are. 0% is mono."),
             ],
         },
         Stage::Tremolo => &Help {
@@ -975,13 +1032,6 @@ pub fn of(stage: Stage) -> &'static Help {
                     "Shape",
                     "From a smooth wave to hard on and off. Pump comes back later and quicker.",
                 ),
-            ],
-        },
-        Stage::Rotary => &Help {
-            about: "A cabinet with a spinning horn and drum.",
-            controls: &[
-                ("Fast", "Spins up to tremolo speed. Off slows down to chorale."),
-                ("Depth", "How strongly the spinning is heard."),
             ],
         },
         Stage::Glitch => &Help {

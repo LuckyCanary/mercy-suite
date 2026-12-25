@@ -12,20 +12,20 @@ use crate::dsp::modulation::{MovedKnobs, Source};
 use crate::dsp::subchain::Amount;
 use crate::dsp::{
     AcousticKind, AcousticSettings, AmpKind, AmpSettings, AutotuneSettings, Bell, BodyKind,
-    CabinetKind, CabinetSettings, Capture, ChorusSettings, CompressorSettings, Convolver,
-    CrusherSettings, Cut, Cycles, DelayKind, DelaySettings, DriveKind, DriveSettings,
-    EffectSettings, EqSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings,
-    HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT,
-    LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaveSettings, Order,
-    PhaserSettings, PitchKind, PitchSettings, ReturnSettings, ReverbKind, ReverbSettings,
-    RingModSettings, RingMode, RotarySettings, STEPS, Scale, SequencerSettings, SplitSettings,
-    Stage, SustainerSettings, SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings,
-    VocoderSettings, Voice, WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings,
-    convolver,
+    CabinetKind, CabinetSettings, Capture, ChorusKind, ChorusSettings, CompressorSettings,
+    Convolver, CrusherSettings, Cut, Cycles, DelayKind, DelaySettings, DriveKind, DriveSettings,
+    EffectSettings, EqSettings, FlangerKind, FlangerSettings, GateSettings, GlitchMode,
+    GlitchSettings, HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS,
+    LOWEST_CUT, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS,
+    ModulatorSettings, OctaveSettings, Order, PhaserKind, PhaserSettings, PitchKind, PitchSettings,
+    ReturnSettings, ReverbKind, ReverbSettings, RingModSettings, RingMode, RotarySettings,
+    RotarySpeed, STEPS, Scale, SequencerSettings, SplitSettings, Stage, SustainerSettings,
+    SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings, VocoderSettings, Voice,
+    WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings, convolver,
 };
 use crate::files::{self, FileSlot};
 use crate::modulation::{
-    Assignment, KnobMoves, MacroParams, MovedEffect, SourceParams, Target, copy_number,
+    Assignment, KnobMoves, LfoLength, MacroParams, MovedEffect, SourceParams, Target, copy_number,
     read_assignments, write_assignments,
 };
 use crate::triggers::TriggersParams;
@@ -852,12 +852,14 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 48] = [
-    "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2",
-    "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty",
-    "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re",
-    "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm",
-    "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 62] = [
+    "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk",
+    "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc",
+    "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv",
+    "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn",
+    "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl",
+    "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd",
+    "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -988,16 +990,10 @@ pub struct LayerParams {
     pub vocoder: VocoderParams,
     #[nested(group = "Ring Mod")]
     pub ring_mod: RingModParams,
-    #[nested(group = "Chorus")]
-    pub chorus: ChorusParams,
-    #[nested(group = "Flanger")]
-    pub flanger: FlangerParams,
-    #[nested(group = "Phaser")]
-    pub phaser: PhaserParams,
+    #[nested(group = "Modulation")]
+    pub modulator: ModulatorParams,
     #[nested(group = "Tremolo")]
     pub tremolo: TremoloParams,
-    #[nested(group = "Rotary")]
-    pub rotary: RotaryParams,
     #[nested(group = "Glitch")]
     pub glitch: GlitchParams,
     #[nested(group = "Delay")]
@@ -1057,11 +1053,8 @@ const PLACES: [(&str, &str); Stage::ALL.len()] = [
     ("sw_pl", "Swell"),
     ("vc_pl", "Vocoder"),
     ("rm_pl", "Ring Mod"),
-    ("ch_pl", "Chorus"),
-    ("fg_pl", "Flanger"),
-    ("ph_pl", "Phaser"),
+    ("ch_pl", "Modulation"),
     ("tr_pl", "Tremolo"),
-    ("ro_pl", "Rotary"),
     ("gl_pl", "Glitch"),
     ("dl_pl", "Delay"),
     ("rv_pl", "Reverb"),
@@ -1535,45 +1528,44 @@ pub struct RingModParams {
     pub mix: FloatParam,
 }
 
+/// The ids are from when this was only a chorus.
 #[derive(Params)]
-pub struct ChorusParams {
+pub struct ModulatorParams {
     #[id = "ch_on"]
     pub on: BoolParam,
+    #[id = "ch_ty"]
+    pub kind: EnumParam<ModulatorType>,
+    #[id = "ch_sy"]
+    pub sync: BoolParam,
+    #[id = "ch_dv"]
+    pub length: EnumParam<LfoLength>,
     #[id = "ch_rt"]
     pub rate: FloatParam,
     #[id = "ch_dp"]
     pub depth: FloatParam,
-    #[id = "ch_mx"]
-    pub mix: FloatParam,
-}
-
-#[derive(Params)]
-pub struct FlangerParams {
-    #[id = "fg_on"]
-    pub on: BoolParam,
-    #[id = "fg_rt"]
-    pub rate: FloatParam,
-    #[id = "fg_dp"]
-    pub depth: FloatParam,
-    #[id = "fg_fb"]
-    pub feedback: FloatParam,
-    #[id = "fg_mx"]
-    pub mix: FloatParam,
-}
-
-#[derive(Params)]
-pub struct PhaserParams {
-    #[id = "ph_on"]
-    pub on: BoolParam,
-    #[id = "ph_rt"]
-    pub rate: FloatParam,
-    #[id = "ph_dp"]
-    pub depth: FloatParam,
-    #[id = "ph_cf"]
+    #[id = "ch_lc"]
+    pub low_cut: FloatParam,
+    #[id = "ch_tn"]
+    pub tone: FloatParam,
+    #[id = "ch_st"]
+    pub stages: EnumParam<PhaserStages>,
+    #[id = "ch_cf"]
     pub centre: FloatParam,
-    #[id = "ph_fb"]
+    #[id = "ch_fb"]
     pub feedback: FloatParam,
-    #[id = "ph_mx"]
+    #[id = "ch_fs"]
+    pub fast: BoolParam,
+    #[id = "ch_bk"]
+    pub brake: BoolParam,
+    #[id = "ch_rp"]
+    pub ramp: FloatParam,
+    #[id = "ch_dr"]
+    pub drive: FloatParam,
+    #[id = "ch_ds"]
+    pub distance: FloatParam,
+    #[id = "ch_sp"]
+    pub spread: FloatParam,
+    #[id = "ch_mx"]
     pub mix: FloatParam,
 }
 
@@ -1603,18 +1595,6 @@ pub struct TremoloParams {
     pub smooth: FloatParam,
     #[id = "tr_re"]
     pub release: FloatParam,
-}
-
-#[derive(Params)]
-pub struct RotaryParams {
-    #[id = "ro_on"]
-    pub on: BoolParam,
-    #[id = "ro_fs"]
-    pub fast: BoolParam,
-    #[id = "ro_dp"]
-    pub depth: FloatParam,
-    #[id = "ro_mx"]
-    pub mix: FloatParam,
 }
 
 #[derive(Params)]
@@ -1843,6 +1823,55 @@ impl ReverbType {
             Self::Plate => ReverbKind::Plate,
             Self::Spring => ReverbKind::Spring,
             Self::Hall => ReverbKind::Hall,
+        }
+    }
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum ModulatorType {
+    #[id = "cho"]
+    Chorus,
+    #[id = "vin"]
+    #[name = "Vintage chorus"]
+    Vintage,
+    #[id = "ens"]
+    Ensemble,
+    #[id = "fla"]
+    Flanger,
+    #[id = "tap"]
+    #[name = "Tape flanger"]
+    Tape,
+    #[id = "pha"]
+    Phaser,
+    #[id = "vib"]
+    Vibe,
+    #[id = "rot"]
+    Rotary,
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum PhaserStages {
+    #[id = "4"]
+    #[name = "4"]
+    Four,
+    #[id = "6"]
+    #[name = "6"]
+    Six,
+    #[id = "8"]
+    #[name = "8"]
+    Eight,
+    #[id = "12"]
+    #[name = "12"]
+    Twelve,
+}
+
+impl PhaserStages {
+    fn count(self) -> usize {
+        match self {
+            Self::Four => 4,
+            Self::Six => 6,
+            Self::Eight => 8,
+            Self::Twelve => 12,
         }
     }
 }
@@ -2634,11 +2663,8 @@ effects! {
     Swell swell: SwellParams,
     Vocoder vocoder: VocoderParams,
     RingMod ring_mod: RingModParams,
-    Chorus chorus: ChorusParams,
-    Flanger flanger: FlangerParams,
-    Phaser phaser: PhaserParams,
+    Modulator modulator: ModulatorParams,
     Tremolo tremolo: TremoloParams,
-    Rotary rotary: RotaryParams,
     Glitch glitch: GlitchParams,
     Delay delay: DelayParams,
     Reverb reverb: ReverbParams,
@@ -2710,11 +2736,8 @@ impl LayerParams {
             swell: SwellParams::new(prefix),
             vocoder: VocoderParams::new(prefix),
             ring_mod: RingModParams::new(prefix),
-            chorus: ChorusParams::new(prefix),
-            flanger: FlangerParams::new(prefix),
-            phaser: PhaserParams::new(prefix),
+            modulator: ModulatorParams::new(prefix),
             tremolo: TremoloParams::new(prefix),
-            rotary: RotaryParams::new(prefix),
             glitch: GlitchParams::new(prefix),
             delay: DelayParams::new(prefix),
             reverb: ReverbParams::new(prefix),
@@ -3424,84 +3447,88 @@ impl EffectKnobs for RingModParams {
     }
 }
 
-impl EffectKnobs for ChorusParams {
-    type Settings = ChorusSettings;
+impl EffectKnobs for ModulatorParams {
+    type Settings = ModulatorSettings;
 
     fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
+        let name = |name: &str| format!("{prefix}Modulation {name}");
         Self {
-            on: switch(&name("Chorus"), false),
-            rate: rate(&name("Chorus Rate"), 0.6, 0.05, 5.0),
-            depth: percent(&name("Chorus Depth"), 0.5),
-            mix: percent(&name("Chorus Mix"), 0.5),
+            on: switch(&format!("{prefix}Modulation"), false),
+            kind: EnumParam::new(name("Type"), ModulatorType::Chorus),
+            sync: BoolParam::new(name("Sync"), false),
+            length: EnumParam::new(name("Length"), LfoLength::Bar),
+            rate: rate(&name("Rate"), 0.6, 0.02, 8.0),
+            depth: percent(&name("Depth"), 0.5),
+            low_cut: cut(&name("Low Cut"), LOWEST_HZ, 1_000.0, LOWEST_HZ),
+            tone: cut(&name("Tone"), 1_000.0, HIGHEST_HZ, HIGHEST_HZ),
+            stages: EnumParam::new(name("Stages"), PhaserStages::Six),
+            centre: hertz(&name("Centre"), 800.0, 200.0, 4_000.0),
+            feedback: percent_between(&name("Feedback"), 0.5, -0.9, 0.9),
+            fast: BoolParam::new(name("Fast"), false),
+            brake: BoolParam::new(name("Brake"), false),
+            ramp: milliseconds(&name("Ramp"), 700.0, 100.0, 3_000.0),
+            drive: decibels(&name("Drive"), 0.0, 0.0, 30.0),
+            distance: percent(&name("Distance"), 0.0),
+            spread: percent(&name("Spread"), 1.0),
+            mix: percent(&name("Mix"), 0.5),
         }
     }
 
-    fn settings(&self, _tempo: f32) -> (bool, ChorusSettings) {
-        (
-            self.on.value(),
-            ChorusSettings {
-                rate_hz: self.rate.value(),
-                depth: self.depth.value(),
-                mix: self.mix.value(),
-            },
-        )
-    }
-}
-
-impl EffectKnobs for FlangerParams {
-    type Settings = FlangerSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Flanger"), false),
-            rate: rate(&name("Flanger Rate"), 0.2, 0.02, 5.0),
-            depth: percent(&name("Flanger Depth"), 0.7),
-            feedback: percent_between(&name("Flanger Feedback"), 0.5, -0.9, 0.9),
-            mix: percent(&name("Flanger Mix"), 0.5),
-        }
-    }
-
-    fn settings(&self, _tempo: f32) -> (bool, FlangerSettings) {
-        (
-            self.on.value(),
-            FlangerSettings {
-                rate_hz: self.rate.value(),
-                depth: self.depth.value(),
-                feedback: self.feedback.value(),
-                mix: self.mix.value(),
-            },
-        )
-    }
-}
-
-impl EffectKnobs for PhaserParams {
-    type Settings = PhaserSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Phaser"), false),
-            rate: rate(&name("Phaser Rate"), 0.4, 0.02, 8.0),
-            depth: percent(&name("Phaser Depth"), 0.6),
-            centre: hertz(&name("Phaser Centre"), 800.0, 200.0, 4_000.0),
-            feedback: percent_between(&name("Phaser Feedback"), 0.4, 0.0, 0.9),
-            mix: percent(&name("Phaser Mix"), 0.5),
-        }
+    fn settings(&self, tempo: f32) -> (bool, ModulatorSettings) {
+        let rate_hz = if self.sync.value() {
+            tempo / 60.0 / self.length.value().beats() as f32
+        } else {
+            self.rate.value()
+        };
+        let (depth, mix) = (self.depth.value(), self.mix.value());
+        let (centre_hz, feedback) = (self.centre.value(), self.feedback.value());
+        let unless_off = |hz: f32, off: f32| (!is_off(hz, off)).then_some(hz);
+        let chorus = |kind| {
+            ModulatorSettings::Chorus(ChorusSettings {
+                kind,
+                rate_hz,
+                depth,
+                low_cut_hz: unless_off(self.low_cut.value(), LOWEST_HZ),
+                high_cut_hz: unless_off(self.tone.value(), HIGHEST_HZ),
+                mix,
+            })
+        };
+        let flanger = |kind| {
+            let settings = FlangerSettings { kind, rate_hz, depth, centre_hz, feedback, mix };
+            ModulatorSettings::Flanger(settings)
+        };
+        let phaser = |kind| {
+            let settings = PhaserSettings { kind, rate_hz, depth, centre_hz, feedback, mix };
+            ModulatorSettings::Phaser(settings)
+        };
+        let settings = match self.kind.value() {
+            ModulatorType::Chorus => chorus(ChorusKind::Clean),
+            ModulatorType::Vintage => chorus(ChorusKind::Vintage),
+            ModulatorType::Ensemble => chorus(ChorusKind::Ensemble),
+            ModulatorType::Flanger => flanger(FlangerKind::Pedal),
+            ModulatorType::Tape => flanger(FlangerKind::Tape),
+            ModulatorType::Phaser => phaser(PhaserKind::Stages(self.stages.value().count())),
+            ModulatorType::Vibe => phaser(PhaserKind::Vibe),
+            ModulatorType::Rotary => ModulatorSettings::Rotary(RotarySettings {
+                speed: match (self.brake.value(), self.fast.value()) {
+                    (true, _) => RotarySpeed::Brake,
+                    (false, true) => RotarySpeed::Fast,
+                    (false, false) => RotarySpeed::Slow,
+                },
+                ramp_ms: self.ramp.value(),
+                drive_db: self.drive.value(),
+                distance: self.distance.value(),
+                spread: self.spread.value(),
+                depth,
+                mix,
+            }),
+        };
+        (self.on.value(), settings)
     }
 
-    fn settings(&self, _tempo: f32) -> (bool, PhaserSettings) {
-        (
-            self.on.value(),
-            PhaserSettings {
-                rate_hz: self.rate.value(),
-                depth: self.depth.value(),
-                centre_hz: self.centre.value(),
-                feedback: self.feedback.value(),
-                mix: self.mix.value(),
-            },
-        )
+    fn cycle(&self, _tempo: f32) -> Option<f64> {
+        let follows = self.sync.value() && self.kind.value() != ModulatorType::Rotary;
+        follows.then(|| self.length.value().beats())
     }
 }
 
@@ -3556,31 +3583,6 @@ impl EffectKnobs for TremoloParams {
     fn cycle(&self, tempo: f32) -> Option<f64> {
         let steps = if self.kind.value() == TremoloType::Pattern { STEPS } else { 1 };
         self.sync.value().then(|| steps as f64 * beats(&self.division, tempo))
-    }
-}
-
-impl EffectKnobs for RotaryParams {
-    type Settings = RotarySettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Rotary"), false),
-            fast: BoolParam::new(name("Rotary Fast"), false),
-            depth: percent(&name("Rotary Depth"), 0.7),
-            mix: percent(&name("Rotary Mix"), 1.0),
-        }
-    }
-
-    fn settings(&self, _tempo: f32) -> (bool, RotarySettings) {
-        (
-            self.on.value(),
-            RotarySettings {
-                fast: self.fast.value(),
-                depth: self.depth.value(),
-                mix: self.mix.value(),
-            },
-        )
     }
 }
 

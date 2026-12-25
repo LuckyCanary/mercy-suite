@@ -1060,30 +1060,52 @@ fn harmony_keeps_to_the_key() {
     assert!(tone_db(&output, 369.99) > tone_db(&output, 349.23) + 20.0, "F# in D major");
 }
 
+fn rotary(speed: RotarySpeed) -> RotarySettings {
+    RotarySettings {
+        speed,
+        ramp_ms: 700.0,
+        drive_db: 0.0,
+        distance: 0.0,
+        spread: 1.0,
+        depth: 1.0,
+        mix: 1.0,
+    }
+}
+
+/// The layer with nothing on but this modulation.
+fn modulated(settings: ModulatorSettings) -> Settings {
+    let mut all = all_off();
+    all.layers[0].modulator = (true, settings);
+    all
+}
+
+/// Loudness in 5 ms steps over the last two seconds.
+fn envelope(samples: &[f32]) -> Vec<f32> {
+    samples[samples.len() - 2 * RATE as usize..]
+        .chunks(240)
+        .map(|chunk| (chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32).sqrt())
+        .collect()
+}
+
+fn swing(envelope: &[f32]) -> f32 {
+    let (low, high) = envelope.iter().fold((f32::MAX, 0.0f32), |(l, h), x| (l.min(*x), h.max(*x)));
+    high / low
+}
+
+/// How often the loudness rises through its average, a second.
+fn turns(envelope: &[f32]) -> f32 {
+    let mean = envelope.iter().sum::<f32>() / envelope.len() as f32;
+    envelope.windows(2).filter(|w| w[0] < mean && w[1] >= mean).count() as f32 / 2.0
+}
+
 #[test]
 fn rotary_swirls_the_highs_more_than_the_lows_and_speeds_up() {
-    let mut settings = all_off();
-    settings.layers[0].rotary = (true, RotarySettings { fast: true, depth: 1.0, mix: 1.0 });
-    // Loudness in 5 ms steps over the last two seconds.
-    let envelope = |samples: &[f32]| -> Vec<f32> {
-        samples[samples.len() - 2 * RATE as usize..]
-            .chunks(240)
-            .map(|chunk| (chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32).sqrt())
-            .collect()
+    let tone = |settings: RotarySettings, hz: f32| {
+        let settings = modulated(ModulatorSettings::Rotary(settings));
+        run_stereo(&settings, sine(hz, 3.0), sine(hz, 3.0)).map(|side| envelope(&side))
     };
-    let swing = |envelope: &[f32]| {
-        let (low, high) =
-            envelope.iter().fold((f32::MAX, 0.0f32), |(l, h), x| (l.min(*x), h.max(*x)));
-        high / low
-    };
-    // How often the loudness rises through its average, a second.
-    let turns = |envelope: &[f32]| {
-        let mean = envelope.iter().sum::<f32>() / envelope.len() as f32;
-        envelope.windows(2).filter(|w| w[0] < mean && w[1] >= mean).count() as f32 / 2.0
-    };
-
-    let [left, right] = run_stereo(&settings, sine(2_000.0, 3.0), sine(2_000.0, 3.0));
-    let (left, right) = (envelope(&left), envelope(&right));
+    let fast = rotary(RotarySpeed::Fast);
+    let [left, right] = tone(fast.clone(), 2_000.0);
     assert!(swing(&left) > 2.0, "horn swirl {}", swing(&left));
     // Ripple near the average adds the odd extra crossing.
     assert_near(turns(&left), 6.7, 1.5, "horn turns fast");
@@ -1091,12 +1113,42 @@ fn rotary_swirls_the_highs_more_than_the_lows_and_speeds_up() {
     let apart: f32 = left.iter().map(|l| l * l).sum::<f32>();
     assert!(together < apart, "the sides swirl against each other");
 
-    let [lows, _] = run_stereo(&settings, sine(100.0, 3.0), sine(100.0, 3.0));
-    assert!(swing(&envelope(&lows)) < swing(&left), "drum swirls less than horn");
+    let [lows, _] = tone(fast.clone(), 100.0);
+    assert!(swing(&lows) < swing(&left), "drum swirls less than horn");
 
-    settings.layers[0].rotary.1.fast = false;
-    let [slow, _] = run_stereo(&settings, sine(2_000.0, 3.0), sine(2_000.0, 3.0));
-    assert!(turns(&envelope(&slow)) < 1.5, "slow turns {}", turns(&envelope(&slow)));
+    let [slow, _] = tone(rotary(RotarySpeed::Slow), 2_000.0);
+    assert!(turns(&slow) < 1.5, "slow turns {}", turns(&slow));
+
+    let [far, _] = tone(RotarySettings { distance: 1.0, ..fast.clone() }, 2_000.0);
+    assert!(swing(&far) < 0.8 * swing(&left), "distance evens it: {}", swing(&far));
+
+    let [left, right] = tone(RotarySettings { spread: 0.0, ..fast }, 2_000.0);
+    assert!(left.iter().zip(&right).all(|(l, r)| (l - r).abs() < 1e-6), "both hear the same");
+}
+
+#[test]
+fn rotary_brakes_and_growls() {
+    let mut settings = modulated(ModulatorSettings::Rotary(rotary(RotarySpeed::Fast)));
+    let mut chain = Chain::new(RATE);
+    let mut play = |settings: &Settings, seconds: f32| {
+        let mut left = sine(2_000.0, seconds);
+        let mut right = left.clone();
+        chain.process(settings, &mut left, &mut right, None);
+        left
+    };
+    play(&settings, 1.0);
+    let braked = RotarySettings { ramp_ms: 100.0, ..rotary(RotarySpeed::Brake) };
+    settings.layers[0].modulator.1 = ModulatorSettings::Rotary(braked);
+    let stopped = swing(&envelope(&play(&settings, 5.0)));
+    assert!(stopped < 1.05, "still swings by {stopped}");
+
+    let third = |drive_db| {
+        let settings = RotarySettings { drive_db, depth: 0.0, ..rotary(RotarySpeed::Slow) };
+        let output = run(&modulated(ModulatorSettings::Rotary(settings)), sine(300.0, 1.0));
+        tone_db(&output, 900.0) - tone_db(&output, 300.0)
+    };
+    assert!(third(0.0) < -60.0, "clean without drive: {}", third(0.0));
+    assert!(third(20.0) > -20.0, "drive growls: {}", third(20.0));
 }
 
 /// An amp setting with the knobs in the middle.
@@ -1416,23 +1468,146 @@ fn swell_check(input: &[f32], output: &[f32], note: usize, as_played: bool) {
     }
 }
 
+fn chorus(kind: ChorusKind) -> ChorusSettings {
+    let (rate_hz, depth, mix) = (0.6, 0.5, 0.5);
+    ChorusSettings { kind, rate_hz, depth, low_cut_hz: None, high_cut_hz: None, mix }
+}
+
+fn flanger(kind: FlangerKind, depth: f32) -> FlangerSettings {
+    FlangerSettings { kind, rate_hz: 0.5, depth, centre_hz: 1_000.0, feedback: 0.0, mix: 0.5 }
+}
+
+fn phaser(kind: PhaserKind, depth: f32) -> PhaserSettings {
+    PhaserSettings { kind, rate_hz: 0.5, depth, centre_hz: 1_000.0, feedback: 0.0, mix: 0.5 }
+}
+
+/// One of each type, in the order of the menu.
+fn all_modulations() -> [ModulatorSettings; 9] {
+    [
+        ModulatorSettings::Chorus(chorus(ChorusKind::Clean)),
+        ModulatorSettings::Chorus(chorus(ChorusKind::Vintage)),
+        ModulatorSettings::Chorus(chorus(ChorusKind::Ensemble)),
+        ModulatorSettings::Flanger(flanger(FlangerKind::Pedal, 0.7)),
+        ModulatorSettings::Flanger(flanger(FlangerKind::Tape, 1.0)),
+        ModulatorSettings::Phaser(phaser(PhaserKind::Stages(6), 0.6)),
+        ModulatorSettings::Phaser(phaser(PhaserKind::Stages(12), 0.6)),
+        ModulatorSettings::Phaser(phaser(PhaserKind::Vibe, 0.6)),
+        ModulatorSettings::Rotary(RotarySettings {
+            drive_db: 12.0,
+            distance: 0.5,
+            ..rotary(RotarySpeed::Fast)
+        }),
+    ]
+}
+
 #[test]
 fn flanger_and_phaser_cut_their_notches() {
+    let level = |settings: &ModulatorSettings, hz: f32| {
+        tone_db(&run(&modulated(settings.clone()), sine(hz, 1.0)), hz)
+    };
     // Half and half with a 0.5 ms echo cancels 1 kHz.
-    let mut settings = all_off();
-    settings.layers[0].flanger =
-        (true, FlangerSettings { rate_hz: 0.5, depth: 0.0, feedback: 0.0, mix: 0.5 });
-    assert!(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0) < -30.0, "flanger notch");
-    assert_near(tone_db(&run(&settings, sine(2_000.0, 1.0)), 2_000.0), 3.0, 0.3, "flanger peak");
+    let still = ModulatorSettings::Flanger(flanger(FlangerKind::Pedal, 0.0));
+    assert!(level(&still, 1_000.0) < -30.0, "flanger notch");
+    assert_near(level(&still, 2_000.0), 3.0, 0.3, "flanger peak");
 
-    // Six stages turn the centre half a turn, which cancels it.
-    let mut settings = all_off();
-    settings.layers[0].phaser = (
-        true,
-        PhaserSettings { rate_hz: 0.5, depth: 0.0, centre_hz: 1_000.0, feedback: 0.0, mix: 0.5 },
-    );
-    assert!(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0) < -30.0, "phaser notch");
-    assert!(tone_db(&run(&settings, sine(60.0, 1.0)), 60.0) > 2.0, "phaser below its notches");
+    // Every two stages turn the phase half a turn once more on the way up. Six do so at the
+    // centre, four at an eighth of a turn for each stage.
+    let stages = |stages| ModulatorSettings::Phaser(phaser(PhaserKind::Stages(stages), 0.0));
+    assert!(level(&stages(6), 1_000.0) < -30.0, "phaser notch");
+    assert!(level(&stages(6), 60.0) > 2.0, "phaser below its notches");
+    assert!(level(&stages(4), 415.0) < -25.0, "lower of two notches");
+    assert!(level(&stages(4), 1_000.0) > 2.0, "between two notches");
+}
+
+#[test]
+fn tape_flanger_overtakes_the_dry_sound() {
+    // Alone, the moving copy comes before the dry sound at the start of the cycle and after it
+    // in the middle.
+    let mut settings = flanger(FlangerKind::Tape, 1.0);
+    settings.mix = 1.0;
+    let settings = modulated(ModulatorSettings::Flanger(settings));
+    let mut chain = Chain::new(RATE);
+    let mut left = vec![0.0; 2 * RATE as usize];
+    (left[100], left[RATE as usize]) = (1.0, 1.0);
+    let mut right = left.clone();
+    chain.process(&settings, &mut left, &mut right, None);
+    let late = chain.latency();
+    assert_eq!(late, latency() + 48, "the host hears of the delay");
+    let loudest = |from: usize| {
+        let part = &left[from..from + 1_000];
+        (0..1_000).max_by(|a, b| part[*a].abs().total_cmp(&part[*b].abs())).unwrap()
+    };
+    let (ahead, behind) = (loudest(100), loudest(RATE as usize));
+    assert!(ahead + 40 < late, "{ahead} of {late} samples");
+    assert!(behind > late + 150, "{behind} of {late} samples");
+}
+
+#[test]
+fn chorus_voices_are_as_loud_as_the_guitar_and_can_lose_both_ends() {
+    let voices = |settings: ChorusSettings, hz: f32| {
+        let settings = ChorusSettings { mix: 1.0, rate_hz: 2.0, ..settings };
+        let output = run(&modulated(ModulatorSettings::Chorus(settings)), sine(hz, 4.0));
+        power_db(&output[RATE as usize..]) - power_db(&sine(hz, 1.0))
+    };
+    for kind in [ChorusKind::Clean, ChorusKind::Ensemble] {
+        assert_near(voices(chorus(kind), 1_500.0), 0.0, 2.0, "loudness");
+    }
+    let vintage = chorus(ChorusKind::Vintage);
+    let quiet = voices(vintage.clone(), 12_000.0) - voices(vintage, 1_000.0);
+    assert!(quiet < -8.0, "vintage highs {quiet} dB");
+
+    let cut = ChorusSettings {
+        low_cut_hz: Some(400.0),
+        high_cut_hz: Some(3_000.0),
+        ..chorus(ChorusKind::Ensemble)
+    };
+    assert!(voices(cut.clone(), 100.0) < -18.0, "lows are cut");
+    assert!(voices(cut, 12_000.0) < -18.0, "highs are cut");
+}
+
+#[test]
+fn vibe_throbs_at_its_rate() {
+    let settings = PhaserSettings { rate_hz: 2.0, ..phaser(PhaserKind::Vibe, 0.7) };
+    let output = run(&modulated(ModulatorSettings::Phaser(settings)), sine(700.0, 3.0));
+    let envelope = envelope(&output);
+    assert!(swing(&envelope) > 1.4, "throbs by {}", swing(&envelope));
+    let repeats = |period: usize| {
+        let pairs = envelope.windows(period + 1);
+        pairs.map(|w| (w[period] - w[0]).abs()).sum::<f32>()
+    };
+    assert!(repeats(100) < 0.1 * repeats(50), "every half second again");
+}
+
+#[test]
+fn changing_the_type_of_modulation_neither_clicks_nor_allocates() {
+    let kinds = all_modulations();
+    let input: Vec<f32> = sine(220.0, 6.0).iter().map(|x| 0.3 * x).collect();
+    let bend = |part: &[f32]| {
+        part.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0f32, f32::max)
+    };
+    let step = RATE as usize / 6;
+    let mut chain = Chain::new(RATE);
+    let (mut left, mut right) = (input.clone(), input.clone());
+    let all: Vec<Settings> =
+        (0..36).map(|round| modulated(kinds[round * 5 % kinds.len()].clone())).collect();
+    let settings = all.iter();
+    for ((left, right), settings) in left.chunks_mut(step).zip(right.chunks_mut(step)).zip(settings)
+    {
+        COUNTING.with(|on| on.set(true));
+        for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
+            chain.process(settings, left, right, None);
+        }
+        COUNTING.with(|on| on.set(false));
+    }
+    // Drive and quick sweeps bend the wave by themselves, so each type is held against how it
+    // sounds once it has settled.
+    let parts: Vec<&[f32]> = left.chunks(step).collect();
+    for (round, pair) in parts.windows(2).enumerate() {
+        let settled = |part: &[f32]| bend(&part[step / 2..]);
+        let (changing, steady) =
+            (bend(pair[1]), settled(pair[0]).max(settled(pair[1])).max(bend(&input)));
+        assert!(changing < 3.0 * steady, "change {round} bends by {changing}, steady {steady}");
+    }
 }
 
 fn tremolo(kind: TremoloKind, rate_hz: f32) -> TremoloSettings {
@@ -2263,10 +2438,8 @@ fn switching_effects_does_not_click() {
         settings.layers[0].eq.1.high_cut.on = step % 2 == 1;
         settings.layers[0].eq.1.low_db = if step % 2 == 0 { 6.0 } else { -6.0 };
         settings.layers[0].compressor.0 = step % 4 == 1;
-        settings.layers[0].chorus.0 = step % 5 == 1;
+        settings.layers[0].modulator.0 = step % 5 == 1;
         settings.layers[0].wah.0 = step % 4 == 2;
-        settings.layers[0].flanger.0 = step % 5 == 3;
-        settings.layers[0].phaser.0 = step % 3 == 2;
         settings.layers[0].tremolo.0 = step % 6 == 1;
         settings.layers[0].width.0 = step % 4 == 3;
         settings.layers[0].gate.0 = step % 7 == 4;
@@ -2417,14 +2590,11 @@ fn everything_on() -> Settings {
     s.layers[0].sustainer.0 = true;
     s.layers[0].ring_mod.0 = true;
     s.layers[0].glitch.0 = true;
-    s.layers[0].rotary.0 = true;
     s.layers[0].amp.0 = true;
     s.layers[0].cabinet.0 = true;
     s.layers[0].swell.0 = true;
     s.layers[0].vocoder.0 = true;
-    s.layers[0].chorus.0 = true;
-    s.layers[0].flanger.0 = true;
-    s.layers[0].phaser.0 = true;
+    s.layers[0].modulator = (true, all_modulations()[8].clone());
     s.layers[0].tremolo.0 = true;
     s.layers[0].delay.0 = true;
     s.layers[0].reverb.0 = true;
@@ -3250,7 +3420,7 @@ fn reordering_while_playing_does_not_click() {
     let mut settings = all_off();
     settings.layers[0].eq.0 = true;
     settings.layers[0].swell = (true, SwellSettings { threshold_db: -60.0, attack_ms: 20.0 });
-    settings.layers[0].chorus.0 = true;
+    settings.layers[0].modulator.0 = true;
     settings.layers[0].delay.0 = true;
     settings.layers[0].width.0 = true;
     let last = Stage::ALL.len() - 1;
@@ -3260,7 +3430,7 @@ fn reordering_while_playing_does_not_click() {
         order_with(Stage::Swell, 0),
         order_with(Stage::Eq, last),
         order_with(Stage::Delay, 0),
-        order_with(Stage::Chorus, last),
+        order_with(Stage::Modulator, last),
         reversed,
     ] {
         let input: Vec<f32> = sine(220.0, 3.0).iter().map(|x| 0.3 * x).collect();
@@ -4305,7 +4475,7 @@ fn changing_subchains_while_playing_neither_clicks_nor_allocates() {
     let boost =
         copy(Stage::Eq, None, || EffectSettings::Eq(EqSettings { low_db: 6.0, ..all_off_eq() }));
     let other = copy(Stage::Eq, None, || EffectSettings::Eq(all_off_eq()));
-    let first = copies::Owner::First(Stage::Chorus);
+    let first = copies::Owner::First(Stage::Modulator);
     let steps = [
         vec![within(first, 1.0, boost.clone())],
         vec![within(first, 1.0, boost.clone()), within(first, 1.0, other.clone())],
@@ -4313,7 +4483,7 @@ fn changing_subchains_while_playing_neither_clicks_nor_allocates() {
         // Out of it, right behind it.
         vec![
             within(first, 1.0, other.clone()),
-            copies::Placed { after: Some(Stage::Chorus), ..boost.clone() },
+            copies::Placed { after: Some(Stage::Modulator), ..boost.clone() },
         ],
         vec![other.clone(), within(copies::Owner::Copy(0), 0.5, boost.clone())],
         vec![within(first, 1.0, poly_copy(None)), within(first, 1.0, boost.clone())],
@@ -4321,8 +4491,9 @@ fn changing_subchains_while_playing_neither_clicks_nor_allocates() {
         vec![within(first, 1.0, boost)],
     ];
     let mut settings = all_off();
-    settings.layers[0].chorus.0 = true;
-    settings.layers[0].chorus.1.mix = 0.3;
+    settings.layers[0].modulator.0 = true;
+    settings.layers[0].modulator.1 =
+        ModulatorSettings::Chorus(ChorusSettings { mix: 0.3, ..chorus(ChorusKind::Clean) });
     let step = RATE as usize / 4;
     let input: Vec<f32> = sine(220.0, 2.5).iter().map(|x| 0.2 * x).collect();
     let bend = |part: &[f32]| {

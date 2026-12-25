@@ -74,11 +74,8 @@ faces! {
     Swell swell,
     Vocoder vocoder,
     RingMod ring_mod,
-    Chorus chorus,
-    Flanger flanger,
-    Phaser phaser,
+    Modulator modulator,
     Tremolo tremolo,
-    Rotary rotary,
     Glitch glitch,
     Delay delay,
     Reverb reverb,
@@ -374,25 +371,39 @@ fn ring_mod(p: &RingModParams) -> Face<'_> {
     Face::default().knob("Mode", &p.mode).knob("Frequency", &p.frequency).knob("Mix", &p.mix)
 }
 
-fn chorus(p: &ChorusParams) -> Face<'_> {
-    Face::default().knob("Rate", &p.rate).knob("Depth", &p.depth).knob("Mix", &p.mix)
-}
-
-fn flanger(p: &FlangerParams) -> Face<'_> {
-    Face::default()
-        .knob("Rate", &p.rate)
-        .knob("Depth", &p.depth)
-        .centred_knob("Feedback", &p.feedback)
-        .knob("Mix", &p.mix)
-}
-
-fn phaser(p: &PhaserParams) -> Face<'_> {
-    Face::default()
-        .knob("Rate", &p.rate)
-        .knob("Depth", &p.depth)
-        .knob("Centre", &p.centre)
-        .knob("Feedback", &p.feedback)
-        .knob("Mix", &p.mix)
+fn modulator(p: &ModulatorParams) -> Face<'_> {
+    let kind = p.kind.value();
+    if kind == ModulatorType::Rotary {
+        return Face::default()
+            .chip("Fast", &p.fast)
+            .chip("Brake", &p.brake)
+            .knob("Type", &p.kind)
+            .knob("Depth", &p.depth)
+            .knob("Drive", &p.drive)
+            .knob("Ramp", &p.ramp)
+            .knob("Distance", &p.distance)
+            .knob("Spread", &p.spread)
+            .knob("Mix", &p.mix);
+    }
+    let face = Face::default().chip("Sync", &p.sync).knob("Type", &p.kind);
+    let face =
+        if p.sync.value() { face.knob("Rate", &p.length) } else { face.knob("Rate", &p.rate) };
+    let face = face.knob("Depth", &p.depth);
+    let face = match kind {
+        ModulatorType::Chorus | ModulatorType::Vintage | ModulatorType::Ensemble => {
+            face.knob("Low cut", &p.low_cut).knob("Tone", &p.tone)
+        }
+        ModulatorType::Flanger => {
+            face.knob("Centre", &p.centre).centred_knob("Feedback", &p.feedback)
+        }
+        ModulatorType::Phaser => face
+            .knob("Stages", &p.stages)
+            .knob("Centre", &p.centre)
+            .centred_knob("Feedback", &p.feedback),
+        ModulatorType::Vibe => face.knob("Centre", &p.centre),
+        ModulatorType::Tape | ModulatorType::Rotary => face,
+    };
+    face.knob("Mix", &p.mix)
 }
 
 fn tremolo(p: &TremoloParams) -> Face<'_> {
@@ -407,10 +418,6 @@ fn tremolo(p: &TremoloParams) -> Face<'_> {
         TremoloType::Pump => face.knob("Release", &p.release).knob("Shape", &p.shape),
         _ => face.knob("Shape", &p.shape),
     }
-}
-
-fn rotary(p: &RotaryParams) -> Face<'_> {
-    Face::default().chip("Fast", &p.fast).knob("Depth", &p.depth).knob("Mix", &p.mix)
 }
 
 fn glitch(p: &GlitchParams) -> Face<'_> {

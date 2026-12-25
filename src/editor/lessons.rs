@@ -240,8 +240,8 @@ pub const LESSONS: &[Lesson] = &[
             .at(Kind::Knob, "Mix"),
             show(
                 "Effects on the other path",
-                "Click Other path and add an effect there, such as Chorus. It only touches the clean \
-                 side.",
+                "Click Other path and add an effect there, such as Modulation. It only touches the \
+                 clean side.",
             )
             .on(Page::Chain)
             .at(Kind::Button, "Other path")

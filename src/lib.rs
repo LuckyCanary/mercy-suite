@@ -24,8 +24,8 @@ use guard::Guard;
 use params::EightfoldParams;
 
 const DEFAULT_TEMPO: f64 = 120.0;
-/// Longer than the chorus, pitch shifter, flanger and phaser hold on to sound, with their
-/// feedback all the way up.
+/// Longer than the modulation and the pitch shifter hold on to sound, with the feedback all the
+/// way up.
 const SHORT_TAIL_SECONDS: f32 = 1.0;
 const SIDECHAIN_NAMES: PortNames =
     PortNames { aux_inputs: &["Vocoder Voice"], ..PortNames::const_default() };

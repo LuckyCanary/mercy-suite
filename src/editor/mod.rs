@@ -199,7 +199,7 @@ impl Group {
         match self {
             Group::Dynamics => &[Gate, Eq, Compressor, Sustainer],
             Group::Drive => &[Drive, Amp, Crusher, Cabinet],
-            Group::Modulation => &[Wah, RingMod, Chorus, Flanger, Phaser, Tremolo, Rotary],
+            Group::Modulation => &[Wah, RingMod, Modulator, Tremolo],
             Group::Rhythm => &[Sequencer, Glitch],
             Group::Space => &[Delay, Reverb, Width],
             Group::Synth => &[Acoustic, Pitch, Autotune, Swell, SynthVoice, Vocoder],
