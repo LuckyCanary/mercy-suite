@@ -80,7 +80,7 @@ pub enum ReverbKind {
     Hall,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct ReverbSettings {
     pub kind: ReverbKind,
     pub pre_delay_seconds: f32,
@@ -509,6 +509,10 @@ impl Effect for Reverb {
     const REPEATS: bool = true;
     const EVEN_POWER: bool = true;
     const RINGS_OUT: Option<f32> = Some(1.0);
+
+    fn is_same(one: &ReverbSettings, other: &ReverbSettings) -> bool {
+        one == other
+    }
 
     fn dies_away(settings: &ReverbSettings) -> bool {
         !settings.freeze

@@ -1280,6 +1280,8 @@ fn the_arrows_go_through_the_sounds_the_browser_lists() {
     let name = |window: &Window, index: usize| window.editor.library.sounds[index].name.clone();
     window.editor.step(true, &host);
     assert_eq!(window.editor.params.sound_name(0), name(&window, listed[0]));
+    let changing: Vec<_> = window.editor.meters.changing().collect();
+    assert_eq!(changing, [0], "the echoes of the sound before are to ring out");
     window.editor.step(false, &host);
     assert_eq!(window.editor.params.sound_name(0), name(&window, listed[listed.len() - 1]));
 }

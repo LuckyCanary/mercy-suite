@@ -666,20 +666,25 @@ impl Layer {
     /// Raises `most` to what the last run of frames was turned down by. Copies keep it themselves.
     pub fn measure(&self, most: &mut Reduction) {
         if !self.slots.gate.is_off() {
-            most.gate_db = most.gate_db.max(self.slots.gate.effect.peak_reduction_db);
+            most.gate_db = most.gate_db.max(self.slots.gate.effect().peak_reduction_db);
         }
         if !self.slots.compressor.is_off() {
-            let reduction = self.slots.compressor.effect.peak_reduction_db;
+            let reduction = self.slots.compressor.effect().peak_reduction_db;
             most.compressor_db = most.compressor_db.max(reduction);
         }
         for copy in &self.copies {
             let reduction = match &copy.slot {
-                CopySlot::Gate(slot) if !slot.is_off() => slot.effect.peak_reduction_db,
-                CopySlot::Compressor(slot) if !slot.is_off() => slot.effect.peak_reduction_db,
+                CopySlot::Gate(slot) if !slot.is_off() => slot.effect().peak_reduction_db,
+                CopySlot::Compressor(slot) if !slot.is_off() => slot.effect().peak_reduction_db,
                 _ => continue,
             };
             copy.knobs.show_reduction(reduction);
         }
+    }
+
+    /// Lets the echoes of the sound it plays ring out as they are once another one arrives.
+    pub fn change_sound(&mut self) {
+        self.each_slot(|slot| slot.change_sound());
     }
 
     /// Stops at once and forgets all sound. The layer starts over with a fade.

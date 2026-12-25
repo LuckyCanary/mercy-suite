@@ -18,6 +18,11 @@ pub trait Effect {
         true
     }
 
+    /// Whether two settings are the same. Only asked of what rings out.
+    fn is_same(_one: &Self::Settings, _other: &Self::Settings) -> bool {
+        true
+    }
+
     /// Whether its mix goes by [`mix_gains`](super::mix_gains), if it has one.
     const EVEN_POWER: bool = false;
 
@@ -68,6 +73,9 @@ pub trait AnySlot {
     fn listen(&mut self, heard: &Heard, late: usize, count: usize);
     fn align(&mut self, phase: f32);
     fn is_off(&self) -> bool;
+    /// A new sound is about to arrive. What rings out if switched off now does so if it is set
+    /// differently, too, while the new one starts.
+    fn change_sound(&mut self);
     fn switch_off(&mut self);
     fn reset(&mut self);
 }
@@ -128,10 +136,21 @@ const SILENT: f32 = 3e-5;
 const LONGEST_TAIL: f32 = 20.0;
 const LAST_FADE: f32 = 3.0;
 
+/// How long the settings of a new sound may take to arrive after it was announced, in seconds.
+const ARRIVAL: f32 = 0.25;
+
 /// An effect with a click-free on/off switch. It costs nothing while it is off and has rung out.
 pub struct Slot<E: Effect> {
-    pub effect: E,
+    voice: Voice<E>,
+    /// What rings out of the sound before, for effects that do.
+    old: Option<Box<Voice<E>>>,
     sample_rate: f32,
+    /// How much longer other settings count as those of a new sound, in seconds.
+    changing: f32,
+}
+
+struct Voice<E: Effect> {
+    effect: E,
     fader: Fader,
     /// How much of the effect is heard. Follows `fader`, but stays up while the effect rings out.
     heard: Fader,
@@ -142,11 +161,19 @@ pub struct Slot<E: Effect> {
     silent: f32,
 }
 
-impl<E: Effect> Slot<E> {
-    pub fn new(sample_rate: f32, effect: E) -> Self {
+/// What the voices of a slot play from and into.
+struct Sound<'a> {
+    seconds: f32,
+    dry: &'a [Frame],
+    /// How much of the dry sound is left beside them.
+    rest: &'a mut [f32],
+    mixed: &'a mut [Frame],
+}
+
+impl<E: Effect> Voice<E> {
+    fn new(sample_rate: f32, effect: E) -> Self {
         Self {
             effect,
-            sample_rate,
             fader: Fader::new(sample_rate),
             heard: Fader::new(sample_rate),
             last: None,
@@ -155,9 +182,21 @@ impl<E: Effect> Slot<E> {
         }
     }
 
-    /// While it is `held` it is off for a moment, to move or to make room, and doesn't ring out.
-    pub fn process(&mut self, on: bool, held: bool, settings: &E::Settings, frames: &mut [Frame]) {
-        self.play(on, held, true, settings, frames);
+    fn is_off(&self) -> bool {
+        self.fader.is_off() && self.heard.is_off()
+    }
+
+    fn switch_off(&mut self) {
+        self.fader.switch_off();
+        self.heard.switch_off();
+        self.last = None;
+    }
+
+    fn reset(&mut self) {
+        self.effect.reset();
+        self.fader.reset();
+        self.heard.reset();
+        self.last = None;
     }
 
     fn play(
@@ -166,7 +205,7 @@ impl<E: Effect> Slot<E> {
         held: bool,
         rings: bool,
         settings: &E::Settings,
-        frames: &mut [Frame],
+        sound: &mut Sound,
     ) {
         let was_off = self.is_off();
         let on = on && !held;
@@ -191,29 +230,29 @@ impl<E: Effect> Slot<E> {
         if was_off {
             self.effect.reset();
         }
-        let seconds = frames.len() as f32 / self.sample_rate;
+        let seconds = sound.seconds;
         // What it was set to can't tell when a tail is too long, so in the end it is faded out.
         let fade = |ringing: f32| (1.0 - (ringing - LONGEST_TAIL) / LAST_FADE).clamp(0.0, 1.0);
         let (from, to) = (fade(self.ringing), fade(self.ringing + seconds));
 
-        let mut amounts = [0.0; BLOCK];
         let mut wet = [[0.0; 2]; BLOCK];
-        let wet = &mut wet[..frames.len()];
-        wet.copy_from_slice(frames);
-        for (frame, amount) in wet.iter_mut().zip(&mut amounts) {
-            *amount = self.fader.next();
+        let wet = &mut wet[..sound.dry.len()];
+        wet.copy_from_slice(sound.dry);
+        for (frame, rest) in wet.iter_mut().zip(&mut *sound.rest) {
+            let amount = self.fader.next();
+            *rest -= amount;
             if E::REPEATS {
-                *frame = frame.map(|sample| sample * *amount);
+                *frame = frame.map(|sample| sample * amount);
             }
         }
         self.effect.process(settings, wet);
         let mut loudest = 0.0f32;
-        let count = frames.len() as f32;
-        for (index, ((frame, wet), amount)) in frames.iter_mut().zip(wet).zip(amounts).enumerate() {
+        let count = wet.len() as f32;
+        for (index, (mixed, wet)) in sound.mixed.iter_mut().zip(wet).enumerate() {
             let heard = self.heard.next() * lerp(from, to, index as f32 / count);
-            for (dry, wet) in frame.iter_mut().zip(wet) {
+            for (mixed, wet) in mixed.iter_mut().zip(wet) {
                 loudest = loudest.max((heard * *wet).abs());
-                *dry = *dry * (1.0 - amount) + heard * *wet;
+                *mixed += heard * *wet;
             }
         }
         if last.is_some() {
@@ -222,6 +261,81 @@ impl<E: Effect> Slot<E> {
             let is_silent = loudest < SILENT && self.fader.is_off();
             self.silent = if is_silent { self.silent + seconds } else { 0.0 };
             self.last = last;
+        }
+    }
+}
+
+impl<E: Effect> Slot<E> {
+    pub fn new(sample_rate: f32, effect: E) -> Self {
+        let voice = Voice::new(sample_rate, effect);
+        Self { voice, old: None, sample_rate, changing: 0.0 }
+    }
+
+    /// Gives it a second of the same effect if it is one that rings out, so that it can do so
+    /// while a new sound starts.
+    pub fn with_spare(mut self, make: impl FnOnce() -> E) -> Self {
+        let spare = E::RINGS_OUT.map(|_| Box::new(Voice::new(self.sample_rate, make())));
+        self.old = spare;
+        self
+    }
+
+    pub fn effect(&self) -> &E {
+        &self.voice.effect
+    }
+
+    /// While it is `held` it is off for a moment, to move or to make room, and doesn't ring out.
+    pub fn process(&mut self, on: bool, held: bool, settings: &E::Settings, frames: &mut [Frame]) {
+        self.play(on, held, true, settings, frames);
+    }
+
+    fn play(
+        &mut self,
+        on: bool,
+        held: bool,
+        rings: bool,
+        settings: &E::Settings,
+        frames: &mut [Frame],
+    ) {
+        let seconds = frames.len() as f32 / self.sample_rate;
+        let mut waits = None;
+        if self.changing > 0.0
+            && let Some(old) = &mut self.old
+        {
+            let last = self.voice.last.as_ref().filter(|_| on && !held && rings);
+            if last.is_none_or(|last| E::is_same(last, settings)) {
+                self.changing -= seconds;
+            } else if old.is_off() {
+                std::mem::swap(&mut self.voice, old);
+                self.voice.switch_off();
+                self.changing = 0.0;
+            } else {
+                // The one before that fades out first, and until then nothing changes.
+                waits = last.cloned();
+            }
+        }
+        if self.is_off() && !on {
+            // The first setting after a reset applies at once.
+            self.voice.fader.set(false);
+            self.voice.heard.set(false);
+            self.voice.last = None;
+            return;
+        }
+
+        let mut dry = [[0.0; 2]; BLOCK];
+        let dry = &mut dry[..frames.len()];
+        dry.copy_from_slice(frames);
+        let mut rest = [1.0; BLOCK];
+        let rest = &mut rest[..frames.len()];
+        frames.fill([0.0; 2]);
+        let mut sound = Sound { seconds, dry, rest, mixed: frames };
+        if let Some(old) = self.old.as_mut().filter(|old| !old.is_off()) {
+            old.play(false, held || waits.is_some(), true, settings, &mut sound);
+        }
+        self.voice.play(on, held, rings, waits.as_ref().unwrap_or(settings), &mut sound);
+        for ((frame, dry), rest) in frames.iter_mut().zip(dry).zip(rest) {
+            for (sample, dry) in frame.iter_mut().zip(dry) {
+                *sample += *dry * *rest;
+            }
         }
     }
 
@@ -242,38 +356,45 @@ impl<E: Effect> Slot<E> {
 
     /// The delay it adds, which counts only while it is on.
     pub fn latency(&self, on: bool, settings: &E::Settings) -> usize {
-        if on { self.effect.latency(settings) } else { 0 }
+        if on { self.voice.effect.latency(settings) } else { 0 }
     }
 }
 
 impl<E: Effect> AnySlot for Slot<E> {
     fn longest_latency(&self) -> usize {
-        self.effect.longest_latency()
+        self.voice.effect.longest_latency()
     }
 
     fn listen(&mut self, heard: &Heard, late: usize, count: usize) {
-        self.effect.listen(heard, late, count);
+        self.voice.effect.listen(heard, late, count);
     }
 
     fn align(&mut self, phase: f32) {
-        self.effect.align(phase);
+        self.voice.effect.align(phase);
     }
 
     fn is_off(&self) -> bool {
-        self.fader.is_off() && self.heard.is_off()
+        self.voice.is_off() && self.old.as_ref().is_none_or(|old| old.is_off())
+    }
+
+    fn change_sound(&mut self) {
+        self.changing = ARRIVAL;
     }
 
     /// Stops at once. The next time it is on it fades in.
     fn switch_off(&mut self) {
-        self.fader.switch_off();
-        self.heard.switch_off();
-        self.last = None;
+        self.voice.switch_off();
+        if let Some(old) = &mut self.old {
+            old.switch_off();
+        }
+        self.changing = 0.0;
     }
 
     fn reset(&mut self) {
-        self.effect.reset();
-        self.fader.reset();
-        self.heard.reset();
-        self.last = None;
+        self.voice.reset();
+        if let Some(old) = &mut self.old {
+            old.switch_off();
+        }
+        self.changing = 0.0;
     }
 }

@@ -47,7 +47,10 @@ macro_rules! stages {
 
         impl Slots {
             pub fn new(sample_rate: f32) -> Self {
-                Self { $($slot: Slot::new(sample_rate, <$effect>::new(sample_rate)),)* }
+                Self {
+                    $($slot: Slot::new(sample_rate, <$effect>::new(sample_rate))
+                        .with_spare(|| <$effect>::new(sample_rate)),)*
+                }
             }
 
             /// Runs one effect, which fades out while it is `held` off. `alone` leaves out its mix.

@@ -37,7 +37,7 @@ const TAPE: Colour = Colour { drive: 1.8, lopsided: 1.0, top_hz: 7_000.0, qs: [0
 /// The filters of a fourth-order Butterworth.
 const ANALOG: Colour = Colour { drive: 2.5, lopsided: 0.7, top_hz: 3_000.0, qs: [0.541, 1.307] };
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct DelaySettings {
     pub kind: DelayKind,
     /// At most [`MAX_DELAY_SECONDS`].
@@ -157,6 +157,10 @@ impl Effect for Delay {
     /// The longest an echo can be waited for.
     const RINGS_OUT: Option<f32> = Some(MAX_DELAY_SECONDS + 0.1);
     const EVEN_POWER: bool = true;
+
+    fn is_same(one: &DelaySettings, other: &DelaySettings) -> bool {
+        one == other
+    }
 
     fn mix(settings: &mut DelaySettings) -> Option<&mut f32> {
         Some(&mut settings.mix)

@@ -123,6 +123,11 @@ impl Chain {
         self.looper.attach(control);
     }
 
+    /// Says that a layer is about to get a new sound, so the echoes of the old one ring out.
+    pub fn change_sound(&mut self, layer: usize) {
+        self.layers[layer].change_sound();
+    }
+
     /// Whether an effect that can sound on forever is on.
     pub fn rings(&self, settings: &Settings) -> bool {
         let mut layers = self.layers.iter().zip(&settings.layers);

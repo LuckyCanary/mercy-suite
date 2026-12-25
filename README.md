@@ -190,6 +190,9 @@ changed.
 - Switched off, the delay and the reverb ring out (`RINGS_OUT` in `slot.rs`): they take no new sound
   and keep the settings they had, then cost nothing again. They stop within 20 ms as every other
   effect does when they move in the order, when they hold a subchain, and when the reverb is frozen.
+  A layer's own delay and reverb have a spare each for a new sound (`Slot::with_spare`): the window
+  announces it (`Meters::change_sound`), and once other settings arrive the old voice rings out as it
+  was while the spare starts from silence. Copies have none, since a new sound takes them away.
   A sound that has them on with other settings changes what still rings.
 
 - Layer ranges (`dsp/crossover.rs`): each layer can hear only part of the input by frequency. The edges

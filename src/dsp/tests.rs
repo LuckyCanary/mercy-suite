@@ -1299,6 +1299,76 @@ fn echoes_ring_out_when_the_delay_is_switched_off() {
     assert!(power_db(&output[7 * RATE as usize..]) < -80.0);
 }
 
+/// Plays `input`, and from each of the given seconds on a new sound.
+fn run_sounds(input: &[f32], sounds: &[(f32, &Settings)]) -> Vec<f32> {
+    let mut chain = Chain::new(RATE);
+    let mut output = Vec::new();
+    for (index, (from, settings)) in sounds.iter().enumerate() {
+        let at = |seconds: f32| (seconds * RATE) as usize;
+        let to = sounds.get(index + 1).map_or(input.len(), |(next, _)| at(*next));
+        chain.change_sound(0);
+        let mut left = input[at(*from)..to].to_vec();
+        let mut right = left.clone();
+        chain.process(settings, &mut left, &mut right, None);
+        output.extend(left);
+    }
+    output
+}
+
+#[test]
+fn the_echoes_of_the_sound_before_ring_out_beside_the_new_ones() {
+    let mut first = all_off();
+    first.layers[0].delay =
+        (true, DelaySettings { seconds: 0.5, mix: 0.5, ..echoes(DelayKind::Digital, 0.5) });
+    let mut second = first.clone();
+    second.layers[0].delay.1.seconds = 0.3;
+    let note = |start: f32| {
+        let mut input = vec![0.0; 6 * RATE as usize];
+        for (index, x) in sine(440.0, 0.1).into_iter().enumerate() {
+            input[(start * RATE) as usize + index] = 0.5 * x;
+        }
+        input
+    };
+    let (early, late) = (note(0.1), note(1.2));
+    let both: Vec<f32> = early.iter().zip(&late).map(|(a, b)| a + b).collect();
+    let output = run_sounds(&both, &[(0.0, &first), (0.9, &second)]);
+    let old = run_sounds(&early, &[(0.0, &first)]);
+    let new = run_sounds(&late, &[(0.0, &second)]);
+    let apart = output.iter().zip(old.iter().zip(&new)).map(|(both, (a, b))| (both - a - b).abs());
+    let apart = apart.fold(0.0, f32::max);
+    assert!(apart < 2e-3, "{apart} apart from the two sounds by themselves");
+    // The same echo in the next sound just goes on.
+    let kept = run_sounds(&early, &[(0.0, &first), (0.9, &first)]);
+    assert!(kept == old);
+}
+
+#[test]
+fn going_through_sounds_quickly_does_not_click() {
+    let sounds: Vec<Settings> = [0.5, 0.31, 0.22, 0.4, 0.13]
+        .into_iter()
+        .map(|seconds| {
+            let mut settings = all_off();
+            settings.layers[0].delay =
+                (true, DelaySettings { seconds, mix: 0.5, ..echoes(DelayKind::Digital, 0.5) });
+            settings.layers[0].reverb =
+                (true, ReverbSettings { decay_seconds: 4.0 * seconds, ..REVERB });
+            settings
+        })
+        .collect();
+    let input: Vec<f32> = sine(220.0, 3.0).iter().map(|x| 0.2 * x).collect();
+    // Sooner than an echo takes to fade out, and later.
+    let at = [0.0, 1.0, 1.01, 1.5, 1.505];
+    let changes: Vec<_> = at.into_iter().zip(&sounds).collect();
+    let output = run_sounds(&input, &changes);
+    // A click has far more above the note than the note itself does.
+    let bends = |sound: &[f32]| {
+        sound.windows(3).map(|w| (w[0] - 2.0 * w[1] + w[2]).abs()).fold(0.0, f32::max)
+    };
+    let steady = bends(&run_sounds(&input, &[(0.0, &sounds[0])])[RATE as usize / 2..]);
+    let changing = bends(&output[(0.9 * RATE) as usize..]);
+    assert!(changing < 3.0 * steady, "{changing} against {steady}");
+}
+
 #[test]
 fn a_reverb_rings_out_unless_it_would_never_end() {
     let mut on = all_off();

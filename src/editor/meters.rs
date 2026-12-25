@@ -39,6 +39,8 @@ pub struct Meters {
     /// Whether the effects are stopped for taking too long. See [`Guard`](crate::guard::Guard).
     pub stopped: AtomicBool,
     pub looper: Arc<LoopControl>,
+    /// Whether a layer is about to get a new sound.
+    changing: [AtomicBool; LAYERS],
     /// The share of the time there is that the audio thread needs, on average and at most.
     load: AtomicF32,
     worst_load: AtomicF32,
@@ -119,6 +121,16 @@ impl Meters {
         let SightMeter { now, last, on } = &self.triggers[index];
         let read = |meter: &AtomicF32| Some(meter.load(Ordering::Relaxed)).filter(|x| !x.is_nan());
         Sight { now: read(now), last: read(last), on: on.load(Ordering::Relaxed) }
+    }
+
+    /// Says that a layer gets a new sound. Must come before the sound itself.
+    pub(super) fn change_sound(&self, layer: usize) {
+        self.changing[layer].store(true, Ordering::Relaxed);
+    }
+
+    /// The layers that get a new sound since this was last asked, for the audio thread.
+    pub fn changing(&self) -> impl Iterator<Item = usize> {
+        (0..LAYERS).filter(|layer| self.changing[*layer].swap(false, Ordering::Relaxed))
     }
 
     /// Whether the tuner is switched on. It starts off, and costs nothing while it is.

@@ -621,6 +621,7 @@ impl EightfoldEditor {
         match request {
             Request::Load(index) => {
                 let sound = &self.library.sounds[index];
+                self.meters.change_sound(self.layer);
                 play(&mut self.chain, hand, self.layer, sound, &sound.effects(layer));
             }
             Request::Add(index) => {
@@ -910,6 +911,7 @@ impl EightfoldEditor {
             self.notes.edited.set(true);
             let params = &*self.params;
             let hand = Hand { host, params, notes: &self.notes, for_copy: false };
+            self.meters.change_sound(self.layer);
             play(&mut self.chain, hand, self.layer, &version.sound, &version.shown);
             for stage in version.shown {
                 params.show(self.layer, stage, true);
