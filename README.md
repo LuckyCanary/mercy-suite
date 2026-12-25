@@ -143,8 +143,10 @@ changed.
 - The acoustic guitars (`dsp/acoustic.rs`) aren't measured instruments. Their bodies are responses
   worked out from hundreds of resonances (`dsp/wood.rs`), tuned by `acoustic_report` (run like
   `drive_report`) until the octaves fall off about as those of a guitar in front of microphones:
-  steel 5 dB from 1 kHz up, nylon 10. Notes fade faster than the electric guitar's, highs first. The 12-string can't know which string plays, so low sound gets more octave and high sound more
-  unison. Its octaves (`dsp/doubler.rs`) come from narrow bands, each turned twice as fast, because
+  steel 5 dB from 1 kHz up, nylon 10. Notes fade faster than the electric guitar's, highs first.
+  The low four pairs of a 12-string are an octave apart, the B and high E pairs in unison. It can't
+  know which string plays, so it goes by the lowest note: from the open B up all pairs are in unison,
+  and with anything lower, low sound gets more octave and high sound more unison. Its octaves (`dsp/doubler.rs`) come from narrow bands, each turned twice as fast, because
   shifting by splicing warbles on chords. Sound above the reach of the pickup has to be made up, since the takes hold almost none.
 - The bodies of the synth voice (`dsp/body.rs`) are fixed resonances tuned by hand. How hard a note
   is played (Dynamics) is taken from the guitar as played, not from what reaches the voice, because

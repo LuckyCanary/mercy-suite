@@ -29,6 +29,17 @@ const PAIR_LEVELS: [f32; 2] = [0.45, 0.65];
 /// this frequency.
 const LOW_UNISON_DB: f32 = -10.0;
 const LOW_UNISON_HZ: f32 = 450.0;
+/// With no note below the open B string (247 Hz), what plays is most likely on the two high
+/// strings, whose pairs are in unison. It counts as there from the second of these on, and as back
+/// on the others below the first, so that a note near the border doesn't flutter between them.
+const HIGH_STRINGS_HZ: [f32; 2] = [226.0, 240.0];
+/// How long it has to be there before that counts. Bands hear the low notes of a chord up to 0.2 s
+/// after the high ones, and a chord should keep its octaves from the start. The thump of a pick
+/// is low, but shorter than the second time.
+const HIGH_STRINGS_SECONDS: f32 = 0.15;
+const LOW_STRINGS_SECONDS: f32 = 0.03;
+/// How long the pairs take to change over.
+const HIGH_STRINGS_MS: f32 = 40.0;
 /// The pick reaches the second string of each pair this much later, on either side.
 const PAIR_SECONDS: [f32; 2] = [0.006, 0.009];
 /// That time wanders by this much and this often, which leaves the two strings of a pair up to
@@ -199,6 +210,11 @@ pub struct Acoustic {
     rises: [f32; 2],
     fall: f32,
     doubler: Doubler,
+    /// From 0, a low string sounds, to 1, only the high ones.
+    high_strings: Smooth,
+    on_high_strings: bool,
+    /// How long the lowest note has been on the other strings, in seconds.
+    elsewhere: f32,
     low_unisons: Coefficients,
     unisons: Svf,
     lines: [DelayLine; 2],
@@ -236,6 +252,9 @@ impl Acoustic {
             rises: PICK_MS.map(|ms| keep(sample_rate, ms)),
             fall: keep(sample_rate, FALL_MS),
             doubler: Doubler::new(sample_rate),
+            high_strings: Smooth::new(sample_rate, HIGH_STRINGS_MS),
+            on_high_strings: false,
+            elsewhere: 0.0,
             low_unisons: Coefficients::low_shelf(
                 sample_rate,
                 LOW_UNISON_HZ,
@@ -271,9 +290,29 @@ impl Acoustic {
     fn forget(&mut self) {
         self.doubler.reset();
         self.unisons = Svf::default();
+        self.on_high_strings = false;
+        self.elsewhere = 0.0;
         self.lines.iter_mut().for_each(DelayLine::clear);
         self.channels = Default::default();
         self.woods.iter_mut().for_each(Convolver::reset);
+    }
+
+    /// Follows whether any of the low strings sounds, given the seconds since the last time.
+    fn find_strings(&mut self, seconds: f32) {
+        let [low, high] = HIGH_STRINGS_HZ;
+        if let Some(lowest) = self.doubler.lowest() {
+            let (is_elsewhere, wait) = if self.on_high_strings {
+                (lowest < low, LOW_STRINGS_SECONDS)
+            } else {
+                (lowest > high, HIGH_STRINGS_SECONDS)
+            };
+            self.elsewhere = if is_elsewhere { self.elsewhere + seconds } else { 0.0 };
+            if self.elsewhere > wait {
+                self.on_high_strings = !self.on_high_strings;
+                self.elsewhere = 0.0;
+            }
+        }
+        self.high_strings.set(f32::from(self.on_high_strings));
     }
 
     /// Follows the picking. Returns how much a pick raises the sound now, its scrape, and how much
@@ -330,6 +369,9 @@ impl Effect for Acoustic {
         self.tone.aim(tone, frames.len());
         let trim = db_to_gain(voicing.trim_db);
         self.doubler.tidy();
+        if kind == AcousticKind::Twelve {
+            self.find_strings(frames.len() as f32 / self.sample_rate);
+        }
 
         let mut wood = [[0.0; 2]; BLOCK];
         let wood = &mut wood[..frames.len()];
@@ -347,8 +389,10 @@ impl Effect for Acoustic {
             if kind == AcousticKind::Twelve {
                 let first = 0.5 * (frame[0] + frame[1]);
                 let [octave, unison] = PAIR_LEVELS;
-                let doubled = octave * self.doubler.process(first)
-                    + unison * self.unisons.process(&self.low_unisons, first);
+                let high = self.high_strings.next();
+                let low_unisons = self.unisons.process(&self.low_unisons, first);
+                let doubled = octave * (1.0 - high) * self.doubler.process(first)
+                    + unison * lerp(low_unisons, first, high);
                 for (index, second) in seconds.iter_mut().enumerate() {
                     self.lines[index].push(doubled);
                     let wander = &mut self.wander[index];
@@ -404,6 +448,7 @@ impl Effect for Acoustic {
             &mut self.tone_db,
             &mut self.attack,
             &mut self.pairs,
+            &mut self.high_strings,
             &mut self.mix,
         ] {
             smooth.reset();

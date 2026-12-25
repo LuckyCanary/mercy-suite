@@ -3480,9 +3480,13 @@ fn acoustic_types_differ_as_promised() {
     let [steel, _, nylon] = ACOUSTICS.map(bright);
     assert!(steel > 6.0 && nylon < 0.0, "steel at {steel} dB, nylon at {nylon} dB");
 
-    let octave = |kind, pairs| {
+    // A note over the low E string, which can be silent.
+    let both = |hz, low: f32| -> Vec<f32> {
+        sine(hz, 2.0).iter().zip(sine(82.4, 2.0)).map(|(x, y)| 0.1 * x + low * y).collect()
+    };
+    let octave = |kind, hz: f32, pairs, low: f32| {
         let settings = acoustic(kind, |guitar| guitar.pairs = pairs);
-        let output = run(&settings, sine(330.0, 2.0).iter().map(|x| x * 0.1).collect());
+        let output = run(&settings, both(hz, low));
         // It wanders around the exact octave, so all that is near it counts.
         let near = |hz| {
             let band = Coefficients::band_pass(RATE, hz, 20.0);
@@ -3493,10 +3497,20 @@ fn acoustic_types_differ_as_promised() {
                 .collect();
             power_db(&near[near.len() / 2..])
         };
-        near(660.0) - near(330.0)
+        near(2.0 * hz) - near(hz)
     };
-    assert!(octave(AcousticKind::Twelve, 1.0) > -15.0, "{}", octave(AcousticKind::Twelve, 1.0));
-    assert!(octave(AcousticKind::Steel, 1.0) < -40.0, "{}", octave(AcousticKind::Steel, 1.0));
+    // The pairs of the low four strings are an octave apart, those of the open B and E in unison.
+    for hz in [110.0, 147.0, 196.0] {
+        let level = octave(AcousticKind::Twelve, hz, 1.0, 0.0);
+        assert!(level > -25.0, "{hz} Hz: octave at {level} dB");
+    }
+    for hz in [247.0, 330.0] {
+        let level = octave(AcousticKind::Twelve, hz, 1.0, 0.0);
+        assert!(level < -50.0, "{hz} Hz: octave at {level} dB");
+        let level = octave(AcousticKind::Twelve, hz, 1.0, 0.03);
+        assert!(level > -25.0, "{hz} Hz over a low note: octave at {level} dB");
+    }
+    assert!(octave(AcousticKind::Steel, 196.0, 1.0, 0.0) < -40.0);
 }
 
 #[test]
