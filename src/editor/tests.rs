@@ -80,6 +80,7 @@ impl Window {
             meters: Arc::default(),
             bars: Bars::default(),
             needle: Needle::default(),
+            tuner: tuner::TunerPage::default(),
             page: Page::default(),
             chain: Chain::default(),
             notes: Notes::default(),
@@ -291,6 +292,17 @@ fn every_text_fits_the_window_and_touches_no_other() {
             assert!(!rect.shrink(0.1).intersects(*other_rect), "{text:?} overlaps {other:?}");
         }
     }
+    window.editor.tuner.is_open = true;
+    window.editor.tuner.read("tuning Seven strings");
+    window.editor.meters.toggle_tuner();
+    window.editor.meters.show_pitch(Some(63.0));
+    window.frame(vec![]);
+    let texts = window.texts();
+    for (index, (text, rect)) in texts.iter().enumerate() {
+        for (other, other_rect) in &texts[index + 1..] {
+            assert!(!rect.shrink(0.1).intersects(*other_rect), "{text:?} overlaps {other:?}");
+        }
+    }
     window.editor.browser.is_open = true;
     window
         .editor
@@ -409,6 +421,18 @@ fn tuner_names_the_nearest_note_and_its_cents() {
     let (name, octave, cents) = tuner::note(semitones(270.0));
     assert_eq!((name, octave), ("C#", 4));
     assert!((cents + 45.5).abs() < 0.2, "{cents}");
+}
+
+#[test]
+fn the_tuner_goes_by_the_strings_of_its_tuning() {
+    let mut page = tuner::TunerPage::default();
+    page.read("reference 432\ntuning Drop D\nmute off\n");
+    assert_eq!(page.written(), "reference 432\ntuning Drop D\nmute off\n");
+    // Two semitones flat of the E string is the D of this tuning, and an F is still its D.
+    assert_eq!([38.1, 40.9, 44.0, 70.0].map(|pitch| page.target(pitch)), [38, 38, 45, 64]);
+    page.read("reference 9\ntuning Banjo\ntuning Any note");
+    assert_eq!(page.reference, 432);
+    assert_eq!(page.target(70.2), 70);
 }
 
 #[test]
@@ -1086,12 +1110,17 @@ fn the_tuner_only_shows_once_clicked() {
     let shows_note = |window: &mut Window| {
         window.editor.meters.show_pitch(Some(110.0));
         window.frame(vec![]);
-        window.texts().iter().any(|(text, _)| text == "A2")
+        window.texts().iter().any(|(text, _)| text == "+0 cents" || text == "-0 cents")
     };
     assert!(!shows_note(&mut window));
     let tuner = window.centre_of("Tuner");
     window.click(tuner);
     assert!(shows_note(&mut window));
+    assert!(window.editor.meters.is_silenced(), "muted while the page is open");
+    window.centre_of("In tune");
+    window.show(Page::Levels);
+    assert!(shows_note(&mut window), "goes on in the header");
+    assert!(!window.editor.meters.is_silenced(), "heard on another page");
     window.click(tuner);
     assert!(!shows_note(&mut window));
     assert!(window.requests().is_empty(), "the tuner is no setting of the sound");
@@ -1766,6 +1795,10 @@ fn draw_pages() {
     params.layers[0].files().iter().for_each(|file| file.load());
     let copies = [Stage::Compressor, Stage::Drive, Stage::Delay];
     params.set_copies(0, copies.map(|stage| copy(stage, Some(Stage::Drive))).into());
+    window.editor.tuner.is_open = true;
+    window.editor.tuner.read("tuning Standard");
+    save(&mut window, "tuner");
+    window.editor.tuner.is_open = false;
     save(&mut window, "chain");
     for stage in [Stage::Amp, Stage::Cabinet] {
         params.show(0, stage, true);

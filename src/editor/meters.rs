@@ -34,6 +34,7 @@ pub struct Meters {
     /// The latest note in hertz, or zero for none.
     pub(super) pitch: AtomicF32,
     tuning: AtomicBool,
+    silenced: AtomicBool,
     /// Whether the effects are stopped for taking too long. See [`Guard`](crate::guard::Guard).
     pub stopped: AtomicBool,
     /// The share of the time there is that the audio thread needs, on average and at most.
@@ -125,6 +126,15 @@ impl Meters {
 
     pub(super) fn toggle_tuner(&self) {
         self.tuning.fetch_xor(true, Ordering::Relaxed);
+    }
+
+    /// Whether nothing should be heard, for tuning.
+    pub fn is_silenced(&self) -> bool {
+        self.silenced.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn silence(&self, silenced: bool) {
+        self.silenced.store(silenced, Ordering::Relaxed);
     }
 
     pub fn show_pitch(&self, hz: Option<f32>) {

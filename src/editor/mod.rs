@@ -48,7 +48,7 @@ use files::Picker;
 use guide::Guide;
 use meters::Bars;
 pub use meters::Meters;
-use tuner::Needle;
+use tuner::{Needle, TunerPage};
 
 const MARGIN: f32 = 12.0;
 const GAP: f32 = 10.0;
@@ -213,6 +213,7 @@ pub struct EightfoldEditor {
     meters: Arc<Meters>,
     bars: Bars,
     needle: Needle,
+    tuner: TunerPage,
     page: Page,
     chain: Chain,
     notes: Notes,
@@ -242,6 +243,7 @@ pub fn create(
         meters,
         bars: Bars::default(),
         needle: Needle::default(),
+        tuner: TunerPage::default(),
         page: Page::default(),
         chain: Chain::default(),
         notes: Notes::default(),
@@ -272,6 +274,7 @@ impl NiceEguiApp for EightfoldEditor {
         self.host = Some(host);
         self.library.refresh();
         self.guide.load();
+        self.tuner.load();
         Ok(())
     }
 
@@ -291,6 +294,7 @@ impl NiceEguiApp for EightfoldEditor {
         self.meters.listen(false);
         self.meters.watch(None);
         self.meters.compare(None);
+        self.meters.silence(false);
         self.host = None;
     }
 }
@@ -319,12 +323,15 @@ impl EightfoldEditor {
     fn draw(&mut self, ui: &mut Ui, host: &GuiContext) {
         let seconds = ui.input(|input| input.stable_dt);
         self.bars.update(&self.meters, &self.params, seconds);
-        self.needle.update(&self.meters, seconds);
+        self.needle.update(&self.meters, seconds, self.tuner.reference as f32);
+        // The browser and the guide cover the page, and a note is hard to miss while they do.
+        self.tuner.is_open &= !self.browser.is_open && !self.guide.is_open;
+        self.meters.silence(self.tuner.is_open && self.tuner.mutes);
         self.resume_if_lighter();
         if self.bars.are_moving() || self.needle.is_showing() {
             ui.request_repaint();
         }
-        let covered = self.browser.is_open || self.guide.is_open;
+        let covered = self.browser.is_open || self.guide.is_open || self.tuner.is_open;
         let shows_sources = matches!(self.page, Page::Motion | Page::Triggers) && !covered;
         self.meters.watch(shows_sources.then_some(self.layer));
         if covered {
@@ -359,6 +366,10 @@ impl EightfoldEditor {
                 notice,
                 top_left,
             )
+        } else if self.tuner.is_open {
+            let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
+            self.tuner.draw(ui, &self.notes, &self.needle, page);
+            None
         } else {
             self.draw_page(ui, host, top_left)
         };
@@ -378,6 +389,7 @@ impl EightfoldEditor {
     fn go_to(&mut self, page: Page) {
         self.page = page;
         self.browser.is_open = false;
+        self.tuner.is_open = false;
         self.picker.close();
         self.chain.leave_subchain(self.layer);
     }
@@ -739,9 +751,11 @@ impl EightfoldEditor {
                 self.page = page;
                 self.browser.is_open = false;
                 self.guide.is_open = false;
+                self.tuner.is_open = false;
                 self.picker.close();
             }
-            let selected = self.page == page && !self.browser.is_open && !self.guide.is_open;
+            let covered = self.browser.is_open || self.guide.is_open || self.tuner.is_open;
+            let selected = self.page == page && !covered;
             if selected || response.hovered() {
                 ui.painter().rect_filled(tab, 6.0, theme::CARD);
             }
@@ -791,10 +805,15 @@ impl EightfoldEditor {
             vec2(88.0, HEADER_HEIGHT),
         );
         let response = ui.interact(tuner, egui::Id::unique("tuner"), Sense::click());
-        let hint = "Shows the note you play and how far it is off. Click again to hide it.";
+        let hint =
+            "Opens the tuner. On another page it goes on here, small. Click again to stop it.";
         self.notes.point(&response, Kind::Button, "Tuner", hint);
         if response.clicked() {
             self.meters.toggle_tuner();
+            self.tuner.is_open = self.meters.is_tuning();
+            self.browser.is_open = false;
+            self.guide.is_open = false;
+            self.picker.close();
         }
         if self.meters.is_tuning() {
             self.needle.draw(ui, tuner);

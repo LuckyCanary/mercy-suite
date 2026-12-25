@@ -24,6 +24,8 @@ use guard::Guard;
 use params::EightfoldParams;
 
 const DEFAULT_TEMPO: f64 = 120.0;
+/// How long the sound takes to go and come back when the tuner mutes it.
+const MUTE_SECONDS: f32 = 0.02;
 /// Longer than the modulation and the pitch shifter hold on to sound, with the feedback all the
 /// way up.
 const SHORT_TAIL_SECONDS: f32 = 1.0;
@@ -41,6 +43,8 @@ struct Eightfold {
     /// A render has to sound as the project will, not as two sounds compare.
     is_live: bool,
     guard: Guard,
+    /// How much is heard while the tuner mutes the plugin or lets go, so neither clicks.
+    heard: f32,
     mono_input: bool,
     /// The latency the host was last told, in samples.
     latency: usize,
@@ -59,6 +63,7 @@ impl Default for Eightfold {
             matcher: Matcher::new(48_000.0),
             is_live: true,
             guard: Guard::new(ProcessMode::Realtime),
+            heard: 1.0,
             mono_input: false,
             latency: 0,
         }
@@ -181,6 +186,15 @@ impl Plugin for Eightfold {
         self.matcher.before(compared, left, right);
         let levels = self.chain.process(&settings, left, right, sidechain);
         self.meters.show_matched(self.matcher.after(left, right));
+        let silenced = editor_open && self.is_live && self.meters.is_silenced();
+        if silenced || self.heard < 1.0 {
+            let step = 1.0 / (MUTE_SECONDS * context.transport().sample_rate);
+            for (left, right) in left.iter_mut().zip(right.iter_mut()) {
+                self.heard = (self.heard + if silenced { -step } else { step }).clamp(0.0, 1.0);
+                *left *= self.heard;
+                *right *= self.heard;
+            }
+        }
         // Switching the pitch shifter to Poly delays the sound by its frame.
         if self.chain.latency() != self.latency {
             self.latency = self.chain.latency();
