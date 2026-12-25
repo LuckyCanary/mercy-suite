@@ -219,7 +219,8 @@ fn clean_compressor() -> CompressorSettings {
         auto_makeup: false,
         auto_release: false,
         mix: 1.0,
-        sidechain_filter: false,
+        by_sidechain: false,
+        low_cut_hz: None,
     }
 }
 
@@ -287,6 +288,72 @@ fn squash_colours_what_it_holds_back() {
     assert!(folded < -45.0, "folds back at {folded} dB");
 }
 
+/// Hits of 50 ms on the sidechain, half a second apart.
+fn kicks(seconds: f32) -> Vec<f32> {
+    let hit = |i: usize| if i % 24_000 < 2_400 { 0.7 } else { 0.0 };
+    sine(60.0, seconds).into_iter().enumerate().map(|(i, x)| hit(i) * x).collect()
+}
+
+#[test]
+fn compressor_ducks_from_the_sidechain() {
+    let mut settings = all_off();
+    let ducking = CompressorSettings {
+        by_sidechain: true,
+        release_ms: 50.0,
+        auto_makeup: true,
+        ..clean_compressor()
+    };
+    settings.layers[0].compressor = (true, ducking);
+    let guitar: Vec<f32> = sine(1_000.0, 2.0).iter().map(|x| 0.5 * x).collect();
+    let output = run_keyed(&settings, guitar.clone(), &kicks(2.0));
+    let level = |at: usize| power_db(&output[latency() + at..latency() + at + 960]);
+    let (hit, between) = (level(49_440), level(66_000));
+    assert_near(between, power_db(&guitar), 0.3, "between the hits");
+    assert!(hit < between - 10.0, "{hit} dB on the hit");
+    // Without the lows it hardly hears them.
+    settings.layers[0].compressor.1.low_cut_hz = Some(500.0);
+    let output = run_keyed(&settings, guitar.clone(), &kicks(2.0));
+    let hit = power_db(&output[latency() + 49_440..latency() + 50_400]);
+    assert!(hit > between - 3.0, "{hit} dB with the lows cut");
+}
+
+#[test]
+fn tremolo_starts_over_with_each_hit_or_note() {
+    let mut settings = all_off();
+    // Much slower than the hits, so only they can make it dip again.
+    let mut pump = tremolo(TremoloKind::Pump { release: 0.5 }, 2.5);
+    pump.restart = Restart::Sidechain;
+    settings.layers[0].tremolo = (true, pump);
+    let mut hits = kicks(1.2);
+    hits.resize(3 * RATE as usize, 0.0);
+    let output = run_keyed(&settings, vec![0.5; 3 * RATE as usize], &hits);
+    let at = |sample: usize| output[latency() + sample];
+    for hit in [0, 24_000, 48_000] {
+        // Up again after half a cycle of 0.4 s.
+        assert!(at(hit + 1_200) < 0.15, "{} just after a hit", at(hit + 1_200));
+        assert_near(at(hit + 12_000), 0.5, 0.01, "before the next");
+    }
+    let rest = &output[latency() + 72_000..];
+    assert!(rest.iter().all(|x| (x - 0.5).abs() < 0.01), "stays up without hits");
+
+    // A pattern starts over with each note, whenever that is played.
+    let steps = 0b1100_0000_0000_0000;
+    let mut chop = tremolo(TremoloKind::Pattern { steps, length: 1.0, smooth_ms: 1.0 }, 10.0);
+    chop.restart = Restart::Note;
+    settings.layers[0].tremolo = (true, chop);
+    let mut input = vec![0.0; 2 * RATE as usize];
+    for start in [10_000, 41_234] {
+        for (index, x) in sine(440.0, 0.6).into_iter().enumerate() {
+            input[start + index] = 0.5 * x;
+        }
+    }
+    let output = run(&settings, input);
+    for start in [10_000, 41_234].map(|start| start + latency()) {
+        assert!(power_db(&output[start + 3_000..start + 8_000]) > -12.0, "its first steps");
+        assert!(power_db(&output[start + 12_000..start + 20_000]) < -60.0, "and then none");
+    }
+}
+
 #[test]
 fn compressor_reaches_its_ratio() {
     let mut settings = all_off();
@@ -299,7 +366,8 @@ fn compressor_reaches_its_ratio() {
             release_ms: 500.0,
             makeup_db: 5.0,
             mix: 1.0,
-            sidechain_filter: false,
+            by_sidechain: false,
+            low_cut_hz: None,
             ..clean_compressor()
         },
     );
@@ -318,7 +386,7 @@ fn compressor_reaches_its_ratio() {
     settings.layers[0].compressor.1.mix = 1.0;
     let bass = sine(40.0, 2.0);
     let unfiltered = tone_db(&run(&settings, bass.clone()), 40.0);
-    settings.layers[0].compressor.1.sidechain_filter = true;
+    settings.layers[0].compressor.1.low_cut_hz = Some(120.0);
     let filtered = tone_db(&run(&settings, bass), 40.0);
     assert!(filtered - unfiltered > 6.0, "{unfiltered} dB, then {filtered} dB");
 }
@@ -2039,7 +2107,7 @@ fn changing_the_type_of_modulation_neither_clicks_nor_allocates() {
 }
 
 fn tremolo(kind: TremoloKind, rate_hz: f32) -> TremoloSettings {
-    TremoloSettings { kind, rate_hz, depth: 1.0, shape: 0.0, pan: false }
+    TremoloSettings { kind, rate_hz, depth: 1.0, shape: 0.0, restart: Restart::Never, pan: false }
 }
 
 #[test]
@@ -3349,7 +3417,8 @@ fn compressor_leaves_bass_undistorted() {
             release_ms: 30.0,
             makeup_db: 0.0,
             mix: 1.0,
-            sidechain_filter: false,
+            by_sidechain: false,
+            low_cut_hz: None,
             ..clean_compressor()
         },
     );

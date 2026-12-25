@@ -1,13 +1,12 @@
 use std::f32::consts::TAU;
 
+use super::layer::Heard;
 use super::shaper::{Curve, Shape};
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Svf};
-use super::{Frame, db_to_gain, gain_to_db, keep, lerp};
+use super::{BLOCK, Frame, db_to_gain, gain_to_db, keep, lerp};
 
-/// The sidechain filter keeps bass from pumping the whole mix.
-const SIDECHAIN_HZ: f32 = 120.0;
 /// The level is the loudest sample of the last one to two of these. Longer than half a wave of
 /// 42 Hz, so the gain stops following the single waves of bass notes, which distorts them.
 const HOLD_SECONDS: f32 = 0.012;
@@ -94,7 +93,10 @@ pub struct CompressorSettings {
     pub auto_release: bool,
     /// Below 1 blends in the uncompressed sound, which is parallel compression.
     pub mix: f32,
-    pub sidechain_filter: bool,
+    /// Goes by the sound on the sidechain instead of its own.
+    pub by_sidechain: bool,
+    /// Doesn't hear what is below this, which keeps bass from pumping everything else.
+    pub low_cut_hz: Option<f32>,
 }
 
 /// Both channels share one gain, so the stereo image stays put.
@@ -107,8 +109,12 @@ pub struct Compressor {
     slow_share: Smooth,
     makeup: Smooth,
     mix: Smooth,
-    sidechain: Coefficients,
-    sidechain_filters: [Svf; 2],
+    /// What the filters were last set to. They stay on their last frequency while they are off.
+    low_cut_hz: f32,
+    low_cut: Coefficients,
+    low_cut_filters: [Svf; 2],
+    /// The sound on the sidechain, for the frames about to be processed.
+    sidechain: [f32; BLOCK],
     peak: PeakHold,
     colour: Smooth,
     curves: [Curve; 2],
@@ -133,8 +139,10 @@ impl Compressor {
             slow_share: Smooth::new(sample_rate, 50.0),
             makeup: Smooth::new(sample_rate, 20.0),
             mix: Smooth::new(sample_rate, 20.0),
-            sidechain: Coefficients::high_pass(sample_rate, SIDECHAIN_HZ, BUTTERWORTH_Q),
-            sidechain_filters: Default::default(),
+            low_cut_hz: 0.0,
+            low_cut: Coefficients::default(),
+            low_cut_filters: Default::default(),
+            sidechain: [0.0; BLOCK],
             peak_reduction_db: 0.0,
         }
     }
@@ -162,7 +170,13 @@ impl Effect for Compressor {
     }
 
     fn process(&mut self, settings: &CompressorSettings, frames: &mut [Frame]) {
-        let auto = if settings.auto_makeup { wanted_reduction(settings, EVEN_DB) } else { 0.0 };
+        // The sidechain says nothing about how loud the sound itself is.
+        let by_itself = !settings.by_sidechain;
+        let auto = if settings.auto_makeup && by_itself {
+            wanted_reduction(settings, EVEN_DB)
+        } else {
+            0.0
+        };
         self.makeup.set(db_to_gain(settings.makeup_db + auto));
         let slow = settings.auto_release || settings.kind == CompressorKind::Optical;
         self.slow_share.set(if slow { 1.0 } else { 0.0 });
@@ -174,16 +188,21 @@ impl Effect for Compressor {
         let charge = keep(self.sample_rate, CHARGE_MS);
         let tail = keep(self.sample_rate, settings.release_ms * TAIL);
         self.peak_reduction_db = 0.0;
+        if let Some(hz) = settings.low_cut_hz.filter(|hz| *hz != self.low_cut_hz) {
+            self.low_cut = Coefficients::high_pass(self.sample_rate, hz, BUTTERWORTH_Q);
+            self.low_cut_hz = hz;
+        }
 
-        for frame in frames {
+        for (frame, sidechain) in frames.iter_mut().zip(self.sidechain) {
+            let source = if settings.by_sidechain { [sidechain; 2] } else { *frame };
             // The filters run either way, so switching them in finds them settled.
             let mut filtered = [0.0; 2];
             for ((filtered, sample), filter) in
-                filtered.iter_mut().zip(*frame).zip(&mut self.sidechain_filters)
+                filtered.iter_mut().zip(source).zip(&mut self.low_cut_filters)
             {
-                *filtered = filter.process(&self.sidechain, sample);
+                *filtered = filter.process(&self.low_cut, sample);
             }
-            let heard = if settings.sidechain_filter { filtered } else { *frame };
+            let heard = if settings.low_cut_hz.is_some() { filtered } else { source };
             let level = gain_to_db(self.peak.next(heard[0].abs().max(heard[1].abs())));
             let wanted = wanted_reduction(settings, level);
             let keep = if wanted > self.quick_db { attack } else { release };
@@ -224,6 +243,10 @@ impl Effect for Compressor {
         self.peak_reduction_db = 0.0;
         self.makeup.reset();
         self.mix.reset();
-        self.sidechain_filters = Default::default();
+        self.low_cut_filters = Default::default();
+    }
+
+    fn listen(&mut self, heard: &Heard, late: usize, count: usize) {
+        self.sidechain = heard.voice.latest(late, count);
     }
 }

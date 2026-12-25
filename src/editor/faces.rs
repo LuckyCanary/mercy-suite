@@ -204,9 +204,15 @@ fn eq(p: &EqParams) -> Face<'_> {
 
 fn compressor(p: &CompressorParams) -> Face<'_> {
     let mut face =
-        Face::default().chip("HPF", &p.sidechain_filter).chip("Auto makeup", &p.auto_makeup);
+        Face::default().chip("HPF", &p.sidechain_filter).chip("Sidechain", &p.by_sidechain);
+    if !p.by_sidechain.value() {
+        face = face.chip("Auto makeup", &p.auto_makeup);
+    }
     if p.kind.value() != CompressorType::Optical {
         face = face.chip("Auto release", &p.auto_release);
+    }
+    if !p.sidechain_filter.value() {
+        face.idle.push("HPF freq");
     }
     face.knob("Type", &p.kind)
         .knob("Threshold", &p.threshold)
@@ -214,6 +220,7 @@ fn compressor(p: &CompressorParams) -> Face<'_> {
         .knob("Attack", &p.attack)
         .knob("Release", &p.release)
         .knob("Makeup", &p.makeup)
+        .knob("HPF freq", &p.low_cut)
         .knob("Mix", &p.mix)
 }
 
@@ -442,7 +449,7 @@ fn tremolo(p: &TremoloParams) -> Face<'_> {
     let face = Face::default().chip("Pan", &p.pan).chip("Sync", &p.sync).knob("Type", &p.kind);
     let face =
         if p.sync.value() { face.knob("Rate", &p.division) } else { face.knob("Rate", &p.rate) };
-    let face = face.knob("Depth", &p.depth);
+    let face = face.knob("Starts", &p.restart).knob("Depth", &p.depth);
     match p.kind.value() {
         TremoloType::Pattern => {
             face.knob("Pattern", &p.pattern).knob("Length", &p.length).knob("Smooth", &p.smooth)

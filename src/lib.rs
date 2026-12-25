@@ -30,7 +30,7 @@ const MUTE_SECONDS: f32 = 0.02;
 /// way up.
 const SHORT_TAIL_SECONDS: f32 = 1.0;
 const SIDECHAIN_NAMES: PortNames =
-    PortNames { aux_inputs: &["Vocoder Voice"], ..PortNames::const_default() };
+    PortNames { aux_inputs: &["Sidechain"], ..PortNames::const_default() };
 
 struct Eightfold {
     params: Arc<EightfoldParams>,
@@ -78,7 +78,8 @@ impl Plugin for Eightfold {
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
     // Mono in, stereo out suits guitar tracks in hosts that keep them mono, and the stereo effects
-    // still spread the sound. The sidechain carries the voice the vocoder talks with.
+    // still spread the sound. The sidechain carries the voice the vocoder talks with, or what the
+    // compressor and the tremolo react to.
     const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
         AudioIOLayout {
             main_input_channels: NonZeroU32::new(2),

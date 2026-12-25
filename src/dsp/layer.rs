@@ -97,7 +97,7 @@ pub struct Heard<'a> {
     /// After compression and drive notes hardly stand out, and their pitch is harder to tell.
     /// Each reads it as late as the sound that reaches it.
     pub played: &'a DelayLine,
-    /// The sidechain, read the same way by the vocoder.
+    /// The sidechain, read the same way by the vocoder, the compressor and the tremolo.
     pub voice: &'a DelayLine,
 }
 

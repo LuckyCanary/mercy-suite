@@ -10,7 +10,7 @@ moved on the Chain
 page. Three such chains, the layers, can play the same input side by side, each with its own
 effects, order, level and pan. A layer can also hold any number of copies of each effect, anywhere
 in it, which the Chain page adds. The vocoder
-talks with the voice on the sidechain input. The pitch shifter's Poly mode delays the whole plugin
+talks with the voice on the sidechain input, which the compressor and the tremolo can react to as well. The pitch shifter's Poly mode delays the whole plugin
 by its 85 ms frame, and the swell by its 5 ms lookahead, and tells the host; faster layers wait for
 the slowest that is on, muted or not; the bypass path is delayed to match, and the swell, synth
 voice and vocoder listen as late as the sound that reaches them (`run_effects` in `layer.rs`).

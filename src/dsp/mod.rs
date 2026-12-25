@@ -90,7 +90,7 @@ pub use stages::{EffectSettings, Stage};
 pub use sustainer::{Harmonic, SustainerSettings};
 pub use swell::SwellSettings;
 pub use synth_voice::{SynthVoiceSettings, Wave};
-pub use tremolo::{STEPS, TremoloKind, TremoloSettings};
+pub use tremolo::{Restart, STEPS, TremoloKind, TremoloSettings};
 pub use vocoder::VocoderSettings;
 pub use wah::{WahKind, WahMover, WahSettings};
 pub use width::{LONGEST_DOUBLE_MS, WidthKind, WidthSettings};

@@ -1,8 +1,10 @@
 use std::f32::consts::{FRAC_PI_2, SQRT_2, TAU};
 
+use super::layer::Heard;
+use super::onsets::Onsets;
 use super::slot::{Effect, Fader};
 use super::smooth::Smooth;
-use super::{Frame, flush, keep, lerp};
+use super::{BLOCK, Frame, flush, keep, lerp};
 
 /// Steps in one pass through a pattern.
 pub const STEPS: usize = 16;
@@ -13,6 +15,8 @@ const FALL: f32 = 0.25;
 /// Rounds off the drop at the start of each of the pump's cycles, which would otherwise click.
 const DROP_MS: f32 = 1.0;
 const SWITCH_MS: f32 = 10.0;
+/// Quieter than this (-45 dB), nothing restarts the wave.
+const START_LEVEL: f32 = 0.0056;
 
 /// What moves the volume.
 #[derive(Clone, Copy, PartialEq)]
@@ -40,6 +44,17 @@ pub enum TremoloKind {
     },
 }
 
+/// What starts the wave over.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Restart {
+    /// Nothing. It runs on, in time with the song if it is synced.
+    Never,
+    /// Every note played.
+    Note,
+    /// Every hit on the sidechain, such as a kick drum.
+    Sidechain,
+}
+
 #[derive(Clone)]
 pub struct TremoloSettings {
     pub kind: TremoloKind,
@@ -47,6 +62,8 @@ pub struct TremoloSettings {
     pub rate_hz: f32,
     pub depth: f32,
     pub shape: f32,
+    /// The pump then dips once each time, instead of over and over.
+    pub restart: Restart,
     /// Moves the sound between the sides instead of turning it up and down.
     pub pan: bool,
 }
@@ -62,6 +79,10 @@ pub struct Tremolo {
     /// How far the highs go against the lows.
     against: Fader,
     kind: Option<TremoloKind>,
+    onsets: Onsets,
+    restart: Restart,
+    /// The guitar as played and the sidechain, for the frames about to be processed.
+    heard: [[f32; BLOCK]; 2],
     /// From -1, all the way down, to 1, without `offset`.
     wave: f32,
     /// Where the wave of the kind before was from this one's, which fades out so that nothing
@@ -80,6 +101,9 @@ impl Tremolo {
             pan: Fader::new(sample_rate),
             against: Fader::new(sample_rate),
             kind: None,
+            onsets: Onsets::new(sample_rate),
+            restart: Restart::Never,
+            heard: [[0.0; BLOCK]; 2],
             wave: 0.0,
             offset: 0.0,
             lows: [0.0; 2],
@@ -148,9 +172,29 @@ impl Effect for Tremolo {
             self.wave = wave;
         }
         self.kind = Some(kind);
+        if self.restart != settings.restart {
+            self.restart = settings.restart;
+            self.onsets.reset();
+        }
+        let [played, sidechain] = self.heard;
+        let source = match settings.restart {
+            Restart::Never => None,
+            Restart::Note => Some(played),
+            Restart::Sidechain => Some(sidechain),
+        };
+        let dips_once = source.is_some() && matches!(kind, TremoloKind::Pump { .. });
 
-        for frame in frames {
-            self.phase = (self.phase + advance).fract();
+        for (index, frame) in frames.iter_mut().enumerate() {
+            let next = self.phase + advance;
+            // At its end the pump is all the way up, where it waits for the next hit.
+            self.phase = if dips_once { next.min(1.0) } else { next.fract() };
+            if source.is_some_and(|sound| self.onsets.hear(sound[index].abs(), START_LEVEL)) {
+                if !dips_once {
+                    let shape = settings.shape;
+                    self.offset += kind.wave(self.phase, shape) - kind.wave(0.0, shape);
+                }
+                self.phase = 0.0;
+            }
             let target = kind.wave(self.phase, self.shape.next());
             self.wave = target + flush(self.wave - target) * lag;
             self.offset = flush(self.offset * fade);
@@ -183,10 +227,17 @@ impl Effect for Tremolo {
         self.pan.reset();
         self.against.reset();
         self.kind = None;
+        self.onsets.reset();
         self.lows = [0.0; 2];
     }
 
     fn align(&mut self, phase: f32) {
-        self.phase = phase;
+        if self.restart == Restart::Never {
+            self.phase = phase;
+        }
+    }
+
+    fn listen(&mut self, heard: &Heard, late: usize, count: usize) {
+        self.heard = [heard.played, heard.voice].map(|line| line.latest(late, count));
     }
 }

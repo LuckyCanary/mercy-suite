@@ -18,8 +18,8 @@ use crate::dsp::{
     GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic,
     LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS,
     MOST_ALIGN_MS, ModulatorSettings, OctaveSettings, Order, PhaserKind, PhaserSettings, PitchKind,
-    PitchSettings, Range, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings, RingMode,
-    RotarySettings, RotarySpeed, STEPS, Scale, SequencerSettings, SplitSettings, Stage,
+    PitchSettings, Range, Restart, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings,
+    RingMode, RotarySettings, RotarySpeed, STEPS, Scale, SequencerSettings, SplitSettings, Stage,
     SustainerSettings, SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings,
     VocoderSettings, Voice, WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings,
     convolver,
@@ -853,15 +853,15 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 77] = [
-    "ly_lo", "ly_hi", "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl", "vc_fm", "ps_p1", "ps_p2",
-    "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn",
-    "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty",
-    "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc",
-    "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt",
-    "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty",
-    "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr",
-    "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 80] = [
+    "cp_ky", "cp_hf", "tr_st", "ly_lo", "ly_hi", "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl",
+    "vc_fm", "ps_p1", "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy",
+    "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr",
+    "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2",
+    "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr",
+    "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn",
+    "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky",
+    "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1245,6 +1245,10 @@ pub struct CompressorParams {
     pub mix: FloatParam,
     #[id = "cp_sc"]
     pub sidechain_filter: BoolParam,
+    #[id = "cp_ky"]
+    pub by_sidechain: BoolParam,
+    #[id = "cp_hf"]
+    pub low_cut: FloatParam,
     #[id = "cp_ty"]
     pub kind: EnumParam<CompressorType>,
     #[id = "cp_am"]
@@ -1626,6 +1630,8 @@ pub struct TremoloParams {
     pub pan: BoolParam,
     #[id = "tr_ty"]
     pub kind: EnumParam<TremoloType>,
+    #[id = "tr_st"]
+    pub restart: EnumParam<RestartBy>,
     #[id = "tr_pt"]
     pub pattern: EnumParam<GatePattern>,
     #[id = "tr_ln"]
@@ -1939,6 +1945,19 @@ pub enum TremoloType {
     Pattern,
     #[id = "pmp"]
     Pump,
+}
+
+/// What starts the tremolo's wave over.
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum RestartBy {
+    #[id = "nvr"]
+    #[name = "Runs on"]
+    Never,
+    #[id = "nte"]
+    #[name = "Each note"]
+    Note,
+    #[id = "sdc"]
+    Sidechain,
 }
 
 /// Which of the sixteen steps of the tremolo's pattern are open.
@@ -2928,6 +2947,8 @@ impl EffectKnobs for CompressorParams {
             makeup: decibels(&name("Compressor Makeup"), 0.0, 0.0, 24.0),
             mix: percent(&name("Compressor Mix"), 1.0),
             sidechain_filter: BoolParam::new(name("Compressor Sidechain HPF"), false),
+            by_sidechain: BoolParam::new(name("Compressor By Sidechain"), false),
+            low_cut: hertz(&name("Compressor HPF Frequency"), 120.0, 20.0, 1_000.0),
             kind: EnumParam::new(name("Compressor Type"), CompressorType::Clean),
             auto_makeup: BoolParam::new(name("Compressor Auto Makeup"), false),
             auto_release: BoolParam::new(name("Compressor Auto Release"), false),
@@ -2952,7 +2973,8 @@ impl EffectKnobs for CompressorParams {
                 auto_release: self.auto_release.value(),
                 makeup_db: self.makeup.value(),
                 mix: self.mix.value(),
-                sidechain_filter: self.sidechain_filter.value(),
+                by_sidechain: self.by_sidechain.value(),
+                low_cut_hz: self.sidechain_filter.value().then(|| self.low_cut.value()),
             },
         )
     }
@@ -3639,6 +3661,7 @@ impl EffectKnobs for TremoloParams {
             shape: percent(&name("Tremolo Shape"), 0.0),
             pan: BoolParam::new(name("Tremolo Pan"), false),
             kind: EnumParam::new(name("Tremolo Type"), TremoloType::Wave),
+            restart: EnumParam::new(name("Tremolo Starts"), RestartBy::Never),
             pattern: EnumParam::new(name("Tremolo Pattern"), GatePattern::Trance),
             length: percent_between(&name("Tremolo Length"), 0.75, 0.05, 1.0),
             smooth: milliseconds(&name("Tremolo Smooth"), 3.0, 0.5, 50.0),
@@ -3665,6 +3688,11 @@ impl EffectKnobs for TremoloParams {
                     1.0 / self.division.value().seconds(tempo)
                 } else {
                     self.rate.value()
+                },
+                restart: match self.restart.value() {
+                    RestartBy::Never => Restart::Never,
+                    RestartBy::Note => Restart::Note,
+                    RestartBy::Sidechain => Restart::Sidechain,
                 },
                 depth: self.depth.value(),
                 shape: self.shape.value(),

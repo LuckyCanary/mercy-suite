@@ -1571,6 +1571,11 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
             ("cp_am", 1.0),
         ],
     ),
+    (
+        Stage::Compressor,
+        "Duck Under Drums",
+        &[("cp_ky", 1.0), ("cp_th", -35.0), ("cp_ra", 6.0), ("cp_at", 2.0), ("cp_re", 150.0)],
+    ),
     (Stage::Sustainer, "Light", &[("su_su", 0.25)]),
     (Stage::Sustainer, "Medium", &[("su_su", 0.5)]),
     (Stage::Sustainer, "Heavy", &[("su_su", 0.75)]),
@@ -2040,6 +2045,11 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
     (Stage::Tremolo, "Chopped Eighths", &[("tr_sy", 1.0), ("tr_dp", 1.0), ("tr_sh", 0.9)]),
     (Stage::Tremolo, "Auto-Pan", &[("tr_rt", 0.7), ("tr_dp", 0.8), ("tr_pn", 1.0)]),
     (Stage::Tremolo, "Harmonic", &[("tr_ty", 1.0), ("tr_rt", 4.0), ("tr_dp", 0.8)]),
+    (
+        Stage::Tremolo,
+        "Kick Pump",
+        &[("tr_ty", 4.0), ("tr_st", 2.0), ("tr_rt", 2.5), ("tr_dp", 0.8), ("tr_re", 0.8)],
+    ),
     (Stage::Tremolo, "Optical", &[("tr_ty", 2.0), ("tr_rt", 4.5), ("tr_dp", 0.7)]),
     (
         Stage::Tremolo,

@@ -221,6 +221,21 @@ const MORE: &[(&str, &str, &str)] = &[
     ),
     ("Layer ranges", "3 highest", "Usually left open, so nothing is missing at the top."),
     (
+        "Compressor",
+        "HPF freq",
+        "Around 100 Hz keeps palm mutes from ducking the chords. Higher, it reacts to pick attack more than to body.",
+    ),
+    (
+        "Compressor",
+        "Sidechain",
+        "Send the drums to channels 3 and 4 of this track, as for the vocoder. A low threshold with a release of 100 to 200 ms makes room for every kick.",
+    ),
+    (
+        "Tremolo",
+        "Starts",
+        "With Each note, patterns and waves begin when you pick, in time with you instead of the song. Pump then dips just once for each note or hit.",
+    ),
+    (
         "Trigger",
         "Level",
         "Set it between your soft and your hard playing. The bar on the right shows where you are now.",
@@ -857,6 +872,11 @@ pub fn of(stage: Stage) -> &'static Help {
             about: "Evens out loud and quiet playing.",
             controls: &[
                 ("HPF", "Stops low notes from pulling everything else down."),
+                ("HPF freq", "With HPF on, sound below this doesn't count for the level."),
+                (
+                    "Sidechain",
+                    "Goes by the sound on the plugin's sidechain, such as a kick drum, and ducks under it.",
+                ),
                 (
                     "Auto makeup",
                     "Brings hard playing back to the level it came in at, whatever the threshold and ratio.",
@@ -1135,6 +1155,10 @@ pub fn of(stage: Stage) -> &'static Help {
             about: "Moves the volume up and down with a wave, a rhythm or the beat.",
             controls: &[
                 ("Pan", "Moves the sound between left and right instead."),
+                (
+                    "Starts",
+                    "What starts the wave over: nothing, each note you play, or each hit on the sidechain.",
+                ),
                 ("Sync", "Follows the song's tempo."),
                 (
                     "Type",

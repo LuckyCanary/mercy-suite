@@ -177,6 +177,9 @@ USE
   Without a voice it stays silent. Play chords or drive the guitar for the
   clearest words. Hiss adds the voice's s and t sounds. Raise Gate if
   breathing or room noise makes the guitar hiss between words.
+- The Compressor's Sidechain switch and the Tremolo's Starts (Sidechain) use
+  the same sidechain, for example a send from the drums, to duck under every
+  kick.
 - Reverb Shimmer feeds the tail back an octave up so it rises as it
   fades. Freeze holds the tail forever and lets no new sound in, so you
   can play over it.
