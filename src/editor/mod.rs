@@ -20,6 +20,7 @@ mod modulation;
 mod ranges;
 mod spectrum;
 mod squeeze;
+mod start;
 mod steps;
 pub mod takes;
 #[cfg(test)]
@@ -60,6 +61,7 @@ use files::Picker;
 use guide::Guide;
 use meters::Bars;
 pub use meters::Meters;
+use start::Wish;
 use tuner::{Needle, TunerPage};
 
 const MARGIN: f32 = 12.0;
@@ -233,6 +235,7 @@ pub struct EightfoldEditor {
     bars: Bars,
     needle: Needle,
     tuner: TunerPage,
+    start: start::StartPage,
     loop_saver: looper::Saver,
     /// Whether the looper is in place of a page.
     loops: bool,
@@ -266,6 +269,7 @@ pub fn create(
         bars: Bars::default(),
         needle: Needle::default(),
         tuner: TunerPage::default(),
+        start: start::StartPage::default(),
         loop_saver: looper::Saver::default(),
         loops: false,
         page: Page::default(),
@@ -299,6 +303,7 @@ impl NiceEguiApp for EightfoldEditor {
         self.library.refresh();
         self.guide.load();
         self.tuner.load();
+        self.start.load();
         self.browser.load();
         Ok(())
     }
@@ -428,9 +433,20 @@ impl EightfoldEditor {
                 }
             }
             None
+        } else if self.is_starting() {
+            let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
+            let hand = Hand { host, params: &self.params, notes: &self.notes, for_copy: false };
+            let wish = self.start.draw(ui, hand, &self.meters, page);
+            self.grant(wish)
         } else {
             self.draw_page(ui, host, top_left)
         };
+        let is_starting = self.is_starting();
+        let hand = Hand { host, params: &self.params, notes: &self.notes, for_copy: false };
+        self.start.follow_gain(ui, hand, is_starting);
+        if self.notes.edited.get() && !is_starting && !covered {
+            self.params.is_new.store(false, Ordering::Relaxed);
+        }
         if let Some(hint) = self.guide.hint() {
             self.notes.hint.set(hint);
         }
@@ -441,6 +457,31 @@ impl EightfoldEditor {
         self.guide = guide;
         self.handle(request, host);
         self.meters.compare(self.compare.playing(self.layer));
+    }
+
+    /// Whether the first page shows in place of the chain.
+    fn is_starting(&self) -> bool {
+        self.start.is_wanted
+            && self.page == Page::Chain
+            && self.params.is_new.load(Ordering::Relaxed)
+    }
+
+    fn grant(&mut self, wish: Option<Wish>) -> Option<Request> {
+        match wish? {
+            Wish::Tune => {
+                if !self.meters.is_tuning() {
+                    self.meters.toggle_tuner();
+                }
+                self.tuner.is_open = true;
+                return None;
+            }
+            Wish::Never => self.start.never_again(),
+            Wish::Skip | Wish::Sound(_) => {}
+        }
+        self.meters.listen(false);
+        self.params.is_new.store(false, Ordering::Relaxed);
+        let Some(Wish::Sound(name)) = wish else { return None };
+        self.library.find(name).map(Request::Load)
     }
 
     /// Shows a page in place of anything else.

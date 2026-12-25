@@ -2,6 +2,7 @@
 
 mod canvas;
 mod mix;
+mod start;
 mod takes;
 
 use std::sync::Mutex;
@@ -83,6 +84,7 @@ impl Window {
             bars: Bars::default(),
             needle: Needle::default(),
             tuner: tuner::TunerPage::default(),
+            start: Default::default(),
             loop_saver: Default::default(),
             loops: false,
             page: Page::default(),
@@ -105,6 +107,8 @@ impl Window {
             time: 0.0,
             canvas: Canvas::default(),
         };
+        // The tests of the first page make it new again.
+        window.editor.params.is_new.store(false, Ordering::Relaxed);
         theme::apply(&window.context);
         window.frame(vec![]);
         window

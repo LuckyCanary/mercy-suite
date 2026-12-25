@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
@@ -48,6 +48,8 @@ pub struct EightfoldParams {
     /// Its place in Mercy Mix.
     pub track: Arc<Track>,
     pub catch: Arc<CatchControl>,
+    /// Whether nobody did anything with it yet. Projects from before this was kept aren't new.
+    pub is_new: AtomicBool,
     pub limiter: LimiterParams,
     pub looper: LooperParams,
     pub tempo: TempoParams,
@@ -864,6 +866,7 @@ fn files_key(layer: usize) -> String {
 /// Where the file of the loop is.
 const AUTO_LEVEL_KEY: &str = "auto_level";
 const TRACK_KEY: &str = "track";
+const NEW_KEY: &str = "new";
 const LOOP_KEY: &str = "loop_file";
 pub const LOOP_FILE: &str = "lp_f1";
 
@@ -956,6 +959,7 @@ unsafe impl Params for EightfoldParams {
                 (LOOP_KEY.to_owned(), files::write([&*self.looper.file])),
                 (AUTO_LEVEL_KEY.to_owned(), self.auto_level.save()),
                 (TRACK_KEY.to_owned(), self.track.save()),
+                (NEW_KEY.to_owned(), self.is_new.load(Ordering::Relaxed).to_string()),
             ])
             .collect()
     }
@@ -986,6 +990,8 @@ unsafe impl Params for EightfoldParams {
         }
         all.publish(&self.layers);
         drop(all);
+        let is_new = saved.get(NEW_KEY).is_some_and(|new| new == "true");
+        self.is_new.store(is_new, Ordering::Relaxed);
         self.track.restore(saved.get(TRACK_KEY).map_or("", String::as_str));
         self.auto_level.restore(saved.get(AUTO_LEVEL_KEY).map_or("", String::as_str));
         self.looper.forget_cleared();
@@ -3088,6 +3094,7 @@ impl Default for EightfoldParams {
             auto_level: AutoLevelParams::new(),
             track: Arc::default(),
             catch: Arc::default(),
+            is_new: AtomicBool::new(true),
             macros: MacroParams::default(),
             layers: Arc::from(on_heap(|index| match index {
                 0 => LayerParams::new("", true),
@@ -5047,6 +5054,20 @@ mod tests {
     }
 
     /// Hosts read back what a parameter shows when a value is typed or pasted in.
+    #[test]
+    fn only_a_plugin_nobody_touched_is_new() {
+        let params = EightfoldParams::default();
+        let loaded = EightfoldParams::default();
+        loaded.deserialize_fields(&params.serialize_fields());
+        assert!(loaded.is_new.load(Ordering::Relaxed), "some hosts load what they just saved");
+        params.is_new.store(false, Ordering::Relaxed);
+        loaded.deserialize_fields(&params.serialize_fields());
+        assert!(!loaded.is_new.load(Ordering::Relaxed));
+        let loaded = EightfoldParams::default();
+        loaded.deserialize_fields(&BTreeMap::new());
+        assert!(!loaded.is_new.load(Ordering::Relaxed), "a project from an older version");
+    }
+
     #[test]
     fn projects_keep_the_gains_that_were_found() {
         let params = EightfoldParams::default();

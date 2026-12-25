@@ -137,6 +137,10 @@ changed.
   hard is played, and undoes a layer level set on purpose too. The gains found are saved with the
   project. Renders and Lock hold them, so a file comes out the same every time.
 
+- The first page (`editor/start.rs`) shows while a plugin is new: until a sound is picked or anything
+  is changed. That is saved, as hosts may load a state right after they made the plugin. The last input
+  gain and whether the page is wanted are in `%APPDATA%\Mercy Suite\start`.
+
 - Pedals (`pedal.rs`): hosts can only teach a pedal what is a parameter, so the looper's buttons and
   the arrows between sounds are parameters too, which act as they go on. A right click on one of
   those buttons moves its parameter to where it is, so that the host takes it for the last touched.

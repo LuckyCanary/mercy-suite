@@ -18,6 +18,9 @@ If it refuses to load, right-click the downloaded zip > Properties > Unblock,
 then unzip and copy again.
 
 USE
+- On a new track the plugin opens with three steps: set the gain by playing, tune,
+  and click a sound. It remembers your gain from the last track. "Skip" goes
+  straight to the chain, and "Never show this" does so on every new track.
 - The line at the bottom explains whatever the mouse rests on.
 - The Chain tab shows the effects in use, in the order the sound runs through
   them. Click one in the list on the left to add it behind the selected one,
