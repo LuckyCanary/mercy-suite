@@ -710,20 +710,22 @@ fn crusher_holds_and_rounds_samples() {
 }
 
 /// Voices as (semitones, level), the rest left out.
-fn shifter(poly: bool, voices: &[(f32, f32)], mix: f32) -> PitchSettings {
+const SHIFTINGS: [Shifting; 3] = [Shifting::Mono, Shifting::Poly, Shifting::Fast];
+
+fn shifter(shifting: Shifting, voices: &[(f32, f32)], mix: f32) -> PitchSettings {
     let mut all = [Voice::OUT; 3];
     for (voice, (semitones, level)) in all.iter_mut().zip(voices) {
         *voice = Voice { semitones: *semitones, level: *level, pan: 0.0 };
     }
     let (kind, octaves) = (PitchKind::Shift, OctaveSettings::default());
-    PitchSettings { kind, octaves, poly, voices: all, scale: None, loose: 0.0, mix }
+    PitchSettings { kind, octaves, shifting, voices: all, scale: None, loose: 0.0, mix }
 }
 
 #[test]
 fn harmony_voices_sit_where_they_are_panned() {
-    for poly in [false, true] {
+    for shifting in SHIFTINGS {
         let mut settings = all_off();
-        let mut pitch = shifter(poly, &[(12.0, 1.0), (7.0, 1.0), (-12.0, 1.0)], 1.0);
+        let mut pitch = shifter(shifting, &[(12.0, 1.0), (7.0, 1.0), (-12.0, 1.0)], 1.0);
         for (voice, pan) in pitch.voices.iter_mut().zip([-1.0, 1.0, 0.0]) {
             voice.pan = pan;
         }
@@ -743,11 +745,13 @@ fn harmony_voices_sit_where_they_are_panned() {
 #[test]
 fn loose_voices_come_one_after_the_other_and_out_of_tune() {
     // Without Poly a tone fades in with the grain that reads it first, anywhere in its 30 ms.
-    for (poly, tolerance) in [(false, 12.0), (true, 4.0)] {
+    for (shifting, tolerance) in
+        [(Shifting::Mono, 12.0), (Shifting::Poly, 4.0), (Shifting::Fast, 4.0)]
+    {
         // One voice at a time over the start of a tone, against the same voice held tight.
         let start = |voice: usize, loose: f32| {
             let mut settings = all_off();
-            let mut pitch = shifter(poly, &[(0.0, 0.0); 3], 1.0);
+            let mut pitch = shifter(shifting, &[(0.0, 0.0); 3], 1.0);
             pitch.voices[voice].level = 1.0;
             pitch.loose = loose;
             settings.layers[0].pitch = (true, pitch);
@@ -772,7 +776,7 @@ fn loose_voices_come_one_after_the_other_and_out_of_tune() {
 
 fn octaves(kind: PitchKind, first: f32, second: f32, dry: f32) -> PitchSettings {
     let octaves = OctaveSettings { first, second, dry, tone_hz: 1_000.0 };
-    PitchSettings { kind, octaves, ..shifter(false, &[], 0.5) }
+    PitchSettings { kind, octaves, ..shifter(Shifting::Mono, &[], 0.5) }
 }
 
 /// How much of the last half second's power is not the one tone, in dB, after taking away the
@@ -801,26 +805,26 @@ fn impurity_db(samples: &[f32], hz: f32) -> f32 {
 
 #[test]
 fn pitch_shifter_moves_a_tone_by_its_interval() {
-    for poly in [false, true] {
+    for shifting in SHIFTINGS {
         let mut settings = all_off();
         for (semitones, hz) in [(12.0, 880.0), (-12.0, 220.0), (7.0, 659.26)] {
-            settings.layers[0].pitch = (true, shifter(poly, &[(semitones, 1.0)], 1.0));
+            settings.layers[0].pitch = (true, shifter(shifting, &[(semitones, 1.0)], 1.0));
             let output = run(&settings, sine(440.0, 1.5));
             let shifted = tone_db(&output, hz);
-            assert!(shifted > -4.0, "{poly} {semitones}: shifted tone at {shifted} dB");
+            assert!(shifted > -4.0, "{shifting:?} {semitones}: shifted tone at {shifted} dB");
             assert!(
                 tone_db(&output, 440.0) - shifted < -20.0,
-                "{poly} {semitones}: original stays"
+                "{shifting:?} {semitones}: original stays"
             );
         }
     }
 }
 
 /// Splices that don't line up with the wave make low notes warble, which the old shifter did below
-/// 100 Hz. Both modes must stay smooth down to the lowest bass notes.
+/// 100 Hz. All modes must stay smooth down to the lowest bass notes.
 #[test]
 fn low_notes_shift_without_warble() {
-    for poly in [false, true] {
+    for shifting in SHIFTINGS {
         let mut settings = all_off();
         let cases = [
             (30.87, 12.0),
@@ -831,13 +835,19 @@ fn low_notes_shift_without_warble() {
             (82.4, 7.0),
         ];
         for (hz, semitones) in cases {
-            settings.layers[0].pitch = (true, shifter(poly, &[(semitones, 1.0)], 1.0));
+            settings.layers[0].pitch = (true, shifter(shifting, &[(semitones, 1.0)], 1.0));
             let output = run(&settings, sine(hz, 2.0).iter().map(|x| 0.5 * x).collect());
             let target = hz * (semitones / 12.0).exp2();
             let impurity = impurity_db(&output, target);
+            // Fast plays less than one wave of a bass at a time.
+            let most = match shifting {
+                Shifting::Fast if hz < 60.0 => -18.0,
+                Shifting::Fast => -30.0,
+                _ => -35.0,
+            };
             assert!(
-                impurity < -35.0,
-                "{poly}: {hz} Hz by {semitones}: {impurity} dB beside the tone"
+                impurity < most,
+                "{shifting:?}: {hz} Hz by {semitones}: {impurity} dB beside the tone"
             );
         }
     }
@@ -849,13 +859,15 @@ fn poly_shifts_every_note_of_a_chord() {
     let chord: Vec<f32> = (0..(2.0 * RATE) as usize)
         .map(|i| notes.iter().map(|hz| 0.25 * (TAU * hz * i as f32 / RATE).sin()).sum())
         .collect();
-    let mut settings = all_off();
-    settings.layers[0].pitch = (true, shifter(true, &[(12.0, 1.0)], 1.0));
-    let output = run(&settings, chord);
-    for hz in notes {
-        let shifted = tone_db(&output, 2.0 * hz);
-        assert_near(shifted, gain_to_db(0.25), 3.0, &format!("{hz} Hz moved up"));
-        assert!(tone_db(&output, hz) < shifted - 20.0, "{hz} Hz stays");
+    for (shifting, tolerance) in [(Shifting::Poly, 3.0), (Shifting::Fast, 5.0)] {
+        let mut settings = all_off();
+        settings.layers[0].pitch = (true, shifter(shifting, &[(12.0, 1.0)], 1.0));
+        let output = run(&settings, chord.clone());
+        for hz in notes {
+            let shifted = tone_db(&output, 2.0 * hz);
+            assert_near(shifted, gain_to_db(0.25), tolerance, &format!("{hz} Hz moved up"));
+            assert!(tone_db(&output, hz) < shifted - 20.0, "{hz} Hz stays");
+        }
     }
 }
 
@@ -1537,7 +1549,7 @@ fn harmony_keeps_to_the_key() {
     // A major third above D is F#, which C major doesn't have: there it becomes F.
     let mut settings = all_off();
     let major = Scale { key: 0, notes: 0b1010_1011_0101 };
-    let mut pitch = shifter(false, &[(4.0, 1.0)], 1.0);
+    let mut pitch = shifter(Shifting::Mono, &[(4.0, 1.0)], 1.0);
     pitch.scale = Some(major);
     settings.layers[0].pitch = (true, pitch);
     let d = sine(293.66, 1.5);
@@ -1875,10 +1887,10 @@ fn sequencer_steps_the_pitch_in_time() {
 
 #[test]
 fn harmony_voices_play_beside_the_original() {
-    for poly in [false, true] {
+    for shifting in SHIFTINGS {
         let mut settings = all_off();
         settings.layers[0].pitch =
-            (true, shifter(poly, &[(7.0, 1.0), (-12.0, 0.5), (12.0, 0.0)], 0.5));
+            (true, shifter(shifting, &[(7.0, 1.0), (-12.0, 0.5), (12.0, 0.0)], 0.5));
         let output = run(&settings, sine(220.0, 1.5));
         let original = tone_db(&output, 220.0);
         assert_near(tone_db(&output, 329.63) - original, 0.0, 2.5, "fifth beside the original");
@@ -1890,23 +1902,25 @@ fn harmony_voices_play_beside_the_original() {
 /// The host lines the track up by the latency the plugin reports, so it must be exact.
 #[test]
 fn poly_reports_the_delay_it_adds() {
-    let mut settings = all_off();
-    settings.layers[0].pitch = (true, shifter(true, &[(0.0, 1.0)], 1.0));
-    let input = noise(6, RATE as usize);
-    let mut chain = Chain::new(RATE);
-    let (mut left, mut right) = (input.clone(), input.clone());
-    chain.process(&settings, &mut left, &mut right, None);
-    let latency = chain.latency();
-    assert!(latency > latency_off() + 2_000, "latency {latency}");
-    // The vocoder rebuilds unshifted sound almost exactly.
-    let settled = RATE as usize / 4;
-    let error: Vec<f32> = left[settled..]
-        .iter()
-        .zip(&input[settled - latency..])
-        .map(|(output, input)| output - input)
-        .collect();
-    let difference = power_db(&error) - power_db(&input);
-    assert!(difference < -25.0, "differs from the delayed input by {difference} dB");
+    for (shifting, least) in [(Shifting::Poly, 4_096), (Shifting::Fast, 1_024)] {
+        let mut settings = all_off();
+        settings.layers[0].pitch = (true, shifter(shifting, &[(0.0, 1.0)], 1.0));
+        let input = noise(6, RATE as usize);
+        let mut chain = Chain::new(RATE);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        chain.process(&settings, &mut left, &mut right, None);
+        let latency = chain.latency();
+        assert_eq!(latency, latency_off() + least);
+        // The vocoder rebuilds unshifted sound almost exactly.
+        let settled = RATE as usize / 4;
+        let error: Vec<f32> = left[settled..]
+            .iter()
+            .zip(&input[settled - latency..])
+            .map(|(output, input)| output - input)
+            .collect();
+        let difference = power_db(&error) - power_db(&input);
+        assert!(difference < -25.0, "differs from the delayed input by {difference} dB");
+    }
 }
 
 fn latency_off() -> usize {
@@ -3496,6 +3510,11 @@ fn cpu_cost() {
         limited.limiter = (true, LimiterSettings { true_peak, ..LIMITER });
         println!("limiter, true peak {true_peak}: {:.2}%", percent(&limited));
     }
+    for shifting in SHIFTINGS {
+        let mut settings = all_off();
+        settings.layers[0].pitch = (true, shifter(shifting, &[(-2.0, 1.0)], 1.0));
+        println!("pitch {shifting:?}: {:.2}%", percent(&settings));
+    }
     for (name, kind) in [("Octaves", PitchKind::Octaves), ("Analog octaves", PitchKind::Analog)] {
         let mut settings = all_off();
         settings.layers[0].pitch = (true, octaves(kind, 0.5, 0.5, 1.0));
@@ -4113,7 +4132,7 @@ fn listeners_stay_in_time_wherever_they_sit() {
     for order in places {
         let mut settings = all_off();
         settings.layers[0].order = order;
-        settings.layers[0].pitch = (true, shifter(true, &[(0.0, 1.0)], 1.0));
+        settings.layers[0].pitch = (true, shifter(Shifting::Poly, &[(0.0, 1.0)], 1.0));
         settings.layers[0].swell = (true, SwellSettings { threshold_db: -50.0, attack_ms: 150.0 });
         let mut chain = Chain::new(RATE);
         let (mut left, mut right) = (input.clone(), input.clone());
@@ -4205,7 +4224,7 @@ fn plain_layer() -> LayerSettings {
 /// A layer that only delays the sound, by the Poly pitch shifter's frame.
 fn late_layer() -> LayerSettings {
     let mut layer = plain_layer();
-    layer.pitch = (true, shifter(true, &[(0.0, 1.0)], 0.0));
+    layer.pitch = (true, shifter(Shifting::Poly, &[(0.0, 1.0)], 0.0));
     layer
 }
 
@@ -4932,7 +4951,7 @@ fn copy(
 }
 
 fn poly_copy(after: Option<Stage>) -> copies::Placed {
-    copy(Stage::Pitch, after, || EffectSettings::Pitch(shifter(true, &[(0.0, 1.0)], 0.0)))
+    copy(Stage::Pitch, after, || EffectSettings::Pitch(shifter(Shifting::Poly, &[(0.0, 1.0)], 0.0)))
 }
 
 fn low_pass_copy(after: Option<Stage>, high_cut: f32) -> copies::Placed {
@@ -5001,7 +5020,7 @@ fn latencies_of_copies_add_up_and_layers_still_line_up() {
 /// What a Poly shifter adds to the latency.
 fn shifter_frame() -> usize {
     let mut settings = all_off();
-    settings.layers[0].pitch = (true, shifter(true, &[(0.0, 1.0)], 0.0));
+    settings.layers[0].pitch = (true, shifter(Shifting::Poly, &[(0.0, 1.0)], 0.0));
     let mut chain = Chain::new(RATE);
     chain.process(&settings, &mut [0.0; 64], &mut [0.0; 64], None);
     chain.latency() - latency_off()
@@ -5473,5 +5492,152 @@ fn clipping_effects_sound_the_same_in_mono_and_stereo() {
         let [_, expected] = run_stereo(settings, vec![0.0; right.len()], right.clone());
         let most = played.iter().zip(&expected).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(most < 1e-5, "case {index} is off by {most}");
+    }
+}
+
+/// How clean and how late the shifters are, on chords made up of their partials and on the takes in
+/// `EIGHTFOLD_AUDIO`, which are held against the same takes slowed down.
+#[test]
+#[ignore = "prints numbers"]
+fn pitch_report() {
+    let chord = |notes: &[f32], ratio: f32| -> Vec<f32> {
+        let mut sound = vec![0.0f32; 3 * RATE as usize];
+        for (string, hz) in notes.iter().enumerate() {
+            let start = (0.1 * RATE) as usize + 400 * string;
+            for harmonic in 1..=12 {
+                let h = harmonic as f32;
+                let f = hz * ratio * h;
+                for (i, x) in sound[start..].iter_mut().enumerate() {
+                    let t = i as f32 / RATE;
+                    let phase = (f64::from(f) * i as f64 / f64::from(RATE)).fract() as f32;
+                    *x += 0.05 / h * (-t * (0.4 + 0.15 * h)).exp() * (TAU * phase + h * h).sin();
+                }
+            }
+        }
+        sound
+    };
+    let e = [82.41, 123.47, 164.81, 207.65, 246.94, 329.63];
+    // C minor seventh, close together.
+    let tight = [130.81f32, 155.56, 196.0, 233.08];
+    let purity = |output: &[f32], notes: &[f32], ratio: f32| {
+        let from = (0.6 * RATE) as usize;
+        let window: Vec<f32> = output[from..from + 2 * RATE as usize]
+            .iter()
+            .enumerate()
+            .map(|(i, x)| x * (0.5 - 0.5 * (TAU * i as f32 / (2.0 * RATE)).cos()))
+            .collect();
+        let total: f32 = window.iter().map(|x| x * x).sum::<f32>() / window.len() as f32;
+        let mut bins = std::collections::BTreeSet::new();
+        for hz in notes {
+            for h in 1..=12 {
+                let bin = (hz * ratio * h as f32 * 2.0).round() as i32;
+                bins.extend(bin - 4..=bin + 4);
+            }
+        }
+        let wanted: f32 = bins
+            .iter()
+            .map(|bin| {
+                let (mut re, mut im) = (0.0f64, 0.0f64);
+                for (i, x) in window.iter().enumerate() {
+                    let phase = (f64::from(*bin) * i as f64 / window.len() as f64).fract();
+                    let (sin, cos) = (phase * std::f64::consts::TAU).sin_cos();
+                    re += f64::from(*x) * cos;
+                    im += f64::from(*x) * sin;
+                }
+                (2.0 * (re * re + im * im) / (window.len() as f64).powi(2)) as f32
+            })
+            .sum();
+        10.0 * (((total - wanted).max(1e-12)) / wanted).log10()
+    };
+    // When the sound first gets to half its loudness of the first 100 ms.
+    let onset = |output: &[f32]| {
+        let power: Vec<f32> = output.chunks(48).map(power_db).collect();
+        let most = power[100..220].iter().fold(-200.0f32, |a, b| a.max(*b));
+        power.iter().position(|x| *x > most - 6.0).unwrap_or(0) as f32 - 100.0
+    };
+    let takes = std::env::var("EIGHTFOLD_AUDIO").unwrap_or_default();
+    let show = |name: &str, play: &dyn Fn(Vec<f32>, f32) -> Vec<f32>| {
+        print!("{name:<18}");
+        for semitones in [-2.0f32, -5.0, 4.0] {
+            let ratio = (semitones / 12.0).exp2();
+            print!(" |");
+            for notes in [&e[..], &tight[..], &e[..1]] {
+                let output = play(chord(notes, 1.0), ratio);
+                print!(" {:>5.1}", purity(&output, notes, ratio));
+            }
+            let low = play(chord(&e[..1], 1.0), ratio);
+            print!(
+                " {:>3.0}ms {:>5.1}",
+                onset(&low),
+                power_db(&low) - power_db(&chord(&e[..1], ratio))
+            );
+        }
+        println!();
+        for path in takes.split(';').filter(|path| !path.is_empty()) {
+            let ratio = (-2.0f32 / 12.0).exp2();
+            let take = read_wav(path);
+            let output = play(take.clone(), ratio);
+            print!("   ");
+            // The take played slower has the right pitch, and at each moment the right spectrum.
+            let slowed: Vec<f32> = (0..(take.len() as f32 / ratio) as usize - 4)
+                .map(|i| {
+                    let at = i as f32 * ratio;
+                    let (whole, t) = (at as usize, at.fract());
+                    lerp(take[whole], take[whole + 1], t)
+                })
+                .collect();
+            for size in [8_192usize, 2_048] {
+                let fft = fft::Fft::new(size);
+                let spectrum = |sound: &[f32], centre: isize| -> Option<Vec<f32>> {
+                    let start = usize::try_from(centre - size as isize / 2).ok()?;
+                    let part = sound.get(start..start + size)?;
+                    let mut data: Vec<fft::Complex> = part
+                        .iter()
+                        .enumerate()
+                        .map(|(i, x)| {
+                            let w = 0.5 - 0.5 * (TAU * i as f32 / size as f32).cos();
+                            fft::Complex::new(w * x, 0.0)
+                        })
+                        .collect();
+                    fft.forward(&mut data);
+                    Some(data[..size / 8].iter().map(|x| x.norm()).collect())
+                };
+                let mut best = (f32::MAX, 0.0);
+                for late in (0..120).step_by(5) {
+                    let (mut wrong, mut all) = (0.0, 0.0);
+                    for at in (size..take.len()).step_by(size) {
+                        let shift = (late as f32 * 0.001 * RATE) as isize;
+                        let own = spectrum(&output, at as isize + shift);
+                        let truth = spectrum(&slowed, (at as f32 / ratio) as isize);
+                        let (Some(own), Some(truth)) = (own, truth) else { continue };
+                        for (own, truth) in own.iter().zip(&truth) {
+                            wrong += (own - truth).powi(2);
+                            all += truth.powi(2);
+                        }
+                    }
+                    let score = 10.0 * (wrong / all).log10();
+                    if score < best.0 {
+                        best = (score, late as f32);
+                    }
+                }
+                print!(" {:>5.1} dB at {:>3} ms", best.0, best.1);
+            }
+            let frames: Vec<Frame> = output.iter().map(|x| [*x; 2]).collect();
+            let stem = std::path::Path::new(path).file_stem().unwrap().to_str().unwrap();
+            println!("  | {stem}");
+            if let Ok(folder) = std::env::var("EIGHTFOLD_RENDER") {
+                let file = format!("{folder}/{stem} {name}.wav");
+                std::fs::write(file, crate::wav::write(48_000, &frames)).unwrap();
+            }
+        }
+    };
+    println!("for each interval: open E, C minor seventh, low E, delay, level");
+    for shifting in SHIFTINGS {
+        show(&format!("{shifting:?}"), &|input, ratio| {
+            let mut settings = all_off();
+            settings.layers[0].pitch =
+                (true, shifter(shifting, &[(12.0 * ratio.log2(), 1.0)], 1.0));
+            run(&settings, input)
+        });
     }
 }

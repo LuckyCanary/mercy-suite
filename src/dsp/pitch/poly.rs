@@ -5,24 +5,30 @@ use super::super::fft::{Complex, Fft};
 use super::{LATEST_SECONDS, VOICES};
 
 /// Long enough to tell apart the partials of the lowest guitar and bass notes, which needs bins
-/// narrower than 12 Hz. It is also the delay this mode adds.
+/// narrower than 12 Hz.
 const FRAME_SECONDS: f32 = 0.085;
 const OVERLAP: usize = 4;
+/// Fast looks as far back, but plays only the newest of each frame, this share of it.
+const FAST_SHARE: usize = 4;
 /// Bins this far below the loudest (-80 dB) can't be peaks.
 const FLOOR: f32 = 1e-4;
 
 /// Shifts chords as well as single notes, by moving every peak of the spectrum and the bins
 /// around it to the new frequency (Laroche and Dolson's phase-locked vocoder). Each peak keeps
 /// the phase relation to its neighbours, which keeps the sound from going hollow, and its phase
-/// turns at the new frequency from frame to frame. It needs a whole frame of sound before it can
-/// play any of it.
+/// turns at the new frequency from frame to frame. What it plays of a frame is as late as that is
+/// long.
 pub struct PhaseVocoder {
     size: usize,
     hop: usize,
     fft: Fft,
     window: Vec<f32>,
-    /// Undoes the transform's gain and the overlapping windows.
-    scale: f32,
+    /// How many of the newest samples of a frame are played, which is also the delay.
+    reach: usize,
+    /// The moment in the frame at which phases are measured: the middle of what is played.
+    centre: usize,
+    /// For what is played. Also undoes the transform's gain and the overlapping windows.
+    fades: Vec<f32>,
     input: [Vec<f32>; 2],
     /// Overlapping frames add up here until their sound is due. Longer than a frame, for voices
     /// that come later than the others.
@@ -50,17 +56,51 @@ pub struct PhaseVocoder {
 impl PhaseVocoder {
     pub fn new(sample_rate: f32) -> Self {
         let size = ((FRAME_SECONDS * sample_rate) as usize).next_power_of_two();
-        let hop = size / OVERLAP;
         let window: Vec<f32> =
             (0..size).map(|i| 0.5 - 0.5 * (TAU * i as f32 / size as f32).cos()).collect();
-        let overlap: f32 = (0..OVERLAP).map(|frame| window[frame * hop].powi(2)).sum();
+        let overlap: f32 = (0..OVERLAP).map(|frame| window[frame * size / OVERLAP].powi(2)).sum();
+        let scale = 1.0 / (size as f32 * overlap);
+        let fades = window.iter().map(|x| x * scale).collect();
+        Self::with(sample_rate, size, size / OVERLAP, window, fades)
+    }
+
+    /// Late by only a quarter of a frame. The window rises over most of the frame and falls at its
+    /// very end, so low notes are still told apart by what came before.
+    pub fn fast(sample_rate: f32) -> Self {
+        let size = ((FRAME_SECONDS * sample_rate) as usize).next_power_of_two();
+        let reach = size / FAST_SHARE;
+        let half = reach / 2;
+        let quarter = TAU / 4.0;
+        let window = (0..size)
+            .map(|i| {
+                if i < size - half {
+                    (quarter * (i as f32 + 0.5) / (size - half) as f32).sin().powi(2)
+                } else {
+                    (quarter * (size - i) as f32 / half as f32).sin()
+                }
+            })
+            .collect::<Vec<f32>>();
+        let scale = 2.0 / (OVERLAP * size) as f32;
+        let fades = (0..reach)
+            .map(|i| {
+                let hann = 0.5 - 0.5 * (TAU * i as f32 / reach as f32).cos();
+                // Both windows together make a round one, whose overlaps add up evenly.
+                scale * hann / window[size - reach + i]
+            })
+            .collect();
+        Self::with(sample_rate, size, reach / OVERLAP, window, fades)
+    }
+
+    fn with(sample_rate: f32, size: usize, hop: usize, window: Vec<f32>, fades: Vec<f32>) -> Self {
         let bins = size / 2 + 1;
         Self {
             size,
             hop,
             fft: Fft::new(size),
-            scale: 1.0 / (size as f32 * overlap),
             window,
+            reach: fades.len(),
+            centre: size - fades.len() / 2,
+            fades,
             input: std::array::from_fn(|_| vec![0.0; size]),
             output: std::array::from_fn(|_| {
                 vec![0.0; size + (LATEST_SECONDS * sample_rate) as usize + 1]
@@ -82,7 +122,7 @@ impl PhaseVocoder {
 
     /// In samples.
     pub fn latency(&self) -> usize {
-        self.size
+        self.reach
     }
 
     /// The voices together, each at its level on either side, a frame's length late and that many
@@ -138,7 +178,7 @@ impl PhaseVocoder {
             let at = (self.position + i) % size;
             // Turned by half a frame, so phases are measured at the frame's centre. Moving a peak
             // by a bin then leaves its phase alone.
-            self.buffer[(i + half) % size] = Complex::new(
+            self.buffer[(i + size - self.centre) % size] = Complex::new(
                 self.input[0][at] * self.window[i],
                 self.input[1][at] * self.window[i],
             );
@@ -224,10 +264,9 @@ impl PhaseVocoder {
             shifted.fill(Complex::ZERO);
         }
         self.fft.inverse(&mut self.buffer);
-        for i in 0..size {
-            let value = self.buffer[(i + half) % size];
+        for (i, gain) in self.fades.iter().enumerate() {
+            let value = self.buffer[(2 * size - self.reach + i - self.centre) % size];
             let at = (self.due + late + i) % self.output[0].len();
-            let gain = self.window[i] * self.scale;
             self.output[0][at] += value.re * gain;
             self.output[1][at] += value.im * gain;
         }

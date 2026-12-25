@@ -11,7 +11,7 @@ page. Three such chains, the layers, can play the same input side by side, each 
 effects, order, level and pan. A layer can also hold any number of copies of each effect, anywhere
 in it, which the Chain page adds. The vocoder
 talks with the voice on the sidechain input, which the compressor and the tremolo can react to as well. The pitch shifter's Poly mode delays the whole plugin
-by its 85 ms frame, and the swell by its 5 ms lookahead, and tells the host; faster layers wait for
+by its 85 ms frame, or by a quarter of it with Fast, and the swell by its 5 ms lookahead, and tells the host; faster layers wait for
 the slowest that is on, muted or not; the bypass path is delayed to match, and the swell, synth
 voice and vocoder listen as late as the sound that reaches them (`run_effects` in `layer.rs`).
 Copies that delay the sound add to that without a limit. The crate, the repository and the ids
@@ -88,8 +88,8 @@ changed.
     its knobs that follows the first, moved, for every block of 32 frames (`MovedEffect`), so a new
     knob or effect needs nothing extra. Without assignments none of this runs.
   - The sources hear the input without the delay of slower effects before the one they move: behind
-    a Poly pitch shifter they come its 85 ms early. Moving a switch that changes the latency (the
-    pitch shifter's Poly and On, the swell's On) makes the host adjust every time, so it isn't for
+    a Poly pitch shifter they come its delay early. Moving a switch that changes the latency (the
+    pitch shifter's Poly, Fast and On, the swell's On) makes the host adjust every time, so it isn't for
     LFOs.
 
 - Triggers: each layer has three (`dsp/triggers.rs`, `triggers.rs`, the Triggers page). Each waits
@@ -156,6 +156,12 @@ changed.
   know which string plays, so it goes by the lowest note: from the open B up all pairs are in unison,
   and with anything lower, low sound gets more octave and high sound more unison. Its octaves (`dsp/doubler.rs`) come from narrow bands
   (`dsp/bands.rs`), each turned twice as fast, because shifting by splicing warbles on chords. Sound above the reach of the pickup has to be made up, since the takes hold almost none.
+- Pitch's Fast looks at as long a frame as Poly but plays only the newest quarter of it, through
+  windows that rise slowly and fall quickly (`PhaseVocoder::fast`). `pitch_report` (run like
+  `drive_report`) compares shifted takes with the same takes slowed down, which have the right pitch
+  without any shifting: Fast is as close as Poly, 21 to 26 dB, where Mono gets 11 to 14 on chords.
+  On steady close low chords Poly is 4 to 15 dB cleaner, and on bass notes moved up too. A shorter frame blurs those completely, and
+  the bands of the octaves, turned by any other ratio, get only 6 to 9 dB on the takes.
 - Pitch's Octaves (`dsp/pitch/octaves.rs`) use the same bands, turned half and a quarter as
   fast. How wide the low bands are is a trade: at 10 Hz the octaves come 12 to 15 ms after the pick,
   and what isn't an octave of a note is 24 dB below them on an open E chord; at 15 Hz 7 to 10 ms and

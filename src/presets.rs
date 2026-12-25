@@ -1370,6 +1370,20 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        name: "Whole Step Down Live",
+        about: "Every string down 2, with hardly any delay.",
+        bank: Bank::Tunings,
+        values: &[
+            ("ps_on", 1.0),
+            ("ps_py", 1.0),
+            ("ps_qk", 1.0),
+            ("ps_st", -2.0),
+            ("ps_mx", 1.0),
+            ("dl_on", 0.0),
+            ("rv_on", 0.0),
+        ],
+    },
+    Preset {
         name: "Drop B (from Drop D)",
         about: "Every string down 3.",
         bank: Bank::Tunings,
@@ -2069,6 +2083,11 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
     ),
     (Stage::Pitch, "Analog Octaver", &[("ps_ty", 2.0)]),
     (Stage::Pitch, "Detune", &[("ps_st", 0.0), ("ps_fn", 12.0), ("ps_mx", 0.5)]),
+    (
+        Stage::Pitch,
+        "Tune Down 2 Live",
+        &[("ps_py", 1.0), ("ps_qk", 1.0), ("ps_st", -2.0), ("ps_mx", 1.0)],
+    ),
     (Stage::Pitch, "Tune Down 1", &[("ps_py", 1.0), ("ps_st", -1.0), ("ps_mx", 1.0)]),
     (Stage::Pitch, "Tune Down 2", &[("ps_py", 1.0), ("ps_st", -2.0), ("ps_mx", 1.0)]),
     (Stage::Pitch, "Tune Down 3", &[("ps_py", 1.0), ("ps_st", -3.0), ("ps_mx", 1.0)]),

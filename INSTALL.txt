@@ -102,7 +102,8 @@ USE
 - Pitch: Semitones moves the first voice. Voice 2 and Voice 3 add more notes
   at set intervals (Level 0 leaves them out) for harmonies. "Poly" shifts
   chords too, but delays the sound by 85 ms, which the DAW makes up for;
-  leave it off for single notes and bass lines, which then play at once.
+  "Fast" beside it brings that down to 21 ms for playing live. Leave both
+  off for single notes and bass lines, which then play at once.
 - Sequencer: steps a held note through a pattern in time
   with the song, such as an arpeggio, octaves or a trill. Rate is the
   length of each step, Glide slides between them. Single notes only.

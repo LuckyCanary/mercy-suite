@@ -1166,7 +1166,7 @@ fn every_effect_is_in_one_group_with_all_its_settings() {
             // The interval, while it doesn't follow the note.
             Stage::RingMod => 1,
             // The levels and the tone of the octaves.
-            Stage::Pitch => 4,
+            Stage::Pitch => 5,
             _ => 0,
         };
         assert_eq!(

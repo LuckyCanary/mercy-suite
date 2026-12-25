@@ -21,7 +21,7 @@ use crate::dsp::{
     MOST_ALIGN_MS, Mic, MicKind, ModulatorSettings, OctaveSettings, Order, PhaserKind,
     PhaserSettings, PitchKind, PitchSettings, Range, Restart, ReturnSettings, ReverbKind,
     ReverbSettings, RingModSettings, RingMode, RotarySettings, RotarySpeed, STEPS, Scale,
-    SequencerSettings, SplitSettings, Stage, Steps, SustainerSettings, SwellSettings,
+    SequencerSettings, Shifting, SplitSettings, Stage, Steps, SustainerSettings, SwellSettings,
     SynthVoiceSettings, TremoloKind, TremoloSettings, VocoderSettings, Voice, WahKind, WahMover,
     WahSettings, Wave, WidthKind, WidthSettings, convolver, on_heap,
 };
@@ -855,16 +855,16 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 88] = [
-    "cb_mt", "cb_di", "cb_m2", "cb_p2", "am_br", "tr_s", "sq_s", "sq_n", "cp_ky", "cp_hf", "tr_st",
-    "ly_lo", "ly_hi", "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl", "vc_fm", "ps_p1", "ps_p2",
-    "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn",
-    "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty",
-    "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc",
-    "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt",
-    "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty",
-    "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr",
-    "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 89] = [
+    "ps_qk", "cb_mt", "cb_di", "cb_m2", "cb_p2", "am_br", "tr_s", "sq_s", "sq_n", "cp_ky", "cp_hf",
+    "tr_st", "ly_lo", "ly_hi", "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl", "vc_fm", "ps_p1",
+    "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy", "ch_dv", "ch_lc",
+    "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr", "ch_ds", "ch_sp",
+    "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2",
+    "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty",
+    "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re",
+    "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm",
+    "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1453,6 +1453,8 @@ pub struct PitchParams {
     pub mix: FloatParam,
     #[id = "ps_py"]
     pub poly: BoolParam,
+    #[id = "ps_qk"]
+    pub fast: BoolParam,
     #[id = "ps_s2"]
     pub semitones_2: FloatParam,
     #[id = "ps_l2"]
@@ -3467,6 +3469,7 @@ impl EffectKnobs for PitchParams {
             .with_value_to_string(formatters::v2s_f32_rounded(0)),
             mix: percent(&name("Pitch Mix"), 0.5),
             poly: BoolParam::new(name("Pitch Poly"), false),
+            fast: BoolParam::new(name("Pitch Fast"), false),
             semitones_2: semitones(&name("Pitch Voice 2"), 7.0),
             level_2: percent(&name("Pitch Voice 2 Level"), 0.0),
             semitones_3: semitones(&name("Pitch Voice 3"), 12.0),
@@ -3496,7 +3499,11 @@ impl EffectKnobs for PitchParams {
                     dry: self.dry.value(),
                     tone_hz: self.tone.value(),
                 },
-                poly: self.poly.value(),
+                shifting: match (self.poly.value(), self.fast.value()) {
+                    (false, _) => Shifting::Mono,
+                    (true, false) => Shifting::Poly,
+                    (true, true) => Shifting::Fast,
+                },
                 voices: [
                     Voice {
                         semitones: self.semitones.value() + self.fine.value() / 100.0,

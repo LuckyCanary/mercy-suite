@@ -202,8 +202,8 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
     (
         Topic::Problems,
         "The sound feels late",
-        "Pitch with Poly on delays everything by 85 ms, and Swell by 5 ms. Switch Poly off for \
-         single notes. The rest is the buffer size of your audio interface, which you set in your \
+        "Pitch with Poly on delays everything by 85 ms, or by 21 ms with Fast on too, and Swell by \
+         5 ms. Switch Poly off for single notes. The rest is the buffer size of your audio interface, which you set in your \
          DAW.",
     ),
     (

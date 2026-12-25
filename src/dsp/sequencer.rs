@@ -1,5 +1,7 @@
 use super::Frame;
-use super::pitch::{OctaveSettings, PitchKind, PitchSettings, PitchShifter, VOICES, Voice};
+use super::pitch::{
+    OctaveSettings, PitchKind, PitchSettings, PitchShifter, Shifting, VOICES, Voice,
+};
 use super::slot::Effect;
 use super::tremolo::STEPS;
 
@@ -71,7 +73,7 @@ impl Effect for Sequencer {
         let pitch = PitchSettings {
             kind,
             octaves,
-            poly: false,
+            shifting: Shifting::Mono,
             voices,
             scale: None,
             loose: 0.0,

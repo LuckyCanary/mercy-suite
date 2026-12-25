@@ -630,7 +630,12 @@ const MORE: &[(&str, &str, &str)] = &[
     (
         "",
         "Poly",
-        "Without it chords warble, as it follows a single note. With it you feel the delay when playing live.",
+        "Without it chords warble, as it follows a single note. With it you feel the delay when playing live, unless Fast is on too.",
+    ),
+    (
+        "Pitch",
+        "Fast",
+        "Made for playing live in a lower tuning. Low, close chords and bass notes come out a little rougher, so switch it off for the final mix.",
     ),
     (
         "",
@@ -1096,6 +1101,7 @@ pub fn of(stage: Stage) -> &'static Help {
                     "Poly",
                     "Shifts chords too, but delays the sound by 85 ms. Leave it off for single notes.",
                 ),
+                ("Fast", "Brings the delay of Poly down to 21 ms."),
                 ("Semitones", "How far the first voice is shifted."),
                 ("Fine", "Fine tuning of the first voice, in hundredths of a semitone."),
                 ("Pan", "Where the first voice sits, from left to right."),

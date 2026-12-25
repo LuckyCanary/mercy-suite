@@ -354,9 +354,9 @@ fn pitch(p: &PitchParams) -> Face<'_> {
             .knob("Dry", &p.dry)
             .knob("Tone", &p.tone);
     }
-    Face::default()
-        .chip("Poly", &p.poly)
-        .knob("Type", &p.kind)
+    let face = Face::default().chip("Poly", &p.poly);
+    let face = if p.poly.value() { face.chip("Fast", &p.fast) } else { face };
+    face.knob("Type", &p.kind)
         .centred_knob("Semitones", &p.semitones)
         .centred_knob("Fine", &p.fine)
         .centred_knob("Pan", &p.pan)

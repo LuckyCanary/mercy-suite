@@ -84,7 +84,9 @@ pub use modulator::{
     ChorusKind, ChorusSettings, FlangerKind, FlangerSettings, ModulatorSettings, PhaserKind,
     PhaserSettings, RotarySettings, RotarySpeed,
 };
-pub use pitch::{AutotuneSettings, OctaveSettings, PitchKind, PitchSettings, Scale, Voice};
+pub use pitch::{
+    AutotuneSettings, OctaveSettings, PitchKind, PitchSettings, Scale, Shifting, Voice,
+};
 pub use response::{Audio, convolver};
 pub use reverb::{HIGHEST_CUT_HZ, ReverbKind, ReverbSettings};
 pub use ring_mod::{RingModSettings, RingMode};

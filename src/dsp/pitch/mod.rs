@@ -56,12 +56,23 @@ impl Voice {
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum PitchKind {
-    /// Copies at any interval, by `poly`, `voices`, `scale` and `mix`.
+    /// Copies at any interval, by `shifting`, `voices`, `scale` and `mix`.
     Shift,
     /// The octaves below chords as well as single notes, by `octaves`.
     Octaves,
     /// The octaves below single notes, as analog pedals make them, by `octaves`.
     Analog,
+}
+
+/// How copies at any interval are made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shifting {
+    /// Single notes, with no delay.
+    Mono,
+    /// Chords as well, a frame of sound late.
+    Poly,
+    /// Chords as well, a quarter of a frame late.
+    Fast,
 }
 
 /// The levels go from 0 to 1.
@@ -80,8 +91,7 @@ pub struct OctaveSettings {
 pub struct PitchSettings {
     pub kind: PitchKind,
     pub octaves: OctaveSettings,
-    /// Chords as well as single notes, a frame of sound late.
-    pub poly: bool,
+    pub shifting: Shifting,
     pub voices: [Voice; VOICES],
     /// Keeps the voices in a key: each interval is moved by a semitone where the note it lands
     /// on is outside the scale, as a player harmonising in that key would.
@@ -144,11 +154,13 @@ impl Scale {
 /// What plays, by its place in [`PitchShifter::modes`].
 const MONO: usize = 0;
 const POLY: usize = 1;
-const OCTAVES: usize = 2;
-const ANALOG: usize = 3;
+const FAST: usize = 2;
+const OCTAVES: usize = 3;
+const ANALOG: usize = 4;
+const MODES: usize = 5;
 
 /// Plays up to three shifted copies of the sound beside the original, or the octaves below it. Mono follows
-/// single notes with no delay; Poly also shifts chords, and delays the plugin by its frame.
+/// single notes with no delay; Poly and Fast also shift chords, and delay the plugin.
 pub struct PitchShifter {
     ratios: [Smooth; VOICES],
     levels: [[Smooth; 2]; VOICES],
@@ -156,12 +168,13 @@ pub struct PitchShifter {
     drift: [[f32; 2]; VOICES],
     mix: Smooth,
     /// How much of each is heard, so a change fades instead of clicking.
-    modes: [Fader; 4],
+    modes: [Fader; MODES],
     /// Whether each still holds sound from before it was last left, which it must forget.
-    stale: [bool; 4],
+    stale: [bool; MODES],
     splicer: Splicer,
     vocoder: PhaseVocoder,
-    /// The original sound, delayed as much as Poly's voices.
+    fast: PhaseVocoder,
+    /// The original sound, delayed as much as the voices of Poly or Fast.
     dry: [DelayLine; 2],
     octaves: Octaves,
     divider: Divider,
@@ -190,10 +203,11 @@ impl PitchShifter {
             drift: Default::default(),
             mix: Smooth::new(sample_rate, 20.0),
             modes: std::array::from_fn(|_| Fader::new(sample_rate)),
-            stale: [false; 4],
+            stale: [false; MODES],
             splicer: Splicer::new(sample_rate, Tracker::new(sample_rate)),
             dry: std::array::from_fn(|_| DelayLine::new(vocoder.latency())),
             vocoder,
+            fast: PhaseVocoder::fast(sample_rate),
             octaves: Octaves::new(sample_rate),
             divider: Divider::new(sample_rate),
             octave_levels: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
@@ -207,18 +221,17 @@ impl PitchShifter {
 
     /// Makes what is about to be heard forget the sound from before it was last left. Returns which
     /// of them are heard.
-    fn wake(&mut self) -> [bool; 4] {
+    fn wake(&mut self) -> [bool; MODES] {
         let heard = self.modes.each_ref().map(|mode| !mode.is_off());
+        if self.stale[POLY] && self.stale[FAST] && (heard[POLY] || heard[FAST]) {
+            self.dry.iter_mut().for_each(DelayLine::clear);
+        }
         for mode in 0..heard.len() {
             if heard[mode] && self.stale[mode] {
                 match mode {
                     MONO => self.splicer.reset(),
-                    POLY => {
-                        self.vocoder.reset();
-                        for line in &mut self.dry {
-                            line.clear();
-                        }
-                    }
+                    POLY => self.vocoder.reset(),
+                    FAST => self.fast.reset(),
                     OCTAVES => self.octaves.reset(),
                     _ => self.divider.reset(),
                 }
@@ -277,8 +290,11 @@ impl Effect for PitchShifter {
         self.loose.set(settings.loose);
         self.mix.set(settings.mix);
         let playing = match settings.kind {
-            PitchKind::Shift if settings.poly => POLY,
-            PitchKind::Shift => MONO,
+            PitchKind::Shift => match settings.shifting {
+                Shifting::Mono => MONO,
+                Shifting::Poly => POLY,
+                Shifting::Fast => FAST,
+            },
             PitchKind::Octaves => OCTAVES,
             PitchKind::Analog => ANALOG,
         };
@@ -322,16 +338,17 @@ impl Effect for PitchShifter {
                 let shifted = self.splicer.process(ratios, levels, late, input);
                 add(MONO, std::array::from_fn(|side| dry * input[side] + wet * shifted[side]));
             }
-            if heard[POLY] {
-                let shifted = self.vocoder.process(ratios, levels, late, input);
-                let late = self.vocoder.latency();
-                add(
-                    POLY,
-                    std::array::from_fn(|side| {
-                        self.dry[side].push(input[side]);
-                        dry * self.dry[side].read(late) + wet * shifted[side]
-                    }),
-                );
+            if heard[POLY] || heard[FAST] {
+                for (line, sample) in self.dry.iter_mut().zip(input) {
+                    line.push(sample);
+                }
+            }
+            for (mode, vocoder) in [(POLY, &mut self.vocoder), (FAST, &mut self.fast)] {
+                if heard[mode] {
+                    let shifted = vocoder.process(ratios, levels, late, input);
+                    let dries = self.dry.each_ref().map(|line| line.read(vocoder.latency()));
+                    add(mode, std::array::from_fn(|side| dry * dries[side] + wet * shifted[side]));
+                }
             }
             if heard[OCTAVES] || heard[ANALOG] {
                 let mono = 0.5 * (input[0] + input[1]);
@@ -365,11 +382,15 @@ impl Effect for PitchShifter {
             mode.reset();
         }
         self.tone.reset();
-        self.stale = [true; 4];
+        self.stale = [true; MODES];
     }
 
     fn latency(&self, settings: &PitchSettings) -> usize {
-        if settings.kind == PitchKind::Shift && settings.poly { self.vocoder.latency() } else { 0 }
+        match (settings.kind, settings.shifting) {
+            (PitchKind::Shift, Shifting::Poly) => self.vocoder.latency(),
+            (PitchKind::Shift, Shifting::Fast) => self.fast.latency(),
+            _ => 0,
+        }
     }
 
     fn longest_latency(&self) -> usize {
