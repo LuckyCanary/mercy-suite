@@ -20,6 +20,7 @@ mod ranges;
 mod spectrum;
 mod squeeze;
 mod steps;
+pub mod takes;
 #[cfg(test)]
 mod tests;
 mod theme;

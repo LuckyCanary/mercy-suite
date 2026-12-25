@@ -1,7 +1,6 @@
 //! The looper, in place of a page.
 
-use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use egui::{Align2, Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
@@ -9,7 +8,7 @@ use super::controls::{Control, KNOB_SIZE, Kind, Notes, Origin, Panel};
 use super::files::Picker;
 use super::{help, theme};
 use crate::dsp::looper::{Command, LONGEST_SECONDS, LoopControl, State};
-use crate::files::Status;
+use crate::files::{self, Status};
 use crate::params::LooperParams;
 use crate::pedal::Press;
 use crate::wav;
@@ -47,8 +46,8 @@ impl Saver {
         let Some(copy) = params.control.take_copy() else { return false };
         self.is_waiting = false;
         let saved = copy.map_err(str::to_owned).and_then(|(sample_rate, frames)| {
-            let folder = folder().ok_or("There is no folder for music")?;
-            save(&folder, &wav::write(sample_rate as u32, &frames))
+            let folder = files::music_folder().ok_or("There is no folder for music")?;
+            files::save_new(&folder, "Loop", &wav::write(sample_rate as u32, &frames))
                 .map_err(|error| format!("Can't save in {}: {error}", folder.display()))
         });
         match saved {
@@ -66,32 +65,12 @@ impl Saver {
     }
 }
 
-/// Where loops are saved.
-fn folder() -> Option<PathBuf> {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-    Some(Path::new(&home).join("Music").join("Mercy Suite"))
-}
-
 /// Has a file chosen, from where loops are saved at first.
 pub fn pick(picker: &mut Picker, params: &LooperParams) {
-    if let Some(folder) = folder().filter(|folder| folder.is_dir()) {
+    if let Some(folder) = files::music_folder().filter(|folder| folder.is_dir()) {
         picker.start_in(folder);
     }
     picker.open(params.file.clone(), "Loop".to_owned());
-}
-
-/// Writes the first file whose name is free.
-fn save(folder: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(folder)?;
-    let mut number = 1;
-    loop {
-        let path = folder.join(format!("Loop {number}.wav"));
-        match std::fs::File::create_new(&path) {
-            Ok(mut file) => return file.write_all(bytes).map(|()| path),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
-            Err(error) => return Err(error),
-        }
-    }
 }
 
 /// The way in, in the header. It fills up as the loop goes around.
@@ -314,20 +293,4 @@ fn draw_wave(ui: &Ui, rect: Rect, control: &LoopControl, color: Color32) {
         format!("{:.1} / {:.1} s", sight.position, if is_open { sight.position } else { length });
     let place = rect.right_bottom() - vec2(6.0, 4.0);
     painter.text(place, Align2::RIGHT_BOTTOM, text, theme::small(), theme::TEXT_WEAK);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_saved_loop_never_replaces_another() {
-        let folder = std::env::temp_dir().join(format!("eightfold loops {}", std::process::id()));
-        let first = save(&folder, b"one").unwrap();
-        let second = save(&folder, b"two").unwrap();
-        assert_ne!(first, second);
-        assert_eq!(std::fs::read(first).unwrap(), b"one");
-        assert_eq!(std::fs::read(second).unwrap(), b"two");
-        std::fs::remove_dir_all(folder).unwrap();
-    }
 }

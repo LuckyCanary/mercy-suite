@@ -1,6 +1,7 @@
 //! Runs the window without a display.
 
 mod canvas;
+mod takes;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};

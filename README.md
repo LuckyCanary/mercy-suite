@@ -111,9 +111,17 @@ changed.
   is all that tells a tempo from its double. Without a steady beat it says nothing and the project's
   tempo stays. `tempo_report` (run like `drive_report`) prints what it finds in takes.
 
-- `takes.rs` is the engine of a note editor for recorded takes, only built for tests so far: it finds
-  the notes, and moves each, its drift and its vibrato through the pitch shifter. `takes_report`
-  (run like `drive_report`, with `EIGHTFOLD_RENDER` for a folder) tunes takes with it.
+- Mercy Notes (`takes/`, its window in `editor/takes.rs`) is a second plugin in the same file, with an
+  id of its own. It records what the track plays, finds the notes and plays the take with the changed
+  ones in place of the track, at the same place in the song. Hosts give plugins no recorded sound
+  without ARA, which the framework doesn't have, so the take has to be played through once.
+  - The sound is saved as a WAV file in `Music\Mercy Suite\Takes`. Projects keep its path, where in the
+    song it starts, and the notes themselves rather than only the changes, so a better detector never
+    moves the changes of an old project to other notes.
+  - It knows the whole take, so it shifts without delay (`takes/shift.rs`), unlike the effects that
+    play live. Only stretches with changes are worked out (`Patch`); the rest is the recording itself.
+  - `takes_report` (run like `drive_report`, with `EIGHTFOLD_RENDER` for a folder) tunes takes with it,
+    and `draw_takes` draws its window like `draw_pages`.
 
 - Pedals (`pedal.rs`): hosts can only teach a pedal what is a parameter, so the looper's buttons and
   the arrows between sounds are parameters too, which act as they go on. A right click on one of

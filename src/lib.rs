@@ -8,7 +8,6 @@ mod modulation;
 mod params;
 mod pedal;
 mod presets;
-#[cfg(test)]
 mod takes;
 mod triggers;
 mod wav;
@@ -28,6 +27,7 @@ use editor::{EightfoldEditor, Meters};
 use guard::Guard;
 use params::EightfoldParams;
 use pedal::{Press, Presses};
+use takes::MercyNotes;
 
 const DEFAULT_TEMPO: f64 = 120.0;
 /// The tempo of the playing is worked out a little with every so many samples.
@@ -342,8 +342,8 @@ impl Vst3Plugin for Eightfold {
     ];
 }
 
-nice_export_clap!(Eightfold);
-nice_export_vst3!(Eightfold);
+nice_export_clap!(Eightfold, MercyNotes);
+nice_export_vst3!(Eightfold, MercyNotes);
 
 #[cfg(test)]
 mod tests {

@@ -2,12 +2,12 @@
 //! presets keep their paths.
 
 use std::collections::BTreeMap;
-use std::io::Read;
-use std::path::Path;
+use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 /// More than any file there is a use for: the longest loop at 192 kHz takes 184 MB.
-const LARGEST: u64 = 256 << 20;
+pub const LARGEST: u64 = 256 << 20;
 
 /// Builds what is in the file for a sample rate and sends it to the effect, or takes away what it
 /// has if there is no file or it can't be used.
@@ -167,6 +167,26 @@ pub fn read(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Where loops and takes are saved.
+pub fn music_folder() -> Option<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+    Some(Path::new(&home).join("Music").join("Mercy Suite"))
+}
+
+/// Writes the first file whose name is free.
+pub fn save_new(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(folder)?;
+    let mut number = 1;
+    loop {
+        let path = folder.join(format!("{name} {number}.wav"));
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => return file.write_all(bytes).map(|()| path),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// One line per file, the slot's id and the path. Versions that know no files take these lines
 /// for settings whose value they can't read, and skip them.
 pub fn write<'a>(slots: impl IntoIterator<Item = &'a FileSlot>) -> String {
@@ -195,6 +215,17 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+
+    #[test]
+    fn a_saved_recording_never_replaces_another() {
+        let folder = std::env::temp_dir().join(format!("eightfold loops {}", std::process::id()));
+        let first = save_new(&folder, "Loop", b"one").unwrap();
+        let second = save_new(&folder, "Loop", b"two").unwrap();
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(first).unwrap(), b"one");
+        assert_eq!(std::fs::read(second).unwrap(), b"two");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn what_was_chosen_last_arrives_last() {

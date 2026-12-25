@@ -50,7 +50,7 @@ mod swell;
 mod synth_voice;
 pub mod tempo;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
 mod tremolo;
 pub mod triggers;
 pub mod tuner;
@@ -78,7 +78,7 @@ pub use drive::{DriveKind, DriveSettings};
 pub use eq::{Bell, Cut, EqSettings};
 pub use gate::GateSettings;
 pub use glitch::{GlitchMode, GlitchSettings};
-pub use handover::Handover;
+pub use handover::{Handover, Received, Shared};
 pub use layer::{Cycles, LayerSettings, Reduction};
 pub use limiter::LimiterSettings;
 pub use modulator::{
@@ -86,7 +86,7 @@ pub use modulator::{
     PhaserSettings, RotarySettings, RotarySpeed,
 };
 pub use pitch::{
-    AutotuneSettings, OctaveSettings, PitchKind, PitchSettings, Scale, Shifting, Voice,
+    AutotuneSettings, OctaveSettings, PitchKind, PitchSettings, Scale, Shifting, Voice, sung_pitch,
 };
 pub use response::{Audio, convolver};
 pub use reverb::{HIGHEST_CUT_HZ, ReverbKind, ReverbSettings};

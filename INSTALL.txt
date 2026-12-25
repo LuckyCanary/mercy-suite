@@ -234,5 +234,21 @@ USE
 - The sounds in Instruments and Synths play single notes
   through the synth voice.
 
+MERCY NOTES
+The same file holds a second plugin, "Mercy Notes", which fixes single notes of
+a recorded part: vocals, leads or bass, one note at a time, no chords.
+1. Put it first on the track that has the recording.
+2. Click "Record", play the song from where the part starts, and stop it after
+   the end. Every note is now a block. The track plays the take from here on.
+3. Drag a block to another pitch, or double-click it to put it in tune. Hold
+   Shift for fine steps, Ctrl-click to choose several. Without any chosen, the
+   buttons and sliders change all notes.
+- Drift is how far a note wanders, Vibrato how much it shakes. 100% is as
+  played.
+- "Hear original" plays the track as it is, for comparing.
+- Takes are saved in Music\Mercy Suite\Takes and come back with the project, so
+  keep those files. If you move or cut the recording in the song, record the
+  take again: it stays where it was.
+
 UNINSTALL
 Delete the "Mercy Suite.vst3" folder again.

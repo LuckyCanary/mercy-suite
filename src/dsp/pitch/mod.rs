@@ -4,6 +4,7 @@ mod mono;
 mod octaves;
 mod poly;
 pub(super) mod tracker;
+mod whole;
 
 use std::f32::consts::{FRAC_PI_4, SQRT_2, TAU};
 
@@ -18,6 +19,7 @@ use mono::Splicer;
 use octaves::Octaves;
 use poly::PhaseVocoder;
 use tracker::Tracker;
+pub use whole::sung_pitch;
 
 /// The shifted copies played together, for harmonies and organ stops.
 pub const VOICES: usize = 3;

@@ -334,7 +334,7 @@ impl TunerPage {
     }
 }
 
-fn note_name(note: i32) -> String {
+pub fn note_name(note: i32) -> String {
     let (name, octave, _) = self::note(note as f32);
     format!("{name}{octave}")
 }
