@@ -557,6 +557,86 @@ fn wah_passes_its_band_and_follows_the_playing() {
     assert!(level_at_high(0.5) - level_at_high(0.003) > 12.0, "doesn't open when played harder");
 }
 
+/// A filter that stays where it is.
+fn still(kind: WahKind, hz: f32, resonance: f32, drive_db: f32) -> Settings {
+    let mut settings = all_off();
+    settings.layers[0].wah = (
+        true,
+        WahSettings {
+            kind,
+            steep: false,
+            wave: 0.0,
+            drive_db,
+            mover: WahMover::Position(0.0),
+            attack_ms: 4.0,
+            release_ms: 80.0,
+            rate_hz: 1.0,
+            sensitivity: 0.5,
+            low_hz: hz,
+            high_hz: hz,
+            resonance,
+            mix: 1.0,
+        },
+    );
+    settings
+}
+
+fn quietly(gain: f32, input: Vec<f32>) -> Vec<f32> {
+    input.into_iter().map(|x| gain * x).collect()
+}
+
+#[test]
+fn the_ladder_is_steep_and_resonates_where_it_is_set() {
+    let level = |resonance: f32, hz: f32| {
+        let input = quietly(0.01, sine(hz, 1.0));
+        tone_db(&run(&still(WahKind::Ladder, 1_000.0, resonance, 0.0), input), hz) + 40.0
+    };
+    assert_near(level(0.5, 100.0), 0.0, 0.5, "lows");
+    // 24 dB per octave well above.
+    assert_near(level(0.5, 4_000.0) - level(0.5, 8_000.0), 24.0, 2.0, "slope");
+    let around = [700.0, 1_000.0, 1_400.0].map(|hz| level(8.0, hz));
+    assert!(around[1] > around[0] + 3.0 && around[1] > around[2] + 3.0, "{around:?}");
+    assert!(around[1] > level(8.0, 100.0) + 15.0, "peak");
+}
+
+#[test]
+fn driving_the_ladder_tames_its_resonance() {
+    let peak = |gain: f32| {
+        let input = quietly(gain, sine(1_000.0, 1.0));
+        tone_db(&run(&still(WahKind::Ladder, 1_000.0, 8.0, 12.0), input), 1_000.0)
+            - gain_to_db(gain)
+    };
+    assert!(peak(0.003) > peak(0.3) + 12.0, "{} and {}", peak(0.003), peak(0.3));
+}
+
+#[test]
+fn driven_filters_stay_clear_of_aliasing() {
+    for kind in [WahKind::Ladder, WahKind::LowPass] {
+        let input = quietly(0.3, sine(5_000.0, 1.0));
+        let output = run(&still(kind, 12_000.0, 3.0, 15.0), input);
+        let loudest = tone_db(&output, 5_000.0);
+        for hz in [1_000.0, 2_000.0, 3_000.0, 7_000.0, 8_000.0] {
+            let alias = tone_db(&output, hz) - loudest;
+            assert!(alias < -30.0, "{}: {alias} dB at {hz} Hz", kind as u8);
+        }
+    }
+}
+
+#[test]
+fn the_ladder_stays_bounded_however_it_is_swept() {
+    let mut settings = still(WahKind::Ladder, 60.0, 10.0, 24.0);
+    let wah = &mut settings.layers[0].wah.1;
+    (wah.high_hz, wah.rate_hz, wah.mover) = (16_000.0, 12.0, WahMover::Sweep);
+    let output = run(&settings, noise(7, 96_000));
+    let peak = output.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!(peak < 6.0, "peaks at {peak}");
+    // And it falls silent once the sound ends.
+    let mut input = noise(7, 24_000);
+    input.resize(96_000, 0.0);
+    let output = run(&settings, input);
+    assert!(power_db(&output[80_000..]) < -80.0, "sings on");
+}
+
 const DRIVES: [DriveKind; 11] = [
     DriveKind::Overdrive,
     DriveKind::Distortion,

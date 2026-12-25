@@ -22,6 +22,7 @@ mod fft;
 mod gate;
 mod glitch;
 mod handover;
+mod ladder;
 mod layer;
 mod limiter;
 pub mod loudness;

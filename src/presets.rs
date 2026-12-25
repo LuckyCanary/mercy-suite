@@ -1589,6 +1589,25 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
     (Stage::Wah, "Slow Sweep", &[("wh_rt", 0.4)]),
     (Stage::Wah, "Medium Sweep", &[("wh_rt", 1.8)]),
     (Stage::Wah, "Fast Sweep", &[("wh_rt", 4.9)]),
+    (
+        Stage::Wah,
+        "Squelch",
+        &[
+            ("wh_ty", 4.0),
+            ("wh_ev", 1.0),
+            ("wh_sn", 0.6),
+            ("wh_lo", 180.0),
+            ("wh_hi", 3_200.0),
+            ("wh_rs", 7.0),
+            ("wh_dr", 9.0),
+            ("wh_re", 180.0),
+        ],
+    ),
+    (
+        Stage::Wah,
+        "Analog Sweep",
+        &[("wh_ty", 4.0), ("wh_rt", 0.15), ("wh_lo", 250.0), ("wh_hi", 4_000.0), ("wh_rs", 4.0)],
+    ),
     (Stage::Wah, "Fixed Wah", &[("wh_lo", 1_000.0), ("wh_hi", 1_000.0), ("wh_rs", 4.0)]),
     (
         Stage::Wah,

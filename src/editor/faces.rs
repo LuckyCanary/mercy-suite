@@ -243,7 +243,7 @@ fn wah(p: &WahParams) -> Face<'_> {
             face = face.chip("Down", &p.down);
         }
     }
-    if p.kind.value() != WahType::Pedal {
+    if !matches!(p.kind.value(), WahType::Pedal | WahType::Ladder) {
         face = face.chip("24 dB", &p.steep);
     }
     face = face.chip("Sync", &p.sync).knob("Type", &p.kind);

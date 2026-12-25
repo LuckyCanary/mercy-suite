@@ -300,7 +300,7 @@ const MORE: &[(&str, &str, &str)] = &[
     (
         "Wah",
         "Type",
-        "Pedal is full at the heel and sharp at the toe, and keeps some of the lows, so notes don't get thin. Low-pass is a synthesizer's filter and keeps all of them.",
+        "Pedal is full at the heel and sharp at the toe, and keeps some of the lows, so notes don't get thin. Low-pass keeps all of them. Synth ladder clips inside the filter: turn up Resonance and Drive for a squelch that bites.",
     ),
     ("Wah", "Down", "Every pick starts dark and opens up as the note fades."),
     ("Wah", "Attack", "Short quacks on every pick. Longer opens after it, more like a foot would."),
@@ -917,7 +917,7 @@ pub fn of(stage: Stage) -> &'static Help {
                 ("Position", "Where the pedal is, from heel to toe."),
                 (
                     "Type",
-                    "What gets through: a band, the changing peak of a wah pedal, lows or highs.",
+                    "What gets through: a band, the changing peak of a wah pedal, lows or highs. Synth ladder also lets lows through, and growls.",
                 ),
                 ("24 dB", "Cuts twice as steeply."),
                 ("Sync", "Times the sweep or the wave to the song."),

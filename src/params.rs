@@ -2280,6 +2280,9 @@ pub enum WahType {
     #[id = "hp"]
     #[name = "High-pass"]
     HighPass,
+    #[id = "lad"]
+    #[name = "Synth ladder"]
+    Ladder,
 }
 
 impl WahType {
@@ -2289,6 +2292,7 @@ impl WahType {
             Self::Pedal => WahKind::Pedal,
             Self::LowPass => WahKind::LowPass,
             Self::HighPass => WahKind::HighPass,
+            Self::Ladder => WahKind::Ladder,
         }
     }
 }

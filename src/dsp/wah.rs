@@ -1,9 +1,11 @@
 use std::f32::consts::TAU;
 
+use super::ladder::Ladder;
+use super::shaper::{Curve, Shape};
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
-use super::{Frame, db_to_gain, gain_to_db, keep, lerp};
+use super::{BLOCK, Frame, db_to_gain, gain_to_db, keep, lerp};
 
 /// What a pedal does to the resonance and the level of the peak from heel to toe, and how much of
 /// the lows it lets through. Set by hand after the way such pedals are described.
@@ -27,6 +29,8 @@ pub enum WahKind {
     Pedal,
     LowPass,
     HighPass,
+    /// A synthesizer's low-pass that clips inside its loop, 24 dB an octave.
+    Ladder,
 }
 
 impl WahKind {
@@ -93,6 +97,10 @@ pub struct Wah {
     first: Glide,
     second: Glide,
     filters: [[Svf; 2]; 2],
+    curves: [Curve; 2],
+    ladder: Ladder,
+    /// How much of the ladder is heard.
+    ladder_share: Smooth,
 }
 
 impl Wah {
@@ -116,6 +124,9 @@ impl Wah {
             first: Glide::default(),
             second: Glide::default(),
             filters: Default::default(),
+            curves: Default::default(),
+            ladder: Ladder::new(sample_rate),
+            ladder_share: smooth(),
         }
     }
 }
@@ -179,7 +190,7 @@ impl Effect for Wah {
             WahKind::Band | WahKind::Pedal => {
                 Coefficients::band_and_lows(self.sample_rate, hz, q, lows)
             }
-            WahKind::LowPass => Coefficients::low_pass(self.sample_rate, hz, q),
+            WahKind::LowPass | WahKind::Ladder => Coefficients::low_pass(self.sample_rate, hz, q),
             WahKind::HighPass => Coefficients::high_pass(self.sample_rate, hz, q),
         };
         // Steep, the first stage stays flat so the resonance comes from the second alone.
@@ -192,7 +203,19 @@ impl Effect for Wah {
         let mut peak = self.peak.replace(target).unwrap_or(target);
         let step = (target - peak) / count as f32;
 
-        for frame in frames {
+        let is_ladder = settings.kind == WahKind::Ladder;
+        self.ladder_share.set(if is_ladder { 1.0 } else { 0.0 });
+        let mut laddered = [[0.0; 2]; BLOCK];
+        let plays_ladder = is_ladder || !self.ladder_share.is_settled();
+        if plays_ladder {
+            laddered[..count].copy_from_slice(frames);
+            let drive = db_to_gain(settings.drive_db);
+            self.ladder.process(hz, resonance, drive, &mut laddered[..count]);
+        } else {
+            self.ladder.reset();
+        }
+
+        for (frame, laddered) in frames.iter_mut().zip(laddered) {
             let first = self.first.next();
             let second = self.second.next();
             let drive = self.drive.next();
@@ -202,16 +225,21 @@ impl Effect for Wah {
             let makeup = 1.0 / drive.sqrt();
             let mix = self.mix.next();
             peak += step;
-            for (sample, [one, two]) in frame.iter_mut().zip(&mut self.filters) {
+            let ladder_share = self.ladder_share.next();
+            let sides = self.filters.iter_mut().zip(&mut self.curves).zip(laddered);
+            for (sample, (([one, two], curve), laddered)) in frame.iter_mut().zip(sides) {
                 let mut input = *sample;
                 if driven > 0.0 {
-                    input = lerp(input, (drive * input).tanh() * makeup, driven);
+                    let pressed = drive * input;
+                    let clipped = pressed + curve.added(Shape::Soft, pressed);
+                    input = lerp(input, clipped * makeup, driven);
                 }
                 let mut filtered = one.process(&first, input);
                 if steep > 0.0 {
                     filtered = lerp(filtered, two.process(&second, filtered), steep);
                 }
-                *sample = lerp(*sample, peak * filtered, mix);
+                let wet = lerp(peak * filtered, laddered, ladder_share);
+                *sample = lerp(*sample, wet, mix);
             }
         }
     }
@@ -229,6 +257,7 @@ impl Effect for Wah {
             &mut self.drive,
             &mut self.driven,
             &mut self.mix,
+            &mut self.ladder_share,
         ] {
             smooth.reset();
         }
@@ -236,6 +265,8 @@ impl Effect for Wah {
         self.first.reset();
         self.second.reset();
         self.filters = Default::default();
+        self.curves = Default::default();
+        self.ladder.reset();
     }
 
     fn align(&mut self, phase: f32) {
