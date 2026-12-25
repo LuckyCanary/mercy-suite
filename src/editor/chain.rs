@@ -136,6 +136,62 @@ impl Chain {
         self.inside[layer] = None;
     }
 
+    /// The effects of one kind in the layer, in playing order.
+    fn all_of(params: &EightfoldParams, layer: usize, stage: Stage) -> Vec<Link> {
+        let mut links = Self::shown(params, layer);
+        links.retain(|link| link.stage() == stage);
+        links
+    }
+
+    /// The one that is selected, or else the first.
+    pub fn next_of(&self, params: &EightfoldParams, layer: usize, stage: Stage) -> Option<Link> {
+        let links = Self::all_of(params, layer, stage);
+        let is_selected = |link: &&Link| self.is_selected(layer, link);
+        links.iter().find(is_selected).or(links.first()).cloned()
+    }
+
+    fn is_selected(&self, layer: usize, link: &Link) -> bool {
+        matches!(&self.selected[layer], Some(Selected::Link(selected)) if selected == link)
+    }
+
+    pub fn shows(&self, layer: usize, stage: Stage) -> bool {
+        matches!(&self.selected[layer], Some(Selected::Link(link)) if link.stage() == stage)
+    }
+
+    pub fn shows_limiter(&self, layer: usize) -> bool {
+        self.selected[layer] == Some(Selected::Limiter)
+    }
+
+    pub fn go_to_limiter(&mut self, layer: usize) {
+        self.selected[layer] = Some(Selected::Limiter);
+    }
+
+    /// Selects an effect wherever it is in the layer. If it shows already, `goes_on` to the next of
+    /// its kind. One that is missing is added where it is by default.
+    pub fn go_to(&mut self, hand: Hand, layer: usize, stage: Stage, goes_on: bool, bars: &Bars) {
+        let params = hand.params;
+        let links = Self::all_of(params, layer, stage);
+        if links.is_empty() {
+            let rank = |stage: Stage| Stage::ALL.iter().position(|other| *other == stage);
+            let shown = level(params, layer, &Self::shown(params, layer), None);
+            let behind = shown.iter().position(|link| rank(link.stage()) > rank(stage));
+            if bars.has_room_for(params, cost::of_stage(stage)) {
+                let to = behind.unwrap_or(shown.len());
+                self.inside[layer] = None;
+                self.act(hand, layer, &shown, Action::Add(stage, to));
+            }
+            return;
+        }
+        let place = links.iter().position(|link| self.is_selected(layer, link));
+        let next = place.map_or(0, |place| (place + usize::from(goes_on)) % links.len());
+        let link = links[next].clone();
+        // Those on the path of a split show with the whole layer.
+        let holder = params.subchain_with(layer, &link).map(|subchain| subchain.holder);
+        self.inside[layer] = holder.filter(|holder| holder.stage() != Stage::Split);
+        self.selected[layer] = Some(Selected::Link(link));
+        self.reveals = true;
+    }
+
     /// Takes the first effects out of the chain that a new sound for the layer doesn't use.
     pub fn keep_only(&mut self, params: &EightfoldParams, layer: usize, used: &[Stage]) {
         self.leaving[layer].clear();
@@ -1071,7 +1127,7 @@ fn draw_mix(ui: &Ui, hand: Hand, area: Rect, layer: usize, holder: &Link) {
     panel.slider(setting.id().with("subchain"), place, control, MIX);
 }
 
-fn color_of(stage: Stage) -> Color32 {
+pub fn color_of(stage: Stage) -> Color32 {
     let group = Group::ALL.into_iter().find(|group| group.stages().contains(&stage));
     group.map_or(theme::ACCENT, Group::color)
 }

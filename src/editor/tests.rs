@@ -3,6 +3,7 @@
 mod canvas;
 mod catch;
 mod mix;
+mod shortcuts;
 mod start;
 mod takes;
 mod timing;
@@ -90,6 +91,8 @@ impl Window {
             start: Default::default(),
             loop_saver: Default::default(),
             loops: false,
+            shows_tracks: false,
+            tracks: MixTable::new(Arc::default(), Box::leak(Box::default())),
             page: Page::default(),
             chain: Chain::default(),
             notes: Notes::default(),
@@ -153,7 +156,7 @@ impl Window {
 
     /// Where the tiles are.
     fn chain_area(&self) -> Rect {
-        let top = MARGIN + HEADER_HEIGHT + LAYERS_HEIGHT + GAP + 34.0;
+        let top = MARGIN + HEADER_HEIGHT + STRIPS_HEIGHT + GAP + 34.0;
         Rect::from_min_size(pos2(MARGIN + 246.0, top), vec2(880.0, 206.0))
     }
 
@@ -169,7 +172,9 @@ impl Window {
     fn entry(&mut self, name: &str) -> Pos2 {
         let texts = self.texts();
         // The last, as some groups are called like one of their effects.
-        let found = texts.iter().rfind(|(text, at)| text == name && at.right() < 246.0);
+        let top = MARGIN + HEADER_HEIGHT + STRIPS_HEIGHT;
+        let is_listed = |at: &Rect| at.right() < 246.0 && at.top() > top;
+        let found = texts.iter().rfind(|(text, at)| text == name && is_listed(at));
         found.unwrap_or_else(|| panic!("no entry {name}")).1.center()
     }
 
@@ -349,9 +354,9 @@ fn clicking_a_tab_shows_its_page() {
         |window: &mut Window, text: &str| window.texts().iter().any(|(found, _)| found == text);
     window.show(Page::Levels);
     assert!(has(&mut window, "Trim"));
-    assert!(!has(&mut window, "Reverb"));
+    assert!(!has(&mut window, "Tremolo"));
     window.show(Page::Chain);
-    assert!(has(&mut window, "Reverb"));
+    assert!(has(&mut window, "Tremolo"));
     assert!(!has(&mut window, "Trim"));
     assert!(window.requests().is_empty(), "switching pages changes no setting");
 }
@@ -890,7 +895,7 @@ fn drawing_on_an_lfo_turns_its_shape_into_a_curve() {
     let steps = |window: &Window| window.editor.params.layers[0].sources.lfo1.steps();
     let sine = steps(&window);
     // On the last bar of the first card, near the top.
-    window.click(pos2(309.0, 168.0));
+    window.click(pos2(309.0, 168.0 + STRIPS_HEIGHT - LAYERS_HEIGHT));
     assert_eq!(shape(&window), "Drawn curve");
     let drawn = steps(&window);
     assert!(drawn[15] > 0.5, "{drawn:?}");

@@ -21,6 +21,11 @@ USE
 - On a new track the plugin opens with three steps: set the gain by playing, tune,
   and click a sound. It remembers your gain from the last track. "Skip" goes
   straight to the chain, and "Never show this" does so on every new track.
+- The strip below the layers leads to the core settings from anywhere: Gain, Gate, EQ,
+  Comp, Drive, Amp, Cab, Mod, Delay, Reverb, Limiter and Tracks. A light there switches
+  the effect without leaving the page. A plus means the effect isn't in the chain yet,
+  and a click adds it where it usually goes. Click again to go on to the next one of the
+  same kind. Tracks shows the levels of all tracks, as Mercy Mix does.
 - The line at the bottom explains whatever the mouse rests on.
 - The Chain tab shows the effects in use, in the order the sound runs through
   them. Click one in the list on the left to add it behind the selected one,

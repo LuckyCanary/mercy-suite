@@ -22,6 +22,7 @@ use crate::mix::{
 
 pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(760.0, 460.0);
 const MARGIN: f32 = 12.0;
+pub const TABLE_WIDTH: f32 = WINDOW_SIZE.width - 2.0 * MARGIN;
 const ROW_HEIGHT: f32 = 40.0;
 /// Where the columns of a row start: name, role, loudness, peak and level.
 const COLUMNS: [f32; 5] = [12.0, 206.0, 300.0, 440.0, 526.0];
@@ -32,14 +33,21 @@ const LOUDEST_DB: f32 = -6.0;
 
 pub struct MixEditor {
     params: Arc<MixParams>,
-    tracks: &'static Tracks,
+    table: MixTable,
     notes: Notes,
+    last_edit: i32,
+    host: Option<GuiContext>,
+}
+
+/// All tracks with their levels, wherever it is shown.
+pub struct MixTable {
+    /// The one that shows it.
+    own: Arc<Track>,
+    tracks: &'static Tracks,
     /// The levels before the last change of all, by the numbers of the tracks.
     before: Vec<(u64, f32)>,
     /// The track being renamed and what was typed.
     renaming: Option<(u64, String)>,
-    last_edit: i32,
-    host: Option<GuiContext>,
 }
 
 pub fn create(
@@ -88,15 +96,8 @@ impl NiceEguiApp for MixEditor {
 
 impl MixEditor {
     pub fn new(params: Arc<MixParams>, tracks: &'static Tracks) -> Self {
-        Self {
-            params,
-            tracks,
-            notes: Notes::default(),
-            before: Vec::new(),
-            renaming: None,
-            last_edit: 0,
-            host: None,
-        }
+        let table = MixTable::new(params.track.clone(), tracks);
+        Self { params, table, notes: Notes::default(), last_edit: 0, host: None }
     }
 
     /// Lets the host know that the project changed.
@@ -114,12 +115,28 @@ impl MixEditor {
     }
 
     pub fn draw(&mut self, ui: &mut Ui, host: &GuiContext) {
-        let tracks = self.tracks.all();
         let window = Rect::from_min_size(Pos2::ZERO, vec2(WINDOW_SIZE.width, WINDOW_SIZE.height));
         ui.painter().rect_filled(window, 0.0, theme::BACKGROUND);
         let inner = window.shrink(MARGIN);
-        let title = inner.left_top() + vec2(0.0, 16.0);
-        ui.painter().text(title, Align2::LEFT_CENTER, "Mercy Mix", theme::title(), theme::TEXT);
+        if self.table.draw(ui, inner, "Mercy Mix") {
+            self.mark_edit(host);
+        }
+        let size = Rect::from_min_max(inner.max - vec2(70.0, 18.0), inner.max);
+        zoom::draw(ui, &self.notes, size);
+    }
+}
+
+impl MixTable {
+    pub fn new(own: Arc<Track>, tracks: &'static Tracks) -> Self {
+        Self { own, tracks, before: Vec::new(), renaming: None }
+    }
+
+    /// Returns whether something was changed that the project keeps.
+    pub fn draw(&mut self, ui: &mut Ui, inner: Rect, title: &str) -> bool {
+        let tracks = self.tracks.all();
+        let mut is_edited = false;
+        let place = inner.left_top() + vec2(0.0, 16.0);
+        ui.painter().text(place, Align2::LEFT_CENTER, title, theme::title(), theme::TEXT);
 
         let button = |right: f32, width: f32| {
             Rect::from_min_size(pos2(inner.right() - right, inner.top() + 2.0), vec2(width, 28.0))
@@ -140,7 +157,7 @@ impl MixEditor {
                     track.set_level(level);
                 }
             }
-            self.mark_edit(host);
+            is_edited = true;
         }
         if text_button(ui, button(240.0, 100.0), Id::unique("mix undo"), "Undo balance").clicked()
             && !self.before.is_empty()
@@ -152,7 +169,7 @@ impl MixEditor {
                     track.set_level(level);
                 }
             }
-            self.mark_edit(host);
+            is_edited = true;
         }
         if text_button(ui, button(132.0, 132.0), Id::unique("mix again"), "Measure again").clicked()
         {
@@ -170,7 +187,7 @@ impl MixEditor {
             pos2(inner.left(), heads + 14.0),
             pos2(inner.right(), inner.bottom() - 30.0),
         );
-        let is_edited = ui
+        is_edited |= ui
             .scope_builder(
                 UiBuilder::new().max_rect(list).layout(Layout::top_down(Align::Min)),
                 |ui| {
@@ -190,23 +207,19 @@ impl MixEditor {
                 },
             )
             .inner;
-        if is_edited {
-            self.mark_edit(host);
-        }
 
         let named: Vec<_> =
             tracks.iter().map(|track| (track.name(), track.level_db(), track.measured())).collect();
         let place = inner.left_bottom() - vec2(0.0, 16.0);
         cut_text(ui, place, inner.width() - 90.0, &advice(&named), theme::TEXT);
-        let size = Rect::from_min_max(inner.max - vec2(70.0, 18.0), inner.max);
-        zoom::draw(ui, &self.notes, size);
+        is_edited
     }
 
     /// Returns whether something was changed that the project keeps.
     fn draw_track(&mut self, ui: &mut Ui, row: Rect, track: &Arc<Track>) -> bool {
         let mut is_edited = false;
         let number = track.number();
-        let is_own = Arc::ptr_eq(track, &self.params.track);
+        let is_own = Arc::ptr_eq(track, &self.own);
         let measured = track.measured();
         ui.painter().rect_filled(row, 6.0, theme::CARD);
         if is_own {

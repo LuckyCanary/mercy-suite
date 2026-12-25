@@ -18,6 +18,7 @@ mod meters;
 pub mod mix;
 mod modulation;
 mod ranges;
+mod shortcuts;
 mod spectrum;
 mod squeeze;
 mod start;
@@ -51,18 +52,20 @@ use crate::dsp::modulation::Source;
 use crate::dsp::triggers::OnLayer;
 use crate::dsp::{LAYERS, Stage};
 use crate::library::{self, Library, Sound};
+use crate::mix::Tracks;
 use crate::modulation::source_name;
 use crate::params::{EightfoldParams, LayerParams, Link};
 use crate::pedal::Press;
 use browser::{Browser, EffectMenus, Request};
 use cards::{CARD_HEIGHT, Card};
-use chain::Chain;
+use chain::{Chain, color_of};
 use compare::Compare;
 use controls::{Control, Hand, Kind, Notes, Origin, Panel, arrow, cut_text, text_button};
 use files::Picker;
 use guide::Guide;
 use meters::Bars;
 pub use meters::Meters;
+use mix::MixTable;
 use start::Wish;
 use timing::TimingPage;
 use tuner::{Needle, TunerPage};
@@ -72,6 +75,8 @@ const GAP: f32 = 10.0;
 const HEADER_HEIGHT: f32 = 40.0;
 /// The strip with every layer's place in the mix, below the header.
 const LAYERS_HEIGHT: f32 = 34.0;
+/// With the shortcuts below it.
+const STRIPS_HEIGHT: f32 = LAYERS_HEIGHT + GAP / 2.0 + shortcuts::HEIGHT;
 /// Explains what the pointer rests on, below the page.
 const FOOTER_HEIGHT: f32 = 24.0;
 const ROW_WIDTH: f32 = 1120.0;
@@ -84,7 +89,7 @@ const TAB_SPACE: f32 = 16.0;
 
 pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(
     2.0 * MARGIN + ROW_WIDTH,
-    MARGIN + HEADER_HEIGHT + LAYERS_HEIGHT + GAP + PAGE_HEIGHT + GAP + FOOTER_HEIGHT,
+    MARGIN + HEADER_HEIGHT + STRIPS_HEIGHT + GAP + PAGE_HEIGHT + GAP + FOOTER_HEIGHT,
 );
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -243,6 +248,9 @@ pub struct EightfoldEditor {
     loop_saver: looper::Saver,
     /// Whether the looper is in place of a page.
     loops: bool,
+    /// Whether the mix between tracks is.
+    shows_tracks: bool,
+    tracks: MixTable,
     page: Page,
     chain: Chain,
     notes: Notes,
@@ -267,6 +275,7 @@ pub fn create(
     state: Arc<EguiEditorState>,
     repaint: RepaintNotifier,
 ) -> Option<EguiEditor<EightfoldEditor>> {
+    let track = params.track.clone();
     let editor = EightfoldEditor {
         params,
         meters,
@@ -277,6 +286,8 @@ pub fn create(
         start: start::StartPage::default(),
         loop_saver: looper::Saver::default(),
         loops: false,
+        shows_tracks: false,
+        tracks: MixTable::new(track, Tracks::shared()),
         page: Page::default(),
         chain: Chain::default(),
         notes: Notes::default(),
@@ -368,6 +379,8 @@ impl EightfoldEditor {
         // The browser and the guide cover the page, and a note is hard to miss while they do.
         self.tuner.is_open &= !self.browser.is_open && !self.guide.is_open;
         self.loops &= !self.browser.is_open && !self.guide.is_open && !self.tuner.is_open;
+        self.shows_tracks &= !self.browser.is_open && !self.guide.is_open;
+        self.shows_tracks &= !self.tuner.is_open && !self.loops;
         self.meters.silence(self.tuner.is_muting());
         let is_timing = self.tuner.is_open && self.tuner.shows_timing;
         self.meters.timing.want(is_timing);
@@ -387,8 +400,7 @@ impl EightfoldEditor {
         if self.bars.are_moving() || self.needle.is_showing() {
             ui.request_repaint();
         }
-        let covered =
-            self.browser.is_open || self.guide.is_open || self.tuner.is_open || self.loops;
+        let covered = self.is_covered();
         let shows_sources = matches!(self.page, Page::Motion | Page::Triggers) && !covered;
         self.meters.watch(shows_sources.then_some(self.layer));
         if covered {
@@ -404,7 +416,7 @@ impl EightfoldEditor {
         let strip = window.min + vec2(MARGIN, MARGIN + HEADER_HEIGHT);
         self.draw_layers(ui, host, strip);
 
-        let top_left = strip + vec2(0.0, LAYERS_HEIGHT + GAP);
+        let top_left = strip + vec2(0.0, STRIPS_HEIGHT + GAP);
         let request = if self.guide.is_open {
             if let Some(wish) = manual::draw(ui, &mut self.guide, top_left) {
                 self.guide.grant(wish);
@@ -449,6 +461,9 @@ impl EightfoldEditor {
                 }
             }
             None
+        } else if self.shows_tracks {
+            self.draw_tracks(ui, host, Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT)));
+            None
         } else if self.is_starting() {
             let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
             let hand = Hand { host, params: &self.params, notes: &self.notes, for_copy: false };
@@ -466,6 +481,7 @@ impl EightfoldEditor {
         if let Some(hint) = self.guide.hint() {
             self.notes.hint.set(hint);
         }
+        self.draw_shortcuts(ui, host, strip + vec2(0.0, LAYERS_HEIGHT + GAP / 2.0));
         self.draw_footer(ui, host, top_left + vec2(0.0, PAGE_HEIGHT + GAP / 2.0));
         // It looks at the whole window, and may turn to another page.
         let mut guide = std::mem::take(&mut self.guide);
@@ -473,6 +489,12 @@ impl EightfoldEditor {
         self.guide = guide;
         self.handle(request, host);
         self.meters.compare(self.compare.playing(self.layer));
+    }
+
+    /// Whether something shows in place of the page.
+    fn is_covered(&self) -> bool {
+        let is_open = self.browser.is_open || self.guide.is_open || self.tuner.is_open;
+        is_open || self.loops || self.shows_tracks
     }
 
     /// Whether the first page shows in place of the chain.
@@ -506,6 +528,7 @@ impl EightfoldEditor {
         self.browser.is_open = false;
         self.tuner.is_open = false;
         self.loops = false;
+        self.shows_tracks = false;
         self.picker.close();
         self.chain.leave_subchain(self.layer);
     }
@@ -973,10 +996,10 @@ impl EightfoldEditor {
                 self.guide.is_open = false;
                 self.tuner.is_open = false;
                 self.loops = false;
+                self.shows_tracks = false;
                 self.picker.close();
             }
-            let covered =
-                self.browser.is_open || self.guide.is_open || self.tuner.is_open || self.loops;
+            let covered = self.is_covered();
             let selected = self.page == page && !covered;
             if selected || response.hovered() {
                 ui.painter().rect_filled(tab, 6.0, theme::CARD);
