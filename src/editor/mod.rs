@@ -23,6 +23,7 @@ mod spectrum;
 mod squeeze;
 mod start;
 mod steps;
+mod tab_page;
 pub mod takes;
 #[cfg(test)]
 mod tests;
@@ -68,6 +69,7 @@ use meters::Bars;
 pub use meters::Meters;
 use mix::MixTable;
 use start::Wish;
+use tab_page::TabPage;
 use timing::TimingPage;
 use tuner::{Needle, TunerPage};
 
@@ -247,6 +249,7 @@ pub struct EightfoldEditor {
     needle: Needle,
     tuner: TunerPage,
     timing: TimingPage,
+    tab: TabPage,
     start: start::StartPage,
     loop_saver: looper::Saver,
     /// Whether the looper is in place of a page.
@@ -286,6 +289,7 @@ pub fn create(
         needle: Needle::default(),
         tuner: TunerPage::default(),
         timing: TimingPage::default(),
+        tab: TabPage::default(),
         start: start::StartPage::default(),
         loop_saver: looper::Saver::default(),
         loops: false,
@@ -323,6 +327,7 @@ impl NiceEguiApp for EightfoldEditor {
         self.guide.load();
         self.tuner.load();
         self.timing.load();
+        self.tab.load();
         self.start.load();
         self.browser.load();
         Ok(())
@@ -384,6 +389,9 @@ impl EightfoldEditor {
         self.loops &= !self.browser.is_open && !self.guide.is_open && !self.tuner.is_open;
         self.shows_tracks &= !self.browser.is_open && !self.guide.is_open;
         self.shows_tracks &= !self.tuner.is_open && !self.loops;
+        self.tab.is_open &= !self.browser.is_open && !self.guide.is_open && !self.shows_tracks;
+        self.tab.is_open &= !self.tuner.is_open && !self.loops;
+        self.meters.timing.delay_ms.store(self.timing.delay_ms.unwrap_or(0.0), Ordering::Relaxed);
         self.meters.silence(self.tuner.is_muting());
         let is_timing = self.tuner.is_open && self.tuner.shows_timing;
         self.meters.timing.want(is_timing);
@@ -471,6 +479,14 @@ impl EightfoldEditor {
                 self.draw_catch(ui, host, catch);
             }
             None
+        } else if self.tab.is_open {
+            let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
+            let tuning = self.tuner.instrument();
+            let wish = self.tab.draw(ui, &self.notes, &self.meters, tuning, page);
+            if let Some(tab_page::Wish::Tuning(index)) = wish {
+                self.tuner.choose_instrument(index);
+            }
+            None
         } else if self.shows_tracks {
             self.draw_tracks(ui, host, Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT)));
             None
@@ -504,7 +520,7 @@ impl EightfoldEditor {
     /// Whether something shows in place of the page.
     fn is_covered(&self) -> bool {
         let is_open = self.browser.is_open || self.guide.is_open || self.tuner.is_open;
-        is_open || self.loops || self.shows_tracks
+        is_open || self.loops || self.shows_tracks || self.tab.is_open
     }
 
     /// Whether the first page shows in place of the chain.
@@ -539,6 +555,7 @@ impl EightfoldEditor {
         self.tuner.is_open = false;
         self.loops = false;
         self.shows_tracks = false;
+        self.tab.is_open = false;
         self.picker.close();
         self.chain.leave_subchain(self.layer);
     }
@@ -739,14 +756,17 @@ impl EightfoldEditor {
         std::thread::spawn(move || control.ask());
     }
 
-    fn write_tab(&self, jam: &std::path::Path, meter: Option<Meter>) {
-        let (control, jam) = (self.params.catch.clone(), jam.to_owned());
-        let strings = self.tuner.strings();
-        std::thread::spawn(move || control.write_tab(&jam, meter, strings));
+    /// Makes the tab of a jam, on the page for tabs.
+    fn write_tab(&mut self, jam: &std::path::Path, meter: Option<Meter>) {
+        self.go_to(self.page);
+        self.guide.is_open = false;
+        self.tab.is_open = true;
+        let (meters, jam) = (self.meters.clone(), jam.to_owned());
+        std::thread::spawn(move || meters.tab.open_jam(&jam, meter));
     }
 
     /// Saves what was just played, with all there is to choose about it in sight.
-    fn draw_catch(&self, ui: &Ui, host: &GuiContext, rect: Rect) {
+    fn draw_catch(&mut self, ui: &Ui, host: &GuiContext, rect: Rect) {
         let control = &self.params.catch;
         let painter = ui.painter();
         painter.rect_filled(rect, theme::CORNER, theme::CARD);
@@ -798,9 +818,10 @@ impl EightfoldEditor {
         cut_text(ui, pos2(left + x, rect.top() + 13.0), room, &title, theme::TEXT_WEAK);
         if let (Some(file), Some(jam)) = (file, &last) {
             let response =
-                text_button(ui, place(x, 120.0), egui::Id::unique("jam tab"), "Write tab");
-            let hint = "Writes its single notes as tab for the tuning chosen in the tuner.";
-            self.notes.point(&response, Kind::Button, "Write tab", hint);
+                text_button(ui, place(x, 120.0), egui::Id::unique("jam tab"), "Make tab");
+            let hint =
+                "Shows its single notes as tab. The rhythm only fits if you played to the tempo.";
+            self.notes.point(&response, Kind::Button, "Make tab", hint);
             if response.clicked() {
                 self.write_tab(file, jam.jam.flatten());
             }
@@ -820,7 +841,7 @@ impl EightfoldEditor {
     }
 
     /// Says what became of a catch, with buttons for what comes next.
-    fn draw_catch_news(&self, ui: &Ui, rect: Rect, news: News) {
+    fn draw_catch_news(&mut self, ui: &Ui, rect: Rect, news: News) {
         let mut right = rect.right();
         let mut button = |name: &'static str, hint: &'static str| {
             let place =
@@ -835,9 +856,10 @@ impl EightfoldEditor {
             if button("Show file", hint) {
                 crate::files::reveal(file);
             }
-            let hint = "Writes its single notes as tab for the tuning chosen in the tuner.";
+            let hint =
+                "Shows its single notes as tab. The rhythm only fits if you played to the tempo.";
             if let Some(meter) = news.jam
-                && button("Tab", hint)
+                && button("Make tab", hint)
             {
                 self.write_tab(file, meter);
             }
@@ -1093,6 +1115,7 @@ impl EightfoldEditor {
                 self.tuner.is_open = false;
                 self.loops = false;
                 self.shows_tracks = false;
+                self.tab.is_open = false;
                 self.picker.close();
             }
             let covered = self.is_covered();

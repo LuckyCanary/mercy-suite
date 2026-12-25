@@ -22,7 +22,7 @@ USE
   and click a sound. It remembers your gain from the last track. "Skip" goes
   straight to the chain, and "Never show this" does so on every new track.
 - The strip below the layers leads to the core settings from anywhere: Gain, Gate, EQ,
-  Comp, Drive, Amp, Cab, Mod, Delay, Reverb, Limiter and Tracks. A light there switches
+  Comp, Drive, Amp, Cab, Mod, Delay, Reverb, Limiter, Tab and Tracks. A light there switches
   the effect without leaving the page. A plus means the effect isn't in the chain yet,
   and a click adds it where it usually goes. Click again to go on to the next one of the
   same kind. Tracks shows the levels of all tracks, as Mercy Mix does.
@@ -238,9 +238,12 @@ USE
   their names, in Music\Mercy Suite\Jams. "Rec" at the top has a button for the plain
   guitar only, and the last jam with its tab and files. Then it starts over, so nothing is saved twice. For a
   pedal, right-click it.
-  For a minute "Tab" then writes the single notes of the jam as tab, for the tuning
-  you chose in the tuner. "Show file" opens the folder, to drag the jam into Reaper or
-  the tab into Guitar Pro. Its rhythm only fits if you played to the project's tempo.
+  For a minute "Make tab" then shows the single notes of the jam as tab, and "Show
+  file" opens the folder. Its rhythm only fits if you played to the project's tempo.
+- "Tab" in the strip records a riff as tab. Choose your tuning, click Record, wait for
+  four clicks and play single notes to them, then click Stop. The tab shows up on the
+  page, and "Open in Guitar Pro" takes it there. If your DAW plays, its song leads
+  instead of the clicks. Set zero on the Timing page makes the rhythm more exact.
 - After you record a take in your DAW, the line at the bottom tells you if something was
   wrong with it, and when: the input clipped, was too quiet or noisy, or a
   string slipped out of tune. It says nothing when all is well. Click it to hide it.

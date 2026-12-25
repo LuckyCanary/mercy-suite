@@ -24,7 +24,7 @@ mod eq;
 pub mod fft;
 mod gate;
 mod glitch;
-mod handover;
+pub mod handover;
 mod ladder;
 mod layer;
 mod lift;

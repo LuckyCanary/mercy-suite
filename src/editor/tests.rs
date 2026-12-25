@@ -5,6 +5,7 @@ mod catch;
 mod mix;
 mod shortcuts;
 mod start;
+mod tab_page;
 mod takes;
 mod timing;
 
@@ -88,6 +89,7 @@ impl Window {
             needle: Needle::default(),
             tuner: tuner::TunerPage::default(),
             timing: TimingPage::default(),
+            tab: TabPage::default(),
             start: Default::default(),
             loop_saver: Default::default(),
             loops: false,

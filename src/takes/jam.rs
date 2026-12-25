@@ -1,10 +1,10 @@
 //! Tab of a jam that was caught, which knows its tempo but not where its beats are.
 
 use std::f64::consts::TAU;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{Grid, Note, STEP, Take, tab};
-use crate::{files, wav};
+use crate::wav;
 
 /// The tempo and time signature it was played to.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,12 +29,8 @@ fn find_grid(notes: &[Note], meter: Meter) -> Option<Grid> {
     Grid::new(meter.tempo, (-first - late).rem_euclid(bar), meter.count, meter.unit)
 }
 
-/// Writes the tab beside the jam, and says what came of it.
-pub fn write_tab(
-    jam: &Path,
-    meter: Option<Meter>,
-    strings: &[i32],
-) -> Result<(PathBuf, String), String> {
+/// The notes of a jam and where they are in the bars.
+pub fn find_notes(jam: &Path, meter: Option<Meter>) -> Result<(Vec<Note>, Grid), String> {
     let bytes = std::fs::read(jam).map_err(|error| format!("Can't read the jam: {error}"))?;
     let sound = wav::read(&bytes)?;
     let notes = Take::new(sound.frames, sound.sample_rate).find_notes();
@@ -43,17 +39,7 @@ pub fn write_tab(
     }
     let meter = meter.unwrap_or(Meter { tempo: 120.0, count: 4, unit: 4 });
     let grid = find_grid(&notes, meter).ok_or("This tempo or time can't be written down.")?;
-    let (xml, missing) = tab::music_xml(&notes, &grid, strings);
-    let folder = jam.parent().ok_or("There is no folder for it")?;
-    let name = format!("{} tab", jam.file_stem().unwrap_or_default().to_string_lossy());
-    let path = files::save_new(folder, &name, "musicxml", xml.as_bytes())
-        .map_err(|error| format!("Can't save in {}: {error}", folder.display()))?;
-    let file = path.file_name().unwrap_or_default().to_string_lossy();
-    let text = match missing {
-        0 => format!("Tab of {} notes: {file}", notes.len()),
-        _ => format!("Tab: {file}. {missing} notes don't fit the tuning."),
-    };
-    Ok((path, text))
+    Ok((notes, grid))
 }
 
 #[cfg(test)]
@@ -79,7 +65,7 @@ mod tests {
     }
 
     #[test]
-    fn a_jam_becomes_a_tab_beside_it() {
+    fn a_jam_becomes_a_tab() {
         let folder = std::env::temp_dir().join(format!("mercy jam tab {}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let rate = 44_100.0;
@@ -94,17 +80,16 @@ mod tests {
         }
         let jam = folder.join("Jam 120 BPM 1.wav");
         std::fs::write(&jam, wav::write(rate as u32, &frames)).unwrap();
-        let strings = [40, 45, 50, 55, 59, 64];
-        let (path, text) = write_tab(&jam, Some(METER), &strings).unwrap();
-        assert!(path.ends_with("Jam 120 BPM 1 tab 1.musicxml"), "{}", path.display());
-        assert!(text.contains("8 notes"), "{text}");
-        let xml = std::fs::read_to_string(path).unwrap();
+        let (notes, grid) = find_notes(&jam, Some(METER)).unwrap();
+        assert_eq!(notes.len(), 8);
+        let (xml, missing) = tab::music_xml(&notes, &grid, &[40, 45, 50, 55, 59, 64]);
+        assert_eq!(missing, 0);
         // Two bars of quarters, of which the last ends with the sound.
         assert_eq!(xml.matches("<measure ").count(), 2, "{xml}");
         assert_eq!(xml.matches("<duration>12</duration>").count(), 7, "{xml}");
         assert_eq!(xml.matches("<fret>").count(), 8, "{xml}");
         std::fs::write(&jam, wav::write(rate as u32, &vec![[0.0; 2]; 44_100])).unwrap();
-        assert!(write_tab(&jam, None, &strings).unwrap_err().contains("No single notes"));
+        assert!(find_notes(&jam, None).unwrap_err().contains("No single notes"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -118,12 +103,10 @@ mod tests {
             let jam = folder.join(Path::new(path).file_name().unwrap());
             std::fs::copy(path, &jam).unwrap();
             let started = std::time::Instant::now();
-            let written = write_tab(&jam, Some(METER), &[40, 45, 50, 55, 59, 64]);
-            println!(
-                "{:.1} s: {:?}",
-                started.elapsed().as_secs_f32(),
-                written.map(|(_, text)| text)
-            );
+            let (notes, grid) = find_notes(&jam, Some(METER)).unwrap();
+            let (xml, _) = tab::music_xml(&notes, &grid, &[40, 45, 50, 55, 59, 64]);
+            std::fs::write(jam.with_extension("musicxml"), xml).unwrap();
+            println!("{:.1} s: {} notes", started.elapsed().as_secs_f32(), notes.len());
         }
     }
 }

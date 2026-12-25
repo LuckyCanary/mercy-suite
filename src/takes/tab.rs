@@ -192,6 +192,50 @@ fn find_frets(pitches: &[i32], strings: &[i32]) -> Vec<Option<(usize, i32)>> {
     found
 }
 
+/// A note of a tab, in ticks from the start of the bar it is counted from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SheetNote {
+    pub from: i32,
+    pub to: i32,
+    /// The string, counted from the lowest, and the fret. None if the instrument doesn't have it.
+    pub place: Option<(usize, i32)>,
+}
+
+/// A tab to be drawn, with the same notes as the one for other programs.
+#[derive(Clone, Debug)]
+pub struct Sheet {
+    /// Ticks in a quarter note, a beat and a bar.
+    pub quarter: i32,
+    pub beat: i32,
+    pub bar: i32,
+    /// From the first bar with a note.
+    pub notes: Vec<SheetNote>,
+    pub bars: i32,
+}
+
+impl Sheet {
+    pub fn new(notes: &[Note], grid: &Grid, strings: &[i32]) -> Self {
+        let written = write_down(notes, grid);
+        let pitches: Vec<i32> = written.iter().map(|note| note.pitch).collect();
+        let frets = find_frets(&pitches, strings);
+        let bar = grid.bar();
+        let first = written.first().map_or(0, |note| note.from.div_euclid(bar) * bar);
+        let last = written.last().map_or(bar, |note| note.to - first);
+        let notes = written.iter().zip(frets).map(|(note, place)| SheetNote {
+            from: note.from - first,
+            to: note.to - first,
+            place,
+        });
+        Self {
+            quarter: QUARTER,
+            beat: 4 * QUARTER / grid.unit,
+            bar,
+            notes: notes.collect(),
+            bars: (last + bar - 1) / bar,
+        }
+    }
+}
+
 /// The parts of a stretch that can be written as one note each: whole beats together, and what is
 /// left of others by itself.
 fn pieces(from: i32, to: i32) -> Vec<(i32, i32)> {

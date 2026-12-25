@@ -1,7 +1,7 @@
 //! Always remembers the last minutes that were played, so that an idea isn't lost because nothing
 //! was recording.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -10,7 +10,7 @@ use nice_plug::prelude::AtomicF32;
 
 use super::handover::Shared;
 use super::{Frame, db_to_gain};
-use crate::takes::jam::{self, Meter};
+use crate::takes::jam::Meter;
 use crate::{files, library, wav};
 
 pub const LONGEST_SECONDS: f32 = 120.0;
@@ -215,17 +215,6 @@ impl CatchControl {
     pub fn count_in(&self, count: Option<i32>, unit: Option<i32>) {
         self.count.store(count.unwrap_or(4), Ordering::Relaxed);
         self.unit.store(unit.unwrap_or(4), Ordering::Relaxed);
-    }
-
-    /// Writes a jam as tab for these strings. Takes a while, so not for the window's thread.
-    pub fn write_tab(&self, jam: &Path, meter: Option<Meter>, strings: &[i32]) {
-        let _active = self.at_work();
-        self.tell("Finding the notes...".to_owned());
-        match jam::write_tab(jam, meter, strings) {
-            Ok((file, text)) => self.show(News { text, file: Some(file), jam: None }),
-            // The jam is still there.
-            Err(text) => self.show(News { text, file: Some(jam.to_owned()), jam: None }),
-        }
     }
 
     /// To be held while working on another thread than the host's.

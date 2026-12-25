@@ -192,6 +192,25 @@ pub fn save_new(
     }
 }
 
+/// Opens a tab in Guitar Pro, or else in whatever opens such files.
+pub fn open_tab(path: &Path) {
+    let guitar_pro = ["8", "7"].into_iter().find_map(|version| {
+        let folders = ["ProgramFiles", "ProgramFiles(x86)"].into_iter();
+        let mut programs = folders.filter_map(std::env::var_os).map(|folder| {
+            Path::new(&folder).join(format!("Arobas Music/Guitar Pro {version}/GuitarPro.exe"))
+        });
+        programs.find(|program| program.is_file())
+    });
+    let program = guitar_pro.unwrap_or_else(|| {
+        PathBuf::from(match () {
+            () if cfg!(windows) => "explorer.exe",
+            () if cfg!(target_os = "macos") => "open",
+            () => "xdg-open",
+        })
+    });
+    let _ = std::process::Command::new(program).arg(path).spawn();
+}
+
 /// Shows a file in its folder, from where it can be dragged into other programs.
 pub fn reveal(path: &Path) {
     #[cfg(windows)]

@@ -14,6 +14,7 @@ use crate::dsp::triggers::{Sight, TRIGGERS};
 use crate::dsp::{LAYERS, Reduction, Stage, gain_to_db};
 use crate::guard::MOST_LOAD;
 use crate::params::{EffectParams, EightfoldParams, Link};
+use crate::takes::tabber::TabControl;
 
 /// Quieter than this (-60 dB) the sidechain is silent, and it counts as such after this many
 /// seconds.
@@ -56,6 +57,7 @@ pub struct Meters {
     pub strained: AtomicBool,
     pub scope: Scope,
     pub timing: TimingControl,
+    pub tab: TabControl,
     /// Whether a layer is about to get a new sound.
     changing: [AtomicBool; LAYERS],
     /// The share of the time there is that the audio thread needs, on average and at most.

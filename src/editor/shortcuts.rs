@@ -20,9 +20,11 @@ enum Place {
     Limiter,
     /// The mix between the tracks of the project.
     Tracks,
+    /// Recording tab.
+    Tab,
 }
 
-const PLACES: [(&str, Place, &str); 12] = [
+const PLACES: [(&str, Place, &str); 13] = [
     ("Gain", Place::Gain, "Goes to the input gain, the output level and Auto level."),
     ("Gate", Place::Effect(Stage::Gate), "Goes to the gate, which quiets noise between notes."),
     ("EQ", Place::Effect(Stage::Eq), "Goes to the EQ, for lows, mids and highs."),
@@ -38,6 +40,7 @@ const PLACES: [(&str, Place, &str); 12] = [
     ("Delay", Place::Effect(Stage::Delay), "Goes to the delay."),
     ("Reverb", Place::Effect(Stage::Reverb), "Goes to the reverb."),
     ("Limiter", Place::Limiter, "Goes to the limiter, which keeps peaks from clipping."),
+    ("Tab", Place::Tab, "Records a riff and shows it as tab, for Guitar Pro."),
     ("Tracks", Place::Tracks, "The levels of all tracks that have a Mercy plugin, to mix them."),
 ];
 
@@ -66,6 +69,7 @@ impl EightfoldEditor {
                 Place::Effect(stage) => shows_chain && self.chain.shows(self.layer, stage),
                 Place::Limiter => shows_chain && self.chain.shows_limiter(self.layer),
                 Place::Tracks => self.shows_tracks,
+                Place::Tab => self.tab.is_open,
             };
             let hint = if is_missing { MISSING } else { hint };
             self.notes.point(&response, Kind::Button, name, hint);
@@ -131,6 +135,7 @@ impl EightfoldEditor {
             }
             Place::Limiter => self.chain.go_to_limiter(self.layer),
             Place::Tracks => self.shows_tracks = true,
+            Place::Tab => self.tab.is_open = true,
         }
     }
 

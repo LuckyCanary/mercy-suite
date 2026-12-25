@@ -100,7 +100,7 @@ fn a_light_switches_without_leaving_the_page() {
     go(&mut window, "Gain");
     let before = window.editor.params.layers[0].switch(Stage::Gate).value();
     let name = shortcut(&mut window, "Gate");
-    let width = (ROW_WIDTH - 66.0) / 12.0;
+    let width = (ROW_WIDTH - 72.0) / 13.0;
     let light = pos2(MARGIN + width + 6.0 + 13.0, name.center().y);
     window.click(light);
     assert_eq!(window.editor.params.layers[0].switch(Stage::Gate).value(), !before);

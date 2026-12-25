@@ -6,6 +6,7 @@ pub mod jam;
 mod plugin;
 mod shift;
 pub mod tab;
+pub mod tabber;
 #[cfg(test)]
 mod tests;
 

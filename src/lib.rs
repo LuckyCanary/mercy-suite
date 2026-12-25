@@ -34,10 +34,13 @@ use mix::MercyMix;
 use params::EightfoldParams;
 use pedal::{Press, Presses};
 use takes::MercyNotes;
+use takes::tabber::Tabber;
 
 const DEFAULT_TEMPO: f64 = 120.0;
 /// The tempo of the playing is worked out a little with every so many samples.
 const TEMPO_BLOCK: usize = 64;
+/// How loud the count-in and the click are while recording for tab.
+const TAB_CLICK: f32 = 0.2;
 /// How long the sound takes to go and come back when the tuner mutes it.
 const MUTE_SECONDS: f32 = 0.02;
 /// Longer than the modulation and the pitch shifter hold on to sound, with the feedback all the
@@ -55,6 +58,7 @@ struct Eightfold {
     tuner: Tuner,
     timer: Timer,
     clicker: Clicker,
+    tabber: Tabber,
     tempo: TempoFinder,
     matcher: Matcher,
     /// A render has to sound as the project will, not as two sounds compare.
@@ -88,6 +92,7 @@ impl Default for Eightfold {
             tuner: Tuner::new(48_000.0),
             timer: Timer::new(48_000.0),
             clicker: Clicker::new(48_000.0),
+            tabber: Tabber::default(),
             tempo: TempoFinder::new(48_000.0),
             matcher: Matcher::new(48_000.0),
             is_live: true,
@@ -110,6 +115,8 @@ enum Task {
     AskCatch,
     /// Compares a take that ended with the other tracks.
     Settle,
+    /// Finds the notes of what was recorded for tab.
+    Tab,
 }
 
 impl Plugin for Eightfold {
@@ -152,12 +159,13 @@ impl Plugin for Eightfold {
     fn task_executor(&mut self) -> TaskExecutor<Self> {
         let looper = self.params.looper.control.clone();
         let catch = self.params.catch.clone();
-        let params = self.params.clone();
+        let (params, meters) = (self.params.clone(), self.meters.clone());
         Box::new(move |task| match task {
             Task::Loop(command) => looper.send(command),
             Task::Catch(errand) => catch.run(errand),
             Task::AskCatch => catch.ask(),
             Task::Settle => params.report.settle(),
+            Task::Tab => meters.tab.find(meters.timing.delay_ms.load(Ordering::Relaxed)),
         })
     }
 
@@ -191,6 +199,7 @@ impl Plugin for Eightfold {
         self.tempo = TempoFinder::new(buffer_config.sample_rate);
         self.matcher = Matcher::new(buffer_config.sample_rate);
         self.channel = mix::Channel::new(buffer_config.sample_rate);
+        self.meters.tab.use_rate(buffer_config.sample_rate);
         self.catcher = Catcher::new(buffer_config.sample_rate, &self.params.catch);
         self.reporter = Reporter::new(buffer_config.sample_rate);
         mix::Tracks::shared().join(&self.params.track);
@@ -203,6 +212,7 @@ impl Plugin for Eightfold {
 
     fn deactivate(&mut self) {
         self.params.catch.rest();
+        self.meters.tab.rest();
     }
 
     fn reset(&mut self) {
@@ -274,6 +284,7 @@ impl Plugin for Eightfold {
             }
             let transport = context.transport();
             let (count, unit) = (transport.time_sig_numerator, transport.time_sig_denominator);
+            self.meters.tab.show_tempo(project);
             self.params.catch.count_in(count, unit);
             if let Some(errand) = self.catcher.hear(&self.params.catch, left, right, project) {
                 context.execute_background(Task::Catch(errand));
@@ -286,6 +297,11 @@ impl Plugin for Eightfold {
             if self.reporter.hear(&self.params.report, recording, is_watched, left, right) {
                 context.execute_background(Task::Settle);
             }
+        }
+        let leading = song_place(context.transport());
+        let tab = self.tabber.hear(&self.meters.tab, leading, left, right);
+        if tab.has_ended {
+            context.execute_background(Task::Tab);
         }
         let sidechain = aux.inputs.first().and_then(|voice| match voice.as_slice_immutable() {
             [left, right] => Some([&**left, &**right]),
@@ -322,7 +338,11 @@ impl Plugin for Eightfold {
         let click = self.meters.timing.click.load(Ordering::Relaxed);
         let is_clicking = editor_open && self.is_live && click > 0.0;
         let place = clicked_song(context.transport()).filter(|_| is_clicking);
-        self.clicker.play(place, click, self.chain.latency(), left, right);
+        match tab.click {
+            // Its clock is its own, so nothing is played early.
+            Some(at) => self.clicker.play(Some(at.into()), TAB_CLICK, 0, left, right),
+            None => self.clicker.play(place, click, self.chain.latency(), left, right),
+        }
         if editor_open && self.meters.scope.is_wanted() {
             self.meters.scope.hear(left, right, context.transport().sample_rate);
         }
@@ -346,7 +366,7 @@ impl Plugin for Eightfold {
             self.repaint.request_repaint();
         }
 
-        if self.chain.rings(&settings) || place.is_some() {
+        if self.chain.rings(&settings) || place.is_some() || tab.click.is_some() {
             ProcessStatus::KeepAlive
         } else {
             let tail = (SHORT_TAIL_SECONDS * context.transport().sample_rate) as usize;
@@ -357,7 +377,11 @@ impl Plugin for Eightfold {
 
 /// Where the song is for the click, while it plays without being recorded.
 fn clicked_song(transport: &Transport) -> Option<Song> {
-    let at = transport.pos_beats().filter(|_| transport.playing && !transport.recording)?;
+    song_place(transport).filter(|_| !transport.recording)
+}
+
+fn song_place(transport: &Transport) -> Option<Song> {
+    let at = transport.pos_beats().filter(|_| transport.playing)?;
     let tempo = transport.tempo.filter(|tempo| *tempo > 0.0).unwrap_or(DEFAULT_TEMPO) as f32;
     let beats = i64::from(transport.time_sig_numerator.unwrap_or(4).max(1));
     let beat = 4.0 / f64::from(transport.time_sig_denominator.unwrap_or(4).max(1));
