@@ -236,6 +236,11 @@ const MORE: &[(&str, &str, &str)] = &[
         "With Each note, patterns and waves begin when you pick, in time with you instead of the song. Pump then dips just once for each note or hit.",
     ),
     (
+        "Sequencer",
+        "Steps",
+        "Three, five or seven run against the beat and come around differently each bar.",
+    ),
+    (
         "Trigger",
         "Level",
         "Set it between your soft and your hard playing. The bar on the right shows where you are now.",
@@ -1057,7 +1062,11 @@ pub fn of(stage: Stage) -> &'static Help {
         Stage::Sequencer => &Help {
             about: "Steps a held note through a pattern in time with the song. Play single notes.",
             controls: &[
-                ("Pattern", "The notes it steps through, from the one you play."),
+                (
+                    "Pattern",
+                    "The notes it steps through, from the one you play. Drag the bars to draw your own.",
+                ),
+                ("Steps", "How many of the drawn steps play before it starts again."),
                 ("Rate", "The length of each step."),
                 ("Glide", "How much of each step slides to the next note."),
             ],

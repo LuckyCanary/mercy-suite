@@ -358,8 +358,11 @@ fn pitch(p: &PitchParams) -> Face<'_> {
 }
 
 fn sequencer(p: &SequencerParams) -> Face<'_> {
-    Face::default()
+    // The number of steps stays in its place, or the bars would move while they are drawn.
+    let idle = if p.pattern.value() == StepPattern::Drawn { vec![] } else { vec!["Steps"] };
+    Face { aside: 6, idle, ..Face::default() }
         .knob("Pattern", &p.pattern)
+        .knob("Steps", &p.count)
         .knob("Rate", &p.division)
         .knob("Glide", &p.glide)
         .knob("Mix", &p.mix)
@@ -452,7 +455,8 @@ fn tremolo(p: &TremoloParams) -> Face<'_> {
     let face = face.knob("Starts", &p.restart).knob("Depth", &p.depth);
     match p.kind.value() {
         TremoloType::Pattern => {
-            face.knob("Pattern", &p.pattern).knob("Length", &p.length).knob("Smooth", &p.smooth)
+            let face = face.knob("Pattern", &p.pattern).knob("Length", &p.length);
+            Face { aside: 4, ..face.knob("Smooth", &p.smooth) }
         }
         TremoloType::Pump => face.knob("Release", &p.release).knob("Shape", &p.shape),
         _ => face.knob("Shape", &p.shape),

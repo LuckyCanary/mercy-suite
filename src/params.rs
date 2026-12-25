@@ -20,7 +20,7 @@ use crate::dsp::{
     MOST_ALIGN_MS, ModulatorSettings, OctaveSettings, Order, PhaserKind, PhaserSettings, PitchKind,
     PitchSettings, Range, Restart, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings,
     RingMode, RotarySettings, RotarySpeed, STEPS, Scale, SequencerSettings, SplitSettings, Stage,
-    SustainerSettings, SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings,
+    Steps, SustainerSettings, SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings,
     VocoderSettings, Voice, WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings,
     convolver,
 };
@@ -853,15 +853,16 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 80] = [
-    "cp_ky", "cp_hf", "tr_st", "ly_lo", "ly_hi", "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl",
-    "vc_fm", "ps_p1", "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy",
-    "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr",
-    "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2",
-    "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr",
-    "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn",
-    "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky",
-    "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 83] = [
+    "tr_s", "sq_s", "sq_n", "cp_ky", "cp_hf", "tr_st", "ly_lo", "ly_hi", "rm_nt", "rm_iv", "rm_fb",
+    "vc_fb", "vc_cl", "vc_fm", "ps_p1", "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar",
+    "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk",
+    "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc",
+    "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv",
+    "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn",
+    "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl",
+    "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd",
+    "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1471,12 +1472,29 @@ pub struct PitchParams {
     pub tone: FloatParam,
 }
 
+/// One step of a pattern the user draws. Its id ends in its number, from 1.
+#[derive(Params)]
+pub struct SequencerStep {
+    #[id = "sq_s"]
+    pub value: FloatParam,
+}
+
+#[derive(Params)]
+pub struct TremoloStep {
+    #[id = "tr_s"]
+    pub value: FloatParam,
+}
+
 #[derive(Params)]
 pub struct SequencerParams {
     #[id = "sq_on"]
     pub on: BoolParam,
     #[id = "sq_pt"]
     pub pattern: EnumParam<StepPattern>,
+    #[nested(array)]
+    pub drawn: [SequencerStep; STEPS],
+    #[id = "sq_n"]
+    pub count: IntParam,
     #[id = "sq_dv"]
     pub division: EnumParam<Division>,
     #[id = "sq_gl"]
@@ -1634,6 +1652,8 @@ pub struct TremoloParams {
     pub restart: EnumParam<RestartBy>,
     #[id = "tr_pt"]
     pub pattern: EnumParam<GatePattern>,
+    #[nested(array)]
+    pub drawn: [TremoloStep; STEPS],
     #[id = "tr_ln"]
     pub length: FloatParam,
     #[id = "tr_sm"]
@@ -1980,12 +2000,14 @@ pub enum GatePattern {
     Trance,
     #[id = "bld"]
     Build,
+    #[id = "drw"]
+    Drawn,
 }
 
 impl GatePattern {
-    /// The first step is the highest bit.
-    fn steps(self) -> u16 {
-        match self {
+    /// The first step is the highest bit. None for the one that is drawn.
+    fn steps(self) -> Option<u16> {
+        Some(match self {
             Self::Every => 0b1111_1111_1111_1111,
             Self::Alternate => 0b1010_1010_1010_1010,
             Self::Offbeats => 0b0010_0010_0010_0010,
@@ -1994,7 +2016,8 @@ impl GatePattern {
             Self::ThreeThreeTwo => 0b1001_0010_1001_0010,
             Self::Trance => 0b1011_0110_1011_0110,
             Self::Build => 0b1000_1000_1010_1111,
-        }
+            Self::Drawn => return None,
+        })
     }
 }
 
@@ -2424,11 +2447,14 @@ pub enum StepPattern {
     #[id = "dwn"]
     #[name = "Octave Down"]
     OctaveDown,
+    #[id = "drw"]
+    Drawn,
 }
 
 impl StepPattern {
-    fn steps(self) -> &'static [i8] {
-        match self {
+    /// None for the one that is drawn.
+    fn steps(self) -> Option<&'static [i8]> {
+        Some(match self {
             Self::Octaves => &[0, 12],
             Self::MajorArpeggio => &[0, 4, 7, 12],
             Self::MinorArpeggio => &[0, 3, 7, 12],
@@ -2440,7 +2466,8 @@ impl StepPattern {
             Self::Scale => &[0, 2, 4, 5, 7, 9, 11, 12, 11, 9, 7, 5, 4, 2],
             Self::Trill => &[0, 2],
             Self::OctaveDown => &[0, -12],
-        }
+            Self::Drawn => return None,
+        })
     }
 }
 
@@ -3351,6 +3378,30 @@ impl EffectKnobs for PitchParams {
     }
 }
 
+impl SequencerParams {
+    /// The pattern it plays, built in or drawn.
+    pub fn steps(&self) -> Steps {
+        self.pattern.value().steps().map_or_else(
+            || Steps {
+                semitones: self.drawn.each_ref().map(|step| step.value.value() as i8),
+                count: self.count.value() as usize,
+            },
+            Steps::new,
+        )
+    }
+}
+
+impl TremoloParams {
+    /// How far each step of the pattern is open, built in or drawn.
+    pub fn steps(&self) -> [f32; STEPS] {
+        let built_in = self.pattern.value().steps();
+        std::array::from_fn(|step| match built_in {
+            Some(steps) => f32::from(steps >> (STEPS - 1 - step) & 1),
+            None => self.drawn[step].value.value(),
+        })
+    }
+}
+
 impl EffectKnobs for SequencerParams {
     type Settings = SequencerSettings;
 
@@ -3359,6 +3410,14 @@ impl EffectKnobs for SequencerParams {
         Self {
             on: switch(&name("Sequencer"), false),
             pattern: EnumParam::new(name("Sequencer Pattern"), StepPattern::MajorArpeggio),
+            drawn: std::array::from_fn(|step| SequencerStep {
+                value: semitones(&name(&format!("Sequencer Step {}", step + 1)), 0.0),
+            }),
+            count: IntParam::new(
+                name("Sequencer Steps"),
+                8,
+                IntRange::Linear { min: 1, max: STEPS as i32 },
+            ),
             division: EnumParam::new(name("Sequencer Division"), Division::Sixteenth),
             glide: percent(&name("Sequencer Glide"), 0.0),
             mix: percent(&name("Sequencer Mix"), 1.0),
@@ -3370,7 +3429,7 @@ impl EffectKnobs for SequencerParams {
             self.on.value(),
             SequencerSettings {
                 rate_hz: 1.0 / self.division.value().seconds(tempo),
-                steps: self.pattern.value().steps(),
+                steps: self.steps(),
                 glide: self.glide.value(),
                 mix: self.mix.value(),
             },
@@ -3378,7 +3437,7 @@ impl EffectKnobs for SequencerParams {
     }
 
     fn cycle(&self, tempo: f32) -> Option<f64> {
-        Some(self.pattern.value().steps().len() as f64 * beats(&self.division, tempo))
+        Some(self.steps().count as f64 * beats(&self.division, tempo))
     }
 }
 
@@ -3667,6 +3726,9 @@ impl EffectKnobs for TremoloParams {
             kind: EnumParam::new(name("Tremolo Type"), TremoloType::Wave),
             restart: EnumParam::new(name("Tremolo Starts"), RestartBy::Never),
             pattern: EnumParam::new(name("Tremolo Pattern"), GatePattern::Trance),
+            drawn: std::array::from_fn(|step| TremoloStep {
+                value: percent(&name(&format!("Tremolo Step {}", step + 1)), 1.0),
+            }),
             length: percent_between(&name("Tremolo Length"), 0.75, 0.05, 1.0),
             smooth: milliseconds(&name("Tremolo Smooth"), 3.0, 0.5, 50.0),
             release: percent_between(&name("Tremolo Release"), 0.6, 0.1, 1.0),
@@ -3682,7 +3744,7 @@ impl EffectKnobs for TremoloParams {
                     TremoloType::Harmonic => TremoloKind::Harmonic,
                     TremoloType::Optical => TremoloKind::Optical,
                     TremoloType::Pattern => TremoloKind::Pattern {
-                        steps: self.pattern.value().steps(),
+                        steps: self.steps(),
                         length: self.length.value(),
                         smooth_ms: self.smooth.value(),
                     },

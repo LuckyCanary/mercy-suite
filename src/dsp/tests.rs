@@ -338,7 +338,8 @@ fn tremolo_starts_over_with_each_hit_or_note() {
 
     // A pattern starts over with each note, whenever that is played.
     let steps = 0b1100_0000_0000_0000;
-    let mut chop = tremolo(TremoloKind::Pattern { steps, length: 1.0, smooth_ms: 1.0 }, 10.0);
+    let mut chop =
+        tremolo(TremoloKind::Pattern { steps: gates(steps), length: 1.0, smooth_ms: 1.0 }, 10.0);
     chop.restart = Restart::Note;
     settings.layers[0].tremolo = (true, chop);
     let mut input = vec![0.0; 2 * RATE as usize];
@@ -1733,7 +1734,7 @@ fn sequencer_steps_the_pitch_in_time() {
     let mut settings = all_off();
     settings.layers[0].sequencer.0 = true;
     // Octaves, half a second a step: up an octave from 0.5 s, back down from 1 s.
-    settings.layers[0].sequencer.1.steps = &[0, 12];
+    settings.layers[0].sequencer.1.steps = Steps::new(&[0, 12]);
     settings.layers[0].sequencer.1.rate_hz = 2.0;
     let output = run(&settings, sine(220.0, 1.5));
     let second = RATE as usize;
@@ -2218,9 +2219,27 @@ fn optical_tremolo_dips_faster_than_it_recovers() {
     assert!(cycle[lowest] < 0.01 && cycle[0] > 0.49 && cycle[23_999] > 0.49);
 }
 
+/// The first step is the highest bit.
+fn gates(pattern: u16) -> [f32; STEPS] {
+    std::array::from_fn(|step| f32::from(pattern >> (STEPS - 1 - step) & 1))
+}
+
+#[test]
+fn tremolo_steps_can_be_half_open() {
+    let mut settings = all_off();
+    let mut steps = [1.0; STEPS];
+    (steps[1], steps[2]) = (0.5, 0.0);
+    let pattern = TremoloKind::Pattern { steps, length: 1.0, smooth_ms: 1.0 };
+    settings.layers[0].tremolo = (true, tremolo(pattern, 8.0));
+    let output = run(&settings, vec![0.5; RATE as usize]);
+    for (step, expected) in [0.5, 0.25, 0.0, 0.5].into_iter().enumerate() {
+        assert_near(output[latency() + step * 6_000 + 3_000], expected, 0.01, "step");
+    }
+}
+
 #[test]
 fn changing_the_type_of_tremolo_does_not_click() {
-    let pattern = TremoloKind::Pattern { steps: 0x00ff, length: 1.0, smooth_ms: 3.0 };
+    let pattern = TremoloKind::Pattern { steps: gates(0x00ff), length: 1.0, smooth_ms: 3.0 };
     let kinds = [
         TremoloKind::Wave,
         pattern,
@@ -2271,7 +2290,7 @@ fn tremolo_pattern_opens_only_on_its_pattern_steps() {
     let mut settings = all_off();
     // One step every 6000 samples, open for the whole step on every other one.
     let pattern = 0b1010_1010_1010_1010;
-    let gate = |length| TremoloKind::Pattern { steps: pattern, length, smooth_ms: 1.0 };
+    let gate = |length| TremoloKind::Pattern { steps: gates(pattern), length, smooth_ms: 1.0 };
     settings.layers[0].tremolo = (true, tremolo(gate(1.0), 8.0));
     let output = run(&settings, vec![0.5; RATE as usize]);
     let middle = |step: usize| output[latency() + step * 6_000 + 3_000];

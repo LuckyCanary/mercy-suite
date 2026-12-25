@@ -16,11 +16,12 @@ use super::controls::{
     draw_light, menu_entry, text_button,
 };
 use super::meters::Bars;
-use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, curve, help, theme};
+use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, curve, help, steps, theme};
 use crate::cost;
 use crate::dsp::{LAYERS, Stage};
 use crate::params::{
-    CopyParams, EffectParams, EightfoldParams, LayerParams, Link, Subchain, stage_name,
+    CopyParams, EffectParams, EightfoldParams, EqParams, LayerParams, Link, SequencerParams,
+    Subchain, TremoloParams, TremoloType, stage_name,
 };
 
 const LIST_WIDTH: f32 = 236.0;
@@ -1561,17 +1562,33 @@ fn draw_detail(
     let rows = knob_rows(card.face.knobs.len());
     let own = Hand { for_copy: link.is_copy(), ..hand };
     let rest = card.draw(ui, own, rect, rows);
-    let eq = match link {
-        Link::First(Stage::Eq) => Some(&settings.eq),
-        Link::Copy(knobs) => match &**knobs {
-            EffectParams::Eq(params) => Some(params),
-            _ => None,
-        },
-        Link::First(_) => None,
+    let on = link.switch(settings).value();
+    let panel = Panel { ui, hand: own, color: card.color, on };
+    let aside = card.aside(rect);
+    let draws = |eq: Option<&EqParams>,
+                 tremolo: Option<&TremoloParams>,
+                 sequencer: Option<&SequencerParams>| {
+        if let Some(eq) = eq {
+            curve::draw(&panel, aside, eq);
+        }
+        if let Some(tremolo) = tremolo.filter(|own| own.kind.value() == TremoloType::Pattern) {
+            steps::tremolo(&panel, aside, tremolo);
+        }
+        if let Some(sequencer) = sequencer {
+            steps::sequencer(&panel, aside, sequencer);
+        }
     };
-    if let Some(eq) = eq {
-        let on = link.switch(settings).value();
-        curve::draw(&Panel { ui, hand: own, color: card.color, on }, card.aside(rect), eq);
+    match link {
+        Link::First(Stage::Eq) => draws(Some(&settings.eq), None, None),
+        Link::First(Stage::Tremolo) => draws(None, Some(&settings.tremolo), None),
+        Link::First(Stage::Sequencer) => draws(None, None, Some(&settings.sequencer)),
+        Link::First(_) => {}
+        Link::Copy(knobs) => match &**knobs {
+            EffectParams::Eq(own) => draws(Some(own), None, None),
+            EffectParams::Tremolo(own) => draws(None, Some(own), None),
+            EffectParams::Sequencer(own) => draws(None, None, Some(own)),
+            _ => {}
+        },
     }
 
     let mut left = rest.left() + 8.0;

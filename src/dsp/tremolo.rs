@@ -29,8 +29,8 @@ pub enum TremoloKind {
     Optical,
     /// A rhythm of steps that are on or off.
     Pattern {
-        /// Which steps let the sound through, the first step in the highest bit.
-        steps: u16,
+        /// How much of the sound each step lets through, from 0 to 1.
+        steps: [f32; STEPS],
         /// How much of each open step the sound stays on, from 0 to 1.
         length: f32,
         /// How long the volume takes to follow the steps.
@@ -130,8 +130,7 @@ impl TremoloKind {
             Self::Pattern { steps, length, .. } => {
                 let position = phase * STEPS as f32;
                 let step = (position as usize).min(STEPS - 1);
-                let on = steps & (1 << (STEPS - 1 - step)) != 0;
-                if on && position.fract() < length { 1.0 } else { -1.0 }
+                if position.fract() < length { 2.0 * steps[step] - 1.0 } else { -1.0 }
             }
             Self::Pump { release } => {
                 let rise = (phase / release.max(0.01)).min(1.0).powf(1.0 + 3.0 * shape);

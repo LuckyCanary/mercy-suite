@@ -198,6 +198,10 @@ changed.
   layers included. What notes are found by (triggers, the synth voice, the gate's key) is still the
   whole guitar. Like the pan, a range belongs to the layer's place in the mix and not to its sound.
 
+- Patterns: the tremolo and the sequencer play built-in patterns or 16 steps drawn as bars
+  (`editor/steps.rs`). The steps are parameters, so automation, presets and undo know them. Drawing on
+  a built-in pattern copies it into the steps first and changes the pattern to Drawn.
+
 - Test: `cargo test`. The tests measure the sound, run the window without a display, and fail if
   processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints
   the processor load. `tail_cost` (same way) compares it while playing, in the silence after and

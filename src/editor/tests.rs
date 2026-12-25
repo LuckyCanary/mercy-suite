@@ -877,6 +877,26 @@ fn choices_open_as_a_list() {
 }
 
 #[test]
+fn drawing_on_a_pattern_starts_from_the_one_there_is() {
+    let mut window = Window::with_host();
+    window.select(Stage::Sequencer);
+    let steps = |window: &Window| {
+        let steps = window.editor.params.layers[0].sequencer.steps();
+        steps.semitones[..steps.count].to_vec()
+    };
+    assert_eq!(steps(&window), [0, 4, 7, 12]);
+    // The graph is right of the knobs, one bar after the other.
+    let mix = window.on_card("Mix");
+    let left = pos2(mix.x + 90.0, mix.y - 90.0);
+    window.click(left);
+    let drawn = steps(&window);
+    assert_eq!((drawn.len(), &drawn[1..]), (4, &[4, 7, 12][..]), "{drawn:?}");
+    assert_ne!(drawn[0], 0);
+    window.right_click(left);
+    assert_eq!(steps(&window)[0], 0, "a right click puts it back");
+}
+
+#[test]
 fn the_arrows_below_a_choice_step_through_it() {
     let mut window = Window::with_host();
     window.select(Stage::Compressor);
@@ -1101,7 +1121,9 @@ fn every_effect_is_in_one_group_with_all_its_settings() {
         let hidden = match stage {
             Stage::Delay => 1,
             // And what only Pattern and Pump use.
-            Stage::Tremolo => 5,
+            Stage::Tremolo => 5 + 16,
+            // The steps, which are drawn.
+            Stage::Sequencer => 16,
             // What the other types use.
             Stage::Modulator => 10,
             // What only the envelope or only Manual uses, and the wave on top of those.
@@ -1752,6 +1774,10 @@ fn draw_cards() {
         params.show(0, stage, true);
         // SAFETY: the parameters are alive and used on one thread.
         unsafe { params.layers[0].switch(stage).as_ptr()._internal_set_normalized_value(1.0) };
+        // The type that shows the most.
+        let kind = params.layers[0].tremolo.kind.as_ptr();
+        // SAFETY: as above.
+        unsafe { kind._internal_set_normalized_value(0.75) };
         let tile = window.tile(stage_name(stage));
         window.click(tile);
         let output = window.frame(vec![]);

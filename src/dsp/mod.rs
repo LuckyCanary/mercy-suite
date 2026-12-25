@@ -85,7 +85,7 @@ pub use pitch::{AutotuneSettings, OctaveSettings, PitchKind, PitchSettings, Scal
 pub use response::{Audio, convolver};
 pub use reverb::{HIGHEST_CUT_HZ, ReverbKind, ReverbSettings};
 pub use ring_mod::{RingModSettings, RingMode};
-pub use sequencer::SequencerSettings;
+pub use sequencer::{SequencerSettings, Steps};
 pub use split::{ReturnSettings, SplitSettings};
 pub use stages::{EffectSettings, Stage};
 pub use sustainer::{Harmonic, SustainerSettings};

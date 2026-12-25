@@ -1884,6 +1884,18 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
     (Stage::Sequencer, "Minor Arpeggio", &[("sq_pt", 2.0)]),
     (Stage::Sequencer, "Power Chord Steps", &[("sq_pt", 5.0), ("sq_dv", 5.0)]),
     (Stage::Sequencer, "Trill", &[("sq_pt", 9.0)]),
+    (
+        Stage::Sequencer,
+        "Five Against Four",
+        &[
+            ("sq_pt", 11.0),
+            ("sq_n", 5.0),
+            ("sq_s_2", 7.0),
+            ("sq_s_3", 12.0),
+            ("sq_s_4", 3.0),
+            ("sq_s_5", 10.0),
+        ],
+    ),
     (Stage::SynthVoice, "Saw Lead", &[("sv_dt", 12.0), ("sv_gl", 22.0)]),
     (Stage::SynthVoice, "Square Lead", &[("sv_wv", 1.0)]),
     (Stage::SynthVoice, "Sine", &[("sv_wv", 3.0)]),

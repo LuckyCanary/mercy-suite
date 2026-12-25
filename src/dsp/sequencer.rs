@@ -1,13 +1,28 @@
 use super::Frame;
 use super::pitch::{OctaveSettings, PitchKind, PitchSettings, PitchShifter, VOICES, Voice};
 use super::slot::Effect;
+use super::tremolo::STEPS;
+
+/// Semitones from the played note, one per step, of which the first `count` repeat.
+#[derive(Clone, Copy)]
+pub struct Steps {
+    pub semitones: [i8; STEPS],
+    pub count: usize,
+}
+
+impl Steps {
+    pub fn new(steps: &[i8]) -> Self {
+        let mut semitones = [0; STEPS];
+        semitones[..steps.len()].copy_from_slice(steps);
+        Self { semitones, count: steps.len() }
+    }
+}
 
 #[derive(Clone)]
 pub struct SequencerSettings {
     /// Steps per second.
     pub rate_hz: f32,
-    /// Semitones from the played note, one per step, repeated.
-    pub steps: &'static [i8],
+    pub steps: Steps,
     /// How much of each step the pitch takes to slide to the next, from 0 to 1.
     pub glide: f32,
     pub mix: f32,
@@ -40,9 +55,10 @@ impl Effect for Sequencer {
     }
 
     fn process(&mut self, settings: &SequencerSettings, frames: &mut [Frame]) {
-        let count = settings.steps.len() as f32;
+        let Steps { semitones, count: steps } = settings.steps;
+        let count = steps as f32;
         let position = self.phase * count;
-        let target = f32::from(settings.steps[(position as usize).min(settings.steps.len() - 1)]);
+        let target = f32::from(semitones[(position as usize).min(steps - 1)]);
         // Thirds of the glide time, so the slide has all but arrived when the glide is over.
         let glide_samples = settings.glide * self.sample_rate / settings.rate_hz / 3.0;
         let keep =
