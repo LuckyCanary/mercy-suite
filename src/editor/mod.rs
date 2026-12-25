@@ -721,7 +721,7 @@ impl EightfoldEditor {
 
     /// Loads the sound before or after the current one among those the browser lists.
     fn step(&mut self, forward: bool, host: &GuiContext) {
-        let listed = self.browser.listed(&self.library);
+        let listed = self.browser.stepped(&self.library);
         let name = self.params.sound_name(self.layer);
         // A stack goes on from the sound it started with.
         let current = self

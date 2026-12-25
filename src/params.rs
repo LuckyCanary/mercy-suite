@@ -973,8 +973,12 @@ unsafe impl Params for EightfoldParams {
         all.publish(&self.layers);
         drop(all);
         self.looper.forget_cleared();
-        let paths = files::parse(saved.get(LOOP_KEY).map_or("", String::as_str));
-        self.looper.file.choose(paths.get(self.looper.file.id).map_or("", String::as_str));
+        // The host's undo comes through here too. It must not take away a loop that is there, which
+        // may never have been saved.
+        if !self.looper.control.has_loop() {
+            let paths = files::parse(saved.get(LOOP_KEY).map_or("", String::as_str));
+            self.looper.file.choose(paths.get(self.looper.file.id).map_or("", String::as_str));
+        }
         let files = self.files();
         limit_captures(&files);
         files.iter().for_each(|file| file.load());

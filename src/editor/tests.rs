@@ -1356,6 +1356,12 @@ fn starred_sounds_make_a_list_for_the_arrows() {
     let (_, name) = texts.iter().rfind(|(text, _)| *text == names[0]).unwrap();
     window.click(name.left_center() - vec2(14.0, 0.0));
     assert_eq!(window.editor.browser.listed(&window.editor.library).len(), 1);
+    // Without any, the arrows go through all.
+    window.editor.browser.favourites.toggle(&names[1]);
+    assert!(window.editor.browser.listed(&window.editor.library).is_empty());
+    let before = window.editor.params.sound_name(0);
+    window.editor.step(true, &host);
+    assert_ne!(window.editor.params.sound_name(0), before);
 }
 
 #[test]
@@ -2211,10 +2217,29 @@ fn a_loop_is_opened_and_comes_back_with_the_project() {
     params.deserialize_fields(&saved);
     play(&mut looper, 5);
     assert_eq!(own.control.sight().state, State::Stopped);
-    // One that was saved is kept, and an older state without it takes nothing away.
+    // An older state without it takes nothing away.
     params.deserialize_fields(&Default::default());
     play(&mut looper, 5);
     assert_eq!(own.control.sight().state, State::Stopped);
+    assert_eq!(own.file.path(), path.to_str().unwrap());
+
+    // Nor does one from when another was there, once something new was recorded.
+    own.control.send(Command::Clear);
+    play(&mut looper, 5);
+    params.serialize_fields();
+    for blocks in [1, 100, 5] {
+        own.control.send(Command::Record);
+        play(&mut looper, blocks);
+    }
+    let recorded = own.control.sight().length;
+    assert!(recorded > 0.6, "{recorded}");
+    params.deserialize_fields(&saved);
+    play(&mut looper, 5);
+    assert_eq!(own.control.sight().length, recorded);
+    assert_eq!(own.file.path(), "");
+
+    own.control.send(Command::Clear);
+    play(&mut looper, 5);
     std::fs::remove_file(&path).unwrap();
     params.deserialize_fields(&saved);
     assert!(told(&mut window, "file not found"));

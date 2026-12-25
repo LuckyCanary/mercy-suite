@@ -147,6 +147,13 @@ pub struct Browser {
 }
 
 impl Browser {
+    /// What the arrows and a pedal go through: what is listed, or every sound while nothing is, as
+    /// they would seem broken otherwise.
+    pub fn stepped(&self, library: &Library) -> Vec<usize> {
+        let listed = self.listed(library);
+        if listed.is_empty() { (0..library.sounds.len()).collect() } else { listed }
+    }
+
     /// Brings back the favourites, and lists them if they were what was listed last.
     pub fn load(&mut self) {
         let file = library::default_folder().map(|folder| folder.with_file_name("favourites"));

@@ -257,6 +257,12 @@ impl LoopControl {
         }
     }
 
+    /// Whether there is a loop, or one is being recorded.
+    pub fn has_loop(&self) -> bool {
+        let state = self.state.load(Ordering::Relaxed);
+        state != State::Empty as u8 && state != State::Armed as u8
+    }
+
     pub fn sight(&self) -> Sight {
         let sample_rate = self.sample_rate.load(Ordering::Relaxed).max(1.0);
         let seconds = |samples: &AtomicU32| samples.load(Ordering::Relaxed) as f32 / sample_rate;
