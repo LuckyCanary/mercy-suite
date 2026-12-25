@@ -477,6 +477,14 @@ impl EightfoldEditor {
                     modulation::draw_source(ui, hand, room, source, self.meters.source(source));
                 }
                 if matches!(item, Item::Trim) {
+                    if params.tempo.follow.value() {
+                        let tempo = self.meters.tempo();
+                        let text =
+                            tempo.map_or("Listening...".to_owned(), |x| format!("{x:.0} BPM"));
+                        let (align, font) = (Align2::RIGHT_CENTER, theme::value());
+                        let place = room.right_center() - vec2(4.0, 0.0);
+                        ui.painter().text(place, align, text, font, theme::TEXT);
+                    }
                     level::draw(ui, hand, card.aside(rect), &self.meters, &params.trim.gain);
                 }
                 if let Item::Lfo(index) = item {
@@ -529,7 +537,7 @@ impl EightfoldEditor {
                         (source_name(source), &help::TRIGGER, faces::trigger(trigger))
                     }
                     Item::Ranges => ("Layer ranges", &help::RANGES, faces::ranges(params)),
-                    _ => ("Trim", &help::TRIM, faces::trim(&params.trim)),
+                    _ => ("Trim", &help::TRIM, faces::trim(params)),
                 };
                 Card {
                     name: name.to_owned(),

@@ -349,6 +349,11 @@ const MORE: &[(&str, &str, &str)] = &[
         "Overdrive and Screamer keep your picking, Distortion and Hard clip flatten it, the fuzzes bury it, Octave and Folder change the note itself. Warm, Tape and Tube keep all the lows and only thicken the sound.",
     ),
     (
+        "Trim",
+        "Follow my tempo",
+        "It needs about two bars of steady playing, then keeps the tempo through pauses. For delays and tremolos when you play without a click. Leave it off when you record to one.",
+    ),
+    (
         "Cabinet",
         "Mic type",
         "For a thick lead or heavy rhythm, take a Dynamic near the middle and add a Ribbon as Mic 2. A Condenser suits clean sounds.",
@@ -745,6 +750,10 @@ pub fn more(title: &str, label: &str) -> &'static str {
 pub const TRIM: Help = Help {
     about: "The level going into and coming out of the whole plugin. All layers share it.",
     controls: &[
+        (
+            "Follow my tempo",
+            "Synced effects follow how fast you play instead of the project. Its tempo is still the hint, so set it roughly.",
+        ),
         (
             "Input gain",
             "Brings your instrument to the level the effects expect. Presets leave it alone.",

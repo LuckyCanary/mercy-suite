@@ -40,6 +40,7 @@ pub struct EightfoldParams {
     pub trim: TrimParams,
     pub limiter: LimiterParams,
     pub looper: LooperParams,
+    pub tempo: TempoParams,
     pub macros: MacroParams,
     /// Shared with the effects whose knobs are moved.
     pub layers: Arc<[LayerParams; LAYERS]>,
@@ -909,6 +910,7 @@ unsafe impl Params for EightfoldParams {
         map.extend(triggers);
         map.extend(later);
         map.extend(group("Looper", &self.looper));
+        map.extend(group("Tempo", &self.tempo));
         map.push(("edits".to_owned(), self.edits.as_ptr(), String::new()));
         map
     }
@@ -1825,6 +1827,13 @@ pub struct WidthParams {
 }
 
 /// How it records. What it does is no setting, or a project would open with it.
+#[derive(Params)]
+pub struct TempoParams {
+    /// Takes the tempo from the playing instead of the project.
+    #[id = "tp_fl"]
+    pub follow: BoolParam,
+}
+
 #[derive(Params)]
 pub struct LooperParams {
     #[id = "lp_br"]
@@ -2926,6 +2935,7 @@ impl Default for EightfoldParams {
                 release: milliseconds("Limiter Release", 100.0, 10.0, 1_000.0),
                 true_peak: BoolParam::new("Limiter True Peak", false),
             },
+            tempo: TempoParams { follow: BoolParam::new("Follow Playing", false) },
             looper: LooperParams {
                 length: EnumParam::new("Looper Length", LoopLength::Four),
                 waits: BoolParam::new("Looper Waits", true),

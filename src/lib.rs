@@ -18,12 +18,15 @@ use nice_plug_egui::{EguiEditor, EguiEditorState, RepaintNotifier};
 
 use dsp::chain::Chain;
 use dsp::loudness::Matcher;
+use dsp::tempo::TempoFinder;
 use dsp::tuner::Tuner;
 use editor::{EightfoldEditor, Meters};
 use guard::Guard;
 use params::EightfoldParams;
 
 const DEFAULT_TEMPO: f64 = 120.0;
+/// The tempo of the playing is worked out a little with every so many samples.
+const TEMPO_BLOCK: usize = 64;
 /// How long the sound takes to go and come back when the tuner mutes it.
 const MUTE_SECONDS: f32 = 0.02;
 /// Longer than the modulation and the pitch shifter hold on to sound, with the feedback all the
@@ -39,10 +42,12 @@ struct Eightfold {
     repaint: RepaintNotifier,
     chain: Chain,
     tuner: Tuner,
+    tempo: TempoFinder,
     matcher: Matcher,
     /// A render has to sound as the project will, not as two sounds compare.
     is_live: bool,
     guard: Guard,
+    is_following: bool,
     /// How much is heard while the tuner mutes the plugin or lets go, so neither clicks.
     heard: f32,
     mono_input: bool,
@@ -60,9 +65,11 @@ impl Default for Eightfold {
             // The host's sample rate replaces this one in `activate`.
             chain: Chain::new(48_000.0),
             tuner: Tuner::new(48_000.0),
+            tempo: TempoFinder::new(48_000.0),
             matcher: Matcher::new(48_000.0),
             is_live: true,
             guard: Guard::new(ProcessMode::Realtime),
+            is_following: false,
             heard: 1.0,
             mono_input: false,
             latency: 0,
@@ -131,6 +138,7 @@ impl Plugin for Eightfold {
         self.params.attach(self.chain.publisher(buffer_config.sample_rate));
         self.chain.attach_looper(self.meters.looper.clone());
         self.tuner = Tuner::new(buffer_config.sample_rate);
+        self.tempo = TempoFinder::new(buffer_config.sample_rate);
         self.matcher = Matcher::new(buffer_config.sample_rate);
         self.is_live = buffer_config.process_mode == ProcessMode::Realtime;
         self.guard = Guard::new(buffer_config.process_mode);
@@ -142,6 +150,7 @@ impl Plugin for Eightfold {
     fn reset(&mut self) {
         self.chain.reset();
         self.tuner.reset();
+        self.tempo.reset();
         self.matcher.reset();
     }
 
@@ -155,14 +164,18 @@ impl Plugin for Eightfold {
         let transport = context.transport();
         // Some hosts report a tempo of zero while stopped.
         let tempo = transport.tempo.filter(|tempo| *tempo > 0.0).unwrap_or(DEFAULT_TEMPO);
+        let song = transport.pos_beats().filter(|_| transport.playing);
+        let played = self.listen_for_tempo(buffer, tempo as f32);
+        let tempo = played.map_or(tempo, f64::from);
         let mut settings = self.params.settings(tempo as f32);
         settings.bypass |= self.guard.holds(&self.meters.stopped);
         for layer in self.meters.changing() {
             self.chain.change_sound(layer);
         }
         settings.watched = self.meters.watched().filter(|_| self.editor_state.is_open());
-        // While the song plays, synced effects follow its beats instead of only their speed.
-        if let (true, Some(beats)) = (transport.playing, transport.pos_beats()) {
+        // While the song plays, synced effects follow its beats instead of only their speed, unless
+        // it isn't what is played to.
+        if let (Some(beats), None) = (song, played) {
             self.chain.align(&self.params.cycles(tempo as f32), tempo as f32, beats);
         }
 
@@ -223,6 +236,32 @@ impl Plugin for Eightfold {
             let tail = (SHORT_TAIL_SECONDS * context.transport().sample_rate) as usize;
             ProcessStatus::Tail((tail + self.chain.latency()) as u32)
         }
+    }
+}
+
+impl Eightfold {
+    /// The tempo of the playing, if it is to be followed and there is one yet.
+    fn listen_for_tempo(&mut self, buffer: &mut Buffer, hint: f32) -> Option<f32> {
+        if !self.params.tempo.follow.value() {
+            if self.is_following {
+                self.tempo.reset();
+                self.is_following = false;
+            }
+            return None;
+        }
+        self.is_following = true;
+        let [left, right] = buffer.as_slice() else { return None };
+        let mut found = None;
+        for (left, right) in left.chunks(TEMPO_BLOCK).zip(right.chunks(TEMPO_BLOCK)) {
+            // The host only fills the first channel for a mono track.
+            let mono = left.iter().zip(right).map(|(left, right)| match self.mono_input {
+                true => *left,
+                false => 0.5 * (left + right),
+            });
+            found = self.tempo.listen(mono, hint);
+        }
+        self.meters.show_tempo(found);
+        found
     }
 }
 

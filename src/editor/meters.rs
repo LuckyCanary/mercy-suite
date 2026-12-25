@@ -35,6 +35,8 @@ pub struct Meters {
     /// The latest note in hertz, or zero for none.
     pub(super) pitch: AtomicF32,
     tuning: AtomicBool,
+    /// The tempo of the playing while it is followed, or zero for none yet.
+    tempo: AtomicF32,
     silenced: AtomicBool,
     /// Whether the effects are stopped for taking too long. See [`Guard`](crate::guard::Guard).
     pub stopped: AtomicBool,
@@ -140,6 +142,14 @@ impl Meters {
 
     pub(super) fn toggle_tuner(&self) {
         self.tuning.fetch_xor(true, Ordering::Relaxed);
+    }
+
+    pub fn show_tempo(&self, tempo: Option<f32>) {
+        self.tempo.store(tempo.unwrap_or(0.0), Ordering::Relaxed);
+    }
+
+    pub(super) fn tempo(&self) -> Option<f32> {
+        Some(self.tempo.load(Ordering::Relaxed)).filter(|tempo| *tempo > 0.0)
     }
 
     /// Whether nothing should be heard, for tuning.

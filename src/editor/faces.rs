@@ -86,8 +86,10 @@ faces! {
     Acoustic acoustic,
 }
 
-pub fn trim(p: &TrimParams) -> Face<'_> {
+pub fn trim(params: &EightfoldParams) -> Face<'_> {
+    let p = &params.trim;
     let face = Face::default()
+        .chip("Follow my tempo", &params.tempo.follow)
         .centred_knob("Input gain", &p.gain)
         .centred_knob("Input", &p.input)
         .knob("Output", &p.output);

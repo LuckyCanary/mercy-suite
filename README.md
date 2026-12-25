@@ -105,6 +105,12 @@ changed.
     those not in use yet can be set by playing. They cost nothing otherwise.
   - Their parameters follow the macros, because hosts may know the older ones by their number.
 
+- The tempo of the playing (`dsp/tempo.rs`) replaces the project's in `lib.rs` before anything uses
+  it, so every synced effect follows it at once, but then nothing lines up with the song's beats.
+  It compares the distances between notes with tempos up to 0.6 octaves from the project's, which
+  is all that tells a tempo from its double. Without a steady beat it says nothing and the project's
+  tempo stays. `tempo_report` (run like `drive_report`) prints what it finds in takes.
+
 - The looper (`dsp/looper.rs`) sits behind the layers and before the limiter. The window sets its
   memory aside on the first command and reads the loop back through `LoopControl`: the audio thread
   fills a copy a little at a time, and gives up on it if the loop changes meanwhile. Only the last

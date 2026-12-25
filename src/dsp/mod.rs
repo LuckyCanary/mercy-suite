@@ -48,6 +48,7 @@ mod sustainer;
 mod svf;
 mod swell;
 mod synth_voice;
+pub mod tempo;
 #[cfg(test)]
 mod tests;
 mod tremolo;
