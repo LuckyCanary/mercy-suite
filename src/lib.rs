@@ -25,6 +25,7 @@ use dsp::looper::Command;
 use dsp::loudness::Matcher;
 use dsp::report::Reporter;
 use dsp::tempo::TempoFinder;
+use dsp::timing::Timer;
 use dsp::tuner::Tuner;
 use editor::{EightfoldEditor, Meters};
 use guard::Guard;
@@ -51,6 +52,7 @@ struct Eightfold {
     repaint: RepaintNotifier,
     chain: Chain,
     tuner: Tuner,
+    timer: Timer,
     tempo: TempoFinder,
     matcher: Matcher,
     /// A render has to sound as the project will, not as two sounds compare.
@@ -82,6 +84,7 @@ impl Default for Eightfold {
             // The host's sample rate replaces this one in `activate`.
             chain: Chain::new(48_000.0),
             tuner: Tuner::new(48_000.0),
+            timer: Timer::new(48_000.0),
             tempo: TempoFinder::new(48_000.0),
             matcher: Matcher::new(48_000.0),
             is_live: true,
@@ -176,6 +179,7 @@ impl Plugin for Eightfold {
         self.chain.attach_looper(self.params.looper.control.clone());
         self.params.attach(self.chain.publisher(buffer_config.sample_rate));
         self.tuner = Tuner::new(buffer_config.sample_rate);
+        self.timer = Timer::new(buffer_config.sample_rate);
         self.tempo = TempoFinder::new(buffer_config.sample_rate);
         self.matcher = Matcher::new(buffer_config.sample_rate);
         self.channel = mix::Channel::new(buffer_config.sample_rate);
@@ -253,6 +257,10 @@ impl Plugin for Eightfold {
         }
         if self.is_live {
             let project = context.transport().tempo.filter(|tempo| *tempo > 0.0);
+            if self.editor_state.is_open() && self.meters.timing.is_wanted() {
+                let tempo = project.unwrap_or(DEFAULT_TEMPO) as f32;
+                self.timer.hear(&self.meters.timing, song, tempo, left, right);
+            }
             if let Some(errand) = self.catcher.hear(&self.params.catch, left, right, project) {
                 context.execute_background(Task::Catch(errand));
             }

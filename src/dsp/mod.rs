@@ -55,6 +55,7 @@ mod synth_voice;
 pub mod tempo;
 #[cfg(test)]
 mod tests;
+pub mod timing;
 mod tremolo;
 pub mod triggers;
 pub mod tuner;

@@ -27,6 +27,7 @@ pub mod takes;
 mod tests;
 mod theme;
 mod threshold;
+mod timing;
 mod triggers;
 mod tuner;
 mod zoom;
@@ -62,6 +63,7 @@ use guide::Guide;
 use meters::Bars;
 pub use meters::Meters;
 use start::Wish;
+use timing::TimingPage;
 use tuner::{Needle, TunerPage};
 
 const MARGIN: f32 = 12.0;
@@ -235,6 +237,7 @@ pub struct EightfoldEditor {
     bars: Bars,
     needle: Needle,
     tuner: TunerPage,
+    timing: TimingPage,
     start: start::StartPage,
     loop_saver: looper::Saver,
     /// Whether the looper is in place of a page.
@@ -269,6 +272,7 @@ pub fn create(
         bars: Bars::default(),
         needle: Needle::default(),
         tuner: TunerPage::default(),
+        timing: TimingPage::default(),
         start: start::StartPage::default(),
         loop_saver: looper::Saver::default(),
         loops: false,
@@ -303,6 +307,7 @@ impl NiceEguiApp for EightfoldEditor {
         self.library.refresh();
         self.guide.load();
         self.tuner.load();
+        self.timing.load();
         self.start.load();
         self.browser.load();
         Ok(())
@@ -362,7 +367,8 @@ impl EightfoldEditor {
         // The browser and the guide cover the page, and a note is hard to miss while they do.
         self.tuner.is_open &= !self.browser.is_open && !self.guide.is_open;
         self.loops &= !self.browser.is_open && !self.guide.is_open && !self.tuner.is_open;
-        self.meters.silence(self.tuner.is_open && self.tuner.mutes);
+        self.meters.silence(self.tuner.is_muting());
+        self.meters.timing.want(self.tuner.is_open && self.tuner.shows_timing);
         self.resume_if_lighter();
         let steps = self.meters.take_steps();
         for _ in 0..steps.unsigned_abs().min(MOST_STEPS) {
@@ -415,7 +421,12 @@ impl EightfoldEditor {
             )
         } else if self.tuner.is_open {
             let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
-            self.tuner.draw(ui, &self.notes, &self.needle, page);
+            if self.tuner.shows_timing {
+                self.timing.draw(ui, &self.notes, &self.meters.timing, page);
+            } else {
+                self.tuner.draw(ui, &self.notes, &self.needle, page);
+            }
+            self.tuner.draw_turn(ui, &self.notes, page);
             None
         } else if self.loops {
             let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
@@ -473,7 +484,7 @@ impl EightfoldEditor {
                 if !self.meters.is_tuning() {
                     self.meters.toggle_tuner();
                 }
-                self.tuner.is_open = true;
+                self.tuner.show(true);
                 return None;
             }
             Wish::Never => self.start.never_again(),
@@ -1009,7 +1020,7 @@ impl EightfoldEditor {
         self.notes.point(&response, Kind::Button, "Tuner", hint);
         if response.clicked() {
             self.meters.toggle_tuner();
-            self.tuner.is_open = self.meters.is_tuning();
+            self.tuner.show(self.meters.is_tuning());
             self.loops = false;
             self.browser.is_open = false;
             self.guide.is_open = false;

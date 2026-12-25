@@ -4,6 +4,7 @@ mod canvas;
 mod mix;
 mod start;
 mod takes;
+mod timing;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -84,6 +85,7 @@ impl Window {
             bars: Bars::default(),
             needle: Needle::default(),
             tuner: tuner::TunerPage::default(),
+            timing: TimingPage::default(),
             start: Default::default(),
             loop_saver: Default::default(),
             loops: false,

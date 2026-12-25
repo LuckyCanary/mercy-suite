@@ -158,6 +158,8 @@ const HIGHEST_REFERENCE: i32 = 450;
 /// it belongs to the guitar and not to a project.
 pub struct TunerPage {
     pub is_open: bool,
+    /// Whether the timing shows instead.
+    pub shows_timing: bool,
     /// What A4 is tuned to, in hertz.
     pub reference: i32,
     pub tuning: usize,
@@ -169,7 +171,14 @@ pub struct TunerPage {
 
 impl Default for TunerPage {
     fn default() -> Self {
-        Self { is_open: false, reference: 440, tuning: 1, mutes: true, remembers: false }
+        Self {
+            is_open: false,
+            shows_timing: false,
+            reference: 440,
+            tuning: 1,
+            mutes: true,
+            remembers: false,
+        }
     }
 }
 
@@ -214,6 +223,31 @@ impl TunerPage {
         if let Some(file) = file().filter(|_| self.remembers) {
             let _ = file.parent().map(std::fs::create_dir_all);
             let _ = std::fs::write(file, self.written());
+        }
+    }
+
+    /// Whether it wants silence. Timing needs something to play to.
+    pub fn is_muting(&self) -> bool {
+        self.is_open && self.mutes && !self.shows_timing
+    }
+
+    /// Opens or closes it, always with the tuner first.
+    pub fn show(&mut self, is_open: bool) {
+        (self.is_open, self.shows_timing) = (is_open, false);
+    }
+
+    /// The button in the corner that leads to the timing, or back.
+    pub fn draw_turn(&mut self, ui: &Ui, notes: &Notes, page: Rect) {
+        let place = Rect::from_min_size(page.right_top() + vec2(-102.0, 12.0), vec2(90.0, 26.0));
+        let (name, hint) = if self.shows_timing {
+            ("Tuning", "Goes back to the tuner.")
+        } else {
+            ("Timing", "Shows how early or late each of your picks is while the song plays.")
+        };
+        let response = text_button(ui, place, Id::unique("timing"), name);
+        notes.point(&response, Kind::Button, name, hint);
+        if response.clicked() {
+            self.shows_timing = !self.shows_timing;
         }
     }
 

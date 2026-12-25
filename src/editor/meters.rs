@@ -9,6 +9,7 @@ use super::theme;
 use crate::cost;
 use crate::dsp::chain::Levels;
 use crate::dsp::modulation::{Source, Values};
+use crate::dsp::timing::TimingControl;
 use crate::dsp::triggers::{Sight, TRIGGERS};
 use crate::dsp::{LAYERS, Reduction, Stage, gain_to_db};
 use crate::guard::MOST_LOAD;
@@ -54,6 +55,7 @@ pub struct Meters {
     /// Whether the effects are stopped for taking too long. See [`Guard`](crate::guard::Guard).
     pub stopped: AtomicBool,
     pub scope: Scope,
+    pub timing: TimingControl,
     /// Whether a layer is about to get a new sound.
     changing: [AtomicBool; LAYERS],
     /// The share of the time there is that the audio thread needs, on average and at most.
