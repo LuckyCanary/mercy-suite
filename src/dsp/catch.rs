@@ -124,10 +124,18 @@ impl CatchControl {
 
     /// Sets memory aside, so not for the audio thread.
     fn make_room(&self) {
-        let rate = self.rate.load(Ordering::Relaxed);
-        if rate > 0.0 {
+        loop {
+            let rate = self.rate.load(Ordering::Acquire);
+            if rate <= 0.0 {
+                return;
+            }
             let room = Some(Box::new(Ring::new(rate)));
+            // Freed here, once the lock is open again.
             let _replaced = std::mem::replace(&mut *self.room.wait(), room);
+            // The host may have changed the rate meanwhile, and this room is of no use then.
+            if self.rate.load(Ordering::Acquire) == rate {
+                return;
+            }
         }
     }
 
@@ -185,8 +193,10 @@ pub struct Catcher {
 }
 
 impl Catcher {
+    /// Not for the audio thread.
     pub fn new(rate: f32, control: &CatchControl) -> Self {
-        control.rate.store(rate, Ordering::Relaxed);
+        control.rate.store(rate, Ordering::Release);
+        let _outdated = control.room.wait().take();
         control.seconds.store(0.0, Ordering::Relaxed);
         control.is_asked.store(false, Ordering::Relaxed);
         Self { rate, ring: None, is_wanted: false, rings: 0, back: 0.0 }
@@ -209,9 +219,13 @@ impl Catcher {
         if self.ring.is_none() || control.is_asked.load(Ordering::Acquire) {
             // What was caught before must be gone, or there is nowhere to put this.
             let is_clear = control.caught.peek().is_some_and(|caught| caught.is_none());
-            let fresh = control.room.peek().filter(|_| is_clear).and_then(|mut room| room.take());
-            // Room that was made before the rate changed doesn't fit.
-            if let Some(fresh) = fresh.filter(|fresh| fresh.rate == self.rate) {
+            // Room from before the rate changed doesn't fit. It stays where it is until another
+            // replaces it, as this thread must not free it.
+            let fresh = control.room.peek().filter(|_| is_clear).and_then(|mut room| {
+                let fits = room.as_ref().is_some_and(|room| room.rate == self.rate);
+                if fits { room.take() } else { None }
+            });
+            if let Some(fresh) = fresh {
                 self.is_wanted = false;
                 control.is_asked.store(false, Ordering::Relaxed);
                 control.tempo.store(tempo.unwrap_or(0.0) as f32, Ordering::Relaxed);
@@ -317,6 +331,19 @@ mod tests {
         session.play(&count(0, 4.0));
         let seconds = session.control.seconds();
         assert!((seconds - 8.0 - RINGS_SECONDS).abs() < 0.2, "{seconds} s");
+    }
+
+    #[test]
+    fn room_for_another_rate_is_left_to_the_other_thread() {
+        let control = CatchControl::saving_in(None);
+        let mut catcher = Catcher::new(RATE, &control);
+        // As if it was made just before the rate changed and arrived after.
+        *control.room.wait() = Some(Box::new(Ring::new(2.0 * RATE)));
+        assert_eq!(catcher.hear(&control, &[0.1; 64], &[0.1; 64], None), Some(Errand::Room));
+        assert!(catcher.ring.is_none() && control.room.wait().is_some(), "taken and freed");
+        control.run(Errand::Room);
+        assert_eq!(catcher.hear(&control, &[0.1; 64], &[0.1; 64], None), None);
+        assert!(catcher.ring.is_some_and(|ring| ring.rate == RATE));
     }
 
     #[test]
