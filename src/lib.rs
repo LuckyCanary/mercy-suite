@@ -302,6 +302,9 @@ impl Plugin for Eightfold {
         self.matcher.before(compared, left, right);
         let levels = self.chain.process(&settings, left, right, sidechain);
         self.meters.show_matched(self.matcher.after(left, right));
+        if self.is_live {
+            self.catcher.hear_effects(&self.params.catch, left, right, self.chain.latency());
+        }
         self.channel.process(&self.params.track, song.is_some(), left, right);
         let silenced = editor_open && self.is_live && self.meters.is_silenced();
         if silenced || self.heard < 1.0 {

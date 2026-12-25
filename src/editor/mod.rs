@@ -56,6 +56,7 @@ use crate::mix::Tracks;
 use crate::modulation::source_name;
 use crate::params::{EightfoldParams, LayerParams, Link};
 use crate::pedal::Press;
+use crate::takes::jam::Meter;
 use browser::{Browser, EffectMenus, Request};
 use cards::{CARD_HEIGHT, Card};
 use chain::{Chain, color_of};
@@ -80,6 +81,8 @@ const STRIPS_HEIGHT: f32 = LAYERS_HEIGHT + GAP / 2.0 + shortcuts::HEIGHT;
 /// Explains what the pointer rests on, below the page.
 const FOOTER_HEIGHT: f32 = 24.0;
 const ROW_WIDTH: f32 = 1120.0;
+/// The card for what was just played, below the looper.
+const JAM_HEIGHT: f32 = 84.0;
 /// How many sounds a pedal can go on by between two frames.
 const MOST_STEPS: u32 = 8;
 /// Room for three rows of cards.
@@ -456,9 +459,16 @@ impl EightfoldEditor {
                 }
             } else {
                 let panel = Panel { ui, hand, color: theme::ACCENT, on: true };
-                if looper::draw(&panel, page, own, &mut self.loop_saver) {
+                let (looper, catch) = page.split_top_bottom_at_y(page.bottom() - JAM_HEIGHT);
+                if looper::draw(
+                    &panel,
+                    looper.with_max_y(looper.bottom() - GAP),
+                    own,
+                    &mut self.loop_saver,
+                ) {
                     looper::pick(&mut self.picker, own);
                 }
+                self.draw_catch(ui, host, catch);
             }
             None
         } else if self.shows_tracks {
@@ -702,9 +712,7 @@ impl EightfoldEditor {
         self.notes.point(&response, Kind::Button, "Catch", help::CATCH);
         self.offer_to_pedal(&response, Press::Catch, host);
         if response.clicked() {
-            // It sets memory aside, which would hold up the window for a moment.
-            let control = control.clone();
-            std::thread::spawn(move || control.ask());
+            self.catch();
         }
         if self.bars.is_stopped {
             self.draw_stop(
@@ -744,6 +752,92 @@ impl EightfoldEditor {
         }
     }
 
+    fn catch(&self) {
+        // It sets memory aside, which would hold up the window for a moment.
+        let control = self.params.catch.clone();
+        std::thread::spawn(move || control.ask());
+    }
+
+    fn write_tab(&self, jam: &std::path::Path, meter: Option<Meter>) {
+        let (control, jam) = (self.params.catch.clone(), jam.to_owned());
+        let strings = self.tuner.strings();
+        std::thread::spawn(move || control.write_tab(&jam, meter, strings));
+    }
+
+    /// Saves what was just played, with all there is to choose about it in sight.
+    fn draw_catch(&self, ui: &Ui, host: &GuiContext, rect: Rect) {
+        let control = &self.params.catch;
+        let painter = ui.painter();
+        painter.rect_filled(rect, theme::CORNER, theme::CARD);
+        let left = rect.left() + 24.0;
+        let write = |x: f32, y: f32, text: &str, font, color| {
+            painter.text(pos2(x, rect.top() + y), Align2::LEFT_CENTER, text, font, color);
+        };
+        write(left, 20.0, "Just played something good?", theme::heading(), theme::TEXT);
+        let seconds = control.seconds();
+        let place = |x: f32, width: f32| {
+            Rect::from_min_size(pos2(left + x, rect.top() + 40.0), vec2(width, 30.0))
+        };
+        let name = format!("Save the last {}:{:02}", seconds as u32 / 60, seconds as u32 % 60);
+        let response = text_button(ui, place(0.0, 170.0), egui::Id::unique("catch card"), &name);
+        self.notes.point(&response, Kind::Button, "Save", help::CATCH);
+        self.offer_to_pedal(&response, Press::Catch, host);
+        if response.clicked() {
+            self.catch();
+        }
+
+        write(left + 210.0, 20.0, "Save it as", theme::small(), theme::TEXT_WEAK);
+        let choices =
+            [("Guitar only", false, 210.0, 100.0), ("Guitar + effects", true, 316.0, 130.0)];
+        for (name, has_effects, x, width) in choices {
+            let place = place(x, width);
+            if control.has_effects() == has_effects {
+                painter.rect_filled(place, 4.0, theme::ACCENT.gamma_multiply(0.3));
+            }
+            let response = text_button(ui, place, egui::Id::unique(("catch as", name)), name);
+            let hint = if has_effects {
+                "Saves two files: the plain guitar, and the sound with all effects. From the next catch on."
+            } else {
+                "Saves only the plain guitar, which takes half the memory. From the next catch on."
+            };
+            self.notes.point(&response, Kind::Button, name, hint);
+            if response.clicked() {
+                control.choose_effects(has_effects);
+            }
+        }
+
+        let x = 486.0;
+        let last = control.jam();
+        let file = last.as_ref().and_then(|jam| jam.file.as_deref());
+        let title = match file.and_then(std::path::Path::file_name) {
+            Some(name) => format!("Last one: {}", name.to_string_lossy()),
+            None => "Nothing saved yet since the project was opened.".to_owned(),
+        };
+        let room = rect.right() - left - x - 20.0;
+        cut_text(ui, pos2(left + x, rect.top() + 13.0), room, &title, theme::TEXT_WEAK);
+        if let (Some(file), Some(jam)) = (file, &last) {
+            let response =
+                text_button(ui, place(x, 120.0), egui::Id::unique("jam tab"), "Write tab");
+            let hint = "Writes its single notes as tab for the tuning chosen in the tuner.";
+            self.notes.point(&response, Kind::Button, "Write tab", hint);
+            if response.clicked() {
+                self.write_tab(file, jam.jam.flatten());
+            }
+            let response = text_button(
+                ui,
+                place(x + 128.0, 120.0),
+                egui::Id::unique("jam file"),
+                "Show files",
+            );
+            let hint = "Shows it in its folder. Drag it into Reaper or Guitar Pro from there.";
+            self.notes.point(&response, Kind::Button, "Show files", hint);
+            if response.clicked() {
+                crate::files::reveal(file);
+            }
+        }
+        ui.request_repaint();
+    }
+
     /// Says what became of a catch, with buttons for what comes next.
     fn draw_catch_news(&self, ui: &Ui, rect: Rect, news: News) {
         let mut right = rect.right();
@@ -764,9 +858,7 @@ impl EightfoldEditor {
             if let Some(meter) = news.jam
                 && button("Tab", hint)
             {
-                let (control, jam) = (self.params.catch.clone(), file.clone());
-                let strings = self.tuner.strings();
-                std::thread::spawn(move || control.write_tab(&jam, meter, strings));
+                self.write_tab(file, meter);
             }
         }
         let room = right - rect.left() - 14.0;
@@ -1053,8 +1145,8 @@ impl EightfoldEditor {
 
         let button = Rect::from_min_size(button.right_top() + vec2(6.0, 0.0), button.size());
         let response = looper::draw_button(ui, button, &self.params.looper.control, self.loops);
-        let hint = "Records a phrase and plays it over and over, for you to play over.";
-        self.notes.point(&response, Kind::Button, "Loop", hint);
+        let hint = "Loops a phrase for you to play over, and saves what you just played.";
+        self.notes.point(&response, Kind::Button, "Rec", hint);
         if response.clicked() {
             self.loops = !self.loops;
             self.browser.is_open = false;

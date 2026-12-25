@@ -231,9 +231,10 @@ USE
 - A layer you switch off lets its echoes and reverb ring out while the next
   one plays. M silences it at once.
 - "Catch" at the bottom saves the last two minutes you played, even though
-  nothing was recording. It is always listening and leaves out long pauses. The
-  file has your guitar without effects, with the project's tempo in its name, in
-  Music\Mercy Suite\Jams. Then it starts over, so nothing is saved twice. For a
+  nothing was recording. It is always listening and leaves out long pauses. You get
+  your guitar without effects and a second file with them, with the project's tempo in
+  their names, in Music\Mercy Suite\Jams. "Rec" at the top has a button for the plain
+  guitar only, and the last jam with its tab and files. Then it starts over, so nothing is saved twice. For a
   pedal, right-click it.
   For a minute "Tab" then writes the single notes of the jam as tab, for the tuning
   you chose in the tuner. "Show file" opens the folder, to drag the jam into Reaper or
@@ -244,7 +245,8 @@ USE
   If you recorded the same part on another track with Mercy Suite, for wide guitars,
   it also tells where the two aren't tight. Both have to be recorded since you opened
   the project.
-- "Loop" at the top records a phrase and plays it for you to play over.
+- "Rec" at the top records a phrase and plays it for you to play over, as a loop with
+  all your effects.
   "Save" writes it to Music\Mercy Suite as a WAV file, and "Open" plays any
   WAV file of up to two minutes. Either comes back, stopped, when you open
   the project again. A loop you didn't save is gone with the project.

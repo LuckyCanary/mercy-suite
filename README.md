@@ -158,8 +158,9 @@ changed.
   Its click is added last, late by the plugin's own latency, since the host plays the plugin early by it.
 
 - Catch (`dsp/catch.rs`) remembers the input in a ring. Saving swaps the ring for an empty one instead
-  of copying it, so the audio thread never waits. The 46 MB at 48 kHz are set aside once something is
-  played, not for every track that has the plugin. Renders aren't remembered. Pauses are left out by whole
+  of copying it, so the audio thread never waits. The 46 MB at 48 kHz, and as much again
+  for the sound with effects, are set aside once something is played, not for every track that has the
+  plugin. Renders aren't remembered. Pauses are left out by whole
   beats, so that its tab (`takes/jam.rs`) stays in time. Where the beats are isn't known: the first note
   starts a bar, and the grid goes where most notes are. `jam_report` (run like `drive_report`) writes
   tabs of takes.

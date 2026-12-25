@@ -2,7 +2,7 @@
 //! was recording.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -11,7 +11,7 @@ use nice_plug::prelude::AtomicF32;
 use super::handover::Shared;
 use super::{Frame, db_to_gain};
 use crate::takes::jam::{self, Meter};
-use crate::{files, wav};
+use crate::{files, library, wav};
 
 pub const LONGEST_SECONDS: f32 = 120.0;
 /// Shorter ones aren't worth a file.
@@ -26,25 +26,37 @@ const NEWS_LASTS: Duration = Duration::from_secs(8);
 /// With something to click it stays longer.
 const FILE_LASTS: Duration = Duration::from_secs(60);
 
+const GUITAR_ONLY: &str = "guitar only";
+
 /// Room for all of it, written around and around.
 struct Ring {
     frames: Vec<Frame>,
+    /// The same with the effects, or empty if that isn't wanted.
+    effects: Vec<Frame>,
     rate: f32,
     next: usize,
     is_full: bool,
 }
 
 impl Ring {
-    fn new(rate: f32) -> Self {
-        let mut frames = vec![[0.0; 2]; (LONGEST_SECONDS * rate) as usize];
-        // The system only hands memory over once it is written to, which would otherwise be on the
-        // audio thread.
-        frames.iter_mut().step_by(256).for_each(|frame| *std::hint::black_box(frame) = [0.0; 2]);
-        Self { frames, rate, next: 0, is_full: false }
+    fn new(rate: f32, has_effects: bool) -> Self {
+        let room = || {
+            let mut frames = vec![[0.0; 2]; (LONGEST_SECONDS * rate) as usize];
+            // The system only hands memory over once it is written to, which would otherwise be on
+            // the audio thread.
+            let touch = |frame: &mut Frame| *std::hint::black_box(frame) = [0.0; 2];
+            frames.iter_mut().step_by(256).for_each(touch);
+            frames
+        };
+        let effects = if has_effects { room() } else { Vec::new() };
+        Self { frames: room(), effects, rate, next: 0, is_full: false }
     }
 
     fn push(&mut self, frame: Frame) {
         self.frames[self.next] = frame;
+        if let Some(place) = self.effects.get_mut(self.next) {
+            *place = [0.0; 2];
+        }
         self.next += 1;
         if self.next == self.frames.len() {
             (self.next, self.is_full) = (0, true);
@@ -56,13 +68,18 @@ impl Ring {
         length as f32 / self.rate
     }
 
-    /// From the oldest on.
-    fn in_order(mut self) -> Vec<Frame> {
-        match self.is_full {
-            true => self.frames.rotate_left(self.next),
-            false => self.frames.truncate(self.next),
+    /// The guitar and what the effects made of it, from the oldest on. The effects are late by so
+    /// many frames.
+    fn in_order(mut self, latency: usize) -> (Vec<Frame>, Vec<Frame>) {
+        for frames in [&mut self.frames, &mut self.effects] {
+            match self.is_full {
+                true if !frames.is_empty() => frames.rotate_left(self.next),
+                true => {}
+                false => frames.truncate(self.next),
+            }
         }
-        self.frames
+        self.effects.drain(..latency.min(self.effects.len()));
+        (self.frames, self.effects)
     }
 }
 
@@ -97,12 +114,27 @@ pub struct CatchControl {
     count: AtomicI32,
     unit: AtomicI32,
     news: Mutex<Option<(Instant, News)>>,
+    /// The last jam, for as long as the plugin is there.
+    jam: Mutex<Option<News>>,
+    has_effects: AtomicBool,
+    /// How late the effects are, in samples.
+    latency: AtomicUsize,
+    /// Where the choice is remembered on this computer.
+    file: Option<PathBuf>,
     folder: Option<PathBuf>,
 }
 
 impl Default for CatchControl {
     fn default() -> Self {
-        Self::saving_in(files::music_folder().map(|folder| folder.join("Jams")))
+        let mut control = Self::saving_in(files::music_folder().map(|folder| folder.join("Jams")));
+        // Tests must not depend on what is remembered on this computer, or change it.
+        if !cfg!(test) {
+            control.file = library::default_folder().map(|folder| folder.with_file_name("catch"));
+            let text = control.file.as_ref().and_then(|file| std::fs::read_to_string(file).ok());
+            let has_effects = text.is_none_or(|text| text.trim() != GUITAR_ONLY);
+            control.has_effects.store(has_effects, Ordering::Relaxed);
+        }
+        control
     }
 }
 
@@ -118,8 +150,39 @@ impl CatchControl {
             count: AtomicI32::new(4),
             unit: AtomicI32::new(4),
             news: Mutex::new(None),
+            jam: Mutex::new(None),
+            has_effects: AtomicBool::new(true),
+            latency: AtomicUsize::new(0),
+            file: None,
             folder,
         }
+    }
+
+    /// Whether the sound with the effects is saved beside the guitar.
+    pub fn has_effects(&self) -> bool {
+        self.has_effects.load(Ordering::Relaxed)
+    }
+
+    /// From the next catch on, as what was played so far is only there in one way. Not for the audio
+    /// thread.
+    pub fn choose_effects(&self, has_effects: bool) {
+        if self.has_effects.swap(has_effects, Ordering::Relaxed) == has_effects {
+            return;
+        }
+        if let Some(file) = &self.file {
+            // It works without remembering, too.
+            let _ = file.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(file, if has_effects { "with effects" } else { GUITAR_ONLY });
+        }
+    }
+
+    /// The last jam that was saved.
+    pub fn jam(&self) -> Option<News> {
+        self.jam.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub fn keep(&self, jam: News) {
+        *self.jam.lock().unwrap_or_else(PoisonError::into_inner) = Some(jam);
     }
 
     /// How much is remembered.
@@ -166,7 +229,7 @@ impl CatchControl {
             if rate <= 0.0 {
                 return;
             }
-            let room = Some(Box::new(Ring::new(rate)));
+            let room = Some(Box::new(Ring::new(rate, self.has_effects())));
             // Freed here, once the lock is open again.
             let _replaced = std::mem::replace(&mut *self.room.wait(), room);
             // The host may have changed the rate meanwhile, and this room is of no use then.
@@ -196,7 +259,10 @@ impl CatchControl {
                 if let Some(ring) = caught {
                     self.tell("Saving what you played...".to_owned());
                     match self.save(*ring) {
-                        Ok(news) => self.show(news),
+                        Ok(news) => {
+                            self.keep(news.clone());
+                            self.show(news);
+                        }
                         Err(why) => self.tell(why),
                     }
                 }
@@ -209,18 +275,23 @@ impl CatchControl {
         let (rate, seconds) = (ring.rate, ring.seconds());
         let tempo = self.tempo.load(Ordering::Relaxed);
         let name = if tempo > 0.0 { format!("Jam {tempo:.0} BPM") } else { "Jam".to_owned() };
-        let path = save_as(folder, &name, rate, &ring.in_order())?;
+        let (guitar, effects) = ring.in_order(self.latency.load(Ordering::Relaxed));
+        let path = files::save_new(folder, &name, "wav", &wav::write(rate as u32, &guitar))
+            .map_err(|error| format!("Can't save in {}: {error}", folder.display()))?;
         let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let mut more = "";
+        if !effects.is_empty() {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            let beside = path.with_file_name(format!("{name} with effects.wav"));
+            std::fs::write(&beside, wav::write(rate as u32, &effects))
+                .map_err(|error| format!("Can't save {}: {error}", beside.display()))?;
+            more = ", and with effects";
+        }
         let (count, unit) = (self.count.load(Ordering::Relaxed), self.unit.load(Ordering::Relaxed));
         let meter = Meter { tempo: f64::from(tempo), count, unit };
-        let text = format!("Saved the last {seconds:.0} s: {file}");
+        let text = format!("Saved the last {seconds:.0} s: {file}{more}");
         Ok(News { text, file: Some(path), jam: Some((tempo > 0.0).then_some(meter)) })
     }
-}
-
-fn save_as(folder: &Path, name: &str, rate: f32, frames: &[Frame]) -> Result<PathBuf, String> {
-    files::save_new(folder, name, "wav", &wav::write(rate as u32, frames))
-        .map_err(|error| format!("Can't save in {}: {error}", folder.display()))
 }
 
 /// The audio thread's side.
@@ -234,6 +305,8 @@ pub struct Catcher {
     back: f32,
     /// How many samples of a pause were left out.
     skipped: usize,
+    /// Where the buffer that was heard last begins in the ring, and how far the sound was back then.
+    heard: Option<(usize, f32)>,
 }
 
 impl Catcher {
@@ -243,7 +316,7 @@ impl Catcher {
         let _outdated = control.room.wait().take();
         control.seconds.store(0.0, Ordering::Relaxed);
         control.is_asked.store(false, Ordering::Relaxed);
-        Self { rate, ring: None, is_wanted: false, rings: 0, back: 0.0, skipped: 0 }
+        Self { rate, ring: None, is_wanted: false, rings: 0, back: 0.0, skipped: 0, heard: None }
     }
 
     /// Remembers the guitar as it comes in. Memory is only asked for once there is something to
@@ -260,6 +333,7 @@ impl Catcher {
             self.rings = (RINGS_SECONDS * self.rate) as usize;
         }
         let mut errand = None;
+        self.heard = None;
         if self.ring.is_none() || control.is_asked.load(Ordering::Acquire) {
             // What was caught before must be gone, or there is nowhere to put this.
             let is_clear = control.caught.peek().is_some_and(|caught| caught.is_none());
@@ -299,12 +373,42 @@ impl Catcher {
             (0..rest).for_each(|_| ring.push([0.0; 2]));
         }
         let step = 1.0 / (SEAM_SECONDS * self.rate);
+        self.heard = Some((ring.next, self.back));
         for (left, right) in left.iter().zip(right) {
             self.back = (self.back + step).min(1.0);
             ring.push([*left, *right].map(|x| if x.is_finite() { self.back * x } else { 0.0 }));
         }
         control.seconds.store(ring.seconds(), Ordering::Relaxed);
         errand
+    }
+
+    /// Takes in what the effects made of the buffer that [`hear`](Self::hear) got before.
+    pub fn hear_effects(
+        &mut self,
+        control: &CatchControl,
+        left: &[f32],
+        right: &[f32],
+        latency: usize,
+    ) {
+        control.latency.store(latency, Ordering::Relaxed);
+        let (Some((from, mut back)), Some(ring)) = (self.heard.take(), &mut self.ring) else {
+            return;
+        };
+        let room = ring.effects.len();
+        if room == 0 {
+            return;
+        }
+        let seam = SEAM_SECONDS * self.rate;
+        // Echoes may still sound where a pause is left out.
+        let ends = self.rings == 0;
+        let count = left.len();
+        for (index, (left, right)) in left.iter().zip(right).enumerate() {
+            back = (back + 1.0 / seam).min(1.0);
+            let ahead = ((count - 1 - index) as f32 / seam).min(1.0);
+            let gain = if ends { back.min(ahead) } else { back };
+            ring.effects[(from + index) % room] =
+                [*left, *right].map(|x| if x.is_finite() { gain * x } else { 0.0 });
+        }
     }
 }
 
@@ -334,6 +438,8 @@ mod tests {
                 if let Some(errand) = self.catcher.hear(&self.control, block, block, Some(98.6)) {
                     self.control.run(errand);
                 }
+                let made: Vec<f32> = block.iter().map(|x| 0.5 * x).collect();
+                self.catcher.hear_effects(&self.control, &made, &made, 0);
             }
         }
 
@@ -373,6 +479,42 @@ mod tests {
     }
 
     #[test]
+    fn the_effects_are_saved_beside_the_guitar_and_in_time_with_it() {
+        let mut session = Session::new("effects");
+        // Longer than there is room for, and as late as a pitch shifter is.
+        let late = 300;
+        let sound = count(0, 130.0);
+        let mut made = vec![0.0; late];
+        made.extend(sound.iter().map(|x| 0.5 * x));
+        for (block, made) in sound.chunks(100).zip(made.chunks(100)) {
+            if let Some(errand) = session.catcher.hear(&session.control, block, block, None) {
+                session.control.run(errand);
+            }
+            session.catcher.hear_effects(&session.control, made, made, late);
+        }
+        session.control.ask();
+        session.play(&count(0, 0.1));
+        let guitar = session.saved("Jam 99 BPM 1.wav");
+        let effects = session.saved("Jam 99 BPM 1 with effects.wav");
+        assert_eq!(effects.len(), guitar.len() - late);
+        for (index, (guitar, effects)) in guitar.iter().zip(&effects).enumerate() {
+            assert!((0.5 * guitar - effects).abs() < 1e-6, "{index}: {effects} for {guitar}");
+        }
+        assert!(session.control.jam().unwrap().text.contains("with effects"));
+
+        // Without them once what was already heard with them is saved.
+        session.control.choose_effects(false);
+        session.play(&count(0, 3.0));
+        session.control.ask();
+        session.play(&count(0, 3.0));
+        session.control.ask();
+        session.play(&count(0, 0.1));
+        assert!(session.folder.join("Jam 99 BPM 2 with effects.wav").exists());
+        assert!(session.folder.join("Jam 99 BPM 3.wav").exists());
+        assert!(!session.folder.join("Jam 99 BPM 3 with effects.wav").exists());
+    }
+
+    #[test]
     fn pauses_are_left_out_and_silence_takes_no_memory() {
         let mut session = Session::new("pauses");
         session.play(&vec![0.0001; 80_000]);
@@ -396,7 +538,7 @@ mod tests {
         let control = CatchControl::saving_in(None);
         let mut catcher = Catcher::new(RATE, &control);
         // As if it was made just before the rate changed and arrived after.
-        *control.room.wait() = Some(Box::new(Ring::new(2.0 * RATE)));
+        *control.room.wait() = Some(Box::new(Ring::new(2.0 * RATE, true)));
         assert_eq!(catcher.hear(&control, &[0.1; 64], &[0.1; 64], None), Some(Errand::Room));
         assert!(catcher.ring.is_none() && control.room.wait().is_some(), "taken and freed");
         control.run(Errand::Room);

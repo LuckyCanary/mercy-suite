@@ -87,7 +87,7 @@ pub fn draw_button(ui: &Ui, rect: Rect, control: &LoopControl, is_open: bool) ->
         if is_open || sight.state != State::Empty { color(sight.state) } else { theme::TRACK };
     painter.rect_stroke(rect, 5.0, Stroke::new(1.0, edge), StrokeKind::Inside);
     let text = if is_open || response.hovered() { theme::TEXT } else { theme::TEXT_WEAK };
-    painter.text(rect.center(), Align2::CENTER_CENTER, "Loop", theme::value(), text);
+    painter.text(rect.center(), Align2::CENTER_CENTER, "Rec", theme::value(), text);
     response
 }
 
