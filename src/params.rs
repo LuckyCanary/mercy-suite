@@ -12,16 +12,17 @@ use crate::dsp::modulation::{MovedKnobs, Source};
 use crate::dsp::subchain::Amount;
 use crate::dsp::{
     AcousticKind, AcousticSettings, AmpKind, AmpSettings, AutotuneSettings, Bell, BodyKind,
-    CabinetKind, CabinetSettings, Capture, ChorusKind, ChorusSettings, CompressorSettings,
-    Convolver, CrusherSettings, Cut, Cycles, DelayKind, DelaySettings, DriveKind, DriveSettings,
-    EffectSettings, EqSettings, FlangerKind, FlangerSettings, GateSettings, GlitchMode,
-    GlitchSettings, HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS,
-    LOWEST_CUT, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS,
-    ModulatorSettings, OctaveSettings, Order, PhaserKind, PhaserSettings, PitchKind, PitchSettings,
-    ReturnSettings, ReverbKind, ReverbSettings, RingModSettings, RingMode, RotarySettings,
-    RotarySpeed, STEPS, Scale, SequencerSettings, SplitSettings, Stage, SustainerSettings,
-    SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings, VocoderSettings, Voice,
-    WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings, convolver,
+    CabinetKind, CabinetSettings, Capture, ChorusKind, ChorusSettings, CompressorKind,
+    CompressorSettings, Convolver, CrusherSettings, Cut, Cycles, DelayKind, DelaySettings,
+    DriveKind, DriveSettings, EffectSettings, EqSettings, FlangerKind, FlangerSettings,
+    GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic,
+    LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS,
+    MOST_ALIGN_MS, ModulatorSettings, OctaveSettings, Order, PhaserKind, PhaserSettings, PitchKind,
+    PitchSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings, RingMode,
+    RotarySettings, RotarySpeed, STEPS, Scale, SequencerSettings, SplitSettings, Stage,
+    SustainerSettings, SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings,
+    VocoderSettings, Voice, WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings,
+    convolver,
 };
 use crate::files::{self, FileSlot};
 use crate::modulation::{
@@ -852,14 +853,14 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 62] = [
-    "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk",
-    "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc",
-    "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv",
-    "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn",
-    "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl",
-    "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd",
-    "sv_dy",
+const LATER: [&str; 65] = [
+    "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb",
+    "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2",
+    "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs",
+    "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm",
+    "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk",
+    "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_",
+    "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1232,6 +1233,12 @@ pub struct CompressorParams {
     pub mix: FloatParam,
     #[id = "cp_sc"]
     pub sidechain_filter: BoolParam,
+    #[id = "cp_ty"]
+    pub kind: EnumParam<CompressorType>,
+    #[id = "cp_am"]
+    pub auto_makeup: BoolParam,
+    #[id = "cp_ar"]
+    pub auto_release: BoolParam,
     /// The most a copy turned the sound down since the window last looked.
     pub reduction_db: AtomicF32,
 }
@@ -1874,6 +1881,17 @@ impl PhaserStages {
             Self::Twelve => 12,
         }
     }
+}
+
+/// How the compressor holds the sound back.
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum CompressorType {
+    #[id = "cln"]
+    Clean,
+    #[id = "opt"]
+    Optical,
+    #[id = "squ"]
+    Squash,
 }
 
 /// What moves the tremolo's volume.
@@ -2876,6 +2894,9 @@ impl EffectKnobs for CompressorParams {
             makeup: decibels(&name("Compressor Makeup"), 0.0, 0.0, 24.0),
             mix: percent(&name("Compressor Mix"), 1.0),
             sidechain_filter: BoolParam::new(name("Compressor Sidechain HPF"), false),
+            kind: EnumParam::new(name("Compressor Type"), CompressorType::Clean),
+            auto_makeup: BoolParam::new(name("Compressor Auto Makeup"), false),
+            auto_release: BoolParam::new(name("Compressor Auto Release"), false),
             reduction_db: AtomicF32::new(0.0),
         }
     }
@@ -2884,10 +2905,17 @@ impl EffectKnobs for CompressorParams {
         (
             self.on.value(),
             CompressorSettings {
+                kind: match self.kind.value() {
+                    CompressorType::Clean => CompressorKind::Clean,
+                    CompressorType::Optical => CompressorKind::Optical,
+                    CompressorType::Squash => CompressorKind::Squash,
+                },
                 threshold_db: self.threshold.value(),
                 ratio: self.ratio.value(),
                 attack_ms: self.attack.value(),
                 release_ms: self.release.value(),
+                auto_makeup: self.auto_makeup.value(),
+                auto_release: self.auto_release.value(),
                 makeup_db: self.makeup.value(),
                 mix: self.mix.value(),
                 sidechain_filter: self.sidechain_filter.value(),

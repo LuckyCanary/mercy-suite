@@ -306,7 +306,7 @@ impl Sound {
         Some(Self::parse(name, &std::fs::read_to_string(path).ok()?))
     }
 
-    fn parse(name: String, text: &str) -> Self {
+    pub(crate) fn parse(name: String, text: &str) -> Self {
         let values = text
             .lines()
             .filter_map(|line| {

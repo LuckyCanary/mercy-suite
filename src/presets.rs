@@ -1554,6 +1554,23 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
         "Bass Leveler",
         &[("cp_th", -24.0), ("cp_ra", 4.0), ("cp_at", 20.0), ("cp_re", 150.0), ("cp_mk", 5.0)],
     ),
+    (
+        Stage::Compressor,
+        "Smooth Optical",
+        &[("cp_ty", 1.0), ("cp_th", -30.0), ("cp_ra", 4.0), ("cp_at", 20.0), ("cp_am", 1.0)],
+    ),
+    (
+        Stage::Compressor,
+        "Country Squash",
+        &[
+            ("cp_ty", 2.0),
+            ("cp_th", -32.0),
+            ("cp_ra", 8.0),
+            ("cp_at", 4.0),
+            ("cp_re", 90.0),
+            ("cp_am", 1.0),
+        ],
+    ),
     (Stage::Sustainer, "Light", &[("su_su", 0.25)]),
     (Stage::Sustainer, "Medium", &[("su_su", 0.5)]),
     (Stage::Sustainer, "Heavy", &[("su_su", 0.75)]),
@@ -2200,7 +2217,7 @@ pub(crate) mod report {
     use super::*;
     use crate::dsp::chain::Chain;
     use crate::library::Sound;
-    use crate::params::EightfoldParams;
+    use crate::params::{EightfoldParams, stage_name, stage_prefix};
     use crate::wav::tests as wav;
 
     const RATE: f32 = 48_000.0;
@@ -2272,8 +2289,18 @@ pub(crate) mod report {
             .sum()
     }
 
-    fn set(params: &EightfoldParams, preset: &Preset) {
-        let sound = Sound::from(preset);
+    /// A setting of a single effect, with nothing else on.
+    fn alone((stage, name, values): &(Stage, &str, Values)) -> Sound {
+        let mut lines = vec![(format!("{}on", stage_prefix(*stage)), 1.0)];
+        for other in [Stage::Delay, Stage::Reverb].into_iter().filter(|other| other != stage) {
+            lines.push((format!("{}on", stage_prefix(other)), 0.0));
+        }
+        lines.extend(values.iter().map(|(id, value)| ((*id).to_owned(), *value)));
+        let text: String = lines.iter().map(|(id, value)| format!("{id} {value}\n")).collect();
+        Sound::parse(format!("{} {name}", stage_name(*stage)), &text)
+    }
+
+    fn set(params: &EightfoldParams, sound: &Sound) {
         for (param, target) in sound.targets(params, 0).knobs {
             // SAFETY: `params` is alive and nothing else uses it.
             unsafe {
@@ -2329,10 +2356,12 @@ pub(crate) mod report {
         );
         let wanted = std::env::var("EIGHTFOLD_PRESETS").unwrap_or_default();
         let renders = std::env::var_os("EIGHTFOLD_RENDER").map(std::path::PathBuf::from);
-        let listed = |preset: &&Preset| wanted.split(';').any(|part| preset.name.contains(part));
-        for preset in PRESETS.iter().filter(listed) {
+        let listed = |sound: &Sound| wanted.split(';').any(|part| sound.name.contains(part));
+        // Every setting of every effect would take far longer than the whole sounds.
+        let single = EFFECT_PRESETS.iter().filter(|_| !wanted.is_empty()).map(alone);
+        for preset in PRESETS.iter().map(Sound::from).chain(single).filter(listed) {
             let params = EightfoldParams::default();
-            set(&params, preset);
+            set(&params, &preset);
             let settings = params.settings(120.0);
             let (mut loud, mut quiet, mut peak, mut overs, mut extra, mut seconds, mut busy) =
                 (0.0, 0.0, 0.0f32, 0, 0isize, 0.0, 0.0);

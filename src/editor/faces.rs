@@ -188,8 +188,12 @@ fn eq(p: &EqParams) -> Face<'_> {
 }
 
 fn compressor(p: &CompressorParams) -> Face<'_> {
-    Face::default()
-        .chip("HPF", &p.sidechain_filter)
+    let mut face =
+        Face::default().chip("HPF", &p.sidechain_filter).chip("Auto makeup", &p.auto_makeup);
+    if p.kind.value() != CompressorType::Optical {
+        face = face.chip("Auto release", &p.auto_release);
+    }
+    face.knob("Type", &p.kind)
         .knob("Threshold", &p.threshold)
         .knob("Ratio", &p.ratio)
         .knob("Attack", &p.attack)

@@ -116,7 +116,8 @@ changed.
   `EightfoldParams::moves`, once per effect and frame. Removing an effect from the chain also removes
   what moves its knobs, and a duplicate gets the same.
   The window's size is kept for all projects in `%APPDATA%\Mercy Suite\zoom`.
-  `cargo test draw_pages -- --ignored` draws every page into `target/window`.
+  `cargo test draw_pages -- --ignored` draws every page into `target/window`,
+  and `draw_cards` the card of every effect.
 
 - Files: an effect can play what is in a file: the cabinet recorded speaker responses (WAV), and the
   amp captures of real amps made with Neural Amp Modeler (`.nam`). A `FileSlot` (`files.rs`) beside
@@ -192,7 +193,7 @@ changed.
   with input too small to be sound. `preset_report` (same flags, with `EIGHTFOLD_AUDIO` listing WAV takes,
   `;`-separated) runs every preset over real playing and prints level, noise between phrases,
   hiss, peaks, clicks and load, for evening out the presets; `EIGHTFOLD_PRESETS` limits it to
-  names containing one of its `;`-separated parts, and `EIGHTFOLD_RENDER` names a folder it writes
+  names containing one of its `;`-separated parts and adds single effects (`Compressor Light`), and `EIGHTFOLD_RENDER` names a folder it writes
   what it played to, for listening. `drive_report` (same way) prints how
   loud and how bright each drive and acoustic guitar makes the takes; after changing one, set its `trim_db` so its
   loudness stays, or every preset with it shifts. `tracker_report` (same way) counts

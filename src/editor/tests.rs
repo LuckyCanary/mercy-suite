@@ -1692,6 +1692,28 @@ fn triggers_take_over_what_was_played_and_turn_switches_over() {
     }
 }
 
+/// Draws the card of every effect into `target/window/cards`, for looking at their knobs.
+#[test]
+#[ignore]
+fn draw_cards() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/window/cards");
+    std::fs::create_dir_all(&folder).unwrap();
+    for stage in Stage::ALL {
+        let mut window = Window::new();
+        let params = window.editor.params.clone();
+        params.show(0, stage, true);
+        // SAFETY: the parameters are alive and used on one thread.
+        unsafe { params.layers[0].switch(stage).as_ptr()._internal_set_normalized_value(1.0) };
+        let tile = window.tile(stage_name(stage));
+        window.click(tile);
+        let output = window.frame(vec![]);
+        let shapes = window.context.tessellate(output.shapes, output.pixels_per_point);
+        let size = [WINDOW_SIZE.width as usize, WINDOW_SIZE.height as usize];
+        let image = window.canvas.paint(size, &shapes);
+        std::fs::write(folder.join(stage_name(stage)).with_extension("ppm"), image).unwrap();
+    }
+}
+
 /// Draws every page into `target/window` for looking at, as PPM files.
 #[test]
 #[ignore = "writes files"]

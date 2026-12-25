@@ -45,6 +45,13 @@ impl Curve {
         self.process_lopsided(Shape::Soft, input, 1.0)
     }
 
+    /// Only what the curve adds to the sound. Averaging dulls the highs, and this way the sound
+    /// itself is spared that.
+    pub fn added(&mut self, shape: Shape, input: f32) -> f32 {
+        let middle = 0.5 * (f64::from(input) + self.previous);
+        self.process_lopsided(shape, input, 1.0) - middle as f32
+    }
+
     /// Below zero the curve is squeezed to clip at `-lopsided` instead of -1, keeping its slope
     /// at zero, so small signals pass the same on both sides.
     pub fn process_lopsided(&mut self, shape: Shape, input: f32, lopsided: f32) -> f32 {

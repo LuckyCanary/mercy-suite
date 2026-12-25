@@ -146,6 +146,21 @@ const MORE: &[(&str, &str, &str)] = &[
         "Lower catches more of your playing and evens it out further. At the top it does nothing.",
     ),
     (
+        "Compressor",
+        "Type",
+        "All three use the same knobs. Optical lets go in two stages, first quickly, then slowly after long notes. Squash adds more overtones the harder it holds back.",
+    ),
+    (
+        "Compressor",
+        "Auto makeup",
+        "Turn the threshold down with this on and you hear what compression does, instead of the sound getting quieter. Makeup still adds to it.",
+    ),
+    (
+        "Compressor",
+        "Auto release",
+        "Release then sets how it lets go of short peaks. After loud passages it takes about six times as long, so the level doesn't pump between chords.",
+    ),
+    (
         "Trigger",
         "Level",
         "Set it between your soft and your hard playing. The bar on the right shows where you are now.",
@@ -770,6 +785,18 @@ pub fn of(stage: Stage) -> &'static Help {
             about: "Evens out loud and quiet playing.",
             controls: &[
                 ("HPF", "Stops low notes from pulling everything else down."),
+                (
+                    "Auto makeup",
+                    "Brings hard playing back to the level it came in at, whatever the threshold and ratio.",
+                ),
+                (
+                    "Auto release",
+                    "Lets go quickly after a single pick and slowly after long loud playing.",
+                ),
+                (
+                    "Type",
+                    "Clean only holds back. Optical sets in gently and lets go slowly, for ambient cleans. Squash grabs hard and adds some bite, for funk and country.",
+                ),
                 ("Threshold", "Sound louder than this is turned down."),
                 ("Ratio", "How much louder sound is held back. 2:1 is gentle, 10:1 squashes."),
                 ("Attack", "How fast it reacts. Longer lets the pick through first."),

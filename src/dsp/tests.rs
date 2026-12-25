@@ -208,6 +208,85 @@ fn switching_a_slope_does_not_click() {
     assert!(sharpest < 20.0 * steady, "bends by {sharpest}, steady {steady}");
 }
 
+fn clean_compressor() -> CompressorSettings {
+    CompressorSettings {
+        kind: CompressorKind::Clean,
+        threshold_db: -30.0,
+        ratio: 4.0,
+        attack_ms: 5.0,
+        release_ms: 100.0,
+        makeup_db: 0.0,
+        auto_makeup: false,
+        auto_release: false,
+        mix: 1.0,
+        sidechain_filter: false,
+    }
+}
+
+/// How the level of a tone that drops by 30 dB comes back, a time after it was loud for another.
+fn recovery_db(compressor: &CompressorSettings, loud: f32, after: f32) -> f32 {
+    let mut settings = all_off();
+    settings.layers[0].compressor = (true, compressor.clone());
+    let mut input = sine(1_000.0, loud + 2.0);
+    let start = (loud * RATE) as usize;
+    input[start..].iter_mut().for_each(|sample| *sample *= db_to_gain(-40.0));
+    let output = run(&settings, input.clone());
+    let place = start + (after * RATE) as usize;
+    let level = |sound: &[f32], from: usize| power_db(&sound[from..from + 960]);
+    level(&output, place + latency()) - level(&input, place)
+}
+
+#[test]
+fn automatic_makeup_keeps_hard_playing_as_loud() {
+    let input: Vec<f32> = sine(1_000.0, 2.0).iter().map(|x| x * db_to_gain(-18.0)).collect();
+    for kind in [CompressorKind::Clean, CompressorKind::Optical, CompressorKind::Squash] {
+        for (threshold_db, ratio) in [(-15.0, 2.0), (-30.0, 4.0), (-50.0, 10.0)] {
+            let mut settings = all_off();
+            let auto = CompressorSettings {
+                kind,
+                threshold_db,
+                ratio,
+                auto_makeup: true,
+                ..clean_compressor()
+            };
+            settings.layers[0].compressor = (true, auto);
+            let level = tone_db(&run(&settings, input.clone()), 1_000.0);
+            assert_near(level, -18.0, 1.0, &format!("{} at {threshold_db} dB", kind as u8));
+        }
+    }
+}
+
+#[test]
+fn automatic_release_lets_go_slowly_only_of_long_loud_sound() {
+    let clean = clean_compressor();
+    let auto = CompressorSettings { auto_release: true, ..clean.clone() };
+    let optical = CompressorSettings { kind: CompressorKind::Optical, ..clean.clone() };
+    assert!(recovery_db(&clean, 2.0, 0.5) > -1.0, "clean is back after a passage");
+    for slow in [auto, optical] {
+        let (peak, passage) = (recovery_db(&slow, 0.03, 0.5), recovery_db(&slow, 2.0, 0.5));
+        assert!(peak > -1.5, "{peak} dB after a peak");
+        assert!(passage < -6.0, "{passage} dB after a passage");
+    }
+}
+
+#[test]
+fn squash_colours_what_it_holds_back() {
+    let third = |kind, db: f32, hz: f32| {
+        let mut settings = all_off();
+        settings.layers[0].compressor = (true, CompressorSettings { kind, ..clean_compressor() });
+        let input = sine(hz, 2.0).iter().map(|x| x * db_to_gain(db)).collect();
+        let output = run(&settings, input);
+        // What folds back from an odd harmonic of 9 kHz lands here: the third is at 27 kHz.
+        let overtone = if hz == 9_000.0 { 21_000.0 } else { 3.0 * hz };
+        tone_db(&output, overtone) - tone_db(&output, hz)
+    };
+    assert!(third(CompressorKind::Clean, 0.0, 200.0) < -60.0);
+    assert!((-45.0..-25.0).contains(&third(CompressorKind::Squash, 0.0, 200.0)));
+    assert!(third(CompressorKind::Squash, -40.0, 200.0) < -80.0, "below the threshold");
+    let folded = third(CompressorKind::Squash, 0.0, 9_000.0);
+    assert!(folded < -45.0, "folds back at {folded} dB");
+}
+
 #[test]
 fn compressor_reaches_its_ratio() {
     let mut settings = all_off();
@@ -221,6 +300,7 @@ fn compressor_reaches_its_ratio() {
             makeup_db: 5.0,
             mix: 1.0,
             sidechain_filter: false,
+            ..clean_compressor()
         },
     );
     let output = run(&settings, sine(1_000.0, 2.0));
@@ -2922,6 +3002,7 @@ fn compressor_leaves_bass_undistorted() {
             makeup_db: 0.0,
             mix: 1.0,
             sidechain_filter: false,
+            ..clean_compressor()
         },
     );
     let output = run(&settings, sine(50.0, 2.0).iter().map(|x| x * 0.5).collect());
