@@ -13,7 +13,7 @@ const TRIPLET: i32 = 4;
 /// be full of them.
 const TRIPLET_LEAD: f64 = 0.5;
 /// The finder is sure of a note about this long after its pick, in seconds.
-const LATE: f64 = 0.015;
+pub const LATE: f64 = 0.015;
 const HIGHEST_FRET: i32 = 24;
 const HIGHEST_HAND: i32 = 21;
 /// How many frets above the first finger the little one gets, with a stretch.

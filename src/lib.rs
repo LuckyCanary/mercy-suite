@@ -269,6 +269,9 @@ impl Plugin for Eightfold {
                 let tempo = project.unwrap_or(DEFAULT_TEMPO) as f32;
                 self.timer.hear(&self.meters.timing, song, tempo, left, right);
             }
+            let transport = context.transport();
+            let (count, unit) = (transport.time_sig_numerator, transport.time_sig_denominator);
+            self.params.catch.count_in(count, unit);
             if let Some(errand) = self.catcher.hear(&self.params.catch, left, right, project) {
                 context.execute_background(Task::Catch(errand));
             }

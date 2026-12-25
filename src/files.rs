@@ -192,6 +192,22 @@ pub fn save_new(
     }
 }
 
+/// Shows a file in its folder, from where it can be dragged into other programs.
+pub fn reveal(path: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // It wants the quotes around the path alone, which only works unescaped.
+        let place = format!("/select,\"{}\"", path.display());
+        let _ = std::process::Command::new("explorer.exe").raw_arg(place).spawn();
+    }
+    #[cfg(not(windows))]
+    if let Some(folder) = path.parent() {
+        let open = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let _ = std::process::Command::new(open).arg(folder).spawn();
+    }
+}
+
 /// One line per file, the slot's id and the path. Versions that know no files take these lines
 /// for settings whose value they can't read, and skip them.
 pub fn write<'a>(slots: impl IntoIterator<Item = &'a FileSlot>) -> String {

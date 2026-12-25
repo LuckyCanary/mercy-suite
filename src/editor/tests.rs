@@ -1,6 +1,7 @@
 //! Runs the window without a display.
 
 mod canvas;
+mod catch;
 mod mix;
 mod start;
 mod takes;

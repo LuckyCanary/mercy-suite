@@ -2,6 +2,7 @@
 //! and from then on plays the take with the changed notes in its place.
 
 mod control;
+pub mod jam;
 mod plugin;
 mod shift;
 pub mod tab;

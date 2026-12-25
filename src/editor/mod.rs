@@ -46,6 +46,7 @@ use nice_plug_egui::{
 };
 
 use crate::cost;
+use crate::dsp::catch::News;
 use crate::dsp::modulation::Source;
 use crate::dsp::triggers::OnLayer;
 use crate::dsp::{LAYERS, Stage};
@@ -701,8 +702,8 @@ impl EightfoldEditor {
         let room = catch.left() - text.x - 12.0;
         match control.news() {
             Some(news) => {
-                cut_text(ui, text, room, &news, theme::ACCENT);
-                ui.request_repaint();
+                let place = Rect::from_min_size(footer.min, vec2(room, FOOTER_HEIGHT));
+                self.draw_catch_news(ui, place, news);
             }
             None => match self.params.report.news() {
                 Some(news) => {
@@ -718,6 +719,36 @@ impl EightfoldEditor {
                 None => cut_text(ui, text, room, self.notes.hint.get(), theme::TEXT_WEAK),
             },
         }
+    }
+
+    /// Says what became of a catch, with buttons for what comes next.
+    fn draw_catch_news(&self, ui: &Ui, rect: Rect, news: News) {
+        let mut right = rect.right();
+        let mut button = |name: &'static str, hint: &'static str| {
+            let place =
+                Rect::from_min_size(pos2(right - 76.0, rect.top()), vec2(76.0, FOOTER_HEIGHT));
+            right = place.left() - 6.0;
+            let response = text_button(ui, place, egui::Id::unique(("catch news", name)), name);
+            self.notes.point(&response, Kind::Button, name, hint);
+            response.clicked()
+        };
+        if let Some(file) = &news.file {
+            let hint = "Shows it in its folder. Drag it into Reaper or Guitar Pro from there.";
+            if button("Show file", hint) {
+                crate::files::reveal(file);
+            }
+            let hint = "Writes its single notes as tab for the tuning chosen in the tuner.";
+            if let Some(meter) = news.jam
+                && button("Tab", hint)
+            {
+                let (control, jam) = (self.params.catch.clone(), file.clone());
+                let strings = self.tuner.strings();
+                std::thread::spawn(move || control.write_tab(&jam, meter, strings));
+            }
+        }
+        let room = right - rect.left() - 14.0;
+        cut_text(ui, rect.min + vec2(2.0, 4.0), room, &news.text, theme::ACCENT);
+        ui.request_repaint();
     }
 
     /// Says what clicks do while a source is being connected, and ends it.

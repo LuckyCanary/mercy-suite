@@ -159,7 +159,10 @@ changed.
 
 - Catch (`dsp/catch.rs`) remembers the input in a ring. Saving swaps the ring for an empty one instead
   of copying it, so the audio thread never waits. The 46 MB at 48 kHz are set aside once something is
-  played, not for every track that has the plugin. Renders aren't remembered.
+  played, not for every track that has the plugin. Renders aren't remembered. Pauses are left out by whole
+  beats, so that its tab (`takes/jam.rs`) stays in time. Where the beats are isn't known: the first note
+  starts a bar, and the grid goes where most notes are. `jam_report` (run like `drive_report`) writes
+  tabs of takes.
 
 - The looper (`dsp/looper.rs`) sits behind the layers and before the limiter. The window sets its
   memory aside on the first command and reads the loop back through `LoopControl`: the audio thread

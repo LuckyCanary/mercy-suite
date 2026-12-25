@@ -251,6 +251,14 @@ impl TunerPage {
         }
     }
 
+    /// The open strings that are tuned to, from the lowest up.
+    pub fn strings(&self) -> &'static [i32] {
+        match TUNINGS[self.tuning].strings {
+            [] => TUNINGS[1].strings,
+            strings => strings,
+        }
+    }
+
     /// The string nearest to the pitch, or the note without strings.
     pub fn target(&self, semitones: f32) -> i32 {
         let distance = |note: &i32| (semitones - *note as f32).abs();
