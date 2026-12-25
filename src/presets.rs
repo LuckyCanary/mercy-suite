@@ -2826,6 +2826,53 @@ pub(crate) mod report {
         assert!(late > 8, "only {late} play late");
     }
 
+    /// Writes what a project would hold for each built-in sound to the folder `MERCY_SOUNDS`, for
+    /// `reaper/make_sounds.py`.
+    #[test]
+    #[ignore]
+    fn export_sounds() {
+        use nice_plug::params::Params;
+        use nice_plug::params::internals::ParamPtr;
+
+        let folder = std::env::var("MERCY_SOUNDS").expect("MERCY_SOUNDS is a folder");
+        for (index, preset) in PRESETS.iter().enumerate() {
+            let params = EightfoldParams::default();
+            set(&params, &Sound::from(preset));
+            params.set_sound_name(0, preset.name.to_owned());
+            // SAFETY: `params` outlives the pointers.
+            let value = |param| unsafe {
+                match param {
+                    ParamPtr::FloatParam(p) => format!("{{\"f32\":{:?}}}", (*p).value()),
+                    ParamPtr::IntParam(p) => format!("{{\"i32\":{}}}", (*p).value()),
+                    ParamPtr::BoolParam(p) => format!("{{\"bool\":{}}}", (*p).value()),
+                    ParamPtr::EnumParam(p) => match (*p).unmodulated_plain_id() {
+                        Some(id) => format!("{{\"string\":{id:?}}}"),
+                        None => format!("{{\"i32\":{}}}", param.unmodulated_plain_value() as i32),
+                    },
+                }
+            };
+            let mut knobs: Vec<_> = params
+                .param_map()
+                .into_iter()
+                .map(|(id, param, _)| format!("{id:?}:{}", value(param)))
+                .collect();
+            knobs.sort();
+            let fields: Vec<_> = params
+                .serialize_fields()
+                .into_iter()
+                .map(|(key, text)| format!("{key:?}:{text:?}"))
+                .collect();
+            let state = format!(
+                "{{\"version\":\"{}\",\"params\":{{{}}},\"fields\":{{{}}}}}",
+                env!("CARGO_PKG_VERSION"),
+                knobs.join(","),
+                fields.join(",")
+            );
+            let about = format!("{}\n{}\n{}\n{state}", preset.bank.name(), preset.name, preset.about);
+            std::fs::write(format!("{folder}/{index:03}.txt"), about).unwrap();
+        }
+    }
+
     #[test]
     #[ignore]
     fn preset_report() {
