@@ -2,7 +2,7 @@
 
 use super::smooth::Smooth;
 use super::svf::{Coefficients, Svf};
-use super::{db_to_gain, gain_to_db};
+use super::{Frame, db_to_gain, gain_to_db};
 
 /// Input quieter than this is a pause, which says nothing about how loud a sound is.
 const PAUSE_DB: f32 = -55.0;
@@ -16,9 +16,29 @@ const MOST_DB: f32 = 40.0;
 
 /// Weighs frequencies about as ITU-R BS.1770 does, for one stereo signal.
 #[derive(Default)]
-struct Ear([[Svf; 2]; 2]);
+pub struct Ear([[Svf; 2]; 2]);
+
+pub fn ear_weights(sample_rate: f32) -> [Coefficients; 2] {
+    [
+        Coefficients::high_shelf(sample_rate, 1500.0, 0.7, 4.0),
+        Coefficients::high_pass(sample_rate, 38.0, 0.5),
+    ]
+}
 
 impl Ear {
+    /// The mean square of a block of frames.
+    pub fn hear_frames(&mut self, weights: &[Coefficients; 2], frames: &[Frame]) -> f32 {
+        let mut sum = 0.0;
+        for frame in frames {
+            for (filters, sample) in self.0.iter_mut().zip(frame) {
+                let [shelf, high_pass] = filters;
+                let heard = high_pass.process(&weights[1], shelf.process(&weights[0], *sample));
+                sum += heard * heard;
+            }
+        }
+        sum / (2 * frames.len().max(1)) as f32
+    }
+
     /// The mean square of a block.
     fn hear(&mut self, weights: &[Coefficients; 2], channels: [&[f32]; 2]) -> f32 {
         let mut sum = 0.0;
@@ -67,10 +87,7 @@ impl Matcher {
         gain.set(1.0);
         Self {
             sample_rate,
-            weights: [
-                Coefficients::high_shelf(sample_rate, 1500.0, 0.7, 4.0),
-                Coefficients::high_pass(sample_rate, 38.0, 0.5),
-            ],
+            weights: ear_weights(sample_rate),
             ears: Default::default(),
             input: 0.0,
             playing: None,

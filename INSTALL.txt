@@ -29,6 +29,10 @@ USE
   can't yet.
 - The Levels tab has the input gain, the output level and the limiter. "Set
   gain by playing" there finds the right gain for your guitar.
+- Auto level on the Levels tab does that by itself: it brings your hardest
+  picking between Lowest and Highest, keeps soft notes soft, evens out how loud
+  the sounds are, and has the limiter catch the rest. Play for a while, then
+  click Lock before you record, so that a take doesn't change halfway.
 - A light on a tab means something on it is in use. Delay and Reverb start
   switched on.
 - Click "Help" at the top for tutorials, a manual to search, and "Explain a

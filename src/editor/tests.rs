@@ -1050,6 +1050,7 @@ fn every_control_is_explained() {
     explained(&help::TRIM, faces::trim(&params), "Trim");
     explained(&help::RANGES, faces::ranges(&params), "Layer ranges");
     explained(&help::LIMITER, faces::limiter(&params.limiter), "Limiter");
+    explained(&help::AUTO_LEVEL, faces::auto_level(&params.auto_level), "Auto level");
 }
 
 #[test]

@@ -204,6 +204,10 @@ impl Plugin for Eightfold {
             self.chain.change_sound(layer);
         }
         settings.watched = self.meters.watched().filter(|_| self.editor_state.is_open());
+        // A render has to come out the same every time.
+        if let Some(auto) = &mut settings.auto_level {
+            auto.is_held |= !self.is_live;
+        }
         // While the song plays, synced effects follow its beats instead of only their speed, unless
         // it isn't what is played to.
         if let (Some(beats), None) = (song, played) {
@@ -280,7 +284,7 @@ impl Eightfold {
     /// What brings the instrument to the level that notes are judged by.
     fn input_gain(&self) -> f32 {
         let trim = &self.params.trim;
-        dsp::db_to_gain(trim.input.value() + trim.gain.value())
+        dsp::db_to_gain(trim.input.value() + trim.gain.value() + self.params.auto_level.input_db())
     }
 
     /// The tempo of the playing, if it is to be followed and there is one yet.

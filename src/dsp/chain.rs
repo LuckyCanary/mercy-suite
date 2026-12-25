@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use super::auto_level::{AutoLevel, AutoLevelSettings};
 use super::copies::{Lines, Mailbox, Plan, Publisher};
 use super::crossover::{Crossover, Range};
 use super::layer::{Cycles, Heard, Layer, LayerSettings, Reduction};
@@ -28,6 +29,8 @@ pub struct Settings {
     pub bypass: bool,
     pub input_db: f32,
     pub output_db: f32,
+    /// Finds the gains by itself, if it is on.
+    pub auto_level: Option<AutoLevelSettings>,
     pub limiter: (bool, LimiterSettings),
     pub looper: LooperSettings,
     /// From 0 to 1.
@@ -40,6 +43,9 @@ pub struct Settings {
 /// Layers that all play the same input, mixed into one limiter.
 pub struct Chain {
     input: Smooth,
+    auto_level: AutoLevel,
+    /// What it adds behind the layers.
+    even: Smooth,
     /// Gives each layer the frequencies it hears.
     crossover: Crossover,
     layers: Box<[Layer; LAYERS]>,
@@ -77,6 +83,8 @@ impl Chain {
         let longest = limiter.latency() + layers[0].longest_latency();
         Self {
             input: Smooth::new(sample_rate, 20.0),
+            auto_level: AutoLevel::new(sample_rate),
+            even: Smooth::new(sample_rate, 20.0),
             crossover: Crossover::new(sample_rate),
             layers,
             output: Smooth::new(sample_rate, 20.0),
@@ -127,6 +135,7 @@ impl Chain {
     /// Says that a layer is about to get a new sound, so the echoes of the old one ring out.
     pub fn change_sound(&mut self, layer: usize) {
         self.layers[layer].change_sound();
+        self.auto_level.change_sound();
     }
 
     /// Whether an effect that can sound on forever is on.
@@ -166,7 +175,10 @@ impl Chain {
         let mut layers = self.layers.iter().zip(&settings.layers);
         let is_moved = layers.any(|(layer, settings)| layer.is_moved(settings));
         let mut moved = (is_moved || settings.watched.is_some()).then(|| settings.clone());
-        let input_gain = db_to_gain(settings.input_db);
+        if settings.auto_level.is_none() {
+            // What it learned may be about another guitar by the time it is switched on again.
+            self.auto_level.reset();
+        }
         let mut levels = Levels::default();
         for (index, (left, right)) in
             left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)).enumerate()
@@ -176,6 +188,11 @@ impl Chain {
             for ((frame, left), right) in frames.iter_mut().zip(left.iter()).zip(right.iter()) {
                 *frame = [*left, *right];
             }
+            let mut input_db = settings.input_db;
+            if let Some(auto) = settings.auto_level.as_ref().filter(|_| !settings.bypass) {
+                input_db += self.auto_level.hear_input(auto, db_to_gain(input_db), frames);
+            }
+            let input_gain = db_to_gain(input_db);
             let mut voice = [0.0; BLOCK];
             if let Some([key_left, key_right]) = sidechain {
                 let start = index * BLOCK;
@@ -195,7 +212,7 @@ impl Chain {
                     layer.move_knobs(settings, macros, played, *tempo, is_watched);
                 }
             }
-            self.process_block(moved.as_ref().unwrap_or(settings), frames, &voice);
+            self.process_block(moved.as_ref().unwrap_or(settings), input_gain, frames, &voice);
             for ((frame, left), right) in frames.iter().zip(left).zip(right) {
                 [*left, *right] = *frame;
                 for (peak, sample) in levels.output_peak.iter_mut().zip(frame) {
@@ -216,7 +233,13 @@ impl Chain {
         levels
     }
 
-    fn process_block(&mut self, settings: &Settings, frames: &mut [Frame], voice: &[f32; BLOCK]) {
+    fn process_block(
+        &mut self,
+        settings: &Settings,
+        input_gain: f32,
+        frames: &mut [Frame],
+        voice: &[f32; BLOCK],
+    ) {
         self.layer_latency = 0;
         for (layer, settings) in self.layers.iter_mut().zip(&settings.layers) {
             let latency = layer.prepare(settings);
@@ -248,12 +271,15 @@ impl Chain {
             return;
         }
 
-        self.input.set(db_to_gain(settings.input_db));
+        self.input.set(input_gain);
         for (frame, voice) in frames.iter_mut().zip(voice) {
             let gain = self.input.next();
             *frame = frame.map(|sample| sample * gain);
             self.lines.played.push(0.5 * (frame[0] + frame[1]));
             self.lines.voice.push(*voice);
+        }
+        if settings.auto_level.is_some() {
+            self.auto_level.before(frames);
         }
         let mut mix = [[0.0; 2]; BLOCK];
         let mix = &mut mix[..frames.len()];
@@ -276,8 +302,22 @@ impl Chain {
             layer.process(settings, audible, self.layer_latency, &heard, waiting, mix);
         }
         frames.copy_from_slice(mix);
+        // Before the looper, as a loop isn't part of the sound.
+        let even_db = match &settings.auto_level {
+            Some(auto) => self.auto_level.hear_output(auto, frames),
+            None => 0.0,
+        };
+        self.even.set(db_to_gain(even_db));
+        if even_db != 0.0 || !self.even.is_settled() {
+            for frame in frames.iter_mut() {
+                let gain = self.even.next();
+                *frame = frame.map(|sample| sample * gain);
+            }
+        }
         self.looper.process(&settings.looper, settings.tempo, mono.into_iter(), frames);
-        self.limiter.process(settings.limiter.0, &settings.limiter.1, frames);
+        // A sudden loud sound comes before it can be turned down.
+        let is_limited = settings.limiter.0 || settings.auto_level.is_some();
+        self.limiter.process(is_limited, &settings.limiter.1, frames);
 
         self.output.set(db_to_gain(settings.output_db));
         for (frame, dry) in frames.iter_mut().zip(dry) {
@@ -293,6 +333,8 @@ impl Chain {
 
     pub fn reset(&mut self) {
         self.input.reset();
+        self.auto_level.reset();
+        self.even.reset();
         self.crossover.reset();
         for (layer, waiting) in self.layers.iter_mut().zip(&mut self.lines.waiting) {
             layer.reset(waiting);

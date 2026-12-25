@@ -81,6 +81,21 @@ const MORE: &[(&str, &str, &str)] = &[
     ),
     ("Modulation", "Rate", "Below 1 Hz is a slow drift, 5 Hz and more a warble."),
     (
+        "Auto level",
+        "Lock",
+        "Play your hardest and softest for half a minute first, then lock it and record. Renders to a file never change the gains either.",
+    ),
+    (
+        "Auto level",
+        "Lowest",
+        "Raise it if your drives need to be hit harder. Between the two nothing moves, so soft notes stay soft.",
+    ),
+    (
+        "Auto level",
+        "Highest",
+        "Keep it a few dB above Lowest. The limiter is on as well, for what comes too suddenly.",
+    ),
+    (
         "Limiter",
         "Gain",
         "Quiet parts come up while the peaks stay where they are. Too much sounds flat and pumps.",
@@ -811,6 +826,15 @@ pub const LIMITER: Help = Help {
         ("Gain", "Pushes the sound into the limiter. More gain is louder and denser."),
         ("Ceiling", "The highest peak that gets through."),
         ("Release", "How fast the level recovers after a peak. Short is louder, long is smoother."),
+    ],
+};
+
+pub const AUTO_LEVEL: Help = Help {
+    about: "Finds the input gain and evens out sounds.",
+    controls: &[
+        ("Lock", "Keeps the gains it found, so that a take doesn't change halfway."),
+        ("Lowest", "Your hardest picking is raised to at least this."),
+        ("Highest", "Your hardest picking is turned down to at most this."),
     ],
 };
 

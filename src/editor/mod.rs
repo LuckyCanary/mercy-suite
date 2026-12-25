@@ -96,6 +96,7 @@ enum Item {
     /// The frequencies each layer hears.
     Ranges,
     Limiter,
+    AutoLevel,
     /// The first or second LFO.
     Lfo(usize),
     Envelope,
@@ -113,7 +114,7 @@ impl Item {
             Item::Envelope => Some(Source::Envelope),
             Item::Note => Some(Source::Note),
             Item::Trigger(index) => Some(Source::ALL[Source::Trigger1 as usize + index]),
-            Item::Trim | Item::Ranges | Item::Limiter | Item::Macros => None,
+            Item::Trim | Item::Ranges | Item::Limiter | Item::AutoLevel | Item::Macros => None,
         }
     }
 }
@@ -151,11 +152,11 @@ impl Page {
 
     /// The page's cards, row by row.
     fn rows(self) -> &'static [&'static [Item]] {
-        use Item::{Envelope, Lfo, Limiter, Macros, Note, Ranges, Trigger, Trim};
+        use Item::{AutoLevel, Envelope, Lfo, Limiter, Macros, Note, Ranges, Trigger, Trim};
         match self {
             // It has tiles of its own.
             Page::Chain => &[],
-            Page::Levels => &[&[Trim], &[Ranges], &[Limiter]],
+            Page::Levels => &[&[Trim], &[Ranges], &[AutoLevel, Limiter]],
             // What they move goes below them.
             Page::Motion => &[&[Lfo(0), Lfo(1), Envelope, Note], &[Macros]],
             Page::Triggers => &[&[Trigger(0)], &[Trigger(1)], &[Trigger(2)]],
@@ -522,6 +523,9 @@ impl EightfoldEditor {
                     let panel = Panel { ui, hand, color: theme::MOTION, on: true };
                     steps::lfo(&panel, card.aside(rect), lfo);
                 }
+                if matches!(item, Item::AutoLevel) {
+                    level::draw_found(ui, card.aside(rect), &params.auto_level);
+                }
                 if matches!(item, Item::Ranges) {
                     ranges::draw(ui, card.aside(rect), params);
                 }
@@ -565,6 +569,9 @@ impl EightfoldEditor {
                         let trigger = self.shown().triggers.all()[index];
                         (source_name(source), &help::TRIGGER, faces::trigger(trigger))
                     }
+                    Item::AutoLevel => {
+                        ("Auto level", &help::AUTO_LEVEL, faces::auto_level(&params.auto_level))
+                    }
                     Item::Ranges => ("Layer ranges", &help::RANGES, faces::ranges(params)),
                     _ => ("Trim", &help::TRIM, faces::trim(params)),
                 };
@@ -572,7 +579,7 @@ impl EightfoldEditor {
                     name: name.to_owned(),
                     color,
                     help,
-                    power: None,
+                    power: matches!(item, Item::AutoLevel).then_some(&params.auto_level.on),
                     face,
                     moves: Vec::new(),
                     reduction_db: None,

@@ -4501,6 +4501,82 @@ fn quiet_boost_lifts_soft_notes_clean_and_leaves_hard_ones_and_noise() {
     assert!((hum(18.0) - hum(0.0)).abs() < 0.1, "hum gets louder");
 }
 
+/// Every effect off but the automatic level, which starts at these gains.
+fn with_auto_level(found: [f32; 2]) -> (Settings, std::sync::Arc<auto_level::Found>) {
+    use std::sync::atomic::Ordering;
+    let gains = std::sync::Arc::new(auto_level::Found::default());
+    gains.input_db.store(found[0], Ordering::Relaxed);
+    gains.output_db.store(found[1], Ordering::Relaxed);
+    let auto = auto_level::AutoLevelSettings {
+        lowest_db: -15.0,
+        highest_db: -9.0,
+        is_held: false,
+        found: gains.clone(),
+    };
+    (Settings { auto_level: Some(auto), ..all_off() }, gains)
+}
+
+fn found(gains: &auto_level::Found) -> [f32; 2] {
+    [&gains.input_db, &gains.output_db].map(|gain| gain.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Hard and soft notes, 18 dB apart, for ten seconds.
+const HARD_AND_SOFT: [f32; 10] =
+    [-12.0, -30.0, -12.0, -30.0, -12.0, -30.0, -12.0, -30.0, -12.0, -30.0];
+
+#[test]
+fn auto_level_brings_any_guitar_to_the_range_and_keeps_its_dynamics() {
+    for off_db in [-35.0, -15.0, 0.0, 10.0] {
+        let input: Vec<f32> =
+            picked_at(&HARD_AND_SOFT).iter().map(|x| db_to_gain(off_db) * x).collect();
+        let (settings, gains) = with_auto_level([0.0; 2]);
+        let output = run(&settings, input.clone());
+        let part = |note: usize| {
+            let from = note * RATE as usize;
+            &output[from..from + RATE as usize / 2]
+        };
+        let peak_db = |x: &[f32]| gain_to_db(x.iter().fold(0.0f32, |most, x| most.max(x.abs())));
+        let (hard, soft) = (peak_db(part(8)), peak_db(part(9)));
+        assert!((-15.5..-8.5).contains(&hard), "{off_db}: hard notes at {hard} dB");
+        assert!((hard - soft - 18.0).abs() < 1.0, "{off_db}: {} dB apart", hard - soft);
+        assert!(found(&gains)[1].abs() < 0.5, "{off_db}: nothing changed the loudness");
+    }
+}
+
+#[test]
+fn auto_level_leaves_soft_passages_and_noise_alone() {
+    let mut peaks = vec![-12.0; 4];
+    peaks.extend([-34.0; 16]);
+    let (settings, gains) = with_auto_level([0.0; 2]);
+    run(&settings, picked_at(&peaks));
+    assert!(found(&gains)[0].abs() < 0.1, "a soft passage moved it by {} dB", found(&gains)[0]);
+    let (settings, gains) = with_auto_level([6.0, 0.0]);
+    run(&settings, sine(50.0, 8.0).iter().map(|x| 0.001 * x).collect());
+    assert!((found(&gains)[0] - 6.0).abs() < 0.1, "hum moved it to {} dB", found(&gains)[0]);
+}
+
+#[test]
+fn auto_level_evens_out_sounds_and_holds_still_when_locked() {
+    let input = picked_at(&HARD_AND_SOFT);
+    for level_db in [-12.0, 12.0] {
+        let (mut settings, gains) = with_auto_level([0.0; 2]);
+        settings.layers[0].level_db = level_db;
+        run(&settings, input.clone());
+        let even = found(&gains)[1];
+        assert!((even + level_db).abs() < 1.6, "{even} dB for a sound at {level_db} dB");
+    }
+    let (mut settings, gains) = with_auto_level([4.0, -3.0]);
+    settings.layers[0].level_db = 6.0;
+    settings.auto_level.as_mut().unwrap().is_held = true;
+    let output = run(&settings, input.iter().map(|x| 0.5 * x).collect());
+    assert_eq!(found(&gains), [4.0, -3.0]);
+    let expected = db_to_gain(4.0 + 6.0 - 3.0) * 0.5;
+    let latency = latency();
+    for at in (RATE as usize..9 * RATE as usize).step_by(997) {
+        assert!((output[at + latency] - expected * input[at]).abs() < 1e-3, "at {at}");
+    }
+}
+
 /// Plays takes (see `preset_report`) through every drive at three settings and every
 /// acoustic guitar. Prints how much louder
 /// each makes them to the ear, which the trims in its voicings keep alike, then how far its lows,

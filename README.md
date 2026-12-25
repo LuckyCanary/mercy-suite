@@ -127,6 +127,13 @@ changed.
   moment, which would hold up every fading note like a compressor. A note cut off by the hand is
   forgotten at once, or a soft one right after a hard one would be taken for its end.
 
+- Auto level (`dsp/auto_level.rs`) adds a gain in front of the layers and one behind them. The first
+  goes by the hardest picking of the last while, never by the average, or it would even out the
+  playing that Dig In, the sources and the triggers live from. Only picks count as playing, so noise
+  isn't raised. The second compares what comes out with what goes in, so it doesn't depend on how
+  hard is played, and undoes a layer level set on purpose too. The gains found are saved with the
+  project. Renders and Lock hold them, so a file comes out the same every time.
+
 - Pedals (`pedal.rs`): hosts can only teach a pedal what is a parameter, so the looper's buttons and
   the arrows between sounds are parameters too, which act as they go on. A right click on one of
   those buttons moves its parameter to where it is, so that the host takes it for the last touched.

@@ -119,6 +119,12 @@ pub fn limiter(p: &LimiterParams) -> Face<'_> {
         .knob("Release", &p.release)
 }
 
+pub fn auto_level(p: &AutoLevelParams) -> Face<'_> {
+    let face =
+        Face::default().chip("Lock", &p.lock).knob("Lowest", &p.lowest).knob("Highest", &p.highest);
+    Face { aside: 2, ..face }
+}
+
 pub fn lfo(p: &LfoParams) -> Face<'_> {
     let face = Face::default().chip("Sync", &p.sync).knob("Shape", &p.shape);
     let face =

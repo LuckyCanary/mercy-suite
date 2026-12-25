@@ -250,6 +250,7 @@ pub fn articles() -> &'static [Article] {
             card(Topic::Start, "Trim", &help::TRIM),
             card(Topic::Start, "Layer ranges", &help::RANGES),
             card(Topic::Start, "Limiter", &help::LIMITER),
+            card(Topic::Start, "Auto level", &help::AUTO_LEVEL),
             card(Topic::Movement, "LFO", &help::LFO),
             card(Topic::Movement, "Envelope", &help::ENVELOPE),
             card(Topic::Movement, "Note", &help::NOTE),

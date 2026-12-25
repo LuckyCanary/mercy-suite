@@ -1,13 +1,16 @@
 //! Sets the input gain by playing: it listens for the loudest picking and shows the gain that
 //! would bring it to a good level, which only applies once accepted.
 
-use egui::{Align2, Id, Rect, Sense, Stroke, StrokeKind, Ui, vec2};
+use std::sync::atomic::Ordering;
+
+use egui::{Align2, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use nice_plug::prelude::{FloatParam, Param};
 
 use super::controls::{Hand, Kind};
 use super::meters::Meters;
 use super::theme;
 use crate::dsp::gain_to_db;
+use crate::params::AutoLevelParams;
 
 /// Where the loudest picking should peak: hot enough for drives and amps, with room for harder
 /// playing than while listening.
@@ -55,6 +58,22 @@ pub fn draw(ui: &Ui, hand: Hand, rect: Rect, meters: &Meters, gain: &FloatParam)
     }
     if button(ui, hand, right.with_min_x(right.left() + 3.0), "Cancel", true) {
         meters.listen(false);
+    }
+}
+
+/// What the automatic level does right now.
+pub fn draw_found(ui: &Ui, rect: Rect, params: &AutoLevelParams) {
+    let is_on = params.on.value();
+    let found = &params.found;
+    let lines = [
+        (0.2, if params.lock.value() { "Locked" } else { "Now" }.to_owned(), theme::TEXT_WEAK),
+        (0.45, format!("Input {:+.1} dB", found.input_db.load(Ordering::Relaxed)), theme::TEXT),
+        (0.7, format!("Sound {:+.1} dB", found.output_db.load(Ordering::Relaxed)), theme::TEXT),
+    ];
+    for (height, text, color) in lines {
+        let at = pos2(rect.center().x, rect.top() + height * rect.height());
+        let color = theme::dim_unless(is_on, color);
+        ui.painter().text(at, Align2::CENTER_CENTER, text, theme::value(), color);
     }
 }
 

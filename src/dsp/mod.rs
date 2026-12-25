@@ -2,6 +2,7 @@
 
 mod acoustic;
 mod amp;
+pub mod auto_level;
 mod bands;
 mod body;
 mod cabinet;

@@ -7,6 +7,7 @@ use std::thread::JoinHandle;
 use nice_plug::plugin::ParamValue;
 use nice_plug::prelude::*;
 
+use crate::dsp::auto_level::{AutoLevelSettings, Found};
 use crate::dsp::chain::Settings;
 use crate::dsp::copies::{Knobs, Moved, Owner, Placed, Publisher, Within};
 use crate::dsp::looper::{LoopControl, LooperSettings};
@@ -41,6 +42,7 @@ use crate::wav;
 pub struct EightfoldParams {
     pub bypass: BoolParam,
     pub trim: TrimParams,
+    pub auto_level: AutoLevelParams,
     pub limiter: LimiterParams,
     pub looper: LooperParams,
     pub tempo: TempoParams,
@@ -855,6 +857,7 @@ fn files_key(layer: usize) -> String {
 }
 
 /// Where the file of the loop is.
+const AUTO_LEVEL_KEY: &str = "auto_level";
 const LOOP_KEY: &str = "loop_file";
 pub const LOOP_FILE: &str = "lp_f1";
 
@@ -920,6 +923,7 @@ unsafe impl Params for EightfoldParams {
         map.extend(group("Looper", &self.looper));
         map.extend(group("Tempo", &self.tempo));
         map.extend(group("Pedal", &self.pedal));
+        map.extend(group("Auto Level", &self.auto_level));
         map.push(("edits".to_owned(), self.edits.as_ptr(), String::new()));
         map
     }
@@ -942,7 +946,10 @@ unsafe impl Params for EightfoldParams {
             .chain(self.layers.iter().enumerate().map(|(index, layer)| {
                 (files_key(index), files::write(layer.files().iter().map(Arc::as_ref)))
             }))
-            .chain([(LOOP_KEY.to_owned(), files::write([&*self.looper.file]))])
+            .chain([
+                (LOOP_KEY.to_owned(), files::write([&*self.looper.file])),
+                (AUTO_LEVEL_KEY.to_owned(), self.auto_level.save()),
+            ])
             .collect()
     }
 
@@ -972,6 +979,7 @@ unsafe impl Params for EightfoldParams {
         }
         all.publish(&self.layers);
         drop(all);
+        self.auto_level.restore(saved.get(AUTO_LEVEL_KEY).map_or("", String::as_str));
         self.looper.forget_cleared();
         // The host's undo comes through here too. It must not take away a loop that is there, which
         // may never have been saved.
@@ -1859,6 +1867,63 @@ pub struct TempoParams {
     /// Takes the tempo from the playing instead of the project.
     #[id = "tp_fl"]
     pub follow: BoolParam,
+}
+
+/// Finds the gains by itself.
+#[derive(Params)]
+pub struct AutoLevelParams {
+    #[id = "al_on"]
+    pub on: BoolParam,
+    #[id = "al_lo"]
+    pub lowest: FloatParam,
+    #[id = "al_hi"]
+    pub highest: FloatParam,
+    #[id = "al_lk"]
+    pub lock: BoolParam,
+    pub found: Arc<Found>,
+}
+
+impl AutoLevelParams {
+    fn new() -> Self {
+        Self {
+            on: switch("Auto Level", false),
+            lowest: decibels("Auto Level Lowest", -15.0, -36.0, -3.0),
+            highest: decibels("Auto Level Highest", -9.0, -36.0, 0.0),
+            lock: BoolParam::new("Auto Level Lock", false),
+            found: Arc::default(),
+        }
+    }
+
+    fn settings(&self) -> Option<AutoLevelSettings> {
+        self.on.value().then(|| AutoLevelSettings {
+            lowest_db: self.lowest.value(),
+            highest_db: self.highest.value(),
+            is_held: self.lock.value(),
+            found: self.found.clone(),
+        })
+    }
+
+    /// What it adds to the input now.
+    pub fn input_db(&self) -> f32 {
+        if self.on.value() { self.found.input_db.load(Ordering::Relaxed) } else { 0.0 }
+    }
+
+    fn save(&self) -> String {
+        let Found { input_db, output_db } = &*self.found;
+        format!("{} {}", input_db.load(Ordering::Relaxed), output_db.load(Ordering::Relaxed))
+    }
+
+    fn restore(&self, text: &str) {
+        let mut gains = text.split(' ').map(|gain| gain.parse().unwrap_or(0.0));
+        for found in [&self.found.input_db, &self.found.output_db] {
+            let gain: f32 = gains.next().unwrap_or(0.0);
+            // Whatever a damaged project says, nothing gets deafening.
+            found.store(
+                if gain.is_finite() { gain.clamp(-48.0, 48.0) } else { 0.0 },
+                Ordering::Relaxed,
+            );
+        }
+    }
 }
 
 #[derive(Params)]
@@ -2753,6 +2818,7 @@ impl EightfoldParams {
             bypass: self.bypass.value(),
             input_db: trim.input.value() + trim.gain.value(),
             output_db: trim.output.value(),
+            auto_level: self.auto_level.settings(),
             looper: LooperSettings {
                 beats: looper.length.value().beats(),
                 waits: looper.waits.value(),
@@ -3011,6 +3077,7 @@ impl Default for EightfoldParams {
             tempo: TempoParams { follow: BoolParam::new("Follow Playing", false) },
             pedal: PedalParams::default(),
             looper: LooperParams::new(),
+            auto_level: AutoLevelParams::new(),
             macros: MacroParams::default(),
             layers: Arc::from(on_heap(|index| match index {
                 0 => LayerParams::new("", true),
@@ -4970,6 +5037,22 @@ mod tests {
     }
 
     /// Hosts read back what a parameter shows when a value is typed or pasted in.
+    #[test]
+    fn projects_keep_the_gains_that_were_found() {
+        let params = EightfoldParams::default();
+        params.auto_level.found.input_db.store(12.5, Ordering::Relaxed);
+        params.auto_level.found.output_db.store(-3.25, Ordering::Relaxed);
+        let loaded = EightfoldParams::default();
+        loaded.deserialize_fields(&params.serialize_fields());
+        assert_eq!(loaded.auto_level.save(), "12.5 -3.25");
+        assert_eq!(loaded.auto_level.input_db(), 0.0, "it is switched off");
+        for damaged in ["", "x", "NaN inf", "9e9"] {
+            loaded.auto_level.restore(damaged);
+            let gain = loaded.auto_level.found.input_db.load(Ordering::Relaxed);
+            assert!(gain.abs() <= 48.0, "{damaged}: {gain}");
+        }
+    }
+
     #[test]
     fn synth_voice_decay_reads_what_it_shows() {
         let params = EightfoldParams::default();
