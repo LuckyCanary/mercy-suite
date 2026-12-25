@@ -278,6 +278,7 @@ fn drive(p: &DriveParams) -> Face<'_> {
         .centred_knob("Mid", &p.mid)
         .knob("Tone", &p.tone)
         .centred_knob("Level", &p.level)
+        .knob("Quiet boost", &p.quiet)
         .knob("Mix", &p.mix)
 }
 

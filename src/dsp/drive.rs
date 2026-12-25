@@ -1,12 +1,13 @@
 use std::f32::consts::{FRAC_2_PI, FRAC_PI_2};
 
+use super::lift::Lift;
 use super::oversample::Times4;
 use super::shaper::{Curve, Shape};
 use super::slot::Effect;
 use super::smooth::Smooth;
 use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
 use super::twins::Twins;
-use super::{Frame, db_to_gain, keep, lerp};
+use super::{BLOCK, Frame, db_to_gain, keep, lerp};
 
 /// The level at which Drive leaves the loudness alone, about -16 dB. That is near the average
 /// level of playing, so turning Drive up changes the sound more than its loudness.
@@ -66,6 +67,8 @@ pub struct DriveSettings {
     pub mid_db: f32,
     pub tone_hz: f32,
     pub level_db: f32,
+    /// How much louder softly played notes come out, no dirtier than they are.
+    pub quiet_db: f32,
     pub mix: f32,
 }
 
@@ -283,6 +286,9 @@ pub struct Drive {
     level_keep: f32,
     channels: [Channel; 2],
     twins: Twins,
+    quiet: Lift,
+    /// Whether the lift has heard the sound just before.
+    is_lifting: bool,
 }
 
 #[derive(Clone)]
@@ -344,6 +350,8 @@ impl Drive {
             level_keep: keep(sample_rate, LEVEL_MS),
             channels: [channel.clone(), channel],
             twins: Twins::new(sample_rate),
+            quiet: Lift::new(sample_rate),
+            is_lifting: false,
         }
     }
 }
@@ -389,8 +397,16 @@ impl Effect for Drive {
         self.tone_filter.aim(Coefficients::low_pass(rate, tone_hz, BUTTERWORTH_Q), frames.len());
         let (octave_low_cut, dc) = (self.octave_low_cut, self.dc);
 
+        // At rest it costs nothing, and the sound stays as it was before there was one.
+        let mut gains = [1.0; BLOCK];
+        let is_lifting = settings.quiet_db > 0.0;
+        if is_lifting || self.is_lifting {
+            self.quiet.hear(settings.quiet_db, frames, &mut gains[..frames.len()]);
+        }
+        self.is_lifting = is_lifting;
+
         let count = self.twins.count(frames, &mut self.channels);
-        for frame in frames {
+        for (frame, gain) in frames.iter_mut().zip(gains) {
             let low_cut = self.low_cut.next();
             let [raise, lower] = self.shelves.each_mut().map(Glide::next);
             let coupling = self.coupling.next();
@@ -438,6 +454,7 @@ impl Effect for Drive {
                     let wet = treble.process(&tone, middle.process(&mid, wet));
                     lerp(dry, offsets.process(&dc, wet), mix)
                 });
+                *sample *= gain;
             }
             if count == 1 {
                 frame[1] = frame[0];
@@ -468,6 +485,7 @@ impl Effect for Drive {
         self.mid_filter.reset();
         self.tone_filter.reset();
         self.twins.reset();
+        self.quiet.reset();
         for channel in &mut self.channels {
             channel.level = 0.0;
             channel.oversampled.reset();

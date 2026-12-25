@@ -1563,6 +1563,7 @@ pub const PRESETS: &[Preset] = &[
             ("dr_on", 1.0),
             ("dr_dr", 3.0),
             ("dr_tn", 3_000.0),
+            ("dr_qb", 10.0),
             ("ev_sn", 0.6),
             ("ev_re", 250.0),
             ("env>dr_dr", 0.6),

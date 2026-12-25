@@ -87,7 +87,9 @@ USE
   scooped, Fuzz thick. Screamer pushes the mids and lets some clean bass
   through, for tightening an amp. Hard clip is gritty, Big fuzz smooth and
   hollow. Octave fuzz sings an octave up on single notes, and Folder rings
-  like metal. Mid works where each type has its own.
+  like metal. Mid works where each type has its own. Quiet boost makes softly
+  played notes louder but no dirtier, for going from clean to driven by how
+  hard you pick, as in the sound Dig In.
 - Acoustic: makes an electric guitar sound like a steel-string, a 12-string
   or a nylon-string one. Use a clean sound without an amp, on the neck
   pickup with its tone up. Body sets how much wood you hear, Attack how far

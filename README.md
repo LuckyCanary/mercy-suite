@@ -123,6 +123,10 @@ changed.
   - `takes_report` (run like `drive_report`, with `EIGHTFOLD_RENDER` for a folder) tunes takes with it,
     and `draw_takes` draws its window like `draw_pages`.
 
+- Drive's Quiet boost (`dsp/lift.rs`) goes by how hard each note was picked, not by the level of the
+  moment, which would hold up every fading note like a compressor. A note cut off by the hand is
+  forgotten at once, or a soft one right after a hard one would be taken for its end.
+
 - Pedals (`pedal.rs`): hosts can only teach a pedal what is a parameter, so the looper's buttons and
   the arrows between sounds are parameters too, which act as they go on. A right click on one of
   those buttons moves its parameter to where it is, so that the host takes it for the last touched.

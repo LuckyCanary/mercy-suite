@@ -580,6 +580,11 @@ const MORE: &[(&str, &str, &str)] = &[
         "Bias",
         "Even clipping sounds hollow and hard. Lopsided clipping adds the octave above, which ears take for warmth.",
     ),
+    (
+        "",
+        "Quiet boost",
+        "Go from clean to driven by how hard you pick, without the clean notes getting lost.",
+    ),
     ("", "Lows", "Up thickens the bass with overtones, down keeps it clean under a dirty top."),
     ("", "Bits", "Around 12 is old-sampler grit, under 6 breaks up into noise."),
     (
@@ -1010,6 +1015,10 @@ pub fn of(stage: Stage) -> &'static Help {
                     "Moves the bass cut before the clipping. Higher is tighter, lower is fuller.",
                 ),
                 ("Lows", "Drives the lows harder or softer than the rest. Their level stays."),
+                (
+                    "Quiet boost",
+                    "Makes softly played notes louder, but no dirtier. Hard ones stay.",
+                ),
                 (
                     "Bias",
                     "How lopsided the clipping is: even to the left, warmer and more broken to the right.",

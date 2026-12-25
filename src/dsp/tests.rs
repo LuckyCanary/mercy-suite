@@ -665,6 +665,7 @@ fn drive(kind: DriveKind, drive_db: f32) -> DriveSettings {
         mid_db: 0.0,
         tone_hz: 4_000.0,
         level_db: 0.0,
+        quiet_db: 0.0,
         mix: 1.0,
     }
 }
@@ -4438,6 +4439,66 @@ fn with_drive(settings: DriveSettings) -> Settings {
     let mut all = all_off();
     all.layers[0].drive = (true, settings);
     all
+}
+
+/// Plucked at 110 Hz, once a second, each at a peak in dB, fading by 12 dB a second until
+/// the hand stops it shortly before the next.
+fn picked_at(peaks_db: &[f32]) -> Vec<f32> {
+    let mut output = Vec::new();
+    for db in peaks_db {
+        output.extend((0..RATE as usize).map(|i| {
+            let t = i as f32 / RATE;
+            let stop = ((0.96 - t) / 0.02).clamp(0.0, 1.0);
+            stop * db_to_gain(db - 12.0 * t) * (t / 0.002).min(1.0) * (TAU * 110.0 * t).sin()
+        }));
+    }
+    output
+}
+
+#[test]
+fn quiet_boost_lifts_soft_notes_clean_and_leaves_hard_ones_and_noise() {
+    let peaks = [-36.0, -12.0, -36.0, -24.0, -12.0, -36.0];
+    let through = |quiet_db| {
+        run(
+            &with_drive(DriveSettings { quiet_db, ..drive(DriveKind::Overdrive, 12.0) }),
+            picked_at(&peaks),
+        )
+    };
+    let (plain, lifted) = (through(0.0), through(12.0));
+    let part = |sound: &[f32], note: usize, from: f32, to: f32| {
+        let at = |t: f32| ((note as f32 + t) * RATE) as usize;
+        sound[at(from)..at(to)].to_vec()
+    };
+    for (note, peak) in peaks.into_iter().enumerate() {
+        let gain =
+            power_db(&part(&lifted, note, 0.05, 0.4)) - power_db(&part(&plain, note, 0.05, 0.4));
+        let expected = match peak {
+            -36.0 => 11.0..12.5,
+            -24.0 => 5.0..9.0,
+            _ => -0.1..1.5,
+        };
+        assert!(expected.contains(&gain), "note {note} at {peak} dB: {gain} dB louder");
+        // The hard ones still fade out.
+        let steps: Vec<f32> = (0..8)
+            .map(|i| 0.05 + 0.1 * i as f32)
+            .map(|t| power_db(&part(&lifted, note, t, t + 0.1)))
+            .collect();
+        assert!(steps.windows(2).all(|pair| pair[1] < pair[0]), "note {note} swells: {steps:?}");
+    }
+    // As clean as without: the third harmonic is as far below the note.
+    let dirt = |sound: &[f32]| {
+        let note = part(sound, 0, 0.1, 0.9);
+        tone_db(&note, 330.0) - tone_db(&note, 110.0)
+    };
+    assert!((dirt(&lifted) - dirt(&plain)).abs() < 0.5, "{} from {}", dirt(&lifted), dirt(&plain));
+    let hum = |quiet_db| {
+        let hum = sine(100.0, 1.0).iter().map(|x| 0.0008 * x).collect();
+        power_db(&run(
+            &with_drive(DriveSettings { quiet_db, ..drive(DriveKind::Overdrive, 12.0) }),
+            hum,
+        ))
+    };
+    assert!((hum(18.0) - hum(0.0)).abs() < 0.1, "hum gets louder");
 }
 
 /// Plays takes (see `preset_report`) through every drive at three settings and every

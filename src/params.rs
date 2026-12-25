@@ -864,16 +864,16 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 91] = [
+const LATER: [&str; 92] = [
     "la_d", "lb_d", "ps_qk", "cb_mt", "cb_di", "cb_m2", "cb_p2", "am_br", "tr_s", "sq_s", "sq_n",
     "cp_ky", "cp_hf", "tr_st", "ly_lo", "ly_hi", "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl",
     "vc_fm", "ps_p1", "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy",
     "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr",
     "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2",
     "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr",
-    "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn",
-    "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky",
-    "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
+    "dr_lo", "dr_qb", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps",
+    "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd",
+    "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1352,6 +1352,8 @@ pub struct DriveParams {
     pub mid: FloatParam,
     #[id = "dr_lo"]
     pub lows: FloatParam,
+    #[id = "dr_qb"]
+    pub quiet: FloatParam,
 }
 
 #[derive(Params)]
@@ -3345,6 +3347,7 @@ impl EffectKnobs for DriveParams {
             bias: percent_between(&name("Drive Bias"), 0.0, -1.0, 1.0),
             mid: decibels(&name("Drive Mid"), 0.0, -12.0, 12.0),
             lows: decibels(&name("Drive Lows"), 0.0, -18.0, 18.0),
+            quiet: decibels(&name("Drive Quiet Boost"), 0.0, 0.0, 18.0),
         }
     }
 
@@ -3360,6 +3363,7 @@ impl EffectKnobs for DriveParams {
                 mid_db: self.mid.value(),
                 tone_hz: self.tone.value(),
                 level_db: self.level.value(),
+                quiet_db: self.quiet.value(),
                 mix: self.mix.value(),
             },
         )

@@ -24,6 +24,7 @@ mod glitch;
 mod handover;
 mod ladder;
 mod layer;
+mod lift;
 mod limiter;
 pub mod looper;
 pub mod loudness;
