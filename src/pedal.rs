@@ -21,6 +21,18 @@ pub struct PedalParams {
     next: BoolParam,
     #[id = "pd_pv"]
     previous: BoolParam,
+    #[nested(array)]
+    favourites: [FavouriteParams; FAVOURITES],
+}
+
+/// How many of the favourites have a button of their own.
+pub const FAVOURITES: usize = 8;
+const BUTTONS: usize = 6 + FAVOURITES;
+
+#[derive(Params)]
+struct FavouriteParams {
+    #[id = "pd_fv"]
+    load: BoolParam,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,16 +42,26 @@ pub enum Press {
     Sound {
         forward: bool,
     },
+    /// One of the favourites, by its place among them.
+    Favourite(usize),
 }
 
 impl Press {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; BUTTONS] = [
         Self::Loop(Command::Record),
         Self::Loop(Command::Stop),
         Self::Loop(Command::Undo),
         Self::Loop(Command::Clear),
         Self::Sound { forward: true },
         Self::Sound { forward: false },
+        Self::Favourite(0),
+        Self::Favourite(1),
+        Self::Favourite(2),
+        Self::Favourite(3),
+        Self::Favourite(4),
+        Self::Favourite(5),
+        Self::Favourite(6),
+        Self::Favourite(7),
     ];
 }
 
@@ -53,14 +75,21 @@ impl Default for PedalParams {
             clear: button("Loop Clear"),
             next: button("Next Sound"),
             previous: button("Previous Sound"),
+            favourites: std::array::from_fn(|index| FavouriteParams {
+                load: button(&format!("Favourite {}", index + 1)),
+            }),
         }
     }
 }
 
 impl PedalParams {
     /// In the order of [`Press::ALL`].
-    fn all(&self) -> [&BoolParam; 6] {
-        [&self.record, &self.stop, &self.undo, &self.clear, &self.next, &self.previous]
+    fn all(&self) -> [&BoolParam; BUTTONS] {
+        let first = [&self.record, &self.stop, &self.undo, &self.clear, &self.next, &self.previous];
+        std::array::from_fn(|index| match index.checked_sub(first.len()) {
+            None => first[index],
+            Some(place) => &self.favourites[place].load,
+        })
     }
 
     pub fn button(&self, press: Press) -> &BoolParam {
@@ -73,14 +102,14 @@ impl PedalParams {
 #[derive(Default)]
 pub struct Presses {
     /// None before the first look. A project may have been saved with one on.
-    last: Option<[bool; 6]>,
+    last: Option<[bool; BUTTONS]>,
 }
 
 impl Presses {
     pub fn look(&mut self, params: &PedalParams) -> impl Iterator<Item = Press> + use<> {
         let now = params.all().map(BoolParam::value);
-        let last = self.last.replace(now).unwrap_or([true; 6]);
-        let pressed: [bool; 6] = std::array::from_fn(|index| now[index] && !last[index]);
+        let last = self.last.replace(now).unwrap_or([true; BUTTONS]);
+        let pressed: [bool; BUTTONS] = std::array::from_fn(|index| now[index] && !last[index]);
         Press::ALL.into_iter().zip(pressed).filter_map(|(press, pressed)| pressed.then_some(press))
     }
 }
@@ -113,5 +142,7 @@ mod tests {
         assert_eq!(look(), []);
         set(record, true);
         assert_eq!(look(), [record]);
+        set(Press::Favourite(7), true);
+        assert_eq!(look(), [Press::Favourite(7)]);
     }
 }

@@ -352,6 +352,12 @@ impl EightfoldEditor {
         for _ in 0..steps.unsigned_abs().min(MOST_STEPS) {
             self.step(steps > 0, host);
         }
+        let asked = self.meters.take_favourite();
+        if let Some(index) =
+            asked.and_then(|place| self.browser.favourites.sounds(&self.library).nth(place))
+        {
+            self.handle(Some(Request::Load(index)), host);
+        }
         if self.bars.are_moving() || self.needle.is_showing() {
             ui.request_repaint();
         }
@@ -699,6 +705,9 @@ impl EightfoldEditor {
                     Ok(()) => {}
                     Err(error) => self.notice = format!("Could not save {name}: {error}"),
                 }
+            }
+            Request::Teach(press) => {
+                hand.change(self.params.pedal.button(press).into(), 0.0);
             }
             Request::Star(index) => {
                 self.browser.favourites.toggle(&self.library.sounds[index].name);

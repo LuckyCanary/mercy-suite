@@ -44,6 +44,8 @@ pub struct Meters {
     tuning: AtomicBool,
     /// How many sounds forward or back a pedal asked for.
     steps: AtomicI32,
+    /// The place of the favourite a pedal asked for last, from 1, or 0.
+    favourite: AtomicUsize,
     /// The tempo of the playing while it is followed, or zero for none yet.
     tempo: AtomicF32,
     silenced: AtomicBool,
@@ -156,6 +158,14 @@ impl Meters {
     /// How many sounds to go on by since this was last asked.
     pub(super) fn take_steps(&self) -> i32 {
         self.steps.swap(0, Ordering::Relaxed)
+    }
+
+    pub fn ask_favourite(&self, place: usize) {
+        self.favourite.store(place + 1, Ordering::Relaxed);
+    }
+
+    pub(super) fn take_favourite(&self) -> Option<usize> {
+        self.favourite.swap(0, Ordering::Relaxed).checked_sub(1)
     }
 
     /// Whether the tuner is switched on. It starts off, and costs nothing while it is.

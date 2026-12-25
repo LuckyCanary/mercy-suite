@@ -18,6 +18,7 @@ use crate::dsp::Stage;
 use crate::files::FileSlot;
 use crate::library::{self, Library, Targets, are_set, clean_name, default_effect};
 use crate::params::{EightfoldParams, LayerParams, Link, stage_name};
+use crate::pedal::{FAVOURITES, Press};
 use crate::presets::Bank;
 
 const BANKS_WIDTH: f32 = 150.0;
@@ -36,6 +37,8 @@ pub enum Request {
     SetEffect(Link, Targets),
     /// Puts a sound among the favourites, or takes it out.
     Star(usize),
+    /// Makes a button the last thing touched, for the host to teach it to a pedal.
+    Teach(Press),
     /// A whole sound, or one effect's.
     Save(Option<Link>, String),
     Delete(Option<Stage>, String),
@@ -124,6 +127,12 @@ impl Favourites {
         self.names.iter().any(|other| other == name)
     }
 
+    /// Their places in the library, in their own order. Those that were deleted are left out.
+    pub fn sounds(&self, library: &Library) -> impl Iterator<Item = usize> {
+        let find = |name: &String| library.sounds.iter().position(|sound| sound.name == *name);
+        self.names.iter().filter_map(find)
+    }
+
     pub fn toggle(&mut self, name: &str) {
         self.change(|all| match all.names.iter().position(|other| other == name) {
             Some(index) => {
@@ -172,10 +181,8 @@ impl Browser {
             words.split_whitespace().all(|word| name.contains(word))
         };
         if self.shelf == Shelf::Favourites {
-            // In their own order, as for a concert. Those that were deleted are left out.
-            let find = |name: &String| library.sounds.iter().position(|sound| sound.name == *name);
-            let names = self.favourites.names.iter().filter(|name| matches(name));
-            return names.filter_map(find).collect();
+            let sounds = self.favourites.sounds(library);
+            return sounds.filter(|index| matches(&library.sounds[*index].name)).collect();
         }
         let sounds = library.sounds.iter().enumerate();
         sounds
@@ -241,7 +248,12 @@ impl Browser {
                             }
                             let selected = library.sounds[*index].name == current;
                             let star = self.favourites.has(&library.sounds[*index].name);
-                            let marks = Marks { selected, star };
+                            let place = (self.shelf == Shelf::Favourites).then_some(*index);
+                            let place = place.and_then(|index| {
+                                let mut sounds = self.favourites.sounds(library);
+                                sounds.position(|other| other == index)
+                            });
+                            let marks = Marks { selected, star, place };
                             request = draw_sound(ui, notes, library, *index, marks, tile)
                                 .or(request.take());
                         }
@@ -363,6 +375,8 @@ pub fn line(ui: &Ui, rect: Rect, text: &str, selected: bool, hovered: bool) {
 struct Marks {
     selected: bool,
     star: bool,
+    /// Among the favourites, while those are listed.
+    place: Option<usize>,
 }
 
 fn draw_star(ui: &Ui, center: Pos2, is_full: bool, color: egui::Color32) {
@@ -414,8 +428,23 @@ fn draw_sound(
         }
     }
     let response = ui.interact(body, Id::unique(("sound", index)), Sense::click());
-    notes.point(&response, Kind::Button, "", "Loads this sound into the layer shown.");
-    line(ui, body, &sound.name, marks.selected, response.hovered());
+    let button = marks.place.filter(|place| *place < FAVOURITES);
+    let hint = match button {
+        Some(_) => {
+            "Loads this sound into the layer shown. For a pedal of its own, right-click it, \
+                    then choose Param > Learn in Reaper."
+        }
+        None => "Loads this sound into the layer shown.",
+    };
+    notes.point(&response, Kind::Button, "", hint);
+    let name = match marks.place {
+        Some(place) => &format!("{}. {}", place + 1, sound.name),
+        None => &sound.name,
+    };
+    line(ui, body, name, marks.selected, response.hovered());
+    if let Some(place) = button.filter(|_| response.secondary_clicked()) {
+        request = Some(Request::Teach(Press::Favourite(place)));
+    }
     if response.clicked() {
         request = Some(Request::Load(index));
     }

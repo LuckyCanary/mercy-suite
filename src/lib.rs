@@ -186,7 +186,10 @@ impl Plugin for Eightfold {
                 Press::Sound { forward } if self.editor_state.is_open() => {
                     self.meters.step_sound(forward);
                 }
-                Press::Sound { .. } => {}
+                Press::Favourite(place) if self.editor_state.is_open() => {
+                    self.meters.ask_favourite(place);
+                }
+                Press::Sound { .. } | Press::Favourite(_) => {}
             }
         }
         let transport = context.transport();

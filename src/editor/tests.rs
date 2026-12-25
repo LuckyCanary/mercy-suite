@@ -1353,7 +1353,21 @@ fn starred_sounds_make_a_list_for_the_arrows() {
     }
     // Another click takes it out.
     let texts = window.texts();
-    let (_, name) = texts.iter().rfind(|(text, _)| *text == names[0]).unwrap();
+    let numbered = format!("1. {}", names[0]);
+    let (_, name) = texts.iter().rfind(|(text, _)| *text == numbered).unwrap();
+    // Each has a button for the host to teach to a pedal, which loads it whatever is listed.
+    window.right_click(name.center());
+    let requests = window.requests();
+    assert!(requests.iter().any(|(_, name, _)| name == "Pedal Favourite 1"), "{requests:?}");
+    window.editor.browser.is_open = false;
+    window.editor.meters.ask_favourite(1);
+    window.frame(vec![]);
+    assert_eq!(window.editor.params.sound_name(0), names[1]);
+    window.editor.meters.ask_favourite(7);
+    window.frame(vec![]);
+    assert_eq!(window.editor.params.sound_name(0), names[1], "there are only two");
+    window.editor.browser.is_open = true;
+    window.frame(vec![]);
     window.click(name.left_center() - vec2(14.0, 0.0));
     assert_eq!(window.editor.browser.listed(&window.editor.library).len(), 1);
     // Without any, the arrows go through all.
