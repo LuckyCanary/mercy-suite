@@ -154,6 +154,8 @@ impl Delay {
 impl Effect for Delay {
     type Settings = DelaySettings;
     const REPEATS: bool = true;
+    /// The longest an echo can be waited for.
+    const RINGS_OUT: Option<f32> = Some(MAX_DELAY_SECONDS + 0.1);
     const EVEN_POWER: bool = true;
 
     fn mix(settings: &mut DelaySettings) -> Option<&mut f32> {

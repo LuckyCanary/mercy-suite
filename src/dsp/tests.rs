@@ -1098,6 +1098,79 @@ fn ring_mod_makes_sum_and_difference_and_the_shifter_moves_by_hertz() {
     assert!(tone_db(&output, 340.0) > tone_db(&output, 540.0) + 30.0, "shifted down");
 }
 
+/// Plays `input` in pieces, each with its own settings from the given second on.
+fn run_changing(input: &[f32], changes: &[(f32, &Settings)]) -> Vec<f32> {
+    let mut chain = Chain::new(RATE);
+    let mut output = Vec::new();
+    for (index, (from, settings)) in changes.iter().enumerate() {
+        let at = |seconds: f32| (seconds * RATE) as usize;
+        let to = changes.get(index + 1).map_or(input.len(), |(next, _)| at(*next));
+        let mut left = input[at(*from)..to].to_vec();
+        let mut right = left.clone();
+        chain.process(settings, &mut left, &mut right, None);
+        output.extend(left);
+    }
+    output
+}
+
+#[test]
+fn echoes_ring_out_when_the_delay_is_switched_off() {
+    let mut on = all_off();
+    on.layers[0].delay =
+        (true, DelaySettings { seconds: 0.5, mix: 0.5, ..echoes(DelayKind::Digital, 0.5) });
+    let mut off = on.clone();
+    off.layers[0].delay.0 = false;
+    // A preset without a delay also has other settings for it.
+    off.layers[0].delay.1.seconds = 0.2;
+    // One note before the switch and one after it.
+    let mut input = vec![0.0; 8 * RATE as usize];
+    for start in [0.1, 1.3] {
+        for (index, x) in sine(440.0, 0.1).into_iter().enumerate() {
+            input[(start * RATE) as usize + index] = 0.5 * x;
+        }
+    }
+    let kept = run_changing(&input, &[(0.0, &on)]);
+    let output = run_changing(&input, &[(0.0, &on), (0.9, &off)]);
+    let part = |sound: &[f32], from: f32| {
+        let start = latency() + (from * RATE) as usize;
+        sound[start..start + 4_000].to_vec()
+    };
+    // The echoes still to come of the first note sound as if nothing had changed.
+    for at in [1.1, 1.6, 2.1] {
+        let pairs = part(&output, at).into_iter().zip(part(&kept, at));
+        let apart = pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(apart < 1e-3, "{apart} apart at {at} s");
+    }
+    assert!(power_db(&part(&kept, 1.8)) > -30.0);
+    assert!(power_db(&part(&output, 1.8)) < -80.0, "the new note has no echo");
+    let own = (1.3 * RATE) as usize;
+    let loudness = power_db(&input[own..own + 4_000]);
+    assert_near(power_db(&part(&output, 1.3)), loudness, 0.1, "the new note itself");
+    // Off again, it costs nothing and is quiet.
+    assert!(power_db(&output[7 * RATE as usize..]) < -80.0);
+}
+
+#[test]
+fn a_reverb_rings_out_unless_it_would_never_end() {
+    let mut on = all_off();
+    on.layers[0].reverb = (true, ReverbSettings { decay_seconds: 2.0, ..REVERB });
+    let mut input = sine(440.0, 0.5);
+    input.resize(3 * RATE as usize, 0.0);
+    let after = |on: &Settings, seconds: f32| {
+        let mut off = on.clone();
+        off.layers[0].reverb.0 = false;
+        let output = run_changing(&input, &[(0.0, on), (0.6, &off)]);
+        let start = latency() + ((0.6 + seconds) * RATE) as usize;
+        power_db(&output[start..start + 4_800])
+    };
+    let (soon, late) = (after(&on, 0.1), after(&on, 1.1));
+    assert!(soon > -45.0, "{soon} dB soon after");
+    // Two seconds take it down by 60 dB.
+    assert_near(late, soon - 30.0, 6.0, "a second later");
+    on.layers[0].reverb.1.freeze = true;
+    assert!(after(&on, 0.1) < -100.0, "a frozen tail stops with the switch");
+}
+
 #[test]
 fn reverb_freeze_holds_the_tail_and_shimmer_raises_it_an_octave() {
     let mut settings = all_off();

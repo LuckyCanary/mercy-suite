@@ -614,7 +614,7 @@ impl Layer {
                     return 0;
                 };
                 copy.slot.get_mut().listen(heard, late, frames.len());
-                copy.slot.process(copy.on && !held, alone, &copy.settings, frames);
+                copy.slot.process(copy.on, held, alone, &copy.settings, frames);
                 if is_placed(&self.places, key) { copy.latency() } else { 0 }
             }
         }

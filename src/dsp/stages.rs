@@ -62,11 +62,10 @@ macro_rules! stages {
                 match stage {
                     $(Stage::$stage => {
                         let (on, settings) = &settings.$slot;
-                        let on = *on && !held;
                         if alone {
-                            self.$slot.process_alone(on, settings, frames);
+                            self.$slot.process_alone(*on, held, settings, frames);
                         } else {
-                            self.$slot.process(on, settings, frames);
+                            self.$slot.process(*on, held, settings, frames);
                         }
                     })*
                 }
@@ -119,10 +118,12 @@ macro_rules! stages {
                 }
             }
 
-            /// Settings of another effect leave the sound as it is. `alone` leaves out its mix.
+            /// Settings of another effect leave the sound as it is. It fades out while it is
+            /// `held` off. `alone` leaves out its mix.
             pub fn process(
                 &mut self,
                 on: bool,
+                held: bool,
                 alone: bool,
                 settings: &EffectSettings,
                 frames: &mut [Frame],
@@ -130,9 +131,9 @@ macro_rules! stages {
                 match (self, settings) {
                     $((Self::$stage(slot), EffectSettings::$stage(settings)) => {
                         if alone {
-                            slot.process_alone(on, settings, frames);
+                            slot.process_alone(on, held, settings, frames);
                         } else {
-                            slot.process(on, settings, frames);
+                            slot.process(on, held, settings, frames);
                         }
                     })*
                     _ => debug_assert!(false, "settings of another effect"),

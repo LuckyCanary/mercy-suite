@@ -187,6 +187,11 @@ changed.
   drops the old tail with a short fade. Without Modulation, cuts and Ducking the natural type must
   sound exactly as it did before there were others.
 
+- Switched off, the delay and the reverb ring out (`RINGS_OUT` in `slot.rs`): they take no new sound
+  and keep the settings they had, then cost nothing again. They stop within 20 ms as every other
+  effect does when they move in the order, when they hold a subchain, and when the reverb is frozen.
+  A sound that has them on with other settings changes what still rings.
+
 - Test: `cargo test`. The tests measure the sound, run the window without a display, and fail if
   processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints
   the processor load. `tail_cost` (same way) compares it while playing, in the silence after and

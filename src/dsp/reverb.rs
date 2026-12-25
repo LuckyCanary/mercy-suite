@@ -508,6 +508,11 @@ impl Effect for Reverb {
     type Settings = ReverbSettings;
     const REPEATS: bool = true;
     const EVEN_POWER: bool = true;
+    const RINGS_OUT: Option<f32> = Some(1.0);
+
+    fn dies_away(settings: &ReverbSettings) -> bool {
+        !settings.freeze
+    }
 
     fn mix(settings: &mut ReverbSettings) -> Option<&mut f32> {
         Some(&mut settings.mix)
