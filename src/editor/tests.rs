@@ -81,6 +81,7 @@ impl Window {
             bars: Bars::default(),
             needle: Needle::default(),
             tuner: tuner::TunerPage::default(),
+            loop_saver: Default::default(),
             loops: false,
             page: Page::default(),
             chain: Chain::default(),

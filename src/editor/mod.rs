@@ -222,6 +222,7 @@ pub struct EightfoldEditor {
     bars: Bars,
     needle: Needle,
     tuner: TunerPage,
+    loop_saver: looper::Saver,
     /// Whether the looper is in place of a page.
     loops: bool,
     page: Page,
@@ -254,6 +255,7 @@ pub fn create(
         bars: Bars::default(),
         needle: Needle::default(),
         tuner: TunerPage::default(),
+        loop_saver: looper::Saver::default(),
         loops: false,
         page: Page::default(),
         chain: Chain::default(),
@@ -387,7 +389,8 @@ impl EightfoldEditor {
             let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
             let hand = Hand { host, params: &self.params, notes: &self.notes, for_copy: false };
             let panel = Panel { ui, hand, color: theme::ACCENT, on: true };
-            looper::draw(&panel, page, &self.params.looper, &self.meters.looper);
+            let control = &self.meters.looper;
+            looper::draw(&panel, page, &self.params.looper, control, &mut self.loop_saver);
             None
         } else {
             self.draw_page(ui, host, top_left)

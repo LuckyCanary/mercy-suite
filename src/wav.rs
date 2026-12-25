@@ -96,6 +96,26 @@ fn read_samples(format: &Format, bytes: &[u8]) -> Result<Audio, String> {
     Ok(Audio { sample_rate: format.sample_rate as f32, frames })
 }
 
+/// A stereo WAV file of 32-bit floats, which clip nothing.
+pub fn write(sample_rate: u32, frames: &[Frame]) -> Vec<u8> {
+    let size = (8 * frames.len()) as u32;
+    let mut bytes = Vec::with_capacity(44 + 8 * frames.len());
+    bytes.extend(b"RIFF");
+    bytes.extend((36 + size).to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend(16u32.to_le_bytes());
+    bytes.extend(FLOAT.to_le_bytes());
+    bytes.extend(2u16.to_le_bytes());
+    bytes.extend(sample_rate.to_le_bytes());
+    bytes.extend((8 * sample_rate).to_le_bytes());
+    bytes.extend(8u16.to_le_bytes());
+    bytes.extend(32u16.to_le_bytes());
+    bytes.extend(b"data");
+    bytes.extend(size.to_le_bytes());
+    bytes.extend(frames.iter().flatten().flat_map(|sample| sample.to_le_bytes()));
+    bytes
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -128,6 +148,13 @@ pub mod tests {
         let data: Vec<u8> =
             frames.flat_map(|(left, right)| [left, right]).flat_map(|x| x.to_le_bytes()).collect();
         file(FLOAT, 32, 2, rate, &data)
+    }
+
+    #[test]
+    fn reads_what_it_writes() {
+        let frames = vec![[0.5, -0.25], [1.5, 0.0], [-0.125, 0.75]];
+        let audio = read(&write(44_100, &frames)).unwrap();
+        assert_eq!((audio.sample_rate, audio.frames), (44_100.0, frames));
     }
 
     #[test]

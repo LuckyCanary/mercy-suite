@@ -774,6 +774,8 @@ pub const LOOP_ADD: &str =
 pub const LOOP_STOP: &str = "Stops the loop, or plays it from the start.";
 pub const LOOP_UNDO: &str = "Takes out what you added last, or puts it back.";
 pub const LOOP_CLEAR: &str = "Forgets the loop. It isn't saved with the project either.";
+pub const LOOP_SAVE: &str =
+    "Saves the loop as a WAV file in your Music folder, under Mercy Suite, to put on a track.";
 pub const LOOP_LENGTH: &str =
     "Ends the recording by itself after so many bars at the project's tempo, or lets you end it.";
 pub const LOOP_WAITS: &str =

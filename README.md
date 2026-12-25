@@ -105,6 +105,12 @@ changed.
     those not in use yet can be set by playing. They cost nothing otherwise.
   - Their parameters follow the macros, because hosts may know the older ones by their number.
 
+- The looper (`dsp/looper.rs`) sits behind the layers and before the limiter. The window sets its
+  memory aside on the first command and reads the loop back through `LoopControl`: the audio thread
+  fills a copy a little at a time, and gives up on it if the loop changes meanwhile. Only the last
+  addition is kept apart. The one before is mixed in as the loop goes around, or while it is stopped.
+  Loops aren't saved with the project, only as WAV files.
+
 - The window: each effect's knobs are listed once, in `editor/faces.rs`, for the first of its kind
   and its copies alike, and `Hand` in `editor/controls.rs` changes either. The host doesn't know what
   copies are set to, so every change to them or to the chain also moves the parameter `Chain Edits`,

@@ -20,6 +20,9 @@ const START_SECONDS: f32 = 0.002;
 /// What sounds on past the end fades out over the start of the loop for this long.
 const SEAM_SECONDS: f32 = 0.03;
 const SHORTEST_SECONDS: f32 = 0.2;
+/// How many frames are settled per sample while nothing plays, and copied per sample.
+const SETTLED_AT_ONCE: usize = 256;
+const COPIED_AT_ONCE: usize = 32;
 /// Quieter than this (-45 dB), a note doesn't start the recording.
 const START_LEVEL: f32 = 0.0056;
 
@@ -84,12 +87,25 @@ impl Tape {
     }
 }
 
+/// The loop on its way to the window, into room that the window set aside.
+struct LoopCopy {
+    frames: Vec<Frame>,
+    done: usize,
+    /// Whether the last addition was out when it began.
+    undone: bool,
+    is_whole: bool,
+}
+
 /// What the window and the looper on the audio thread tell each other.
 pub struct LoopControl {
     /// One more than the command's place in the list, or 0.
     command: AtomicU8,
     tape: Mutex<Option<Box<Tape>>>,
     has_tape: AtomicBool,
+    /// An empty copy for the looper to fill, and one it is done with.
+    wanted: Mutex<Option<Box<LoopCopy>>>,
+    is_wanted: AtomicBool,
+    copied: Mutex<Option<Box<LoopCopy>>>,
     sample_rate: AtomicF32,
     state: AtomicU8,
     /// In samples.
@@ -108,6 +124,9 @@ impl Default for LoopControl {
             command: AtomicU8::new(0),
             tape: Mutex::default(),
             has_tape: AtomicBool::new(false),
+            wanted: Mutex::default(),
+            is_wanted: AtomicBool::new(false),
+            copied: Mutex::default(),
             sample_rate: AtomicF32::new(0.0),
             state: AtomicU8::new(0),
             position: AtomicU32::new(0),
@@ -142,6 +161,24 @@ impl LoopControl {
             *self.tape.lock().unwrap_or_else(PoisonError::into_inner) = tape;
         }
         self.command.store(command as u8 + 1, Ordering::Release);
+    }
+
+    /// Asks for the loop as it is heard. Not for the audio thread.
+    pub fn ask_copy(&self) {
+        self.take_copy();
+        let length = self.length.load(Ordering::Relaxed) as usize;
+        let frames = vec![[0.0; 2]; length];
+        let copy = LoopCopy { frames, done: 0, undone: false, is_whole: false };
+        *self.wanted.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(copy));
+        self.is_wanted.store(true, Ordering::Release);
+    }
+
+    /// The loop asked for and its sample rate, once it is there, or why there is none.
+    pub fn take_copy(&self) -> Option<Result<(f32, Vec<Frame>), &'static str>> {
+        let copy = self.copied.lock().unwrap_or_else(PoisonError::into_inner).take()?;
+        let sample_rate = self.sample_rate.load(Ordering::Relaxed);
+        let changed = "The loop changed meanwhile. Save it again.";
+        Some(if copy.is_whole { Ok((sample_rate, copy.frames)) } else { Err(changed) })
     }
 
     pub fn sight(&self) -> Sight {
@@ -190,6 +227,9 @@ pub struct Looper {
     /// Adding was asked for while the addition before was still being dropped.
     pending: bool,
     clears: bool,
+    /// Plays from the start once it has gone quiet and the last addition is settled.
+    replays: bool,
+    copy: Option<Box<LoopCopy>>,
 }
 
 impl Looper {
@@ -215,6 +255,8 @@ impl Looper {
             undone: false,
             pending: false,
             clears: false,
+            replays: false,
+            copy: None,
         }
     }
 
@@ -223,6 +265,9 @@ impl Looper {
         *control.tape.lock().unwrap_or_else(PoisonError::into_inner) = None;
         control.has_tape.store(false, Ordering::Release);
         control.command.store(0, Ordering::Relaxed);
+        // A copy the looper before was making went with it.
+        let none = LoopCopy { frames: Vec::new(), done: 0, undone: false, is_whole: false };
+        *control.copied.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(none));
         control.sample_rate.store(self.sample_rate, Ordering::Relaxed);
         self.control = Some(control);
         self.show();
@@ -253,7 +298,7 @@ impl Looper {
             (Command::Record, State::Recording) => self.finish(State::Playing),
             (Command::Record, State::Playing) => self.add(),
             (Command::Record, State::Adding) => self.state = State::Playing,
-            (Command::Record | Command::Stop, State::Stopped) => self.play(),
+            (Command::Record | Command::Stop, State::Stopped) => self.replays = !self.clears,
             (Command::Stop, State::Empty) => {}
             (Command::Stop, State::Armed) => self.state = State::Empty,
             (Command::Stop, State::Recording) => self.finish(State::Stopped),
@@ -269,6 +314,7 @@ impl Looper {
             // What plays fades out first.
             (Command::Clear, State::Playing | State::Adding | State::Stopped) => {
                 self.state = State::Stopped;
+                self.replays = false;
                 self.clears = true;
             }
             (Command::Clear, _) => self.state = State::Empty,
@@ -309,11 +355,6 @@ impl Looper {
         self.playing.set(next == State::Playing);
     }
 
-    fn play(&mut self) {
-        self.position = 0;
-        self.state = State::Playing;
-    }
-
     fn add(&mut self) {
         if self.settled < self.length {
             // Too early for an addition of its own, so it joins the last, unless that is out.
@@ -347,6 +388,7 @@ impl Looper {
         if let Some(command) = Command::ALL.get(usize::from(command).wrapping_sub(1)) {
             self.obey(*command, settings, tempo);
         }
+        self.copy(COPIED_AT_ONCE * frames.len());
         self.level.set(db_to_gain(settings.level_db));
         for (frame, played) in frames.iter_mut().zip(played) {
             self.newest = (self.newest + 1) % self.before.len();
@@ -383,19 +425,21 @@ impl Looper {
                 self.clears = false;
                 self.state = State::Empty;
                 (self.has_added, self.length) = (false, 0);
+            } else if self.settled < self.length {
+                // It starts over from the start, so this can't wait until then.
+                for _ in 0..SETTLED_AT_ONCE.min(self.length - self.settled) {
+                    self.settle();
+                    self.position = (self.position + 1) % self.length;
+                }
+            } else if self.replays {
+                (self.replays, self.position) = (false, 0);
+                self.state = State::Playing;
             }
             return;
         }
-        let Some(tape) = &mut self.tape else { return };
         let at = self.position;
         if self.settled < self.length {
-            let before = std::mem::take(&mut tape.added[at]);
-            if !self.drops {
-                for (base, before) in tape.base[at].iter_mut().zip(before) {
-                    *base += before;
-                }
-            }
-            self.settled += 1;
+            self.settle();
         } else if self.pending {
             self.add();
         }
@@ -423,6 +467,60 @@ impl Looper {
             self.note_peak(live, at);
         }
         self.position = (at + 1) % self.length;
+    }
+
+    /// Does with the addition before what is to be done, at the present position.
+    fn settle(&mut self) {
+        let Some(tape) = &mut self.tape else { return };
+        let before = std::mem::take(&mut tape.added[self.position]);
+        if !self.drops {
+            for (base, before) in tape.base[self.position].iter_mut().zip(before) {
+                *base += before;
+            }
+        }
+        self.settled += 1;
+    }
+
+    /// Copies some more of the loop for the window, if it asked for it.
+    fn copy(&mut self, count: usize) {
+        let Some(control) = &self.control else { return };
+        if self.copy.is_none() && control.is_wanted.load(Ordering::Acquire) {
+            if let Ok(mut wanted) = control.wanted.try_lock() {
+                control.is_wanted.store(false, Ordering::Relaxed);
+                self.copy = wanted.take();
+            }
+            if let Some(copy) = &mut self.copy {
+                copy.undone = self.undone;
+            }
+        }
+        let (Some(copy), Some(tape)) = (&mut self.copy, &self.tape) else { return };
+        let is_same = matches!(self.state, State::Playing | State::Stopped)
+            && !self.clears
+            && copy.frames.len() == self.length
+            && copy.undone == self.undone;
+        if is_same && copy.done < self.length {
+            if self.settled < self.length || self.seam > 0 {
+                return;
+            }
+            let to = (copy.done + count).min(self.length);
+            let range = copy.done..to;
+            let kept = if self.undone { 0.0 } else { 1.0 };
+            let tape = tape.base[range.clone()].iter().zip(&tape.added[range.clone()]);
+            for (frame, (base, added)) in copy.frames[range].iter_mut().zip(tape) {
+                *frame = [base[0] + kept * added[0], base[1] + kept * added[1]];
+            }
+            copy.done = to;
+            if to < self.length {
+                return;
+            }
+        }
+        copy.is_whole = is_same;
+        // The window frees it, so if it is just looking, this waits for the next time.
+        if let Ok(mut copied) = control.copied.try_lock()
+            && copied.is_none()
+        {
+            *copied = self.copy.take();
+        }
     }
 
     fn note_peak(&self, frame: Frame, at: usize) {
@@ -552,6 +650,70 @@ mod tests {
         // What was taken out is gone once something else is added.
         assert!(louder(add(&mut rig, 900.0), 3.0), "another in its place");
         assert!(louder(undo(&mut rig), 2.0), "without that");
+    }
+
+    #[test]
+    fn stopping_halfway_through_an_addition_loses_none_of_it() {
+        let mut rig = Rig::new(None, false);
+        let silence = vec![0.0; 48_480];
+        rig.control.send(Command::Record);
+        rig.play(&tone(300.0, 48_000));
+        rig.control.send(Command::Record);
+        rig.play(&silence);
+        rig.control.send(Command::Record);
+        rig.play(&tone(500.0, 48_480));
+        rig.control.send(Command::Record);
+        rig.play(&silence);
+        let two = power(&rig.play(&silence));
+        // Into the first half of the loop only, then from the start again.
+        rig.control.send(Command::Record);
+        rig.play(&tone(700.0, 24_000));
+        rig.control.send(Command::Stop);
+        rig.play(&vec![0.0; 9_600]);
+        rig.control.send(Command::Stop);
+        rig.play(&silence);
+        let output = rig.play(&silence);
+        let (first, second) = output.split_at(output.len() / 2);
+        let plain = two / 2.0;
+        assert!((power(first) / plain + power(second) / plain - 5.0).abs() < 0.2, "all there");
+        rig.control.send(Command::Undo);
+        rig.play(&silence);
+        let output = rig.play(&silence);
+        for half in output.chunks(output.len() / 2) {
+            assert!((power(half) / plain - 2.0).abs() < 0.1, "without the last, and only that");
+        }
+    }
+
+    #[test]
+    fn a_copy_is_the_loop_as_it_is_heard() {
+        let mut rig = Rig::new(None, false);
+        rig.control.send(Command::Record);
+        rig.play(&tone(300.0, 48_000));
+        rig.control.send(Command::Record);
+        let silence = vec![0.0; 48_480];
+        rig.play(&silence);
+        rig.control.send(Command::Record);
+        rig.control.ask_copy();
+        rig.play(&tone(500.0, 48_480));
+        assert!(matches!(rig.control.take_copy(), Some(Err(_))), "not while it changes");
+        rig.control.send(Command::Record);
+        rig.play(&silence);
+        for command in [Command::Undo, Command::Undo, Command::Stop] {
+            rig.control.send(command);
+            rig.play(&vec![0.0; 4_800]);
+            assert!(rig.control.take_copy().is_none(), "none asked for");
+            rig.control.ask_copy();
+            rig.play(&vec![0.0; 4_800]);
+            let (rate, copy) = rig.control.take_copy().unwrap().unwrap();
+            assert_eq!((rate, copy.len()), (RATE, 48_480));
+            if command == Command::Stop {
+                rig.control.send(Command::Stop);
+                rig.play(&[0.0; 32]);
+                let heard = rig.play(&silence);
+                let copy: Vec<f32> = copy.iter().map(|frame| frame[0]).collect();
+                assert_eq!(heard[2_000..40_000], copy[2_000 + 31..40_000 + 31]);
+            }
+        }
     }
 
     #[test]

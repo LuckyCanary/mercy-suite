@@ -1,17 +1,73 @@
 //! The looper, in place of a page.
 
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
 use egui::{Align2, Color32, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::controls::{Control, KNOB_SIZE, Kind, Notes, Origin, Panel};
 use super::{help, theme};
 use crate::dsp::looper::{Command, LONGEST_SECONDS, LoopControl, State};
 use crate::params::LooperParams;
+use crate::wav;
 
 fn color(state: State) -> Color32 {
     match state {
         State::Armed | State::Recording | State::Adding => theme::WARNING,
         State::Playing => theme::ACCENT,
         State::Empty | State::Stopped => theme::TEXT_WEAK,
+    }
+}
+
+/// Saves loops as files, and says how that went.
+#[derive(Default)]
+pub struct Saver {
+    is_waiting: bool,
+    message: String,
+}
+
+impl Saver {
+    fn ask(&mut self, control: &LoopControl) {
+        control.ask_copy();
+        self.is_waiting = true;
+        self.message = "Saving...".to_owned();
+    }
+
+    fn update(&mut self, control: &LoopControl) {
+        if !self.is_waiting {
+            return;
+        }
+        let Some(copy) = control.take_copy() else { return };
+        self.is_waiting = false;
+        let saved = copy.map_err(str::to_owned).and_then(|(sample_rate, frames)| {
+            let folder = folder().ok_or("There is no folder for music")?;
+            save(&folder, &wav::write(sample_rate as u32, &frames))
+                .map_err(|error| format!("Can't save in {}: {error}", folder.display()))
+        });
+        self.message = match saved {
+            Ok(path) => format!("Saved as {}", path.display()),
+            Err(why) => why,
+        };
+    }
+}
+
+/// Where loops are saved.
+fn folder() -> Option<PathBuf> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
+    Some(Path::new(&home).join("Music").join("Mercy Suite"))
+}
+
+/// Writes the first file whose name is free.
+fn save(folder: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(folder)?;
+    let mut number = 1;
+    loop {
+        let path = folder.join(format!("Loop {number}.wav"));
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => return file.write_all(bytes).map(|()| path),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -33,7 +89,14 @@ pub fn draw_button(ui: &Ui, rect: Rect, control: &LoopControl, is_open: bool) ->
     response
 }
 
-pub fn draw(panel: &Panel, rect: Rect, params: &LooperParams, control: &LoopControl) {
+pub fn draw(
+    panel: &Panel,
+    rect: Rect,
+    params: &LooperParams,
+    control: &LoopControl,
+    saver: &mut Saver,
+) {
+    saver.update(control);
     let Panel { ui, hand, .. } = *panel;
     let painter = ui.painter();
     painter.rect_filled(rect, theme::CORNER, theme::CARD);
@@ -73,20 +136,33 @@ pub fn draw(panel: &Panel, rect: Rect, params: &LooperParams, control: &LoopCont
         State::Stopped => ("Play", help::LOOP_STOP),
     };
     let has_loop = matches!(sight.state, State::Playing | State::Adding | State::Stopped);
+    let can_save = !saver.is_waiting && matches!(sight.state, State::Playing | State::Stopped);
     let undo = if sight.undone { "Redo" } else { "Undo" };
     let buttons = [
-        (Command::Record, record.0, record.1, true),
-        (Command::Stop, "Stop", help::LOOP_STOP, has_loop && sight.state != State::Stopped),
-        (Command::Undo, undo, help::LOOP_UNDO, sight.can_undo),
-        (Command::Clear, "Clear", help::LOOP_CLEAR, sight.state != State::Empty),
+        (Some(Command::Record), record.0, record.1, true),
+        (Some(Command::Stop), "Stop", help::LOOP_STOP, has_loop && sight.state != State::Stopped),
+        (Some(Command::Undo), undo, help::LOOP_UNDO, sight.can_undo),
+        (Some(Command::Clear), "Clear", help::LOOP_CLEAR, sight.state != State::Empty),
+        (None, "Save", help::LOOP_SAVE, can_save),
     ];
     for (index, (command, name, hint, works)) in buttons.into_iter().enumerate() {
-        let left = middle - 296.0 + 150.0 * index as f32;
+        let left = middle - 371.0 + 150.0 * index as f32;
         let place = Rect::from_min_size(pos2(left, at(0.57)), vec2(142.0, 40.0));
         if button(ui, hand.notes, place, name, hint, works, index == 0, color) {
-            control.send(command);
+            match command {
+                Some(command) => {
+                    control.send(command);
+                    if !saver.is_waiting {
+                        saver.message.clear();
+                    }
+                }
+                None => saver.ask(control),
+            }
         }
     }
+    let place = pos2(middle, at(0.57) + 54.0);
+    let (font, color) = (theme::small(), theme::TEXT_WEAK);
+    painter.text(place, Align2::CENTER_CENTER, &saver.message, font, color);
 
     let knobs: [(Control, &str); 3] = [
         (
@@ -173,4 +249,20 @@ fn draw_wave(ui: &Ui, rect: Rect, control: &LoopControl, color: Color32) {
         format!("{:.1} / {:.1} s", sight.position, if is_open { sight.position } else { length });
     let place = rect.right_bottom() - vec2(6.0, 4.0);
     painter.text(place, Align2::RIGHT_BOTTOM, text, theme::small(), theme::TEXT_WEAK);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_loop_never_replaces_another() {
+        let folder = std::env::temp_dir().join(format!("eightfold loops {}", std::process::id()));
+        let first = save(&folder, b"one").unwrap();
+        let second = save(&folder, b"two").unwrap();
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(first).unwrap(), b"one");
+        assert_eq!(std::fs::read(second).unwrap(), b"two");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }
