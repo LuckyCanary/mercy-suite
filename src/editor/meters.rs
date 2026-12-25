@@ -7,6 +7,7 @@ use nice_plug::prelude::AtomicF32;
 use super::theme;
 use crate::cost;
 use crate::dsp::chain::Levels;
+use crate::dsp::looper::LoopControl;
 use crate::dsp::modulation::{Source, Values};
 use crate::dsp::triggers::{Sight, TRIGGERS};
 use crate::dsp::{LAYERS, Reduction, Stage, gain_to_db};
@@ -37,6 +38,7 @@ pub struct Meters {
     silenced: AtomicBool,
     /// Whether the effects are stopped for taking too long. See [`Guard`](crate::guard::Guard).
     pub stopped: AtomicBool,
+    pub looper: Arc<LoopControl>,
     /// The share of the time there is that the audio thread needs, on average and at most.
     load: AtomicF32,
     worst_load: AtomicF32,

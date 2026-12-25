@@ -8,6 +8,7 @@ use nice_plug::prelude::*;
 
 use crate::dsp::chain::Settings;
 use crate::dsp::copies::{Knobs, Moved, Owner, Placed, Publisher, Within};
+use crate::dsp::looper::LooperSettings;
 use crate::dsp::modulation::{MovedKnobs, Source};
 use crate::dsp::subchain::Amount;
 use crate::dsp::{
@@ -22,7 +23,7 @@ use crate::dsp::{
     RingMode, RotarySettings, RotarySpeed, STEPS, Scale, SequencerSettings, SplitSettings, Stage,
     Steps, SustainerSettings, SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings,
     VocoderSettings, Voice, WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings,
-    convolver,
+    convolver, on_heap,
 };
 use crate::files::{self, FileSlot};
 use crate::modulation::{
@@ -38,6 +39,7 @@ pub struct EightfoldParams {
     pub bypass: BoolParam,
     pub trim: TrimParams,
     pub limiter: LimiterParams,
+    pub looper: LooperParams,
     pub macros: MacroParams,
     /// Shared with the effects whose knobs are moved.
     pub layers: Arc<[LayerParams; LAYERS]>,
@@ -903,6 +905,7 @@ unsafe impl Params for EightfoldParams {
         map.extend(group("Macros", &self.macros));
         map.extend(triggers);
         map.extend(later);
+        map.extend(group("Looper", &self.looper));
         map.push(("edits".to_owned(), self.edits.as_ptr(), String::new()));
         map
     }
@@ -1808,6 +1811,54 @@ pub struct WidthParams {
     pub time: FloatParam,
 }
 
+/// How it records. What it does is no setting, or a project would open with it.
+#[derive(Params)]
+pub struct LooperParams {
+    #[id = "lp_br"]
+    pub length: EnumParam<LoopLength>,
+    #[id = "lp_wt"]
+    pub waits: BoolParam,
+    #[id = "lp_lv"]
+    pub level: FloatParam,
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum LoopLength {
+    #[id = "fre"]
+    #[name = "By hand"]
+    Free,
+    #[id = "1"]
+    #[name = "1 bar"]
+    One,
+    #[id = "2"]
+    #[name = "2 bars"]
+    Two,
+    #[id = "4"]
+    #[name = "4 bars"]
+    Four,
+    #[id = "8"]
+    #[name = "8 bars"]
+    Eight,
+    #[id = "16"]
+    #[name = "16 bars"]
+    Sixteen,
+}
+
+impl LoopLength {
+    /// Of four beats each.
+    fn beats(self) -> Option<f32> {
+        let bars = match self {
+            Self::Free => return None,
+            Self::One => 1.0,
+            Self::Two => 2.0,
+            Self::Four => 4.0,
+            Self::Eight => 8.0,
+            Self::Sixteen => 16.0,
+        };
+        Some(4.0 * bars)
+    }
+}
+
 #[derive(Params)]
 pub struct LimiterParams {
     #[id = "lm_on"]
@@ -2558,12 +2609,17 @@ impl EightfoldParams {
     }
 
     pub fn settings(&self, tempo: f32) -> Settings {
-        let Self { trim, limiter, .. } = self;
+        let Self { trim, limiter, looper, .. } = self;
         Settings {
             tempo,
             bypass: self.bypass.value(),
             input_db: trim.input.value() + trim.gain.value(),
             output_db: trim.output.value(),
+            looper: LooperSettings {
+                beats: looper.length.value().beats(),
+                waits: looper.waits.value(),
+                level_db: looper.level.value(),
+            },
             limiter: (
                 limiter.on.value(),
                 LimiterSettings {
@@ -2808,8 +2864,13 @@ impl Default for EightfoldParams {
                 release: milliseconds("Limiter Release", 100.0, 10.0, 1_000.0),
                 true_peak: BoolParam::new("Limiter True Peak", false),
             },
+            looper: LooperParams {
+                length: EnumParam::new("Looper Length", LoopLength::Four),
+                waits: BoolParam::new("Looper Waits", true),
+                level: decibels("Looper Level", 0.0, -30.0, 6.0),
+            },
             macros: MacroParams::default(),
-            layers: Arc::new(std::array::from_fn(|index| match index {
+            layers: Arc::from(on_heap(|index| match index {
                 0 => LayerParams::new("", true),
                 _ => LayerParams::new(&format!("Layer {} ", index + 1), false),
             })),

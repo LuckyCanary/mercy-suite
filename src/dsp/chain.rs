@@ -4,11 +4,12 @@ use super::copies::{Lines, Mailbox, Plan, Publisher};
 use super::crossover::{Crossover, Range};
 use super::layer::{Cycles, Heard, Layer, LayerSettings, Reduction};
 use super::limiter::{Limiter, LimiterSettings};
+use super::looper::{LoopControl, Looper, LooperSettings};
 use super::modulation::{MACROS, Values};
 use super::slot::Fader;
 use super::smooth::Smooth;
 use super::triggers::{Sight, TRIGGERS};
-use super::{BLOCK, Frame, LAYERS, db_to_gain, lerp};
+use super::{BLOCK, Frame, LAYERS, db_to_gain, lerp, on_heap};
 
 /// Louder input than this (+60 dB) is a fault upstream, and would overflow in the feedback loops.
 const LOUDEST_INPUT: f32 = 1000.0;
@@ -28,6 +29,7 @@ pub struct Settings {
     pub input_db: f32,
     pub output_db: f32,
     pub limiter: (bool, LimiterSettings),
+    pub looper: LooperSettings,
     /// From 0 to 1.
     pub macros: [f32; MACROS],
     /// The layer whose sources the window shows.
@@ -40,7 +42,8 @@ pub struct Chain {
     input: Smooth,
     /// Gives each layer the frequencies it hears.
     crossover: Crossover,
-    layers: [Layer; LAYERS],
+    layers: Box<[Layer; LAYERS]>,
+    looper: Looper,
     limiter: Limiter,
     output: Smooth,
     bypass: Fader,
@@ -69,7 +72,7 @@ pub struct Levels {
 impl Chain {
     pub fn new(sample_rate: f32) -> Self {
         let limiter = Limiter::new(sample_rate);
-        let layers: [Layer; LAYERS] = std::array::from_fn(|_| Layer::new(sample_rate));
+        let layers: Box<[Layer; LAYERS]> = on_heap(|_| Layer::new(sample_rate));
         let longest = limiter.latency() + layers[0].longest_latency();
         Self {
             input: Smooth::new(sample_rate, 20.0),
@@ -79,6 +82,7 @@ impl Chain {
             bypass: Fader::new(sample_rate),
             lines: Lines::new(longest),
             layer_latency: 0,
+            looper: Looper::new(sample_rate),
             mailbox: Arc::default(),
             replaced: None,
             limiter,
@@ -114,9 +118,15 @@ impl Chain {
         }
     }
 
+    /// Lets the window work the looper.
+    pub fn attach_looper(&mut self, control: Arc<LoopControl>) {
+        self.looper.attach(control);
+    }
+
     /// Whether an effect that can sound on forever is on.
     pub fn rings(&self, settings: &Settings) -> bool {
-        self.layers.iter().zip(&settings.layers).any(|(layer, settings)| layer.rings(settings))
+        let mut layers = self.layers.iter().zip(&settings.layers);
+        self.looper.is_active() || layers.any(|(layer, settings)| layer.rings(settings))
     }
 
     /// In samples, for the settings last given: that of the slowest layer that is on. The others
@@ -243,6 +253,10 @@ impl Chain {
             true => layer.range,
             false => Range::default(),
         });
+        let mut mono = [0.0; BLOCK];
+        for (mono, frame) in mono.iter_mut().zip(&*frames) {
+            *mono = 0.5 * (frame[0] + frame[1]);
+        }
         let mut ranged = [[[0.0; 2]; BLOCK]; LAYERS];
         self.crossover.split(ranges, frames, &mut ranged);
         let any_solo = settings.layers.iter().any(|layer| layer.on && layer.solo);
@@ -253,6 +267,7 @@ impl Chain {
             layer.process(settings, audible, self.layer_latency, &heard, waiting, mix);
         }
         frames.copy_from_slice(mix);
+        self.looper.process(&settings.looper, settings.tempo, mono.into_iter(), frames);
         self.limiter.process(settings.limiter.0, &settings.limiter.1, frames);
 
         self.output.set(db_to_gain(settings.output_db));
@@ -273,6 +288,7 @@ impl Chain {
         for (layer, waiting) in self.layers.iter_mut().zip(&mut self.lines.waiting) {
             layer.reset(waiting);
         }
+        self.looper.reset();
         self.limiter.reset();
         self.output.reset();
         self.bypass.reset();

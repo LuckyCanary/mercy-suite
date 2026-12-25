@@ -25,6 +25,7 @@ mod handover;
 mod ladder;
 mod layer;
 mod limiter;
+pub mod looper;
 pub mod loudness;
 pub mod modulation;
 mod modulator;
@@ -114,6 +115,13 @@ pub fn db_to_gain(db: f32) -> f32 {
 
 pub fn gain_to_db(gain: f32) -> f32 {
     20.0 * gain.max(1e-6).log10()
+}
+
+/// An array whose parts are made one by one on the heap. Hosts load plugins on threads with as
+/// little as a megabyte of stack, which layers with all their effects would soon fill.
+pub fn on_heap<T, const N: usize>(make: impl FnMut(usize) -> T) -> Box<[T; N]> {
+    let parts: Vec<T> = (0..N).map(make).collect();
+    parts.try_into().unwrap_or_else(|_| unreachable!("as many as there is room for"))
 }
 
 fn lerp(from: f32, to: f32, amount: f32) -> f32 {

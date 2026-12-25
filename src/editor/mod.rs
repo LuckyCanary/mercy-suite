@@ -10,6 +10,7 @@ mod guide;
 mod help;
 mod lessons;
 mod level;
+mod looper;
 mod manual;
 mod meters;
 mod modulation;
@@ -220,6 +221,8 @@ pub struct EightfoldEditor {
     bars: Bars,
     needle: Needle,
     tuner: TunerPage,
+    /// Whether the looper is in place of a page.
+    loops: bool,
     page: Page,
     chain: Chain,
     notes: Notes,
@@ -250,6 +253,7 @@ pub fn create(
         bars: Bars::default(),
         needle: Needle::default(),
         tuner: TunerPage::default(),
+        loops: false,
         page: Page::default(),
         chain: Chain::default(),
         notes: Notes::default(),
@@ -332,12 +336,14 @@ impl EightfoldEditor {
         self.needle.update(&self.meters, seconds, self.tuner.reference as f32);
         // The browser and the guide cover the page, and a note is hard to miss while they do.
         self.tuner.is_open &= !self.browser.is_open && !self.guide.is_open;
+        self.loops &= !self.browser.is_open && !self.guide.is_open && !self.tuner.is_open;
         self.meters.silence(self.tuner.is_open && self.tuner.mutes);
         self.resume_if_lighter();
         if self.bars.are_moving() || self.needle.is_showing() {
             ui.request_repaint();
         }
-        let covered = self.browser.is_open || self.guide.is_open || self.tuner.is_open;
+        let covered =
+            self.browser.is_open || self.guide.is_open || self.tuner.is_open || self.loops;
         let shows_sources = matches!(self.page, Page::Motion | Page::Triggers) && !covered;
         self.meters.watch(shows_sources.then_some(self.layer));
         if covered {
@@ -376,6 +382,12 @@ impl EightfoldEditor {
             let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
             self.tuner.draw(ui, &self.notes, &self.needle, page);
             None
+        } else if self.loops {
+            let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
+            let hand = Hand { host, params: &self.params, notes: &self.notes, for_copy: false };
+            let panel = Panel { ui, hand, color: theme::ACCENT, on: true };
+            looper::draw(&panel, page, &self.params.looper, &self.meters.looper);
+            None
         } else {
             self.draw_page(ui, host, top_left)
         };
@@ -396,6 +408,7 @@ impl EightfoldEditor {
         self.page = page;
         self.browser.is_open = false;
         self.tuner.is_open = false;
+        self.loops = false;
         self.picker.close();
         self.chain.leave_subchain(self.layer);
     }
@@ -762,9 +775,11 @@ impl EightfoldEditor {
                 self.browser.is_open = false;
                 self.guide.is_open = false;
                 self.tuner.is_open = false;
+                self.loops = false;
                 self.picker.close();
             }
-            let covered = self.browser.is_open || self.guide.is_open || self.tuner.is_open;
+            let covered =
+                self.browser.is_open || self.guide.is_open || self.tuner.is_open || self.loops;
             let selected = self.page == page && !covered;
             if selected || response.hovered() {
                 ui.painter().rect_filled(tab, 6.0, theme::CARD);
@@ -816,6 +831,18 @@ impl EightfoldEditor {
             self.picker.close();
         }
 
+        let button = Rect::from_min_size(button.right_top() + vec2(6.0, 0.0), button.size());
+        let response = looper::draw_button(ui, button, &self.meters.looper, self.loops);
+        let hint = "Records a phrase and plays it over and over, for you to play over.";
+        self.notes.point(&response, Kind::Button, "Loop", hint);
+        if response.clicked() {
+            self.loops = !self.loops;
+            self.browser.is_open = false;
+            self.guide.is_open = false;
+            self.tuner.is_open = false;
+            self.picker.close();
+        }
+
         let tuner = Rect::from_min_size(
             pos2(header.left() + 480.0, header.top()),
             vec2(88.0, HEADER_HEIGHT),
@@ -827,6 +854,7 @@ impl EightfoldEditor {
         if response.clicked() {
             self.meters.toggle_tuner();
             self.tuner.is_open = self.meters.is_tuning();
+            self.loops = false;
             self.browser.is_open = false;
             self.guide.is_open = false;
             self.picker.close();

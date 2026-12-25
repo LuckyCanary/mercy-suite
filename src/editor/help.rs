@@ -747,6 +747,19 @@ pub const RANGES: Help = Help {
     ],
 };
 
+pub const LOOP_RECORD: &str =
+    "Records what you hear, up to two minutes, and then plays it over and over.";
+pub const LOOP_ADD: &str =
+    "Records on top of the loop while it plays, for as many rounds as you like.";
+pub const LOOP_STOP: &str = "Stops the loop, or plays it from the start.";
+pub const LOOP_UNDO: &str = "Takes out what you added last, or puts it back.";
+pub const LOOP_CLEAR: &str = "Forgets the loop. It isn't saved with the project either.";
+pub const LOOP_LENGTH: &str =
+    "Ends the recording by itself after so many bars at the project's tempo, or lets you end it.";
+pub const LOOP_WAITS: &str =
+    "Recording starts with the first note, so both hands can be on the guitar.";
+pub const LOOP_LEVEL: &str = "How loud the loop is beside what you play now.";
+
 pub const LIMITER: Help = Help {
     about: "Keeps peaks under a ceiling, last in the chain and shared by all layers.",
     controls: &[

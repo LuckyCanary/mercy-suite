@@ -81,6 +81,7 @@ impl Window {
             bars: Bars::default(),
             needle: Needle::default(),
             tuner: tuner::TunerPage::default(),
+            loops: false,
             page: Page::default(),
             chain: Chain::default(),
             notes: Notes::default(),
@@ -286,6 +287,13 @@ fn every_text_fits_the_window_and_touches_no_other() {
     window.editor.page = Page::Levels;
     window.editor.meters.listen(true);
     window.editor.meters.hear(&[1e-3], &[0.0]);
+    let texts = window.texts();
+    for (index, (text, rect)) in texts.iter().enumerate() {
+        for (other, other_rect) in &texts[index + 1..] {
+            assert!(!rect.shrink(0.1).intersects(*other_rect), "{text:?} overlaps {other:?}");
+        }
+    }
+    window.editor.loops = true;
     let texts = window.texts();
     for (index, (text, rect)) in texts.iter().enumerate() {
         for (other, other_rect) in &texts[index + 1..] {
@@ -1842,6 +1850,22 @@ fn draw_pages() {
     window.editor.tuner.read("tuning Standard");
     save(&mut window, "tuner");
     window.editor.tuner.is_open = false;
+    let mut looper = crate::dsp::looper::Looper::new(48_000.0);
+    looper.attach(window.editor.meters.looper.clone());
+    let own = params.settings(120.0).looper;
+    let mut sound = (0..).map(|i: u32| {
+        let fades = 1.0 - (i % 24_000) as f32 / 24_000.0;
+        0.4 * fades * (i as f32 * 0.03).sin()
+    });
+    window.editor.meters.looper.send(crate::dsp::looper::Command::Record);
+    for _ in 0..500 {
+        let played: Vec<f32> = sound.by_ref().take(960).collect();
+        let mut frames: Vec<_> = played.iter().map(|x| [*x; 2]).collect();
+        looper.process(&own, 120.0, played.into_iter(), &mut frames);
+    }
+    window.editor.loops = true;
+    save(&mut window, "looper");
+    window.editor.loops = false;
     save(&mut window, "chain");
     for stage in [Stage::Amp, Stage::Cabinet] {
         params.show(0, stage, true);

@@ -129,6 +129,7 @@ impl Plugin for Eightfold {
         self.mono_input = audio_io_layout.main_input_channels == NonZeroU32::new(1);
         self.chain = Chain::new(buffer_config.sample_rate);
         self.params.attach(self.chain.publisher(buffer_config.sample_rate));
+        self.chain.attach_looper(self.meters.looper.clone());
         self.tuner = Tuner::new(buffer_config.sample_rate);
         self.matcher = Matcher::new(buffer_config.sample_rate);
         self.is_live = buffer_config.process_mode == ProcessMode::Realtime;
@@ -257,3 +258,23 @@ impl Vst3Plugin for Eightfold {
 
 nice_export_clap!(Eightfold);
 nice_export_vst3!(Eightfold);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hosts may load plugins on a thread with a megabyte of stack that is partly used, and
+    /// nothing but a crash tells when that isn't enough. Builds without optimizations need most.
+    #[test]
+    fn loading_needs_little_stack() {
+        let thread = std::thread::Builder::new().stack_size(512 * 1024);
+        thread
+            .spawn(|| {
+                let plugin = Box::new(Eightfold::default());
+                plugin.params().param_map().len()
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}
