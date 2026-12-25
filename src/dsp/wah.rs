@@ -2,14 +2,38 @@ use std::f32::consts::TAU;
 
 use super::slot::Effect;
 use super::smooth::Smooth;
-use super::svf::{Coefficients, Glide, Svf};
-use super::{Frame, keep, lerp};
+use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
+use super::{Frame, db_to_gain, gain_to_db, keep, lerp};
 
 /// What a pedal does to the resonance and the level of the peak from heel to toe, and how much of
 /// the lows it lets through. Set by hand after the way such pedals are described.
 const PEDAL_RESONANCE: [f32; 2] = [1.1, 2.2];
 const PEDAL_LEVEL: [f32; 2] = [1.15, 0.8];
 const PEDAL_LOWS: f32 = 0.12;
+
+/// How far apart, in dB, playing opens a low- or high-pass not at all and fully.
+const PLAYED_DB: f32 = 40.0;
+/// How far the wave moves the filter each way at full depth, on top of what else moves it.
+const WAVE_OCTAVES: f32 = 4.0;
+/// From here up the drive clips all of the sound, below it is mixed in.
+const FULL_DRIVE_DB: f32 = 6.0;
+const LOWEST_HZ: f32 = 20.0;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum WahKind {
+    Band,
+    /// A band that narrows and loses level on its way up and lets some lows through, like a
+    /// pedal's.
+    Pedal,
+    LowPass,
+    HighPass,
+}
+
+impl WahKind {
+    fn is_band(self) -> bool {
+        matches!(self, Self::Band | Self::Pedal)
+    }
+}
 
 /// What moves the filter between Low and High.
 #[derive(Clone, Copy, PartialEq)]
@@ -24,39 +48,51 @@ pub enum WahMover {
 
 #[derive(Clone)]
 pub struct WahSettings {
-    /// A peak that narrows and loses level on its way up and lets some lows through, like a
-    /// pedal's, instead of a plain band of constant shape.
-    pub pedal: bool,
+    pub kind: WahKind,
+    /// 24 dB an octave instead of 12. The pedal has only the one slope.
+    pub steep: bool,
     pub mover: WahMover,
     pub attack_ms: f32,
     pub release_ms: f32,
+    /// Of the sweep or the wave.
     pub rate_hz: f32,
+    /// How far a wave moves the filter while it doesn't sweep, from 0 to 1.
+    pub wave: f32,
     /// At 0 only full-scale sound opens the filter all the way, at 1 sound at -40 dB does.
     pub sensitivity: f32,
     pub low_hz: f32,
     pub high_hz: f32,
     pub resonance: f32,
+    /// Clips in front of the filter, which rounds the peaks the resonance raises. Off at 0.
+    pub drive_db: f32,
     pub mix: f32,
 }
 
-/// A band-pass filter swept between two frequencies, by a slow wave or by how hard you play.
+/// A resonant filter moved between two frequencies, by a wave, by how hard you play or by hand.
 pub struct Wah {
     sample_rate: f32,
     phase: f32,
     envelope: f32,
     /// How much of the pedal's behaviour is heard.
     pedal: Smooth,
+    /// How much of the second stage is heard.
+    steep: Smooth,
     /// Where the filter sits between Low and High, from 0 to 1.
     position: Smooth,
     /// In octaves.
     low: Smooth,
     high: Smooth,
+    wave: Smooth,
     resonance: Smooth,
+    drive: Smooth,
+    /// How much of the sound the drive clips.
+    driven: Smooth,
     /// The gain at the end of the last block.
     peak: Option<f32>,
     mix: Smooth,
-    glide: Glide,
-    filters: [Svf; 2],
+    first: Glide,
+    second: Glide,
+    filters: [[Svf; 2]; 2],
 }
 
 impl Wah {
@@ -67,13 +103,18 @@ impl Wah {
             phase: 0.0,
             envelope: 0.0,
             pedal: smooth(),
+            steep: smooth(),
             position: Smooth::new(sample_rate, 10.0),
             low: smooth(),
             high: smooth(),
+            wave: smooth(),
             resonance: smooth(),
+            drive: smooth(),
+            driven: smooth(),
             peak: None,
             mix: smooth(),
-            glide: Glide::default(),
+            first: Glide::default(),
+            second: Glide::default(),
             filters: Default::default(),
         }
     }
@@ -99,12 +140,24 @@ impl Effect for Wah {
         self.position.set(match settings.mover {
             WahMover::Sweep => 0.5 - 0.5 * (self.phase * TAU).cos(),
             WahMover::Envelope { down } => {
-                let open = (self.envelope * 100f32.powf(settings.sensitivity)).min(1.0);
+                // A band reacts to the peaks of the notes. The others follow notes in dB all the
+                // way down, so they close as evenly as notes fade.
+                let open = if settings.kind.is_band() {
+                    (self.envelope * 100f32.powf(settings.sensitivity)).min(1.0)
+                } else {
+                    let fully = 10.0 - 40.0 * settings.sensitivity;
+                    (1.0 + (gain_to_db(self.envelope) - fully) / PLAYED_DB).clamp(0.0, 1.0)
+                };
                 if down { 1.0 - open } else { open }
             }
             WahMover::Position(position) => position,
         });
-        self.pedal.set(if settings.pedal { 1.0 } else { 0.0 });
+        let is_pedal = settings.kind == WahKind::Pedal;
+        self.pedal.set(if is_pedal { 1.0 } else { 0.0 });
+        self.steep.set(if settings.steep && !is_pedal { 1.0 } else { 0.0 });
+        self.wave.set(if settings.mover == WahMover::Sweep { 0.0 } else { settings.wave });
+        self.drive.set(db_to_gain(settings.drive_db));
+        self.driven.set((settings.drive_db / FULL_DRIVE_DB).min(1.0));
         self.low.set(settings.low_hz.log2());
         self.high.set(settings.high_hz.log2());
         self.resonance.set(settings.resonance);
@@ -117,22 +170,48 @@ impl Effect for Wah {
         let pedal = self.pedal.advance(count);
         let over_travel = |[heel, toe]: [f32; 2]| lerp(1.0, lerp(heel, toe, position), pedal);
         let resonance = resonance * over_travel(PEDAL_RESONANCE);
-        let hz = (low + (high - low) * position).exp2();
+        let wave = WAVE_OCTAVES * self.wave.advance(count) * (self.phase * TAU).sin();
+        let highest = 0.45 * self.sample_rate;
+        let hz = (low + (high - low) * position + wave).exp2().clamp(LOWEST_HZ, highest);
         let lows = pedal * PEDAL_LOWS;
-        let shape = Coefficients::band_and_lows(self.sample_rate, hz, resonance, lows);
-        self.glide.aim(shape, count);
+        let steep = self.steep.advance(count);
+        let shape = |q| match settings.kind {
+            WahKind::Band | WahKind::Pedal => {
+                Coefficients::band_and_lows(self.sample_rate, hz, q, lows)
+            }
+            WahKind::LowPass => Coefficients::low_pass(self.sample_rate, hz, q),
+            WahKind::HighPass => Coefficients::high_pass(self.sample_rate, hz, q),
+        };
+        // Steep, the first stage stays flat so the resonance comes from the second alone.
+        self.first.aim(shape(lerp(resonance, BUTTERWORTH_Q, steep)), count);
+        self.second.aim(shape(resonance), count);
         // A narrower band passes less sound. Raising its peak along with the resonance keeps the
         // loudness about even.
-        let target = resonance.sqrt() * over_travel(PEDAL_LEVEL);
+        let target =
+            if settings.kind.is_band() { resonance.sqrt() * over_travel(PEDAL_LEVEL) } else { 1.0 };
         let mut peak = self.peak.replace(target).unwrap_or(target);
         let step = (target - peak) / count as f32;
 
         for frame in frames {
-            let band = self.glide.next();
+            let first = self.first.next();
+            let second = self.second.next();
+            let drive = self.drive.next();
+            let driven = self.driven.next();
+            // Drive raises quiet sound by half as many dB as it is turned up and rounds off loud
+            // peaks, so the level rises less than the drive does.
+            let makeup = 1.0 / drive.sqrt();
             let mix = self.mix.next();
             peak += step;
-            for (sample, filter) in frame.iter_mut().zip(&mut self.filters) {
-                *sample = lerp(*sample, peak * filter.process(&band, *sample), mix);
+            for (sample, [one, two]) in frame.iter_mut().zip(&mut self.filters) {
+                let mut input = *sample;
+                if driven > 0.0 {
+                    input = lerp(input, (drive * input).tanh() * makeup, driven);
+                }
+                let mut filtered = one.process(&first, input);
+                if steep > 0.0 {
+                    filtered = lerp(filtered, two.process(&second, filtered), steep);
+                }
+                *sample = lerp(*sample, peak * filtered, mix);
             }
         }
     }
@@ -142,15 +221,24 @@ impl Effect for Wah {
         for smooth in [
             &mut self.position,
             &mut self.pedal,
+            &mut self.steep,
             &mut self.low,
             &mut self.high,
+            &mut self.wave,
             &mut self.resonance,
+            &mut self.drive,
+            &mut self.driven,
             &mut self.mix,
         ] {
             smooth.reset();
         }
         self.peak = None;
-        self.glide.reset();
+        self.first.reset();
+        self.second.reset();
         self.filters = Default::default();
+    }
+
+    fn align(&mut self, phase: f32) {
+        self.phase = phase;
     }
 }

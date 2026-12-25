@@ -276,11 +276,12 @@ fn gate_closes_later_than_it_opens() {
 
 #[test]
 fn wah_pedal_narrows_on_its_way_up_and_keeps_some_lows() {
-    let level = |pedal, mover, hz: f32, gain: f32| {
+    let level = |pedal: bool, mover, hz: f32, gain: f32| {
         let mut settings = all_off();
         settings.layers[0].wah.0 = true;
         let wah = &mut settings.layers[0].wah.1;
-        (wah.pedal, wah.mover, wah.sensitivity) = (pedal, mover, 0.5);
+        wah.kind = if pedal { WahKind::Pedal } else { WahKind::Band };
+        (wah.mover, wah.sensitivity) = (mover, 0.5);
         (wah.low_hz, wah.high_hz, wah.resonance, wah.mix) = (500.0, 2_000.0, 3.0, 1.0);
         tone_db(&run(&settings, sine(hz, 1.0).iter().map(|x| gain * x).collect()), hz)
             - gain_to_db(gain)
@@ -311,7 +312,10 @@ fn wah_passes_its_band_and_follows_the_playing() {
     settings.layers[0].wah = (
         true,
         WahSettings {
-            pedal: false,
+            kind: WahKind::Band,
+            steep: false,
+            wave: 0.0,
+            drive_db: 0.0,
             mover: WahMover::Sweep,
             attack_ms: 4.0,
             release_ms: 80.0,
@@ -507,13 +511,13 @@ fn poly_shifts_every_note_of_a_chord() {
 }
 
 #[test]
-fn synth_filter_cuts_above_its_cutoff_and_opens_when_played_hard() {
+fn wah_low_pass_cuts_steeply_opens_when_played_hard_and_moves_with_its_wave() {
     let mut settings = all_off();
-    settings.layers[0].synth_filter.0 = true;
-    let filter = &mut settings.layers[0].synth_filter.1;
-    filter.cutoff_hz = 400.0;
-    filter.resonance = 0.7;
-    filter.envelope = 0.0;
+    settings.layers[0].wah.0 = true;
+    let wah = &mut settings.layers[0].wah.1;
+    (wah.kind, wah.steep, wah.mover) = (WahKind::LowPass, true, WahMover::Position(0.0));
+    (wah.low_hz, wah.high_hz, wah.resonance) = (400.0, 6_400.0, 0.7);
+    (wah.sensitivity, wah.attack_ms, wah.release_ms) = (0.5, 2.0, 150.0);
     let loud = sawtooth(110.0, 1.5);
     let output = run(&settings, loud.clone());
     // 24 dB an octave: three octaves above the cutoff is down by about 70 dB, less the input's own
@@ -524,8 +528,17 @@ fn synth_filter_cuts_above_its_cutoff_and_opens_when_played_hard() {
     };
     assert!(removed(&output, 3_300.0) > 60.0, "highs down {} dB", removed(&output, 3_300.0));
 
-    // With the envelope up, a loud note opens the filter and a quiet one leaves it shut.
-    settings.layers[0].synth_filter.1.envelope = 1.0;
+    // A wave of two seconds a turn opens the filter in its first half and closes it in the second.
+    let wah = &mut settings.layers[0].wah.1;
+    (wah.wave, wah.rate_hz) = (0.5, 0.5);
+    let moved = run(&settings, sawtooth(110.0, 2.0));
+    let highs = |range: std::ops::Range<usize>| tone_db(&moved[range], 2_200.0);
+    let (open, closed) = (highs(12_000..36_000), highs(60_000..84_000));
+    assert!(open > closed + 30.0, "{open} dB open, {closed} dB closed");
+
+    // A loud note opens the filter and a quiet one leaves it shut.
+    let wah = &mut settings.layers[0].wah.1;
+    (wah.wave, wah.mover) = (0.0, WahMover::Envelope { down: false });
     let opened = run(&settings, loud.clone());
     let quiet: Vec<f32> = loud.iter().map(|x| x * 0.01).collect();
     let shut = run(&settings, quiet);
@@ -2229,7 +2242,10 @@ fn drives_follow_dying_notes_behind_a_wah() {
         settings.layers[0].wah = (
             true,
             WahSettings {
-                pedal: false,
+                kind: WahKind::Band,
+                steep: false,
+                wave: 0.0,
+                drive_db: 0.0,
                 mover: WahMover::Envelope { down: false },
                 attack_ms: 4.0,
                 release_ms: 80.0,
@@ -2269,7 +2285,8 @@ fn everything_on() -> Settings {
     s.layers[0].crusher.0 = true;
     s.layers[0].pitch.0 = true;
     s.layers[0].sequencer.0 = true;
-    s.layers[0].synth_filter.0 = true;
+    (s.layers[0].wah.1.kind, s.layers[0].wah.1.steep) = (WahKind::LowPass, true);
+    s.layers[0].wah.1.drive_db = 12.0;
     s.layers[0].synth_voice.0 = true;
     s.layers[0].synth_voice.1.body = BodyKind::Violin;
     s.layers[0].synth_voice.1.dynamics = 0.5;

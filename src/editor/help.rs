@@ -141,7 +141,7 @@ const MORE: &[(&str, &str, &str)] = &[
     (
         "Wah",
         "Type",
-        "Pedal is full at the heel and sharp at the toe, and keeps some of the lows, so notes don't get thin.",
+        "Pedal is full at the heel and sharp at the toe, and keeps some of the lows, so notes don't get thin. Low-pass is a synthesizer's filter and keeps all of them.",
     ),
     ("Wah", "Down", "Every pick starts dark and opens up as the note fades."),
     ("Wah", "Attack", "Short quacks on every pick. Longer opens after it, more like a foot would."),
@@ -149,10 +149,11 @@ const MORE: &[(&str, &str, &str)] = &[
     ("Wah", "Low", "Lower starts darker and gives a deeper, longer sweep."),
     ("Wah", "High", "Higher opens brighter and gives a wider sweep."),
     (
-        "Synth Filter",
-        "Envelope",
-        "To the right notes open up with your picking, to the left they close and start bright.",
+        "Wah",
+        "Wave",
+        "On top of your playing or Position, so notes can open with the pick and wobble in time.",
     ),
+    ("Wah", "Drive", "With high Resonance it makes the filter growl instead of whistle."),
     (
         "Amp",
         "Type",
@@ -724,20 +725,30 @@ pub fn of(stage: Stage) -> &'static Help {
             ],
         },
         Stage::Wah => &Help {
-            about: "A resonant filter that sweeps by itself or follows how hard you play.",
+            about: "Wah pedals and synthesizer filters that sweep, follow your playing or move by hand.",
             controls: &[
                 ("Envelope", "Follows how hard you play instead of sweeping by itself."),
                 ("Sensitivity", "How softly you can play and still open the filter."),
                 ("Manual", "Stays where Position puts it, like a foot on the pedal."),
                 ("Position", "Where the pedal is, from heel to toe."),
-                ("Type", "A plain filter, or the changing peak of a wah pedal."),
+                (
+                    "Type",
+                    "What gets through: a band, the changing peak of a wah pedal, lows or highs.",
+                ),
+                ("24 dB", "Cuts twice as steeply."),
+                ("Sync", "Times the sweep or the wave to the song."),
+                ("Wave", "How far a wave moves the filter on top."),
+                (
+                    "Drive",
+                    "Clips before the filter, which rounds off the peaks the resonance raises.",
+                ),
                 ("Down", "Closes when you play harder instead of opening."),
                 ("Attack", "How fast it follows a new note."),
                 ("Release", "How slowly it goes back as the note fades."),
-                ("Rate", "How fast it sweeps."),
+                ("Rate", "How fast it sweeps, or how fast the wave is."),
                 ("Low", "Where the sweep starts, closed."),
                 ("High", "Where the sweep ends, wide open."),
-                ("Resonance", "How sharp and vocal the wah is."),
+                ("Resonance", "How sharp and vocal the filter is."),
             ],
         },
         Stage::Drive => &Help {
@@ -891,19 +902,6 @@ pub fn of(stage: Stage) -> &'static Help {
                 ("Response", "How fast it follows the voice. Short is clearer, long is smoother."),
                 ("Hiss", "Adds the s and t sounds of the voice."),
                 ("Gate", "Shuts out breathing and room noise quieter than this."),
-            ],
-        },
-        Stage::SynthFilter => &Help {
-            about: "A synthesizer's resonant filter, moved by your playing and in time with the song.",
-            controls: &[
-                ("24 dB", "Cuts twice as steeply."),
-                ("Type", "What gets through: lows, a band or highs."),
-                ("Cutoff", "Where the filter cuts."),
-                ("Resonance", "How strongly the edge of the cut rings."),
-                ("Envelope", "How far playing harder opens the filter. To the left it closes it."),
-                ("LFO", "How far a wave moves the cutoff."),
-                ("Rate", "How long one wave of the LFO lasts."),
-                ("Drive", "Rounds off the peaks the resonance raises."),
             ],
         },
         Stage::RingMod => &Help {

@@ -32,7 +32,6 @@ use super::stages::{CopySlot, EffectSettings, Slots};
 use super::subchain::Group;
 use super::sustainer::SustainerSettings;
 use super::swell::SwellSettings;
-use super::synth_filter::SynthFilterSettings;
 use super::synth_voice::SynthVoiceSettings;
 use super::tremolo::TremoloSettings;
 use super::triggers::{Sight, TRIGGERS};
@@ -71,7 +70,6 @@ pub struct LayerSettings {
     pub synth_voice: (bool, SynthVoiceSettings),
     pub swell: (bool, SwellSettings),
     pub vocoder: (bool, VocoderSettings),
-    pub synth_filter: (bool, SynthFilterSettings),
     pub ring_mod: (bool, RingModSettings),
     pub chorus: (bool, ChorusSettings),
     pub flanger: (bool, FlangerSettings),

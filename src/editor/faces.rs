@@ -75,7 +75,6 @@ faces! {
     SynthVoice synth_voice,
     Swell swell,
     Vocoder vocoder,
-    SynthFilter synth_filter,
     RingMod ring_mod,
     Chorus chorus,
     Flanger flanger,
@@ -220,23 +219,32 @@ fn octaver(p: &OctaverParams) -> Face<'_> {
 }
 
 fn wah(p: &WahParams) -> Face<'_> {
-    let face = Face::default().chip("Manual", &p.manual);
-    let face = if p.manual.value() {
-        face.knob("Type", &p.kind).knob("Position", &p.position)
-    } else if p.envelope.value() {
-        face.chip("Envelope", &p.envelope)
-            .chip("Down", &p.down)
-            .knob("Type", &p.kind)
+    let (manual, envelope) = (p.manual.value(), p.envelope.value());
+    let mut face = Face::default().chip("Manual", &p.manual);
+    if !manual {
+        face = face.chip("Envelope", &p.envelope);
+        if envelope {
+            face = face.chip("Down", &p.down);
+        }
+    }
+    if p.kind.value() != WahType::Pedal {
+        face = face.chip("24 dB", &p.steep);
+    }
+    face = face.chip("Sync", &p.sync).knob("Type", &p.kind);
+    if manual {
+        face = face.knob("Position", &p.position);
+    } else if envelope {
+        face = face
             .knob("Sensitivity", &p.sensitivity)
             .knob("Attack", &p.attack)
-            .knob("Release", &p.release)
-    } else {
-        face.chip("Envelope", &p.envelope).knob("Type", &p.kind).knob("Rate", &p.rate)
-    };
-    face.knob("Low", &p.low)
-        .knob("High", &p.high)
-        .knob("Resonance", &p.resonance)
-        .knob("Mix", &p.mix)
+            .knob("Release", &p.release);
+    }
+    face = face.knob("Low", &p.low).knob("High", &p.high);
+    if manual || envelope {
+        face = face.knob("Wave", &p.wave);
+    }
+    face = if p.sync.value() { face.knob("Rate", &p.division) } else { face.knob("Rate", &p.rate) };
+    face.knob("Resonance", &p.resonance).knob("Drive", &p.drive).knob("Mix", &p.mix)
 }
 
 fn drive(p: &DriveParams) -> Face<'_> {
@@ -357,19 +365,6 @@ fn vocoder(p: &VocoderParams) -> Face<'_> {
         .knob("Response", &p.response)
         .knob("Hiss", &p.hiss)
         .knob("Gate", &p.gate)
-        .knob("Mix", &p.mix)
-}
-
-fn synth_filter(p: &SynthFilterParams) -> Face<'_> {
-    Face::default()
-        .chip("24 dB", &p.steep)
-        .knob("Type", &p.kind)
-        .knob("Cutoff", &p.cutoff)
-        .knob("Resonance", &p.resonance)
-        .centred_knob("Envelope", &p.envelope)
-        .knob("LFO", &p.lfo_depth)
-        .knob("Rate", &p.division)
-        .knob("Drive", &p.drive)
         .knob("Mix", &p.mix)
 }
 

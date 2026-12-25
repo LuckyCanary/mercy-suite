@@ -1061,8 +1061,8 @@ fn every_effect_is_in_one_group_with_all_its_settings() {
             Stage::Delay => 1,
             // And what only Pattern and Pump use.
             Stage::Tremolo => 5,
-            // What only the envelope or only Manual uses.
-            Stage::Wah => 5,
+            // What only the envelope or only Manual uses, and the wave on top of those.
+            Stage::Wah => 7,
             _ => 0,
         };
         assert_eq!(
@@ -1778,6 +1778,9 @@ fn draw_pages() {
     let done = window.centre_of("Done");
     window.click(done);
     params.set_copies(0, Vec::new());
+    window.select(Stage::Wah);
+    window.frame(vec![]);
+    save(&mut window, "wah");
     window.select(Stage::Drive);
     let kind = window.on_card("Warm");
     window.click(kind);

@@ -25,7 +25,6 @@ use super::split::{Return, Split};
 use super::subchain::Mix;
 use super::sustainer::Sustainer;
 use super::swell::Swell;
-use super::synth_filter::SynthFilter;
 use super::synth_voice::SynthVoice;
 use super::tremolo::Tremolo;
 use super::vocoder::Vocoder;
@@ -208,7 +207,6 @@ stages! {
     SynthVoice synth_voice: SynthVoice,
     Swell swell: Swell,
     Vocoder vocoder: Vocoder,
-    SynthFilter synth_filter: SynthFilter,
     RingMod ring_mod: RingMod,
     Chorus chorus: Chorus,
     Flanger flanger: Flanger,

@@ -48,7 +48,6 @@ pub mod subchain;
 mod sustainer;
 mod svf;
 mod swell;
-mod synth_filter;
 mod synth_voice;
 #[cfg(test)]
 mod tests;
@@ -94,11 +93,10 @@ pub use split::{ReturnSettings, SplitSettings};
 pub use stages::{EffectSettings, Stage};
 pub use sustainer::{Harmonic, SustainerSettings};
 pub use swell::SwellSettings;
-pub use synth_filter::{FilterKind, SynthFilterSettings};
 pub use synth_voice::{SynthVoiceSettings, Wave};
 pub use tremolo::{STEPS, TremoloKind, TremoloSettings};
 pub use vocoder::VocoderSettings;
-pub use wah::{WahMover, WahSettings};
+pub use wah::{WahKind, WahMover, WahSettings};
 pub use width::{LONGEST_DOUBLE_MS, WidthKind, WidthSettings};
 
 /// The first of each effect in the order the sound runs through them, each exactly once.

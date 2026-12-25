@@ -28,7 +28,6 @@ pub fn of_stage(stage: Stage) -> f32 {
         | Stage::Wah
         | Stage::Crusher
         | Stage::Swell
-        | Stage::SynthFilter
         | Stage::RingMod
         | Stage::Phaser
         | Stage::Tremolo

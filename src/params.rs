@@ -14,14 +14,13 @@ use crate::dsp::{
     AcousticKind, AcousticSettings, AmpKind, AmpSettings, AutotuneSettings, BodyKind, CabinetKind,
     CabinetSettings, Capture, ChorusSettings, CompressorSettings, Convolver, CrusherSettings,
     Cycles, DelayKind, DelaySettings, DriveKind, DriveSettings, EffectSettings, EqSettings,
-    FilterKind, FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings,
-    HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT,
-    LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order,
-    PhaserSettings, PitchSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings,
-    RingMode, RotarySettings, STEPS, Scale, SequencerSettings, SplitSettings, Stage,
-    SustainerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings, TremoloKind,
-    TremoloSettings, VocoderSettings, Voice, WahMover, WahSettings, Wave, WidthKind, WidthSettings,
-    convolver,
+    FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT,
+    HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT, LayerSettings,
+    LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order, PhaserSettings,
+    PitchSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings, RingMode,
+    RotarySettings, STEPS, Scale, SequencerSettings, SplitSettings, Stage, SustainerSettings,
+    SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings, VocoderSettings, Voice,
+    WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings, convolver,
 };
 use crate::files::{self, FileSlot};
 use crate::modulation::{
@@ -848,10 +847,11 @@ fn files_key(layer: usize) -> String {
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 30] = [
-    "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn",
-    "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky",
-    "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 35] = [
+    "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm",
+    "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk",
+    "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_",
+    "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -984,8 +984,6 @@ pub struct LayerParams {
     pub swell: SwellParams,
     #[nested(group = "Vocoder")]
     pub vocoder: VocoderParams,
-    #[nested(group = "Synth Filter")]
-    pub synth_filter: SynthFilterParams,
     #[nested(group = "Ring Mod")]
     pub ring_mod: RingModParams,
     #[nested(group = "Chorus")]
@@ -1058,7 +1056,6 @@ const PLACES: [(&str, &str); Stage::ALL.len()] = [
     ("sv_pl", "Synth Voice"),
     ("sw_pl", "Swell"),
     ("vc_pl", "Vocoder"),
-    ("sf_pl", "Synth Filter"),
     ("rm_pl", "Ring Mod"),
     ("ch_pl", "Chorus"),
     ("fg_pl", "Flanger"),
@@ -1286,6 +1283,16 @@ pub struct WahParams {
     pub attack: FloatParam,
     #[id = "wh_re"]
     pub release: FloatParam,
+    #[id = "wh_st"]
+    pub steep: BoolParam,
+    #[id = "wh_sy"]
+    pub sync: BoolParam,
+    #[id = "wh_dv"]
+    pub division: EnumParam<Division>,
+    #[id = "wh_wv"]
+    pub wave: FloatParam,
+    #[id = "wh_dr"]
+    pub drive: FloatParam,
 }
 
 #[derive(Params)]
@@ -1513,30 +1520,6 @@ pub struct VocoderParams {
     #[id = "vc_gt"]
     pub gate: FloatParam,
     #[id = "vc_mx"]
-    pub mix: FloatParam,
-}
-
-#[derive(Params)]
-pub struct SynthFilterParams {
-    #[id = "sf_on"]
-    pub on: BoolParam,
-    #[id = "sf_ty"]
-    pub kind: EnumParam<FilterType>,
-    #[id = "sf_st"]
-    pub steep: BoolParam,
-    #[id = "sf_ct"]
-    pub cutoff: FloatParam,
-    #[id = "sf_rs"]
-    pub resonance: FloatParam,
-    #[id = "sf_ev"]
-    pub envelope: FloatParam,
-    #[id = "sf_ld"]
-    pub lfo_depth: FloatParam,
-    #[id = "sf_dv"]
-    pub division: EnumParam<Division>,
-    #[id = "sf_dr"]
-    pub drive: FloatParam,
-    #[id = "sf_mx"]
     pub mix: FloatParam,
 }
 
@@ -2168,9 +2151,27 @@ impl WaveShape {
 #[derive(Enum, Clone, Copy, PartialEq)]
 pub enum WahType {
     #[id = "flt"]
-    Filter,
+    #[name = "Band-pass"]
+    Band,
     #[id = "ped"]
     Pedal,
+    #[id = "lp"]
+    #[name = "Low-pass"]
+    LowPass,
+    #[id = "hp"]
+    #[name = "High-pass"]
+    HighPass,
+}
+
+impl WahType {
+    fn kind(self) -> WahKind {
+        match self {
+            Self::Band => WahKind::Band,
+            Self::Pedal => WahKind::Pedal,
+            Self::LowPass => WahKind::LowPass,
+            Self::HighPass => WahKind::HighPass,
+        }
+    }
 }
 
 #[derive(Enum, Clone, Copy, PartialEq)]
@@ -2235,29 +2236,6 @@ impl BodyType {
         match self {
             Self::None => BodyKind::None,
             Self::Violin => BodyKind::Violin,
-        }
-    }
-}
-
-#[derive(Enum, Clone, Copy, PartialEq)]
-pub enum FilterType {
-    #[id = "lp"]
-    #[name = "Low-pass"]
-    Low,
-    #[id = "bp"]
-    #[name = "Band-pass"]
-    Band,
-    #[id = "hp"]
-    #[name = "High-pass"]
-    High,
-}
-
-impl FilterType {
-    fn kind(self) -> FilterKind {
-        match self {
-            Self::Low => FilterKind::Low,
-            Self::Band => FilterKind::Band,
-            Self::High => FilterKind::High,
         }
     }
 }
@@ -2521,7 +2499,6 @@ macro_rules! effects {
 
         /// The knobs of a copy, which the host doesn't know. They have the ids of the first
         /// layer's.
-        #[expect(clippy::large_enum_variant, reason = "each has an allocation of its own")]
         pub enum EffectParams {
             $($stage($params),)*
         }
@@ -2612,7 +2589,6 @@ effects! {
     SynthVoice synth_voice: SynthVoiceParams,
     Swell swell: SwellParams,
     Vocoder vocoder: VocoderParams,
-    SynthFilter synth_filter: SynthFilterParams,
     RingMod ring_mod: RingModParams,
     Chorus chorus: ChorusParams,
     Flanger flanger: FlangerParams,
@@ -2691,7 +2667,6 @@ impl LayerParams {
             synth_voice: SynthVoiceParams::new(prefix),
             swell: SwellParams::new(prefix),
             vocoder: VocoderParams::new(prefix),
-            synth_filter: SynthFilterParams::new(prefix),
             ring_mod: RingModParams::new(prefix),
             chorus: ChorusParams::new(prefix),
             flanger: FlangerParams::new(prefix),
@@ -2928,24 +2903,30 @@ impl EffectKnobs for WahParams {
             envelope: BoolParam::new(name("Wah Envelope"), false),
             rate: rate(&name("Wah Rate"), 1.5, 0.1, 10.0),
             sensitivity: percent(&name("Wah Sensitivity"), 0.5),
-            low: hertz(&name("Wah Low"), 400.0, 100.0, 2_000.0),
-            high: hertz(&name("Wah High"), 2_500.0, 500.0, 8_000.0),
-            resonance: q(&name("Wah Resonance"), 3.0, 0.7, 10.0),
+            low: hertz(&name("Wah Low"), 400.0, 40.0, 12_000.0),
+            high: hertz(&name("Wah High"), 2_500.0, 40.0, 12_000.0),
+            resonance: q(&name("Wah Resonance"), 3.0, 0.5, 10.0),
             mix: percent(&name("Wah Mix"), 1.0),
-            kind: EnumParam::new(name("Wah Type"), WahType::Filter),
+            kind: EnumParam::new(name("Wah Type"), WahType::Band),
             manual: BoolParam::new(name("Wah Manual"), false),
             position: percent(&name("Wah Position"), 0.5),
             down: BoolParam::new(name("Wah Down"), false),
             attack: milliseconds(&name("Wah Attack"), 4.0, 1.0, 300.0),
             release: milliseconds(&name("Wah Release"), 80.0, 10.0, 1_000.0),
+            steep: BoolParam::new(name("Wah 24 dB"), false),
+            sync: BoolParam::new(name("Wah Sync"), false),
+            division: EnumParam::new(name("Wah Division"), Division::Whole),
+            wave: percent(&name("Wah Wave"), 0.0),
+            drive: decibels(&name("Wah Drive"), 0.0, 0.0, 24.0),
         }
     }
 
-    fn settings(&self, _tempo: f32) -> (bool, WahSettings) {
+    fn settings(&self, tempo: f32) -> (bool, WahSettings) {
         (
             self.on.value(),
             WahSettings {
-                pedal: self.kind.value() == WahType::Pedal,
+                kind: self.kind.value().kind(),
+                steep: self.steep.value(),
                 mover: if self.manual.value() {
                     WahMover::Position(self.position.value())
                 } else if self.envelope.value() {
@@ -2955,14 +2936,24 @@ impl EffectKnobs for WahParams {
                 },
                 attack_ms: self.attack.value(),
                 release_ms: self.release.value(),
-                rate_hz: self.rate.value(),
+                rate_hz: if self.sync.value() {
+                    1.0 / self.division.value().seconds(tempo)
+                } else {
+                    self.rate.value()
+                },
+                wave: self.wave.value(),
                 sensitivity: self.sensitivity.value(),
                 low_hz: self.low.value(),
                 high_hz: self.high.value(),
                 resonance: self.resonance.value(),
+                drive_db: self.drive.value(),
                 mix: self.mix.value(),
             },
         )
+    }
+
+    fn cycle(&self, tempo: f32) -> Option<f64> {
+        self.sync.value().then(|| beats(&self.division, tempo))
     }
 }
 
@@ -3376,48 +3367,6 @@ impl EffectKnobs for VocoderParams {
                 mix: self.mix.value(),
             },
         )
-    }
-}
-
-impl EffectKnobs for SynthFilterParams {
-    type Settings = SynthFilterSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Synth Filter"), false),
-            kind: EnumParam::new(name("Synth Filter Type"), FilterType::Low),
-            steep: BoolParam::new(name("Synth Filter 24 dB"), true),
-            cutoff: hertz(&name("Synth Filter Cutoff"), 800.0, 40.0, 12_000.0),
-            resonance: FloatParam::new(name("Synth Filter Resonance"), 2.0, logarithmic(0.5, 10.0))
-                .with_value_to_string(formatters::v2s_f32_rounded(1)),
-            envelope: percent_between(&name("Synth Filter Envelope"), 0.5, -1.0, 1.0),
-            lfo_depth: percent(&name("Synth Filter LFO"), 0.0),
-            division: EnumParam::new(name("Synth Filter LFO Rate"), Division::Whole),
-            drive: decibels(&name("Synth Filter Drive"), 0.0, 0.0, 24.0),
-            mix: percent(&name("Synth Filter Mix"), 1.0),
-        }
-    }
-
-    fn settings(&self, tempo: f32) -> (bool, SynthFilterSettings) {
-        (
-            self.on.value(),
-            SynthFilterSettings {
-                kind: self.kind.value().kind(),
-                steep: self.steep.value(),
-                cutoff_hz: self.cutoff.value(),
-                resonance: self.resonance.value(),
-                envelope: self.envelope.value(),
-                lfo_depth: self.lfo_depth.value(),
-                lfo_rate_hz: 1.0 / self.division.value().seconds(tempo),
-                drive_db: self.drive.value(),
-                mix: self.mix.value(),
-            },
-        )
-    }
-
-    fn cycle(&self, tempo: f32) -> Option<f64> {
-        Some(beats(&self.division, tempo))
     }
 }
 
@@ -4103,7 +4052,7 @@ mod tests {
         let copies = vec![
             copy(Stage::Drive, Some(Stage::Drive), 0.3),
             copy(Stage::Drive, None, 0.8),
-            copy(Stage::SynthFilter, Some(Stage::Width), 0.6),
+            copy(Stage::Wah, Some(Stage::Width), 0.6),
         ];
         params.set_copies(1, copies);
         let saved = params.serialize_fields();

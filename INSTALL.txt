@@ -1,6 +1,6 @@
 MERCY SUITE - a full effects chain in one plugin
 Gate, filter, EQ, compressor, wah, drive (overdrive, distortion, fuzz),
-saturation, bitcrusher, amp and cabinet, pitch shifter and harmonizer, swell, vocoder,
+bitcrusher, amp and cabinet, pitch shifter and harmonizer, swell, vocoder,
 chorus, flanger, phaser, tremolo/auto-pan, delay, reverb, stereo width and
 limiter, with input and output trim.
 Needs 64-bit Windows and a DAW that loads VST3 plugins, such as Reaper.
@@ -59,6 +59,9 @@ USE
   filter). Without it, the filter sweeps by itself at the Rate (an auto-wah).
   "Manual" leaves it to the Position knob, which you can automate. The Pedal
   type sounds more like a real wah pedal.
+  Low-pass and High-pass make it a synthesizer's filter, and 24 dB cuts
+  more steeply. Sync times the sweep to the song, Wave wobbles the filter
+  on top of your playing, and Drive makes a high Resonance growl.
 - Split and Return: a Split sends the sound two ways. One goes on along the
   chain, the other down a path of its own: double-click the Split, or click
   "Other path", to put effects there. A Return further along adds both up
@@ -155,10 +158,6 @@ USE
   note settles, Breath adds bow or breath noise, and Attack/Release shape
   each note. Body lets it resonate like a violin, and Dynamics makes it
   brighter when you play harder. A compressor in front makes it sustain.
-- Synth Filter: a resonant low-, band- or high-pass filter like a
-  synthesizer's. Envelope opens it the harder you pick (or closes it when
-  turned below the middle), LFO sweeps it in time with the song at Rate,
-  and Drive rounds off the peaks the resonance raises. 24 dB is steeper.
 - Vocoder: makes the guitar talk with a voice sent to the plugin's
   sidechain. In Reaper: set the guitar track to 4 channels (Route button),
   then add a send from the voice track to the guitar track's channels 3/4.
