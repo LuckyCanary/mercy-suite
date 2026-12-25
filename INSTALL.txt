@@ -116,9 +116,10 @@ USE
   takes. Raise Threshold if string or pick noise still gets through or
   starts swells. It delays the sound by 5 ms to fade the last note out
   before the next pick.
-- Octaver: adds the note an octave (1 down) and two octaves
-  (2 down) below, the way analog octave pedals do; Tone rounds it off.
-  Single notes only.
+- Pitch Type: Octaves adds the notes one octave (1 down) and two octaves
+  (2 down) below, for chords too and without delaying the sound. Analog
+  octaves is the buzzing sound of old octave pedals, for single notes
+  only. Tone rounds off the added octaves.
 - Pitch Key and Scale keep the harmony voices in a key: an interval that
   would land outside the scale moves by a semitone (a third becomes major
   or minor as the key needs). Off keeps fixed intervals. It follows single

@@ -16,7 +16,6 @@ use super::flanger::FlangerSettings;
 use super::gate::GateSettings;
 use super::glitch::GlitchSettings;
 use super::modulation::{MACROS, MovedKnobs, SourceSettings, Sources, Values, layer_presence};
-use super::octaver::OctaverSettings;
 use super::phaser::PhaserSettings;
 use super::pitch::{AutotuneSettings, PitchSettings};
 use super::reverb::ReverbSettings;
@@ -57,7 +56,6 @@ pub struct LayerSettings {
     pub eq: (bool, EqSettings),
     pub compressor: (bool, CompressorSettings),
     pub sustainer: (bool, SustainerSettings),
-    pub octaver: (bool, OctaverSettings),
     pub wah: (bool, WahSettings),
     pub drive: (bool, DriveSettings),
     pub crusher: (bool, CrusherSettings),

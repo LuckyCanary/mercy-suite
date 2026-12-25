@@ -63,7 +63,6 @@ faces! {
     Eq eq,
     Compressor compressor,
     Sustainer sustainer,
-    Octaver octaver,
     Wah wah,
     Drive drive,
     Crusher crusher,
@@ -212,14 +211,6 @@ fn sustainer(p: &SustainerParams) -> Face<'_> {
         .knob("Freeze level", &p.freeze_level)
 }
 
-fn octaver(p: &OctaverParams) -> Face<'_> {
-    Face::default()
-        .knob("1 down", &p.first)
-        .knob("2 down", &p.second)
-        .knob("Dry", &p.dry)
-        .knob("Tone", &p.tone)
-}
-
 fn wah(p: &WahParams) -> Face<'_> {
     let (manual, envelope) = (p.manual.value(), p.envelope.value());
     let mut face = Face::default().chip("Manual", &p.manual);
@@ -317,8 +308,17 @@ fn cabinet(p: &CabinetParams) -> Face<'_> {
 }
 
 fn pitch(p: &PitchParams) -> Face<'_> {
+    if p.kind.value() != PitchType::Shift {
+        return Face::default()
+            .knob("Type", &p.kind)
+            .knob("1 down", &p.first)
+            .knob("2 down", &p.second)
+            .knob("Dry", &p.dry)
+            .knob("Tone", &p.tone);
+    }
     Face::default()
         .chip("Poly", &p.poly)
+        .knob("Type", &p.kind)
         .centred_knob("Semitones", &p.semitones)
         .centred_knob("Fine", &p.fine)
         .centred_knob("Voice 2", &p.semitones_2)

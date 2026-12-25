@@ -486,7 +486,13 @@ fn shifter(poly: bool, voices: &[(f32, f32)], mix: f32) -> PitchSettings {
     for (voice, (semitones, level)) in all.iter_mut().zip(voices) {
         *voice = Voice { semitones: *semitones, level: *level };
     }
-    PitchSettings { poly, voices: all, scale: None, mix }
+    let (kind, octaves) = (PitchKind::Shift, OctaveSettings::default());
+    PitchSettings { kind, octaves, poly, voices: all, scale: None, mix }
+}
+
+fn octaves(kind: PitchKind, first: f32, second: f32, dry: f32) -> PitchSettings {
+    let octaves = OctaveSettings { first, second, dry, tone_hz: 1_000.0 };
+    PitchSettings { kind, octaves, ..shifter(false, &[], 0.5) }
 }
 
 /// How much of the last half second's power is not the one tone, in dB, after taking away the
@@ -807,10 +813,65 @@ fn sustainer_blooms_into_the_harmonic_and_freezes_a_chord() {
 }
 
 #[test]
-fn octaver_divides_the_note_by_two_and_four() {
+fn octaves_follow_every_note_of_a_chord_without_delay() {
+    let notes = [110.0, 164.81, 220.0, 277.18];
+    let chord: Vec<f32> = (0..(2.0 * RATE) as usize)
+        .map(|i| notes.iter().map(|hz| 0.2 * (TAU * hz * i as f32 / RATE).sin()).sum())
+        .collect();
     let mut settings = all_off();
-    settings.layers[0].octaver =
-        (true, OctaverSettings { first: 1.0, second: 0.0, dry: 0.0, tone_hz: 1_000.0 });
+    let levels = [(0.5, 1.0, 0.0), (0.25, 0.0, 1.0)];
+    for (ratio, first, second) in levels {
+        settings.layers[0].pitch = (true, octaves(PitchKind::Octaves, first, second, 0.0));
+        let output = run(&settings, chord.clone());
+        for hz in notes {
+            let level = tone_db(&output, ratio * hz);
+            assert_near(level, gain_to_db(0.2), 3.5, &format!("{hz} Hz times {ratio}"));
+        }
+        // Bands that hold two notes would play one between their octaves.
+        for pair in notes.windows(2) {
+            let between = tone_db(&output, ratio * 0.5 * (pair[0] + pair[1]));
+            assert!(between < gain_to_db(0.2) - 20.0, "{between} dB between {pair:?}, {ratio}");
+        }
+    }
+    let mut chain = Chain::new(RATE);
+    let (mut left, mut right) = (chord.clone(), chord);
+    chain.process(&settings, &mut left, &mut right, None);
+    assert_eq!(chain.latency(), latency());
+
+    // The octave of a low E comes up soon after the pick.
+    settings.layers[0].pitch.1 = octaves(PitchKind::Octaves, 1.0, 0.0, 0.0);
+    let output = run(&settings, sine(82.4, 1.0));
+    let power = |from: usize| power_db(&output[from..from + RATE as usize / 41]);
+    assert!(power(latency() + RATE as usize / 40) > power(RATE as usize / 2) - 3.0, "comes late");
+}
+
+#[test]
+fn changing_the_type_of_pitch_does_not_click() {
+    let input: Vec<f32> = sine(110.0, 4.0).iter().map(|x| 0.3 * x).collect();
+    let kinds = [PitchKind::Shift, PitchKind::Octaves, PitchKind::Analog, PitchKind::Octaves];
+    // The steepest slope while the types follow each other, each for this many samples.
+    let steepest = |kinds: &[PitchKind]| {
+        let mut settings = all_off();
+        let mut chain = Chain::new(RATE);
+        let mut output = Vec::new();
+        for (part, kind) in input.chunks(6_111).zip(kinds.iter().cycle()) {
+            settings.layers[0].pitch = (true, octaves(*kind, 0.5, 0.3, 0.7));
+            settings.layers[0].pitch.1.octaves.tone_hz = 200.0;
+            let (mut left, mut right) = (part.to_vec(), part.to_vec());
+            chain.process(&settings, &mut left, &mut right, None);
+            output.extend(left);
+        }
+        output[4_000..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+    };
+    let steady = kinds.map(|kind| steepest(&[kind])).into_iter().fold(0.0, f32::max);
+    let changing = steepest(&kinds);
+    assert!(changing < 1.3 * steady, "a step of {changing}, {steady} without changes");
+}
+
+#[test]
+fn analog_octaves_divide_the_note_by_two_and_four() {
+    let mut settings = all_off();
+    settings.layers[0].pitch = (true, octaves(PitchKind::Analog, 1.0, 0.0, 0.0));
     // A bridge pickup on a low E: the second harmonic louder than the note itself, decaying.
     let bridge: Vec<f32> = (0..(1.5 * RATE) as usize)
         .map(|i| {
@@ -842,8 +903,7 @@ fn octaver_divides_the_note_by_two_and_four() {
     let input: Vec<f32> = sawtooth(220.0, 1.5);
     let output = run(&settings, input.clone());
     assert!(tone_db(&output, 110.0) > tone_db(&output, 220.0) + 10.0, "an octave down");
-    settings.layers[0].octaver.1 =
-        OctaverSettings { first: 0.0, second: 1.0, dry: 0.0, tone_hz: 1_000.0 };
+    settings.layers[0].pitch.1 = octaves(PitchKind::Analog, 0.0, 1.0, 0.0);
     let output = run(&settings, input);
     assert!(tone_db(&output, 55.0) > tone_db(&output, 110.0) + 10.0, "two octaves down");
 
@@ -2355,7 +2415,6 @@ fn everything_on() -> Settings {
     s.layers[0].synth_voice.1.body = BodyKind::Violin;
     s.layers[0].synth_voice.1.dynamics = 0.5;
     s.layers[0].sustainer.0 = true;
-    s.layers[0].octaver.0 = true;
     s.layers[0].ring_mod.0 = true;
     s.layers[0].glitch.0 = true;
     s.layers[0].rotary.0 = true;
@@ -2542,6 +2601,11 @@ fn cpu_cost() {
         let mut limited = all_off();
         limited.limiter = (true, LimiterSettings { true_peak, ..LIMITER });
         println!("limiter, true peak {true_peak}: {:.2}%", percent(&limited));
+    }
+    for (name, kind) in [("Octaves", PitchKind::Octaves), ("Analog octaves", PitchKind::Analog)] {
+        let mut settings = all_off();
+        settings.layers[0].pitch = (true, octaves(kind, 0.5, 0.5, 1.0));
+        println!("{name}: {:.2}%", percent(&settings));
     }
     for kind in REVERBS {
         let load = percent(&with_reverb(ReverbSettings { kind, ..REVERB }));

@@ -2,6 +2,7 @@
 
 mod acoustic;
 mod amp;
+mod bands;
 mod body;
 mod cabinet;
 mod capture;
@@ -26,7 +27,6 @@ mod layer;
 mod limiter;
 pub mod loudness;
 pub mod modulation;
-mod octaver;
 mod onsets;
 mod oversample;
 mod phaser;
@@ -79,9 +79,8 @@ pub use glitch::{GlitchMode, GlitchSettings};
 pub use handover::Handover;
 pub use layer::{Cycles, LayerSettings, Reduction};
 pub use limiter::LimiterSettings;
-pub use octaver::OctaverSettings;
 pub use phaser::PhaserSettings;
-pub use pitch::{AutotuneSettings, PitchSettings, Scale, Voice};
+pub use pitch::{AutotuneSettings, OctaveSettings, PitchKind, PitchSettings, Scale, Voice};
 pub use response::{Audio, convolver};
 pub use reverb::{HIGHEST_CUT_HZ, ReverbKind, ReverbSettings};
 pub use ring_mod::{RingModSettings, RingMode};

@@ -1,132 +1,45 @@
-//! Plays an octave above chords as well as single notes, without delaying the sound. It is taken
-//! apart into narrow bands, each of which holds little more than one harmonic, and turning a band's
-//! wave twice as fast plays it an octave up. Nothing has to find a pitch or splice anything.
+//! Plays the octaves of a twelve-string's second strings above chords as well as single notes,
+//! without delaying the sound: see [`bands`](super::bands).
 
-use std::f32::consts::TAU;
-
-use super::fft::Complex;
+use super::bands::{BANDS, Filterbank, SILENCE, centre, shares};
 use super::lerp;
 
-const BANDS: usize = 96;
-const LOWEST_HZ: f32 = 30.0;
-/// Bands lie this far apart, in widths of the ear's own (ERB).
-const SPACING: f32 = 0.25;
-/// How wide each is, in the same. Narrower ones keep chords cleaner but answer later.
-const WIDTH: f32 = 0.2;
 /// The low four pairs of a twelve-string are an octave apart and the high two in unison. Which
 /// string plays can't be told, but low sound comes from low strings: from the first frequency to
 /// the second, the octaves get quieter, down to this share.
 const OCTAVES_BELOW_HZ: f32 = 220.0;
 const UNISONS_ABOVE_HZ: f32 = 700.0;
 const LEAST_OCTAVE: f32 = 0.35;
-/// A band between two notes holds some of both and would play a note between their octaves, so it
-/// yields to a stronger one this many bands away.
-const NEIGHBOUR: usize = 2;
 /// A note counts as played while its power is at least this share of the loudest band's (-25 dB).
 /// The low notes of a chord can be that much quieter than the high ones.
 const PLAYED: f32 = 0.003;
 /// Quieter than this (-70 dB) no note can be told from noise.
 const HEARD: f32 = 1e-7;
-/// Smaller than this is silence.
-const SILENCE: f32 = 1e-12;
-
-/// Numbers with a real and an imaginary part for every band, apart so that they are worked on
-/// several at a time.
-#[derive(Clone, Copy)]
-struct Bands {
-    re: [f32; BANDS],
-    im: [f32; BANDS],
-}
-
-impl Bands {
-    const ZERO: Self = Self { re: [0.0; BANDS], im: [0.0; BANDS] };
-}
-
 pub struct Doubler {
-    /// Each band's filter turns by this every sample, and lets in this much.
-    poles: Bands,
-    inputs: [f32; BANDS],
-    /// Two filters in a row.
-    stages: [Bands; 2],
+    bank: Filterbank,
     levels: [f32; BANDS],
-}
-
-/// The middle of a band, by the ear's own scale.
-fn centre(band: usize) -> f32 {
-    let lowest = 21.4 * (1.0 + 0.004_37 * LOWEST_HZ).log10();
-    (10f32.powf((lowest + SPACING * band as f32) / 21.4) - 1.0) / 0.004_37
-}
-
-fn width(hz: f32) -> f32 {
-    WIDTH * 24.7 * (1.0 + 0.004_37 * hz)
-}
-
-/// How much of each band is heard beside its neighbours, given the squares of their sizes.
-fn shares(squares: &[f32; BANDS]) -> [f32; BANDS] {
-    let mut shares = [1.0; BANDS];
-    for band in NEIGHBOUR..BANDS - NEIGHBOUR {
-        let strongest = squares[band - NEIGHBOUR].max(squares[band + NEIGHBOUR]);
-        shares[band] = squares[band] / strongest.max(squares[band]).max(SILENCE * SILENCE);
-    }
-    shares
 }
 
 impl Doubler {
     pub fn new(sample_rate: f32) -> Self {
-        let keeps: [f32; BANDS] =
-            std::array::from_fn(|band| (-TAU * width(centre(band)) / sample_rate).exp());
-        // What all bands together make of a tone, which the levels undo. A band holds half of it,
-        // as the other half turns the other way.
-        let whole = |tone: f32| {
-            let answers: [(f32, f32); BANDS] = std::array::from_fn(|band| {
-                let apart = TAU * (centre(band) - tone) / sample_rate;
-                let (re, im) = (1.0 - keeps[band] * apart.cos(), -keeps[band] * apart.sin());
-                (0.5 * ((1.0 - keeps[band]) / re.hypot(im)).powi(2), -2.0 * im.atan2(re))
-            });
-            let shares = shares(&answers.map(|(size, _)| size * size));
-            let sum =
-                answers.iter().zip(shares).fold(Complex::ZERO, |sum, ((size, angle), share)| {
-                    sum + Complex::from_angle(2.0 * angle).scale(share * size)
-                });
-            sum.norm()
-        };
+        let bank = Filterbank::new(sample_rate, 0.0);
+        let mut levels = bank.levels(2.0);
         let range = (UNISONS_ABOVE_HZ / OCTAVES_BELOW_HZ).log2();
-        let poles: [Complex; BANDS] = std::array::from_fn(|band| {
-            Complex::from_angle(TAU * centre(band) / sample_rate).scale(keeps[band])
-        });
-        Self {
-            poles: Bands { re: poles.map(|x| x.re), im: poles.map(|x| x.im) },
-            inputs: keeps.map(|keep| 1.0 - keep),
-            stages: [Bands::ZERO; 2],
-            levels: std::array::from_fn(|band| {
-                let high = ((centre(band) / OCTAVES_BELOW_HZ).log2() / range).clamp(0.0, 1.0);
-                let tones = [centre(band), 0.5 * (centre(band) + centre(band + 1))];
-                lerp(1.0, LEAST_OCTAVE, high) / (0.5 * tones.map(whole).iter().sum::<f32>())
-            }),
+        for (band, level) in levels.iter_mut().enumerate() {
+            let high = ((centre(band) / OCTAVES_BELOW_HZ).log2() / range).clamp(0.0, 1.0);
+            *level *= lerp(1.0, LEAST_OCTAVE, high);
         }
+        Self { bank, levels }
     }
 
     pub fn process(&mut self, input: f32) -> f32 {
-        let mut squares = [0.0; BANDS];
-        let [first, second] = &mut self.stages;
-        for (band, square) in squares.iter_mut().enumerate() {
-            let (pole_re, pole_im) = (self.poles.re[band], self.poles.im[band]);
-            let share = self.inputs[band];
-            let advance = |re: &mut f32, im: &mut f32, in_re: f32, in_im: f32| {
-                let (old_re, old_im) = (*re, *im);
-                *re = share * in_re + pole_re * old_re - pole_im * old_im;
-                *im = share * in_im + pole_re * old_im + pole_im * old_re;
-            };
-            advance(&mut first.re[band], &mut first.im[band], input, 0.0);
-            let (re, im) = (first.re[band], first.im[band]);
-            advance(&mut second.re[band], &mut second.im[band], re, im);
-            *square = second.re[band].powi(2) + second.im[band].powi(2);
-        }
+        let squares = self.bank.hear(input);
+        let bands = self.bank.bands();
         let shares = shares(&squares);
         let mut octaves = [0.0; BANDS];
         for (band, octave) in octaves.iter_mut().enumerate() {
             // Squaring doubles the angle, and the size, which is taken out again.
-            let doubled = second.re[band].powi(2) - second.im[band].powi(2);
+            let doubled = bands.re[band].powi(2) - bands.im[band].powi(2);
             let size = squares[band].sqrt().max(SILENCE);
             *octave = self.levels[band] * shares[band] * doubled / size;
         }
@@ -135,7 +48,7 @@ impl Doubler {
 
     /// The lowest note, or an overtone of it if that is much louder. Nothing while it is quiet.
     pub fn lowest(&self) -> Option<f32> {
-        let last = &self.stages[1];
+        let last = self.bank.bands();
         // A band holds half of a wave's size, so a quarter of its square.
         let power = |band: usize| 4.0 * (last.re[band].powi(2) + last.im[band].powi(2));
         let powers: [f32; BANDS] = std::array::from_fn(power);
@@ -154,22 +67,21 @@ impl Doubler {
         Some(around.map(|band| centre(band) * powers[band]).sum::<f32>() / whole)
     }
 
-    /// Between blocks: keeps what is too small to hear from slowing the processor down.
+    /// Between blocks: see [`Filterbank::tidy`].
     pub fn tidy(&mut self) {
-        for stage in &mut self.stages {
-            for value in stage.re.iter_mut().chain(&mut stage.im) {
-                *value = if value.abs() < SILENCE { 0.0 } else { *value };
-            }
-        }
+        self.bank.tidy();
     }
 
     pub fn reset(&mut self) {
-        self.stages = [Bands::ZERO; 2];
+        self.bank.reset();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::TAU;
+
+    use super::super::fft::Complex;
     use super::*;
 
     const RATE: f32 = 48_000.0;

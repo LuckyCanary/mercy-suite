@@ -172,6 +172,11 @@ const MORE: &[(&str, &str, &str)] = &[
     ),
     ("Wah", "Drive", "With high Resonance it makes the filter growl instead of whistle."),
     (
+        "Pitch",
+        "Type",
+        "Octaves is clean, like an organ under your chords, and comes a moment after the pick. Analog octaves buzzes like an old pedal and stumbles on chords.",
+    ),
+    (
         "Amp",
         "Type",
         "Clean stays clear longest. Crunch follows your picking. High gain is dirty throughout. Bass keeps the deep notes whole.",
@@ -378,7 +383,7 @@ const MORE: &[(&str, &str, &str)] = &[
     ),
     ("", "Bloom time", "Short takes off at once, long only on notes you hold."),
     ("", "Freeze level", "Set it below your playing for a bed of sound."),
-    ("", "1 down", "Adds weight like a bass playing along. It follows one note at a time."),
+    ("", "1 down", "Adds weight like a bass playing along."),
     ("", "2 down", "Very deep, more felt than heard on small speakers."),
     ("", "Dry", "At 0% only the octaves are left, which makes a bass out of a guitar."),
     ("", "Tone", "Lower takes the edge off and sits further back. Higher is brighter and rougher."),
@@ -732,15 +737,6 @@ pub fn of(stage: Stage) -> &'static Help {
                 ("Freeze level", "How loud the frozen pad is."),
             ],
         },
-        Stage::Octaver => &Help {
-            about: "Adds the octaves below, as analog pedals do. Play single notes.",
-            controls: &[
-                ("1 down", "The level of the note one octave below."),
-                ("2 down", "The level of the note two octaves below."),
-                ("Dry", "The level of your own note."),
-                ("Tone", "Rounds off the added octaves. Lower is smoother."),
-            ],
-        },
         Stage::Wah => &Help {
             about: "Wah pedals and synthesizer filters that sweep, follow your playing or move by hand.",
             controls: &[
@@ -853,8 +849,16 @@ pub fn of(stage: Stage) -> &'static Help {
             ],
         },
         Stage::Pitch => &Help {
-            about: "Shifts the pitch and adds up to two harmony voices.",
+            about: "Shifts the pitch, with up to two harmony voices, or adds the octaves below.",
             controls: &[
+                (
+                    "Type",
+                    "Shift moves by any interval. Octaves takes chords too, Analog octaves only single notes.",
+                ),
+                ("1 down", "The level of the note one octave below."),
+                ("2 down", "The level of the note two octaves below."),
+                ("Dry", "The level of your own note."),
+                ("Tone", "Rounds off the octaves below. Lower is smoother."),
                 (
                     "Poly",
                     "Shifts chords too, but delays the sound by 85 ms. Leave it off for single notes.",

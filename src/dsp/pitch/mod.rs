@@ -1,14 +1,19 @@
 mod autotune;
+mod divider;
 mod mono;
+mod octaves;
 mod poly;
 pub(super) mod tracker;
 
 use super::delay_line::DelayLine;
 use super::slot::{Effect, Fader};
 use super::smooth::Smooth;
-use super::{Frame, lerp, mix_gains};
+use super::svf::{BUTTERWORTH_Q, Coefficients, Glide, Svf};
+use super::{Frame, mix_gains};
 pub use autotune::{Autotune, AutotuneSettings};
+use divider::Divider;
 use mono::Splicer;
+use octaves::Octaves;
 use poly::PhaseVocoder;
 use tracker::Tracker;
 
@@ -24,8 +29,32 @@ pub struct Voice {
     pub level: f32,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum PitchKind {
+    /// Copies at any interval, by `poly`, `voices`, `scale` and `mix`.
+    Shift,
+    /// The octaves below chords as well as single notes, by `octaves`.
+    Octaves,
+    /// The octaves below single notes, as analog pedals make them, by `octaves`.
+    Analog,
+}
+
+/// The levels go from 0 to 1.
+#[derive(Clone, Default)]
+pub struct OctaveSettings {
+    /// The octave below.
+    pub first: f32,
+    /// Two octaves below.
+    pub second: f32,
+    pub dry: f32,
+    /// Rounds off the octaves below.
+    pub tone_hz: f32,
+}
+
 #[derive(Clone)]
 pub struct PitchSettings {
+    pub kind: PitchKind,
+    pub octaves: OctaveSettings,
     /// Chords as well as single notes, a frame of sound late.
     pub poly: bool,
     pub voices: [Voice; VOICES],
@@ -84,21 +113,33 @@ impl Scale {
     }
 }
 
-/// Plays up to three shifted copies of the sound beside the original. Mono follows single notes
-/// with no delay; Poly also shifts chords, and delays the plugin by its frame.
+/// What plays, by its place in [`PitchShifter::modes`].
+const MONO: usize = 0;
+const POLY: usize = 1;
+const OCTAVES: usize = 2;
+const ANALOG: usize = 3;
+
+/// Plays up to three shifted copies of the sound beside the original, or the octaves below it. Mono follows
+/// single notes with no delay; Poly also shifts chords, and delays the plugin by its frame.
 pub struct PitchShifter {
     ratios: [Smooth; VOICES],
     levels: [Smooth; VOICES],
     mix: Smooth,
-    /// From Mono (0) to Poly (1), so a change of mode fades instead of clicking.
-    poly: Fader,
+    /// How much of each is heard, so a change fades instead of clicking.
+    modes: [Fader; 4],
+    /// Whether each still holds sound from before it was last left, which it must forget.
+    stale: [bool; 4],
     splicer: Splicer,
     vocoder: PhaseVocoder,
     /// The original sound, delayed as much as Poly's voices.
     dry: [DelayLine; 2],
-    /// Whether each mode still holds sound from before it was last left, which it must forget.
-    splicer_stale: bool,
-    vocoder_stale: bool,
+    octaves: Octaves,
+    divider: Divider,
+    /// Of one down, two down and the original.
+    octave_levels: [Smooth; 3],
+    tone: Glide,
+    /// For the octaves below, of Octaves and of Analog.
+    tone_filters: [[Svf; 2]; 2],
     /// Finds the note played, for keeping the voices in a key.
     tracker: Tracker,
     sample_rate: f32,
@@ -113,16 +154,46 @@ impl PitchShifter {
             ratios: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
             levels: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
             mix: Smooth::new(sample_rate, 20.0),
-            poly: Fader::new(sample_rate),
+            modes: std::array::from_fn(|_| Fader::new(sample_rate)),
+            stale: [false; 4],
             splicer: Splicer::new(sample_rate, Tracker::new(sample_rate)),
             dry: std::array::from_fn(|_| DelayLine::new(vocoder.latency())),
             vocoder,
-            splicer_stale: false,
-            vocoder_stale: false,
+            octaves: Octaves::new(sample_rate),
+            divider: Divider::new(sample_rate),
+            octave_levels: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
+            tone: Glide::default(),
+            tone_filters: Default::default(),
             tracker: Tracker::new(sample_rate),
             sample_rate,
             played: None,
         }
+    }
+
+    /// Makes what is about to be heard forget the sound from before it was last left. Returns which
+    /// of them are heard.
+    fn wake(&mut self) -> [bool; 4] {
+        let heard = self.modes.each_ref().map(|mode| !mode.is_off());
+        for mode in 0..heard.len() {
+            if heard[mode] && self.stale[mode] {
+                match mode {
+                    MONO => self.splicer.reset(),
+                    POLY => {
+                        self.vocoder.reset();
+                        for line in &mut self.dry {
+                            line.clear();
+                        }
+                    }
+                    OCTAVES => self.octaves.reset(),
+                    _ => self.divider.reset(),
+                }
+                if let Some(filters) = mode.checked_sub(OCTAVES) {
+                    self.tone_filters[filters] = Default::default();
+                }
+            }
+            self.stale[mode] = !heard[mode];
+        }
+        heard
     }
 }
 
@@ -132,7 +203,8 @@ impl Effect for PitchShifter {
     const EVEN_POWER: bool = true;
 
     fn mix(settings: &mut PitchSettings) -> Option<&mut f32> {
-        Some(&mut settings.mix)
+        // The octaves have levels of their own.
+        (settings.kind == PitchKind::Shift).then_some(&mut settings.mix)
     }
 
     fn process(&mut self, settings: &PitchSettings, frames: &mut [Frame]) {
@@ -161,66 +233,97 @@ impl Effect for PitchShifter {
             level.set(voice.level);
         }
         self.mix.set(settings.mix);
-        self.poly.set(settings.poly);
+        let playing = match settings.kind {
+            PitchKind::Shift if settings.poly => POLY,
+            PitchKind::Shift => MONO,
+            PitchKind::Octaves => OCTAVES,
+            PitchKind::Analog => ANALOG,
+        };
+        for (index, mode) in self.modes.iter_mut().enumerate() {
+            mode.set(index == playing);
+        }
+        let heard = self.wake();
+        let OctaveSettings { first, second, dry, tone_hz } = settings.octaves;
+        for (level, target) in self.octave_levels.iter_mut().zip([first, second, dry]) {
+            level.set(target);
+        }
+        if heard[OCTAVES] || heard[ANALOG] {
+            let tone = Coefficients::low_pass(self.sample_rate, tone_hz, BUTTERWORTH_Q);
+            self.tone.aim(tone, frames.len());
+        } else {
+            self.tone.reset();
+        }
+        if heard[OCTAVES] {
+            self.octaves.tidy();
+        }
+        if heard[ANALOG] {
+            self.divider.listen(frames);
+        }
 
         for frame in frames {
             let ratios = self.ratios.each_mut().map(Smooth::next);
             let levels = self.levels.each_mut().map(Smooth::next);
             let (dry, wet) = mix_gains(self.mix.next());
-            let poly = self.poly.next();
+            let shares = self.modes.each_mut().map(Fader::next);
+            let input = *frame;
+            *frame = [0.0; 2];
+            let mut add = |mode: usize, sound: Frame| {
+                for (sample, sound) in frame.iter_mut().zip(sound) {
+                    *sample += shares[mode] * sound;
+                }
+            };
 
-            let mut mono_out = [0.0; 2];
-            if poly < 1.0 {
-                if self.splicer_stale {
-                    self.splicer.reset();
-                    self.splicer_stale = false;
-                }
-                let shifted = self.splicer.process(ratios, levels, *frame);
-                for ((out, sample), shifted) in mono_out.iter_mut().zip(*frame).zip(shifted) {
-                    *out = dry * sample + wet * shifted;
-                }
-            } else {
-                self.splicer_stale = true;
+            if heard[MONO] {
+                let shifted = self.splicer.process(ratios, levels, input);
+                add(MONO, std::array::from_fn(|side| dry * input[side] + wet * shifted[side]));
             }
-
-            let mut poly_out = [0.0; 2];
-            if poly > 0.0 {
-                if self.vocoder_stale {
-                    self.vocoder.reset();
-                    for line in &mut self.dry {
-                        line.clear();
-                    }
-                    self.vocoder_stale = false;
-                }
-                let shifted = self.vocoder.process(ratios, levels, *frame);
-                for (((out, line), sample), shifted) in
-                    poly_out.iter_mut().zip(&mut self.dry).zip(*frame).zip(shifted)
-                {
-                    line.push(sample);
-                    *out = dry * line.read(self.vocoder.latency()) + wet * shifted;
-                }
-            } else {
-                self.vocoder_stale = true;
+            if heard[POLY] {
+                let shifted = self.vocoder.process(ratios, levels, input);
+                let late = self.vocoder.latency();
+                add(
+                    POLY,
+                    std::array::from_fn(|side| {
+                        self.dry[side].push(input[side]);
+                        dry * self.dry[side].read(late) + wet * shifted[side]
+                    }),
+                );
             }
-
-            for ((sample, mono), poly_sample) in frame.iter_mut().zip(mono_out).zip(poly_out) {
-                *sample = lerp(mono, poly_sample, poly);
+            if heard[OCTAVES] || heard[ANALOG] {
+                let mono = 0.5 * (input[0] + input[1]);
+                let [first, second, dry] = self.octave_levels.each_mut().map(Smooth::next);
+                let tone = self.tone.next();
+                let mut round = |filters: usize, below: f32| {
+                    let filters = &mut self.tone_filters[filters];
+                    filters.iter_mut().fold(below, |sound, filter| filter.process(&tone, sound))
+                };
+                if heard[OCTAVES] {
+                    let octaves = self.octaves.process(mono);
+                    let below = round(0, first * octaves[0] + second * octaves[1]);
+                    add(OCTAVES, input.map(|sample| dry * sample + below));
+                }
+                if heard[ANALOG] {
+                    let octaves = self.divider.process(mono);
+                    let below = round(1, first * octaves[0] + second * octaves[1]);
+                    add(ANALOG, input.map(|sample| dry * sample + below));
+                }
             }
         }
     }
 
     fn reset(&mut self) {
-        for smooth in self.ratios.iter_mut().chain(&mut self.levels) {
+        let voices = self.ratios.iter_mut().chain(&mut self.levels);
+        for smooth in voices.chain(&mut self.octave_levels).chain([&mut self.mix]) {
             smooth.reset();
         }
-        self.mix.reset();
-        self.poly.reset();
-        self.splicer_stale = true;
-        self.vocoder_stale = true;
+        for mode in &mut self.modes {
+            mode.reset();
+        }
+        self.tone.reset();
+        self.stale = [true; 4];
     }
 
     fn latency(&self, settings: &PitchSettings) -> usize {
-        if settings.poly { self.vocoder.latency() } else { 0 }
+        if settings.kind == PitchKind::Shift && settings.poly { self.vocoder.latency() } else { 0 }
     }
 
     fn longest_latency(&self) -> usize {

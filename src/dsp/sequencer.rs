@@ -1,5 +1,5 @@
 use super::Frame;
-use super::pitch::{PitchSettings, PitchShifter, VOICES, Voice};
+use super::pitch::{OctaveSettings, PitchKind, PitchSettings, PitchShifter, VOICES, Voice};
 use super::slot::Effect;
 
 #[derive(Clone)]
@@ -51,7 +51,9 @@ impl Effect for Sequencer {
 
         let mut voices = [Voice { semitones: 0.0, level: 0.0 }; VOICES];
         voices[0] = Voice { semitones: self.semitones, level: 1.0 };
-        let pitch = PitchSettings { poly: false, voices, scale: None, mix: settings.mix };
+        let (kind, octaves) = (PitchKind::Shift, OctaveSettings::default());
+        let pitch =
+            PitchSettings { kind, octaves, poly: false, voices, scale: None, mix: settings.mix };
         self.shifter.process(&pitch, frames);
 
         let advance = settings.rate_hz / count / self.sample_rate;

@@ -1,7 +1,7 @@
 # Mercy Suite
 
-A VST3 (and CLAP) multi-effect: input trim, gate, EQ, compressor, sustainer, octaver, wah,
-drive, bitcrusher, amp, cabinet, pitch shifter with harmony voices, pitch sequencer,
+A VST3 (and CLAP) multi-effect: input trim, gate, EQ, compressor, sustainer, wah,
+drive, bitcrusher, amp, cabinet, pitch shifter with harmony voices and octaves, pitch sequencer,
 synth voice, swell, vocoder, autotune, acoustic, ring mod, chorus, flanger, phaser, tremolo, rotary,
 delay, reverb, width, limiter and output trim. That is the default order. The tremolo also chops
 patterns and pumps with the beat: before the delay echoes fill the gaps, moved behind the reverb the
@@ -146,8 +146,15 @@ changed.
   steel 5 dB from 1 kHz up, nylon 10. Notes fade faster than the electric guitar's, highs first.
   The low four pairs of a 12-string are an octave apart, the B and high E pairs in unison. It can't
   know which string plays, so it goes by the lowest note: from the open B up all pairs are in unison,
-  and with anything lower, low sound gets more octave and high sound more unison. Its octaves (`dsp/doubler.rs`) come from narrow bands, each turned twice as fast, because
-  shifting by splicing warbles on chords. Sound above the reach of the pickup has to be made up, since the takes hold almost none.
+  and with anything lower, low sound gets more octave and high sound more unison. Its octaves (`dsp/doubler.rs`) come from narrow bands
+  (`dsp/bands.rs`), each turned twice as fast, because shifting by splicing warbles on chords. Sound above the reach of the pickup has to be made up, since the takes hold almost none.
+- Pitch's Octaves (`dsp/pitch/octaves.rs`) use the same bands, turned half and a quarter as
+  fast. How wide the low bands are is a trade: at 10 Hz the octaves come 12 to 15 ms after the pick,
+  and what isn't an octave of a note is 24 dB below them on an open E chord; at 15 Hz 7 to 10 ms and
+  19 dB. Poly comes 90 ms late at 34 dB. Half an angle can be either of two opposite ones. Each band
+  goes on from its last; making neighbours agree instead sounds worse, as bands between two notes
+  then keep changing sides. There is no octave up, as doubling also doubles how far the bands'
+  filters turn it, so wide bands cancel each other and narrow ones come 50 ms late or more.
 - The bodies of the synth voice (`dsp/body.rs`) are fixed resonances tuned by hand. How hard a note
   is played (Dynamics) is taken from the guitar as played, not from what reaches the voice, because
   the compressor and sustainer in front of it even that out.

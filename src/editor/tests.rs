@@ -1063,6 +1063,8 @@ fn every_effect_is_in_one_group_with_all_its_settings() {
             Stage::Tremolo => 5,
             // What only the envelope or only Manual uses, and the wave on top of those.
             Stage::Wah => 7,
+            // The levels and the tone of the octaves.
+            Stage::Pitch => 4,
             _ => 0,
         };
         assert_eq!(
@@ -1813,6 +1815,13 @@ fn draw_pages() {
     window.select(Stage::Wah);
     window.frame(vec![]);
     save(&mut window, "wah");
+    window.select(Stage::Pitch);
+    window.frame(vec![]);
+    save(&mut window, "pitch");
+    // SAFETY: the parameter is alive and used on one thread.
+    unsafe { params.layers[0].pitch.kind.as_ptr()._internal_set_normalized_value(0.5) };
+    window.frame(vec![]);
+    save(&mut window, "octaves");
     window.select(Stage::Eq);
     let map = params.layers[0].param_map();
     let preset = crate::presets::EFFECT_PRESETS.iter().find(|(_, name, _)| *name == "Fit the Mix");

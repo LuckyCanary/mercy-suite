@@ -16,10 +16,10 @@ use crate::dsp::{
     CrusherSettings, Cut, Cycles, DelayKind, DelaySettings, DriveKind, DriveSettings,
     EffectSettings, EqSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings,
     HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT,
-    LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order,
-    PhaserSettings, PitchSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings,
-    RingMode, RotarySettings, STEPS, Scale, SequencerSettings, SplitSettings, Stage,
-    SustainerSettings, SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings,
+    LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaveSettings, Order,
+    PhaserSettings, PitchKind, PitchSettings, ReturnSettings, ReverbKind, ReverbSettings,
+    RingModSettings, RingMode, RotarySettings, STEPS, Scale, SequencerSettings, SplitSettings,
+    Stage, SustainerSettings, SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings,
     VocoderSettings, Voice, WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings,
     convolver,
 };
@@ -852,12 +852,12 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 43] = [
-    "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy",
-    "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty",
-    "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp",
-    "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_",
-    "sv_bd", "sv_dy",
+const LATER: [&str; 48] = [
+    "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2",
+    "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty",
+    "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re",
+    "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm",
+    "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -966,8 +966,6 @@ pub struct LayerParams {
     pub compressor: CompressorParams,
     #[nested(group = "Sustainer")]
     pub sustainer: SustainerParams,
-    #[nested(group = "Octaver")]
-    pub octaver: OctaverParams,
     #[nested(group = "Wah")]
     pub wah: WahParams,
     #[nested(group = "Drive")]
@@ -1048,7 +1046,6 @@ const PLACES: [(&str, &str); Stage::ALL.len()] = [
     ("eq_pl", "EQ"),
     ("cp_pl", "Compressor"),
     ("su_pl", "Sustainer"),
-    ("oc_pl", "Octaver"),
     ("wh_pl", "Wah"),
     ("dr_pl", "Drive"),
     ("cr_pl", "Crusher"),
@@ -1222,20 +1219,6 @@ pub struct SustainerParams {
     pub freeze: BoolParam,
     #[id = "su_fl"]
     pub freeze_level: FloatParam,
-}
-
-#[derive(Params)]
-pub struct OctaverParams {
-    #[id = "oc_on"]
-    pub on: BoolParam,
-    #[id = "oc_o1"]
-    pub first: FloatParam,
-    #[id = "oc_o2"]
-    pub second: FloatParam,
-    #[id = "oc_dr"]
-    pub dry: FloatParam,
-    #[id = "oc_tn"]
-    pub tone: FloatParam,
 }
 
 #[derive(Params)]
@@ -1452,6 +1435,16 @@ pub struct PitchParams {
     pub key: EnumParam<KeyNote>,
     #[id = "ps_sc"]
     pub scale: EnumParam<ScaleKind>,
+    #[id = "ps_ty"]
+    pub kind: EnumParam<PitchType>,
+    #[id = "ps_o1"]
+    pub first: FloatParam,
+    #[id = "ps_o2"]
+    pub second: FloatParam,
+    #[id = "ps_dr"]
+    pub dry: FloatParam,
+    #[id = "ps_tn"]
+    pub tone: FloatParam,
 }
 
 #[derive(Params)]
@@ -2156,6 +2149,27 @@ impl WaveShape {
 }
 
 #[derive(Enum, Clone, Copy, PartialEq)]
+pub enum PitchType {
+    #[id = "sh"]
+    Shift,
+    #[id = "oc"]
+    Octaves,
+    #[id = "an"]
+    #[name = "Analog octaves"]
+    Analog,
+}
+
+impl PitchType {
+    fn kind(self) -> PitchKind {
+        match self {
+            Self::Shift => PitchKind::Shift,
+            Self::Octaves => PitchKind::Octaves,
+            Self::Analog => PitchKind::Analog,
+        }
+    }
+}
+
+#[derive(Enum, Clone, Copy, PartialEq)]
 pub enum WahType {
     #[id = "flt"]
     #[name = "Band-pass"]
@@ -2609,7 +2623,6 @@ effects! {
     Eq eq: EqParams,
     Compressor compressor: CompressorParams,
     Sustainer sustainer: SustainerParams,
-    Octaver octaver: OctaverParams,
     Wah wah: WahParams,
     Drive drive: DriveParams,
     Crusher crusher: CrusherParams,
@@ -2686,7 +2699,6 @@ impl LayerParams {
             eq: EqParams::new(prefix),
             compressor: CompressorParams::new(prefix),
             sustainer: SustainerParams::new(prefix),
-            octaver: OctaverParams::new(prefix),
             wah: WahParams::new(prefix),
             drive: DriveParams::new(prefix),
             crusher: CrusherParams::new(prefix),
@@ -2893,33 +2905,6 @@ impl EffectKnobs for SustainerParams {
                 bloom_seconds: self.bloom_time.value(),
                 freeze: self.freeze.value(),
                 freeze_level: self.freeze_level.value(),
-            },
-        )
-    }
-}
-
-impl EffectKnobs for OctaverParams {
-    type Settings = OctaverSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Octaver"), false),
-            first: percent(&name("Octaver Octave Down"), 0.7),
-            second: percent(&name("Octaver Two Down"), 0.0),
-            dry: percent(&name("Octaver Dry"), 1.0),
-            tone: hertz(&name("Octaver Tone"), 600.0, 100.0, 4_000.0),
-        }
-    }
-
-    fn settings(&self, _tempo: f32) -> (bool, OctaverSettings) {
-        (
-            self.on.value(),
-            OctaverSettings {
-                first: self.first.value(),
-                second: self.second.value(),
-                dry: self.dry.value(),
-                tone_hz: self.tone.value(),
             },
         )
     }
@@ -3202,6 +3187,11 @@ impl EffectKnobs for PitchParams {
             level_3: percent(&name("Pitch Voice 3 Level"), 0.0),
             key: EnumParam::new(name("Pitch Key"), KeyNote::C),
             scale: EnumParam::new(name("Pitch Scale"), ScaleKind::Chromatic),
+            kind: EnumParam::new(name("Pitch Type"), PitchType::Shift),
+            first: percent(&name("Pitch Octave Down"), 0.7),
+            second: percent(&name("Pitch Two Down"), 0.0),
+            dry: percent(&name("Pitch Dry"), 1.0),
+            tone: hertz(&name("Pitch Tone"), 600.0, 100.0, 4_000.0),
         }
     }
 
@@ -3209,6 +3199,13 @@ impl EffectKnobs for PitchParams {
         (
             self.on.value(),
             PitchSettings {
+                kind: self.kind.value().kind(),
+                octaves: OctaveSettings {
+                    first: self.first.value(),
+                    second: self.second.value(),
+                    dry: self.dry.value(),
+                    tone_hz: self.tone.value(),
+                },
                 poly: self.poly.value(),
                 voices: [
                     Voice {

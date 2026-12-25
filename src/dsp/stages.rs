@@ -12,7 +12,6 @@ use super::flanger::Flanger;
 use super::gate::Gate;
 use super::glitch::Glitch;
 use super::layer::LayerSettings;
-use super::octaver::Octaver;
 use super::phaser::Phaser;
 use super::pitch::{Autotune, PitchShifter};
 use super::reverb::Reverb;
@@ -194,7 +193,6 @@ stages! {
     Eq eq: Equalizer,
     Compressor compressor: Compressor,
     Sustainer sustainer: Sustainer,
-    Octaver octaver: Octaver,
     Wah wah: Wah,
     Drive drive: Drive,
     Crusher crusher: Crusher,

@@ -198,7 +198,7 @@ impl Group {
         use Stage::*;
         match self {
             Group::Dynamics => &[Gate, Eq, Compressor, Sustainer],
-            Group::Drive => &[Drive, Octaver, Amp, Crusher, Cabinet],
+            Group::Drive => &[Drive, Amp, Crusher, Cabinet],
             Group::Modulation => &[Wah, RingMod, Chorus, Flanger, Phaser, Tremolo, Rotary],
             Group::Rhythm => &[Sequencer, Glitch],
             Group::Space => &[Delay, Reverb, Width],
