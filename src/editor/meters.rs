@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use egui::{Align2, Rect, Ui, pos2, vec2};
 use nice_plug::prelude::AtomicF32;
 
+use super::spectrum::{Scope, Spectrum};
 use super::theme;
 use crate::cost;
 use crate::dsp::chain::Levels;
@@ -47,6 +48,7 @@ pub struct Meters {
     silenced: AtomicBool,
     /// Whether the effects are stopped for taking too long. See [`Guard`](crate::guard::Guard).
     pub stopped: AtomicBool,
+    pub scope: Scope,
     /// Whether a layer is about to get a new sound.
     changing: [AtomicBool; LAYERS],
     /// The share of the time there is that the audio thread needs, on average and at most.
@@ -252,6 +254,7 @@ pub struct Bars {
     /// Zero while no sound is being made.
     worst_load: f32,
     pub is_stopped: bool,
+    pub spectrum: Spectrum,
 }
 
 impl Default for Bars {
@@ -265,6 +268,7 @@ impl Default for Bars {
             load: 0.0,
             worst_load: 0.0,
             is_stopped: false,
+            spectrum: Spectrum::default(),
         }
     }
 }
@@ -291,6 +295,7 @@ impl Bars {
                 self.copies.push((key, take(most).max(shown - fall).max(0.0)));
             }
         }
+        self.spectrum.update(&meters.scope, seconds);
         self.is_stopped = meters.stopped.load(Ordering::Relaxed);
         self.load = meters.load.load(Ordering::Relaxed);
         self.worst_load =

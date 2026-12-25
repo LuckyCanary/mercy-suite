@@ -8,7 +8,7 @@ use egui::{
     StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
-use super::controls::Target;
+use super::controls::{Kind, Target};
 use super::lessons::{LESSONS, Step};
 use super::manual::{self, Topic, paragraph};
 use super::{EightfoldEditor, help, theme};
@@ -156,7 +156,7 @@ impl Guide {
             self.offer(ui, window);
         }
         let hovered = editor.notes.hovered.take();
-        self.show_tip(ui, window, hovered);
+        self.show_tip(ui, window, hovered, &targets);
         editor.notes.targets.replace(targets);
     }
 
@@ -349,7 +349,7 @@ impl Guide {
         }
     }
 
-    fn show_tip(&mut self, ui: &Ui, window: Rect, hovered: Option<Target>) {
+    fn show_tip(&mut self, ui: &Ui, window: Rect, hovered: Option<Target>, targets: &[Target]) {
         let busy = ui.input(|input| input.pointer.any_down()) || Popup::is_any_open(ui.ctx());
         let hovered = hovered.filter(|target| {
             self.settings.tooltips && !self.explains && !busy && !target.hint.is_empty()
@@ -378,7 +378,11 @@ impl Guide {
         let head = name.as_ref().map_or(0.0, |name| name.size().y + 3.0);
         let width = name.as_ref().map_or(0.0, |name| name.size().x).max(hint.size().x);
         let size = vec2(width, head + hint.size().y) + Vec2::splat(16.0);
-        let Some(at) = free_place(target.rect, size, window) else { return };
+        let picture = targets
+            .iter()
+            .find(|other| other.kind == Kind::Picture && other.rect.contains(target.rect.center()));
+        let beside = picture.map_or(target.rect, |picture| picture.rect);
+        let Some(at) = free_place(beside, size, window) else { return };
         let rect = Rect::from_min_size(at, size);
         painter.rect_filled(rect, 6.0, theme::RAISED);
         painter.rect_stroke(rect, 6.0, Stroke::new(1.0, theme::TRACK), StrokeKind::Inside);

@@ -241,6 +241,9 @@ impl Plugin for Eightfold {
                 *right *= self.heard;
             }
         }
+        if editor_open && self.meters.scope.is_wanted() {
+            self.meters.scope.hear(left, right, context.transport().sample_rate);
+        }
         // Switching the pitch shifter to Poly delays the sound by its frame.
         if self.chain.latency() != self.latency {
             self.latency = self.chain.latency();

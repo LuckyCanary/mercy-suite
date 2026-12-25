@@ -131,6 +131,8 @@ pub enum Kind {
     Button,
     /// A part of the window with other things in it.
     Area,
+    /// A picture with points to drag. No tooltip covers it.
+    Picture,
 }
 
 /// Something in the window that can be pointed at, as of this frame.

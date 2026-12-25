@@ -14,6 +14,8 @@ const LOWEST_DB: f32 = -60.0;
 const RADIUS: f32 = 6.0;
 /// The part around a point that takes hold of it.
 const GRIP: f32 = 20.0;
+const PICTURE_HINT: &str = "How loud each level comes out, from soft on the left to loud on the \
+                            right. Along the thin line nothing changes.";
 const THRESHOLD_HINT: &str =
     "Sound louder than this is turned down. Drag it sideways, double-click it to reset.";
 const RATIO_HINT: &str = "How much of the loudest sound is left. Drag it down for a higher ratio, double-click it to \
@@ -41,6 +43,9 @@ pub fn draw(panel: &Panel, rect: Rect, params: &CompressorParams, reduction_db: 
     }
     let untouched = [rect.left_bottom(), rect.right_top()];
     painter.line_segment(untouched, Stroke::new(1.0, theme::TRACK));
+
+    let behind = ui.interact(rect, Id::unique("compressor picture"), Sense::hover());
+    panel.hand.notes.point(&behind, Kind::Picture, "Curve", PICTURE_HINT);
 
     // Before the makeup, which moves all of it up alike.
     let output = |db: f32| db - params.wanted_reduction(db);

@@ -2080,7 +2080,20 @@ fn draw_pages() {
     let point = targets.iter().find(|t| t.kind == Kind::Button && t.name == "Mid 2").unwrap();
     let at = point.rect.center();
     drop(targets);
-    window.frame(vec![Event::PointerMoved(at)]);
+    // A low chord, with less of each harmonic than of the one before.
+    let sample = |i: usize| -> f32 {
+        let tone = |hz: f32| (i as f32 / 48_000.0 * hz * std::f32::consts::TAU).sin() / hz * 8.0;
+        [82.4, 123.5, 164.8]
+            .iter()
+            .flat_map(|hz| (1..60).map(move |h| hz * h as f32))
+            .map(tone)
+            .sum()
+    };
+    let sound: Vec<f32> = (0..4_800).map(sample).collect();
+    window.editor.meters.scope.hear(&sound, &sound, 48_000.0);
+    for _ in 0..30 {
+        window.frame(vec![Event::PointerMoved(at)]);
+    }
     save(&mut window, "eq");
     window.select(Stage::Drive);
     let kind = window.on_card(&params.layers[0].drive.kind.to_string());

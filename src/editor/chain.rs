@@ -1574,13 +1574,13 @@ fn draw_detail(
         }
     };
     match link {
-        Link::First(Stage::Eq) => curve::draw(&panel, aside, &settings.eq),
+        Link::First(Stage::Eq) => curve::draw(&panel, aside, &settings.eq, &bars.spectrum),
         Link::First(Stage::Compressor) => compressor(&settings.compressor),
         Link::First(Stage::Tremolo) => tremolo(&settings.tremolo),
         Link::First(Stage::Sequencer) => steps::sequencer(&panel, aside, &settings.sequencer),
         Link::First(_) => {}
         Link::Copy(knobs) => match &**knobs {
-            EffectParams::Eq(own) => curve::draw(&panel, aside, own),
+            EffectParams::Eq(own) => curve::draw(&panel, aside, own, &bars.spectrum),
             EffectParams::Compressor(own) => compressor(own),
             EffectParams::Tremolo(own) => tremolo(own),
             EffectParams::Sequencer(own) => steps::sequencer(&panel, aside, own),

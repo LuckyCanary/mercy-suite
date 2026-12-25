@@ -18,7 +18,7 @@ mod doubler;
 mod drive;
 mod ducker;
 mod eq;
-mod fft;
+pub mod fft;
 mod gate;
 mod glitch;
 mod handover;

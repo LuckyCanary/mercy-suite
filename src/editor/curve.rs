@@ -4,6 +4,7 @@ use egui::{Align2, Id, PointerButton, Pos2, Rect, Sense, Shape, Stroke, Vec2, po
 use nice_plug::prelude::{FloatParam, Param};
 
 use super::controls::{FINE, Kind, Panel, Setting};
+use super::spectrum::Spectrum;
 use super::theme;
 use crate::params::{EqParams, HIGHEST_HZ, LOWEST_HZ};
 
@@ -16,6 +17,9 @@ const RADIUS: f32 = 6.0;
 const GRIP: f32 = 18.0;
 const POINT_HINT: &str = "Drag it to move the band, with Shift for fine steps. The mouse wheel \
                           changes its slope or width, a double-click levels it.";
+
+const SPECTRUM_HINT: &str = "What this EQ does to lows and highs. The grey shape behind it is the \
+                             sound that leaves the plugin.";
 
 struct Point<'a> {
     name: &'static str,
@@ -59,7 +63,7 @@ fn db_at(rect: Rect, y: f32) -> f32 {
     (rect.center().y - y) / (rect.height() / 2.0) * RANGE_DB
 }
 
-pub fn draw(panel: &Panel, rect: Rect, params: &EqParams) {
+pub fn draw(panel: &Panel, rect: Rect, params: &EqParams, spectrum: &Spectrum) {
     let Panel { ui, on, .. } = *panel;
     let rect = rect.with_min_x(rect.left() + 8.0);
     let painter = ui.painter().with_clip_rect(rect);
@@ -75,6 +79,10 @@ pub fn draw(panel: &Panel, rect: Rect, params: &EqParams) {
         painter.hline(rect.x_range(), y_of(rect, db), grid);
     }
     painter.hline(rect.x_range(), y_of(rect, 0.0), Stroke::new(1.0, theme::TRACK));
+
+    spectrum.draw(&painter, rect, theme::TEXT_WEAK);
+    let behind = ui.interact(rect, Id::unique("spectrum"), Sense::hover());
+    panel.hand.notes.point(&behind, Kind::Picture, "Curve", SPECTRUM_HINT);
 
     let points = points(params);
     let places = points.each_ref().map(|point| {
