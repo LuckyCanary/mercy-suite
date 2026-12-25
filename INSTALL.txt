@@ -70,6 +70,8 @@ USE
   the chain, where each knob you click or drag is moved by it, then Done. Macros do nothing by themselves: automate one in your DAW and it
   moves every knob you gave it, also on copies.
 - CPU at the bottom right is how much of the time it has the plugin needs.
+  When it gets too much, the line at the bottom warns you and names the heaviest
+  effects. Nothing is ever switched off by itself.
   Size next to it makes the whole window larger or smaller, also next time.
 - Delay and Tremolo: "Sync" follows the project tempo. T is triplet, D is
   dotted. Delay's Modulation adds a tape-like wobble to the echoes. Its

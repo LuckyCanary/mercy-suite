@@ -102,7 +102,7 @@ impl Window {
             browser: Browser::default(),
             compare: Compare::default(),
             picker: Picker::default(),
-            stopped_at: None,
+            hides_strain: false,
             notice: String::new(),
             host: None,
         };
@@ -1621,71 +1621,41 @@ fn switches_can_be_moved_and_what_all_layers_share_cannot() {
     assert!(!has(&mut window));
 }
 
-fn is_stopped(window: &Window) -> bool {
-    window.editor.meters.stopped.load(Ordering::Relaxed)
-}
-
 #[test]
-fn stopped_effects_wait_for_resume_or_a_lighter_chain() {
+fn too_much_load_is_only_warned_of() {
     let mut window = Window::with_host();
     let params = window.editor.params.clone();
-    let stop = |window: &mut Window| {
-        window.editor.meters.stopped.store(true, Ordering::Relaxed);
+    // SAFETY: the parameters are alive and used on one thread.
+    unsafe { params.layers[1].switch(Stage::Amp).as_ptr()._internal_set_normalized_value(1.0) };
+    unsafe { params.layers[1].mix.on.as_ptr()._internal_set_normalized_value(1.0) };
+    window.frame(vec![]);
+    let strain = |window: &mut Window, is_strained: bool| {
+        window.editor.meters.strained.store(is_strained, Ordering::Relaxed);
         window.frame(vec![]);
     };
-    let set = |stage: Stage, on: f32| {
-        // SAFETY: the parameters are alive and used on one thread.
-        unsafe { params.layers[0].switch(stage).as_ptr()._internal_set_normalized_value(on) };
+    let warning = |window: &mut Window| {
+        window.texts().into_iter().map(|(text, _)| text).find(|text| text.starts_with("Close to"))
     };
-    set(Stage::Amp, 1.0);
-    window.frame(vec![]);
-    let told = |window: &mut Window| {
-        window.texts().iter().any(|(text, _)| text.starts_with("Effects stopped"))
-    };
-    assert!(!told(&mut window));
-    stop(&mut window);
+    assert_eq!(warning(&mut window), None);
+    strain(&mut window, true);
     for page in Page::ALL {
         window.show(page);
-        assert!(told(&mut window), "{}", page.name());
+        let text = warning(&mut window).unwrap_or_else(|| panic!("{}", page.name()));
+        assert!(text.contains("Heaviest: Amp (layer 2), Reverb (layer 1)"), "{text}");
     }
-    let text = window.texts().into_iter().find(|(text, _)| text.starts_with("Effects")).unwrap().0;
-    assert!(text.contains("Amp (layer 1), Reverb (layer 1)"), "{text}");
-    let resume = window.centre_of("Resume");
-    window.click(resume);
-    assert!(!is_stopped(&window) && !told(&mut window));
-
-    // Automation makes it lighter and heavier, which must not start and stop it over and over.
-    stop(&mut window);
-    set(Stage::Amp, 0.0);
+    window.requests();
+    let show = window.centre_of("Show me");
+    window.click(show);
     window.frame(vec![]);
-    window.frame(vec![]);
-    assert!(is_stopped(&window));
-    set(Stage::Amp, 1.0);
-
-    // Something else changed by hand isn't lighter, and taking the amp out is.
-    window.show(Page::Chain);
-    let knob = window.centre_of("Feedback") - vec2(0.0, 35.0);
-    window.drag(knob, knob + vec2(0.0, 40.0));
-    let modulation = window.entry("Modulation");
-    window.click(modulation);
-    window.frame(vec![]);
-    assert!(is_stopped(&window));
-    let amp = window.tile("Amp");
-    window.frame(vec![Event::PointerMoved(amp)]);
-    window.click(amp + vec2(43.0, -25.0));
-    window.frame(vec![]);
-    assert!(!is_stopped(&window));
-
-    // A copy taken back by an undo of the host.
-    let before = params.serialize_fields();
-    let delay = window.entry("Delay");
-    window.click(delay);
-    stop(&mut window);
-    params.deserialize_fields(&before);
-    // SAFETY: as above.
-    unsafe { params.edits.as_ptr()._internal_set_normalized_value(0.5) };
-    window.frame(vec![]);
-    assert!(!is_stopped(&window));
+    assert!(window.editor.layer == 1 && window.editor.chain.shows(1, Stage::Amp));
+    let hide = window.centre_of("Hide");
+    window.click(hide);
+    assert_eq!(warning(&mut window), None);
+    assert!(window.requests().is_empty(), "nothing is switched for it");
+    // Until it is over and comes again.
+    strain(&mut window, false);
+    strain(&mut window, true);
+    assert!(warning(&mut window).is_some());
 }
 
 #[test]
@@ -2096,9 +2066,9 @@ fn draw_pages() {
     }
     window.show(Page::Chain);
     window.select(Stage::Cabinet);
-    window.editor.meters.stopped.store(true, Ordering::Relaxed);
-    save(&mut window, "stopped");
-    window.editor.meters.stopped.store(false, Ordering::Relaxed);
+    window.editor.meters.strained.store(true, Ordering::Relaxed);
+    save(&mut window, "strained");
+    window.editor.meters.strained.store(false, Ordering::Relaxed);
     window.editor.picker = Picker::starting_in(folder_of_files.0.clone());
     let speaker = window.centre_of("Speaker 1: Greenback SM57");
     window.click(speaker);

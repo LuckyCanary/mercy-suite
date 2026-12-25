@@ -264,8 +264,8 @@ pub struct EightfoldEditor {
     browser: Browser,
     compare: Compare,
     picker: Picker,
-    /// What the effects cost when they were stopped, and the parameter that counts edits then.
-    stopped_at: Option<(f32, i32)>,
+    /// Whether the warning that they need too much was hidden, until that is over.
+    hides_strain: bool,
     /// Why the last sound could not be saved or deleted, or empty.
     notice: String,
     /// Only there while the window is open.
@@ -300,7 +300,7 @@ pub fn create(
         browser: Browser::default(),
         compare: Compare::default(),
         picker: Picker::default(),
-        stopped_at: None,
+        hides_strain: false,
         notice: String::new(),
         host: None,
     };
@@ -389,7 +389,7 @@ impl EightfoldEditor {
         self.meters.timing.want(is_timing);
         let click = if is_timing { self.timing.click_gain() } else { 0.0 };
         self.meters.timing.click.store(click, Ordering::Relaxed);
-        self.resume_if_lighter();
+        self.hides_strain &= self.bars.is_strained;
         let steps = self.meters.take_steps();
         for _ in 0..steps.unsigned_abs().min(MOST_STEPS) {
             self.step(steps > 0, host);
@@ -543,25 +543,6 @@ impl EightfoldEditor {
         self.chain.leave_subchain(self.layer);
     }
 
-    /// Lets stopped effects play again once someone has made the chain lighter than it was. What
-    /// automation does to it doesn't count, or it could stop and start them over and over.
-    fn resume_if_lighter(&mut self) {
-        if !self.bars.is_stopped {
-            self.stopped_at = None;
-            return;
-        }
-        let (cost, edits) = (cost::of_all(&self.params), self.params.edits.value());
-        let Some((before, edits_before)) = self.stopped_at else {
-            self.stopped_at = Some((cost, edits));
-            self.notes.edited.set(false);
-            return;
-        };
-        // The host's undo sets an older count of edits.
-        if cost < before - 0.01 && (self.notes.edited.get() || edits != edits_before) {
-            self.meters.stopped.store(false, Ordering::Relaxed);
-        }
-    }
-
     fn draw_page(
         &mut self,
         ui: &mut Ui,
@@ -685,7 +666,7 @@ impl EightfoldEditor {
         }
     }
 
-    fn draw_footer(&self, ui: &Ui, host: &GuiContext, top_left: egui::Pos2) {
+    fn draw_footer(&mut self, ui: &Ui, host: &GuiContext, top_left: egui::Pos2) {
         let footer = Rect::from_min_size(top_left, vec2(ROW_WIDTH, FOOTER_HEIGHT));
         let load = Rect::from_min_size(
             pos2(footer.right() - 190.0, footer.top()),
@@ -714,8 +695,8 @@ impl EightfoldEditor {
         if response.clicked() {
             self.catch();
         }
-        if self.bars.is_stopped {
-            self.draw_stop(
+        if self.bars.is_strained && !self.hides_strain {
+            self.draw_strain(
                 ui,
                 Rect::from_min_max(footer.min, pos2(catch.left() - 12.0, footer.max.y)),
             );
@@ -882,25 +863,48 @@ impl EightfoldEditor {
         }
     }
 
-    /// Says that the effects are stopped, instead of any hint, and what to do about it.
-    fn draw_stop(&self, ui: &Ui, rect: Rect) {
-        ui.painter().rect_filled(rect, 4.0, theme::WARNING.gamma_multiply(0.25));
-        ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, theme::WARNING), StrokeKind::Inside);
-        let heaviest = cost::playing(&self.params).into_iter().take(3).map(|(layer, link, _)| {
+    /// Warns that the effects need more than there is, and leaves it to the player what to do. Never
+    /// says more than fits, and nothing is ever switched off for it.
+    fn draw_strain(&mut self, ui: &Ui, rect: Rect) {
+        ui.painter().rect_filled(rect, 4.0, theme::WARNING.gamma_multiply(0.15));
+        let playing = cost::playing(&self.params);
+        let name = |layer: usize, link: &Link| {
             let names = chain::all_names(&self.params, layer);
-            let name = names.into_iter().find(|(other, _)| *other == link).map(|(_, name)| name);
-            format!("{} (layer {})", name.unwrap_or_default(), layer + 1)
-        });
-        let text = format!(
-            "Effects stopped: they need more than this computer has. Heaviest: {}.",
-            heaviest.collect::<Vec<_>>().join(", ")
-        );
-        let resume =
-            Rect::from_min_max(pos2(rect.right() - 74.0, rect.top()), rect.max).shrink(2.0);
+            names
+                .into_iter()
+                .find(|(other, _)| other == link)
+                .map_or(String::new(), |(_, name)| name)
+        };
+        let heaviest = playing
+            .iter()
+            .take(2)
+            .map(|(layer, link, _)| format!("{} (layer {})", name(*layer, link), layer + 1));
+        let heaviest = heaviest.collect::<Vec<_>>().join(", ");
+        let text =
+            format!("Close to what this computer can do, so it may crackle. Heaviest: {heaviest}");
+        let button = |index: f32| {
+            let left = rect.right() - 74.0 * (index + 1.0);
+            Rect::from_min_size(pos2(left, rect.top()), vec2(74.0, rect.height())).shrink(2.0)
+        };
         let place = rect.min + vec2(8.0, 4.0);
-        cut_text(ui, place, resume.left() - place.x - 8.0, &text, theme::TEXT);
-        if text_button(ui, resume, egui::Id::unique("resume"), "Resume").clicked() {
-            self.meters.stopped.store(false, Ordering::Relaxed);
+        cut_text(ui, place, button(1.0).left() - place.x - 8.0, &text, theme::TEXT);
+        let show = text_button(ui, button(1.0), egui::Id::unique("strain show"), "Show me");
+        self.notes.point(
+            &show,
+            Kind::Button,
+            "Show me",
+            "Goes to the heaviest effect. Nothing is switched off.",
+        );
+        let hide = text_button(ui, button(0.0), egui::Id::unique("strain hide"), "Hide");
+        self.notes.point(&hide, Kind::Button, "Hide", "Hides this until it gets too much again.");
+        if hide.clicked() {
+            self.hides_strain = true;
+        }
+        if let Some((layer, link, _)) = playing.into_iter().next().filter(|_| show.clicked()) {
+            self.go_to(Page::Chain);
+            self.guide.is_open = false;
+            self.layer = layer;
+            self.chain.select(&self.params, layer, link);
         }
     }
 

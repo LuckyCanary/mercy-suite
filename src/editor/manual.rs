@@ -208,10 +208,10 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
     ),
     (
         Topic::Problems,
-        "It crackles or the effects stopped",
-        "The computer runs out of time. CPU at the bottom turns red near the limit, and beyond it \
-         the effects stop and your input passes. Remove the heaviest effects, usually captures and \
-         amps, or raise the buffer size in your DAW. Then click Resume.",
+        "It crackles",
+        "The computer runs out of time. CPU at the bottom turns red near the limit, and a warning \
+         names the heaviest effects, usually captures and amps. Nothing is ever switched off by \
+         itself. Remove one of them, or raise the buffer size in your DAW.",
     ),
     (
         Topic::Problems,

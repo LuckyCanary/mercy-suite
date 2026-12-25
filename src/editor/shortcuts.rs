@@ -127,7 +127,7 @@ impl EightfoldEditor {
         match place {
             Place::Gain => {}
             Place::Effect(stage) => {
-                self.chain.go_to(hand, self.layer, stage, was_here, &self.bars);
+                self.chain.go_to(hand, self.layer, stage, was_here);
             }
             Place::Limiter => self.chain.go_to_limiter(self.layer),
             Place::Tracks => self.shows_tracks = true,

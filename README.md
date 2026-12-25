@@ -197,10 +197,8 @@ changed.
   assignments never load anything again. Choosing a file marks an edit like a change to a copy.
   Never commit recordings made by others; the tests make their own.
 - Overload: `guard.rs` times every buffer. Once the effects have needed over 90% of the time there is
-  for half a second, or buffers in a row were late, they stop and the input passes as with bypass,
-  at the same latency. Only Resume in the window or a chain made lighter by hand starts them again;
-  automation doesn't, or they could stop and start forever. Renders to a file never stop. The stop
-  is neither saved nor a parameter.
+  for half a second, or buffers in a row were late, the window warns and names the heaviest. Nothing is
+  ever switched off for it, as a sound that changes by itself is worse than one that crackles.
 - `cost.rs` has rough costs of the effects, from `copy_cost` and `capture_cost`. With the load
   measured they tell what most likely still fits, and which effects are the heaviest. Update them
   when an effect gets much slower or faster.

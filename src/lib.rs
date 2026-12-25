@@ -241,7 +241,6 @@ impl Plugin for Eightfold {
         let played = self.listen_for_tempo(buffer, tempo as f32);
         let tempo = played.map_or(tempo, f64::from);
         let mut settings = self.params.settings(tempo as f32);
-        settings.bypass |= self.guard.holds(&self.meters.stopped);
         for layer in self.meters.changing() {
             self.chain.change_sound(layer);
         }
@@ -331,7 +330,7 @@ impl Plugin for Eightfold {
 
         let taken = started.elapsed().as_secs_f32();
         let sound = left.len() as f32 / context.transport().sample_rate;
-        self.guard.measure(taken, sound, &self.meters.stopped);
+        self.guard.measure(taken, sound, &self.meters.strained);
         if editor_open {
             if sound > 0.0 {
                 self.meters.measure_load(taken, sound);

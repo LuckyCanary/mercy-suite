@@ -55,7 +55,7 @@ const MIX: &str = "How much of the effect and its subchain is blended with the s
 const FULL: &str = "There is no room for another copy. Remove one first.";
 /// Shown while the pointer is on what would add it.
 pub const TOO_HEAVY: &str =
-    "Adding it is probably too much for this computer, going by the load now.";
+    "It may crackle with this one more, going by the load now. You can still add it.";
 
 const CHAIN_WIDTH: f32 = ROW_WIDTH - LIST_WIDTH - GAP;
 const TILE: Vec2 = vec2(
@@ -168,23 +168,25 @@ impl Chain {
 
     /// Selects an effect wherever it is in the layer. If it shows already, `goes_on` to the next of
     /// its kind. One that is missing is added where it is by default.
-    pub fn go_to(&mut self, hand: Hand, layer: usize, stage: Stage, goes_on: bool, bars: &Bars) {
+    pub fn go_to(&mut self, hand: Hand, layer: usize, stage: Stage, goes_on: bool) {
         let params = hand.params;
         let links = Self::all_of(params, layer, stage);
         if links.is_empty() {
             let rank = |stage: Stage| Stage::ALL.iter().position(|other| *other == stage);
             let shown = level(params, layer, &Self::shown(params, layer), None);
             let behind = shown.iter().position(|link| rank(link.stage()) > rank(stage));
-            if bars.has_room_for(params, cost::of_stage(stage)) {
-                let to = behind.unwrap_or(shown.len());
-                self.inside[layer] = None;
-                self.act(hand, layer, &shown, Action::Add(stage, to));
-            }
+            let to = behind.unwrap_or(shown.len());
+            self.inside[layer] = None;
+            self.act(hand, layer, &shown, Action::Add(stage, to));
             return;
         }
         let place = links.iter().position(|link| self.is_selected(layer, link));
         let next = place.map_or(0, |place| (place + usize::from(goes_on)) % links.len());
-        let link = links[next].clone();
+        self.select(params, layer, links[next].clone());
+    }
+
+    /// Shows an effect wherever it is in the layer.
+    pub fn select(&mut self, params: &EightfoldParams, layer: usize, link: Link) {
         // Those on the path of a split show with the whole layer.
         let holder = params.subchain_with(layer, &link).map(|subchain| subchain.holder);
         self.inside[layer] = holder.filter(|holder| holder.stage() != Stage::Split);

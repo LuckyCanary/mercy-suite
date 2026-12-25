@@ -52,8 +52,8 @@ pub struct Meters {
     /// The tempo of the playing while it is followed, or zero for none yet.
     tempo: AtomicF32,
     silenced: AtomicBool,
-    /// Whether the effects are stopped for taking too long. See [`Guard`](crate::guard::Guard).
-    pub stopped: AtomicBool,
+    /// Whether the effects take too long. See [`Guard`](crate::guard::Guard).
+    pub strained: AtomicBool,
     pub scope: Scope,
     pub timing: TimingControl,
     /// Whether a layer is about to get a new sound.
@@ -280,7 +280,7 @@ pub struct Bars {
     load: f32,
     /// Zero while no sound is being made.
     worst_load: f32,
-    pub is_stopped: bool,
+    pub is_strained: bool,
     pub spectrum: Spectrum,
 }
 
@@ -297,7 +297,7 @@ impl Default for Bars {
             copies: Vec::new(),
             load: 0.0,
             worst_load: 0.0,
-            is_stopped: false,
+            is_strained: false,
             spectrum: Spectrum::default(),
         }
     }
@@ -337,7 +337,7 @@ impl Bars {
             }
         }
         self.spectrum.update(&meters.scope, seconds);
-        self.is_stopped = meters.stopped.load(Ordering::Relaxed);
+        self.is_strained = meters.strained.load(Ordering::Relaxed);
         self.load = meters.load.load(Ordering::Relaxed);
         self.worst_load =
             take(&meters.worst_load).max(self.worst_load - seconds / WORST_SECONDS).max(0.0);
@@ -386,7 +386,7 @@ impl Bars {
     /// Whether something that costs this much most likely fits on top of all that plays, going by the
     /// load it causes now.
     pub fn has_room_for(&self, params: &EightfoldParams, more: f32) -> bool {
-        if self.is_stopped {
+        if self.is_strained {
             return false;
         }
         let playing = cost::of_all(params);
