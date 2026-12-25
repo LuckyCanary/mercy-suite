@@ -1,9 +1,37 @@
-use super::keep;
+use super::{db_to_gain, keep};
 
 /// A new note is a jump of this much (6 dB) above the recent level.
 const ONSET_JUMP: f32 = 2.0;
 /// Notes closer together than this count as one, so a pick's scrape doesn't start another.
 const HOLD_SECONDS: f32 = 0.05;
+
+/// Quieter than this, or than that far below the loudest pick, it is noise or a sloppy finger.
+const FLOOR_DB: f32 = -60.0;
+const BELOW_PEAK_DB: f32 = -30.0;
+
+/// Finds the picks that count, however loud the guitar comes in.
+pub struct Picking {
+    onsets: Onsets,
+    peak: f32,
+}
+
+impl Picking {
+    pub fn new(sample_rate: f32) -> Self {
+        Self { onsets: Onsets::new(sample_rate), peak: 0.0 }
+    }
+
+    /// Whether a pick starts with this sample, of which only the magnitude is given.
+    pub fn hear(&mut self, level: f32) -> bool {
+        self.peak = self.peak.max(level);
+        let threshold = db_to_gain(FLOOR_DB).max(db_to_gain(BELOW_PEAK_DB) * self.peak);
+        self.onsets.hear(level, threshold)
+    }
+
+    pub fn reset(&mut self) {
+        self.onsets.reset();
+        self.peak = 0.0;
+    }
+}
 
 /// Finds where notes start, in the sound as played.
 pub struct Onsets {

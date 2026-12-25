@@ -105,6 +105,8 @@ enum Task {
     Loop(Command),
     Catch(Errand),
     AskCatch,
+    /// Compares a take that ended with the other tracks.
+    Settle,
 }
 
 impl Plugin for Eightfold {
@@ -147,10 +149,12 @@ impl Plugin for Eightfold {
     fn task_executor(&mut self) -> TaskExecutor<Self> {
         let looper = self.params.looper.control.clone();
         let catch = self.params.catch.clone();
+        let params = self.params.clone();
         Box::new(move |task| match task {
             Task::Loop(command) => looper.send(command),
             Task::Catch(errand) => catch.run(errand),
             Task::AskCatch => catch.ask(),
+            Task::Settle => params.report.settle(),
         })
     }
 
@@ -269,7 +273,9 @@ impl Plugin for Eightfold {
             let recording = transport.pos_seconds().filter(|_| is_recording);
             // The tuner tells better itself, and tuning isn't playing out of tune.
             let is_watched = self.editor_state.is_open() && !self.meters.is_tuning();
-            self.reporter.hear(&self.params.report, recording, is_watched, left, right);
+            if self.reporter.hear(&self.params.report, recording, is_watched, left, right) {
+                context.execute_background(Task::Settle);
+            }
         }
         let sidechain = aux.inputs.first().and_then(|voice| match voice.as_slice_immutable() {
             [left, right] => Some([&**left, &**right]),

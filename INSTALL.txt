@@ -232,6 +232,9 @@ USE
 - After you record a take in your DAW, the line at the bottom tells you if something was
   wrong with it, and when: the input clipped, was too quiet or noisy, or a
   string slipped out of tune. It says nothing when all is well. Click it to hide it.
+  If you recorded the same part on another track with Mercy Suite, for wide guitars,
+  it also tells where the two aren't tight. Both have to be recorded since you opened
+  the project.
 - "Loop" at the top records a phrase and plays it for you to play over.
   "Save" writes it to Music\Mercy Suite as a WAV file, and "Open" plays any
   WAV file of up to two minutes. Either comes back, stopped, when you open

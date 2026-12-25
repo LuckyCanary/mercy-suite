@@ -16,6 +16,7 @@ mod crossover;
 mod crusher;
 mod delay;
 mod delay_line;
+pub mod double;
 mod doubler;
 mod drive;
 mod ducker;

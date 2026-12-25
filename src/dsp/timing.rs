@@ -2,17 +2,13 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::db_to_gain;
 use super::handover::Shared;
-use super::onsets::Onsets;
+use super::onsets::Picking;
 
 /// How many picks are looked at.
 pub const PICKS: usize = 32;
 /// Fewer say nothing about how someone plays.
 pub const FEWEST: usize = 8;
-/// Quieter than this, or than that far below the loudest pick, it is noise or a sloppy finger.
-const FLOOR_DB: f32 = -60.0;
-const BELOW_PEAK_DB: f32 = -30.0;
 /// Picks that wait for the window to be done with the list.
 const WAITING: usize = 8;
 
@@ -147,8 +143,7 @@ impl TimingControl {
 /// The audio thread's side.
 pub struct Timer {
     rate: f32,
-    onsets: Onsets,
-    peak: f32,
+    picking: Picking,
     was_playing: bool,
     /// Whether the list still has the picks of the last time.
     is_stale: bool,
@@ -160,8 +155,7 @@ impl Timer {
     pub fn new(rate: f32) -> Self {
         Self {
             rate,
-            onsets: Onsets::new(rate),
-            peak: 0.0,
+            picking: Picking::new(rate),
             was_playing: false,
             is_stale: false,
             waiting: [Pick::default(); WAITING],
@@ -181,15 +175,13 @@ impl Timer {
     ) {
         control.playing.store(song.is_some(), Ordering::Relaxed);
         if song.is_some() && !self.was_playing {
-            (self.is_stale, self.count, self.peak) = (true, 0, 0.0);
+            (self.is_stale, self.count) = (true, 0);
+            self.picking.reset();
         }
         self.was_playing = song.is_some();
         let beats_per_sample = f64::from(tempo / (60.0 * self.rate));
         for (index, (left, right)) in left.iter().zip(right).enumerate() {
-            let size = left.abs().max(right.abs());
-            self.peak = self.peak.max(size);
-            let threshold = db_to_gain(FLOOR_DB).max(db_to_gain(BELOW_PEAK_DB) * self.peak);
-            let is_picked = self.onsets.hear(size, threshold);
+            let is_picked = self.picking.hear(left.abs().max(right.abs()));
             if let Some(song) = song.filter(|_| is_picked && self.count < WAITING) {
                 let beat = song + index as f64 * beats_per_sample;
                 self.waiting[self.count] = Pick { beat, beat_ms: 60_000.0 / tempo };

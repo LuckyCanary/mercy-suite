@@ -10,6 +10,10 @@ use super::{BLOCK, Frame};
 pub struct Shared<T>(Mutex<T>);
 
 impl<T> Shared<T> {
+    pub fn new(item: T) -> Self {
+        Self(Mutex::new(item))
+    }
+
     pub fn wait(&self) -> MutexGuard<'_, T> {
         self.0.lock().unwrap_or_else(|error| error.into_inner())
     }

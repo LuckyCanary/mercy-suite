@@ -1,13 +1,16 @@
 //! Listens to the guitar while the host records, and tells afterwards what went wrong and when. While
 //! the window is open it also tells at once when the strings are out of tune.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use nice_plug::prelude::AtomicF32;
 
+use super::double::{Loose, Place, Takes};
 use super::gain_to_db;
 use super::handover::Shared;
+use super::onsets::Picking;
 use super::tuning::{Drift, Tuning};
 
 /// Shorter recordings are false starts.
@@ -28,6 +31,8 @@ const STILL: usize = 8;
 const STILL_DB: f32 = 1.0;
 /// Noise this far below the peaks isn't worth a word.
 const CLEAN_DB: f32 = 48.0;
+/// Picks that are kept of one take, which is half an hour of fast playing.
+const MOST_PICKS: usize = 16_384;
 /// How long the window shows it.
 const NEWS_LASTS: Duration = Duration::from_secs(90);
 
@@ -42,6 +47,8 @@ pub struct Findings {
     noise_db: Option<f32>,
     /// How far the notes were off in the end.
     off: Drift,
+    /// Where it isn't tight with the same part on another track.
+    loose: Option<Loose>,
 }
 
 fn clock(seconds: f64) -> String {
@@ -49,19 +56,28 @@ fn clock(seconds: f64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
+/// The first of so many places.
+fn places(at: &[f64], count: usize) -> String {
+    let times = at.iter().take(count).map(|at| clock(*at)).collect::<Vec<_>>().join(", ");
+    format!("{times}{}", if count > at.len() { " and later" } else { "" })
+}
+
 impl Findings {
     /// Nothing when all is well. What can't be repaired later comes first.
     pub fn text(&self) -> Option<String> {
         let mut parts = Vec::new();
         if self.clips > 0 {
-            let shown = &self.clipped_at[..self.clips.min(CLIPS)];
-            let times = shown.iter().map(|at| clock(*at)).collect::<Vec<_>>().join(", ");
-            let more = if self.clips > CLIPS { " and later" } else { "" };
-            parts.push(format!("clipped at {times}{more}, so turn your interface down"));
+            let times = places(&self.clipped_at, self.clips);
+            parts.push(format!("clipped at {times}, so turn your interface down"));
         }
         if let Some((cents, since)) = self.off {
             let way = if cents < 0.0 { "flat" } else { "sharp" };
             parts.push(format!("{:.0} cents {way} since {}", cents.abs(), clock(since)));
+        }
+        if let Some(Loose { count, of, at }) = self.loose {
+            let times = places(&at, count);
+            parts
+                .push(format!("{count} of {of} picks not tight with your other track, at {times}"));
         }
         if let Some(db) = self.quiet_db {
             parts.push(format!("peaks at only {db:.0} dB, so turn your interface up"));
@@ -73,8 +89,17 @@ impl Findings {
     }
 }
 
+/// A take as the audio thread leaves it.
+struct Ended {
+    findings: Option<Findings>,
+    /// Where the picks were, in seconds of the song.
+    picks: Vec<f64>,
+}
+
 /// What the audio thread and the window share.
 pub struct ReportControl {
+    ended: Shared<Ended>,
+    place: Place,
     found: Shared<Option<Findings>>,
     /// The words for it, and since when the window shows them.
     news: Shared<Option<(Instant, String)>>,
@@ -86,13 +111,36 @@ pub struct ReportControl {
 
 impl Default for ReportControl {
     fn default() -> Self {
-        let reference = AtomicF32::new(440.0);
-        let drift = AtomicF32::new(0.0);
-        Self { found: Shared::default(), news: Shared::default(), reference, drift }
+        // Tests run side by side in one process, and must not hear each other.
+        Self::among(if cfg!(test) { Arc::default() } else { Takes::shared() })
     }
 }
 
 impl ReportControl {
+    fn among(takes: Arc<Takes>) -> Self {
+        Self {
+            ended: Shared::new(Ended { findings: None, picks: Vec::with_capacity(MOST_PICKS) }),
+            place: Place::new(takes),
+            found: Shared::default(),
+            news: Shared::default(),
+            reference: AtomicF32::new(440.0),
+            drift: AtomicF32::new(0.0),
+        }
+    }
+
+    /// Compares the take that just ended with the other tracks, from any thread but the audio
+    /// thread.
+    pub fn settle(&self) {
+        let (findings, picks) = {
+            let mut ended = self.ended.wait();
+            (ended.findings.take(), ended.picks.clone())
+        };
+        if let Some(mut findings) = findings {
+            findings.loose = self.place.add(&picks);
+            *self.found.wait() = Some(findings);
+        }
+    }
+
     /// What to say about the last take, for a while after the window first shows it.
     pub fn news(&self) -> Option<String> {
         let found = self.found.wait().take();
@@ -126,6 +174,8 @@ pub struct Reporter {
     levels: [f32; STILL],
     stretches: usize,
     noise_db: Option<f32>,
+    picking: Picking,
+    picks: Vec<f64>,
 }
 
 impl Reporter {
@@ -144,6 +194,8 @@ impl Reporter {
             levels: [0.0; STILL],
             stretches: 0,
             noise_db: None,
+            picking: Picking::new(rate),
+            picks: Vec::with_capacity(MOST_PICKS),
         }
     }
 
@@ -154,10 +206,14 @@ impl Reporter {
         (self.last_clip, self.full) = (f64::NEG_INFINITY, 0);
         (self.power, self.count, self.stretches, self.noise_db) = (0.0, 0, 0, None);
         self.tuning.reset();
+        self.picking.reset();
+        self.picks.clear();
     }
 
     /// Takes in the guitar as it comes in, before any gain, with its place in the song in seconds
     /// while the host records. While watched, the tuning is followed without a recording, too.
+    /// Returns whether a take ended, which then has to be settled on another thread.
+    #[must_use]
     pub fn hear(
         &mut self,
         control: &ReportControl,
@@ -165,11 +221,9 @@ impl Reporter {
         is_watched: bool,
         left: &[f32],
         right: &[f32],
-    ) {
-        if recording.is_none() && self.is_recording {
-            self.is_recording = false;
-            self.finish(control);
-        }
+    ) -> bool {
+        let has_ended = recording.is_none() && self.is_recording && self.finish(control);
+        self.is_recording &= recording.is_some();
         // Who comes back from the tuner has tuned.
         if is_watched && !self.is_watched && !self.is_recording {
             self.tuning.reset();
@@ -191,6 +245,7 @@ impl Reporter {
         }
         let drift = self.tuning.drift().filter(|_| is_watched);
         control.drift.store(drift.map_or(0.0, |(cents, _)| cents), Ordering::Relaxed);
+        has_ended
     }
 
     /// Looks for what else can go wrong in a recording.
@@ -201,6 +256,9 @@ impl Reporter {
             self.full = if size >= FULL { self.full + 1 } else { 0 };
             if self.full == FULL_SAMPLES {
                 self.clip(at);
+            }
+            if self.picking.hear(size) && self.picks.len() < MOST_PICKS {
+                self.picks.push(at);
             }
             let mono = 0.5 * (left + right);
             self.power += mono * mono;
@@ -238,19 +296,21 @@ impl Reporter {
         }
     }
 
-    fn finish(&mut self, control: &ReportControl) {
+    /// Returns whether there is something to settle.
+    fn finish(&mut self, control: &ReportControl) -> bool {
         let peak_db = self.tuning.peak_db();
         if self.seconds < SHORTEST_SECONDS || peak_db < NOTHING_DB {
-            return;
+            return false;
         }
         let mut findings = self.findings;
         findings.off = self.tuning.drift();
         findings.quiet_db = (peak_db < QUIET_DB).then_some(peak_db);
         findings.noise_db =
             self.noise_db.map(|noise| peak_db - noise).filter(|below| *below < CLEAN_DB);
-        if let Some(mut found) = control.found.peek() {
-            *found = Some(findings);
-        }
+        let Some(mut ended) = control.ended.peek() else { return false };
+        ended.findings = Some(findings);
+        std::mem::swap(&mut ended.picks, &mut self.picks);
+        true
     }
 }
 
@@ -294,9 +354,11 @@ mod tests {
     fn report_on(control: &ReportControl, sound: &[f32], from: f64) {
         let mut reporter = Reporter::new(RATE);
         for (index, block) in sound.chunks(480).enumerate() {
-            reporter.hear(control, Some(from + index as f64 * 0.01), false, block, block);
+            let _ = reporter.hear(control, Some(from + index as f64 * 0.01), false, block, block);
         }
-        reporter.hear(control, None, false, &[0.0; 64], &[0.0; 64]);
+        if reporter.hear(control, None, false, &[0.0; 64], &[0.0; 64]) {
+            control.settle();
+        }
     }
 
     const RIFF: [f32; 12] =
@@ -312,7 +374,7 @@ mod tests {
         let loud = [1.0; 480];
         let mut reporter = Reporter::new(RATE);
         for _ in 0..1_000 {
-            reporter.hear(&control, None, false, &loud, &loud);
+            assert!(!reporter.hear(&control, None, false, &loud, &loud));
         }
         assert_eq!(control.news(), None);
     }
@@ -369,6 +431,26 @@ mod tests {
     }
 
     #[test]
+    fn a_loose_double_is_told_on_the_second_track() {
+        let takes = Arc::new(Takes::default());
+        let [left, right] = [(); 2].map(|()| ReportControl::among(takes.clone()));
+        let tight = play(&RIFF, 0.4, 0.000_2);
+        report_on(&left, &tight, 60.0);
+        report_on(&right, &tight, 60.0);
+        assert_eq!((left.news(), right.news()), (None, None));
+        // The pick after 2 and the one after 4 seconds come late.
+        let mut loose = tight;
+        for at in [2.0, 4.0] {
+            let at = (at * RATE) as usize;
+            loose[at - 2_400..at + 21_000].rotate_right(2_160);
+        }
+        report_on(&right, &loose, 60.0);
+        let text = right.news().unwrap();
+        assert!(text.contains("2 of 12 picks not tight") && text.contains("1:02, 1:04"), "{text}");
+        assert_eq!(left.news(), None);
+    }
+
+    #[test]
     fn the_news_goes_away_when_dismissed_and_with_a_better_take() {
         let control = ReportControl::default();
         report_on(&control, &play(&RIFF, 0.004, 0.0), 0.0);
@@ -387,7 +469,7 @@ mod tests {
         let mut reporter = Reporter::new(RATE);
         let mut hear = |sound: &[f32], recording: Option<f64>, is_watched: bool| {
             for block in sound.chunks(480) {
-                reporter.hear(&control, recording, is_watched, block, block);
+                let _ = reporter.hear(&control, recording, is_watched, block, block);
             }
             control.drift.load(Ordering::Relaxed)
         };
@@ -417,9 +499,12 @@ mod tests {
     #[ignore = "prints numbers"]
     fn report_report() {
         let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+        let (takes, mut controls) = (Arc::new(Takes::default()), Vec::new());
         for path in paths.split(';') {
             let file = crate::wav::read(&std::fs::read(path).unwrap()).unwrap();
-            let control = ReportControl::default();
+            // As if each was recorded on a track of its own, from the start of the song.
+            controls.push(ReportControl::among(takes.clone()));
+            let control = controls.last().unwrap();
             let mut reporter = Reporter::new(file.sample_rate);
             let mut shown = 0;
             let started = Instant::now();
@@ -427,12 +512,14 @@ mod tests {
                 let (left, right): (Vec<f32>, Vec<f32>) =
                     block.iter().map(|x| (x[0], x[1])).unzip();
                 let at = index as f64 * 480.0 / f64::from(file.sample_rate);
-                reporter.hear(&control, Some(at), true, &left, &right);
+                let _ = reporter.hear(control, Some(at), true, &left, &right);
                 shown += usize::from(control.drift.load(Ordering::Relaxed) != 0.0);
             }
             let load =
                 started.elapsed().as_secs_f32() * file.sample_rate / file.frames.len() as f32;
-            reporter.hear(&control, None, false, &[0.0], &[0.0]);
+            if reporter.hear(control, None, false, &[0.0], &[0.0]) {
+                control.settle();
+            }
             let said = control.news();
             let shown = 480.0 * shown as f32 / file.sample_rate;
             println!("{path}: {:.2}% load, off for {shown:.1} s: {said:?}", 100.0 * load);

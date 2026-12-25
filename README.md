@@ -150,7 +150,8 @@ changed.
 - The take report (`dsp/report.rs`) listens to the input only while the host records, and speaks only if
   something is wrong. Tuning goes by the median of the last held notes, noise by stretches whose level
   holds still, which no string does. `report_report` (run like `drive_report`) prints what it says
-  about takes. The same listening (`dsp/tuning.rs`) goes on while the window is open and the tuner is off,
+  about takes. Doubled takes are compared through a list that the plugins of a process share
+  (`dsp/double.rs`), which works only while the host runs them in one. The same listening (`dsp/tuning.rs`) goes on while the window is open and the tuner is off,
   for the sign in the tuner's place.
 - The timing view (`dsp/timing.rs`, `editor/timing.rs`) can't know the delay of the interface, and no host
   tells it, so the player measures it with Set zero. Until then picks are only measured by each other.
