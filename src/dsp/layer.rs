@@ -24,7 +24,6 @@ use super::reverb::ReverbSettings;
 use super::ring_mod::RingModSettings;
 use super::rotary::RotarySettings;
 use super::run::{EffectId, Move, Node, find_moves};
-use super::saturation::SaturationSettings;
 use super::sequencer::SequencerSettings;
 use super::slot::{AnySlot, Fader};
 use super::smooth::Smooth;
@@ -64,7 +63,6 @@ pub struct LayerSettings {
     pub octaver: (bool, OctaverSettings),
     pub wah: (bool, WahSettings),
     pub drive: (bool, DriveSettings),
-    pub saturation: (bool, SaturationSettings),
     pub crusher: (bool, CrusherSettings),
     pub amp: (bool, AmpSettings),
     pub cabinet: (bool, CabinetSettings),

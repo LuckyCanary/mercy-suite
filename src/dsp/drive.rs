@@ -13,6 +13,8 @@ use super::{Frame, db_to_gain, keep, lerp};
 const REFERENCE: f32 = 0.15;
 /// Gain into the second clipping stage of Distortion and Fuzz.
 const SECOND_STAGE: f32 = 3.0;
+/// Below this the Lows knob works.
+const LOWS_HZ: f32 = 200.0;
 /// Lopsided clipping leaves an offset that would eat headroom further on.
 const DC_HZ: f32 = 10.0;
 /// Long enough that the shift follows the notes, not the single waves.
@@ -41,12 +43,20 @@ pub enum DriveKind {
     /// Peaks turn back down instead of flattening, which rings like metal and moves with the
     /// playing.
     Folder,
+    /// Even, gentle clipping of the whole range, for density more than dirt.
+    Warm,
+    /// Bends early and flattens late, with rounded highs and a lift in the lows.
+    Tape,
+    /// Lopsided and gentle, with all the bass.
+    Tube,
 }
 
 #[derive(Clone)]
 pub struct DriveSettings {
     pub kind: DriveKind,
     pub drive_db: f32,
+    /// How much harder the lows are driven than the rest. Their level stays.
+    pub lows_db: f32,
     /// Moves the bass cut before the clipping, in octaves from where the kind has it.
     pub low_cut_octaves: f32,
     /// From -1, both halves of the wave clipped alike, over 0, as the kind has it, to 1, as
@@ -81,6 +91,8 @@ struct Voicing {
     /// The bass cut between two stages. It also takes out the offset that lopsided clipping leaves,
     /// so the second stage clips around the middle again.
     coupling_hz: f32,
+    /// How much louder the lows come out.
+    lift_db: f32,
     /// The highs lost behind each stage, which keeps the second from clipping fizz.
     stage_top_hz: f32,
     /// The share of the sound that passes beside the clipping, with all its bass.
@@ -103,6 +115,7 @@ impl DriveKind {
             shape: Shape::Soft,
             octave: 0.0,
             coupling_hz: 50.0,
+            lift_db: 0.0,
             stage_top_hz: 9_000.0,
             clean: 0.0,
             mid_hz: 700.0,
@@ -182,6 +195,23 @@ impl DriveKind {
             Self::Folder => {
                 Voicing { shape: Shape::Fold, low_cut_hz: 60.0, stage_top_hz: 11_000.0, ..plain }
             }
+            Self::Warm => Voicing { low_cut_hz: 15.0, stage_top_hz: 30_000.0, ..plain },
+            Self::Tape => Voicing {
+                low_cut_hz: 25.0,
+                shape: Shape::Slow,
+                lift_db: 2.5,
+                stage_top_hz: 7_500.0,
+                trim_db: -0.5,
+                ..plain
+            },
+            Self::Tube => Voicing {
+                lopsided: 0.45,
+                bias: 0.15,
+                low_cut_hz: 25.0,
+                stage_top_hz: 13_000.0,
+                trim_db: -0.5,
+                ..plain
+            },
         }
     }
 }
@@ -201,6 +231,7 @@ impl Voicing {
     fn shape(&self, driven: f32, lopsided: f32) -> f32 {
         let bend = |x: f32| match self.shape {
             Shape::Soft => x.tanh(),
+            Shape::Slow => x / (1.0 + x * x).sqrt(),
             Shape::Hard => x.clamp(-1.0, 1.0),
             // The furthest it swings on the way there, not where it ends up, which may be zero.
             Shape::Fold => x.clamp(-FRAC_PI_2, FRAC_PI_2).sin(),
@@ -220,8 +251,11 @@ impl Voicing {
     }
 }
 
-/// Pedal-style clipping at four times the sample rate, like [`Saturation`](super::saturation),
-/// but harder and with a choice of character.
+/// Clipping with a choice of character, from a warm channel to fuzz pedals.
+///
+/// Clipping makes tones above what the sample rate can hold, which fold back as harsh noise.
+/// Running at four times the sample rate and averaging the curve between samples both hold that
+/// down. Dry and wet are mixed at the higher rate too, which keeps them in phase.
 pub struct Drive {
     sample_rate: f32,
     drive: Smooth,
@@ -235,6 +269,10 @@ pub struct Drive {
     /// In octaves.
     mid_pitch: Smooth,
     mid_db: Smooth,
+    lows: Smooth,
+    lift: Smooth,
+    /// Raises the lows before the clipping, then lowers them again.
+    shelves: [Glide; 2],
     low_cut: Glide,
     coupling: Glide,
     stage_top: Glide,
@@ -253,6 +291,7 @@ struct Channel {
     level: f32,
     oversampled: Times4,
     low_cut: Svf,
+    shelves: [Svf; 2],
     octave: Svf,
     curves: [Curve; 2],
     coupling: Svf,
@@ -268,6 +307,7 @@ impl Drive {
             level: 0.0,
             oversampled: Times4::new(sample_rate),
             low_cut: Svf::default(),
+            shelves: Default::default(),
             octave: Svf::default(),
             curves: Default::default(),
             coupling: Svf::default(),
@@ -287,6 +327,9 @@ impl Drive {
             clean: Smooth::new(sample_rate, 20.0),
             mid_pitch: Smooth::new(sample_rate, 20.0),
             mid_db: Smooth::new(sample_rate, 20.0),
+            lows: Smooth::new(sample_rate, 20.0),
+            lift: Smooth::new(sample_rate, 20.0),
+            shelves: Default::default(),
             low_cut: Glide::default(),
             coupling: Glide::default(),
             stage_top: Glide::default(),
@@ -324,7 +367,15 @@ impl Effect for Drive {
         self.clean.set(voicing.clean);
         self.mid_pitch.set(voicing.mid_hz.log2());
         self.mid_db.set(voicing.mid_db + settings.mid_db);
+        self.lows.set(settings.lows_db);
+        self.lift.set(voicing.lift_db);
         let rate = 4.0 * self.sample_rate;
+        let lows_db = self.lows.advance(frames.len());
+        let lift_db = self.lift.advance(frames.len());
+        for (glide, db) in self.shelves.iter_mut().zip([lows_db, lift_db - lows_db]) {
+            let shelf = Coefficients::low_shelf(rate, LOWS_HZ, BUTTERWORTH_Q, db);
+            glide.aim(shelf, frames.len());
+        }
         let tone_hz = self.tone.advance(frames.len()).exp2();
         let low_cut_hz = voicing.low_cut_hz * settings.low_cut_octaves.exp2();
         self.low_cut.aim(Coefficients::high_pass(rate, low_cut_hz, BUTTERWORTH_Q), frames.len());
@@ -341,6 +392,7 @@ impl Effect for Drive {
         let count = self.twins.count(frames, &mut self.channels);
         for frame in frames {
             let low_cut = self.low_cut.next();
+            let [raise, lower] = self.shelves.each_mut().map(Glide::next);
             let coupling = self.coupling.next();
             let stage_top = self.stage_top.next();
             let mid = self.mid_filter.next();
@@ -357,6 +409,7 @@ impl Effect for Drive {
                     level: size,
                     oversampled,
                     low_cut: bass,
+                    shelves,
                     octave,
                     curves,
                     coupling: gap,
@@ -368,7 +421,7 @@ impl Effect for Drive {
                 *size = sample.abs() + (*size - sample.abs()) * self.level_keep;
                 let shift = bias * *size;
                 *sample = oversampled.process(*sample, |dry| {
-                    let mut played = bass.process(&low_cut, dry);
+                    let mut played = shelves[0].process(&raise, bass.process(&low_cut, dry));
                     if voicing.octave > 0.0 {
                         let folded = octave.process(&octave_low_cut, played.abs());
                         played = lerp(played, folded, voicing.octave);
@@ -380,6 +433,7 @@ impl Effect for Drive {
                         wet = curves[1].process(SECOND_STAGE * gap.process(&coupling, wet));
                         wet = tops[1].process(&stage_top, wet);
                     }
+                    let wet = shelves[1].process(&lower, wet);
                     let wet = level * lerp(even * wet, dry, clean);
                     let wet = treble.process(&tone, middle.process(&mid, wet));
                     lerp(dry, offsets.process(&dc, wet), mix)
@@ -402,9 +456,12 @@ impl Effect for Drive {
             &mut self.clean,
             &mut self.mid_pitch,
             &mut self.mid_db,
+            &mut self.lows,
+            &mut self.lift,
         ] {
             smooth.reset();
         }
+        self.shelves.iter_mut().for_each(Glide::reset);
         self.low_cut.reset();
         self.coupling.reset();
         self.stage_top.reset();
@@ -415,6 +472,7 @@ impl Effect for Drive {
             channel.level = 0.0;
             channel.oversampled.reset();
             channel.low_cut = Svf::default();
+            channel.shelves = Default::default();
             channel.octave = Svf::default();
             channel.curves = Default::default();
             channel.coupling = Svf::default();

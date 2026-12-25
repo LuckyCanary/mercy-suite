@@ -67,7 +67,6 @@ faces! {
     Octaver octaver,
     Wah wah,
     Drive drive,
-    Saturation saturation,
     Crusher crusher,
     Amp amp,
     Cabinet cabinet,
@@ -245,19 +244,11 @@ fn drive(p: &DriveParams) -> Face<'_> {
         .knob("Type", &p.kind)
         .knob("Drive", &p.drive)
         .centred_knob("Low cut", &p.low_cut)
+        .centred_knob("Lows", &p.lows)
         .centred_knob("Bias", &p.bias)
         .centred_knob("Mid", &p.mid)
         .knob("Tone", &p.tone)
         .centred_knob("Level", &p.level)
-        .knob("Mix", &p.mix)
-}
-
-fn saturation(p: &SaturationParams) -> Face<'_> {
-    Face::default()
-        .knob("Drive", &p.drive)
-        .centred_knob("Lows", &p.lows)
-        .knob("Even", &p.even)
-        .knob("Tone", &p.tone)
         .knob("Mix", &p.mix)
 }
 

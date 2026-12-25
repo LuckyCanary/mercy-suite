@@ -171,7 +171,7 @@ const MORE: &[(&str, &str, &str)] = &[
     (
         "Drive",
         "Type",
-        "Overdrive and Screamer keep your picking, Distortion and Hard clip flatten it, the fuzzes bury it, Octave and Folder change the note itself.",
+        "Overdrive and Screamer keep your picking, Distortion and Hard clip flatten it, the fuzzes bury it, Octave and Folder change the note itself. Warm, Tape and Tube keep all the lows and only thicken the sound.",
     ),
     (
         "Cabinet",
@@ -381,7 +381,6 @@ const MORE: &[(&str, &str, &str)] = &[
         "Even clipping sounds hollow and hard. Lopsided clipping adds the octave above, which ears take for warmth.",
     ),
     ("", "Lows", "Up thickens the bass with overtones, down keeps it clean under a dirty top."),
-    ("", "Even", "The added octave overtone sounds fuller without sounding dirtier."),
     ("", "Bits", "Around 12 is old-sampler grit, under 6 breaks up into noise."),
     (
         "",
@@ -742,14 +741,18 @@ pub fn of(stage: Stage) -> &'static Help {
             ],
         },
         Stage::Drive => &Help {
-            about: "Overdrive, distortion and fuzz pedals.",
+            about: "Overdrive, distortion and fuzz pedals, and the gentler warmth of tape and tubes.",
             controls: &[
-                ("Type", "The kind of pedal, from smooth overdrive to fuzz and folding."),
+                (
+                    "Type",
+                    "The kind of clipping, from the warmth of tape and tubes to fuzz and folding.",
+                ),
                 ("Drive", "How hard the sound is pushed into clipping."),
                 (
                     "Low cut",
                     "Moves the bass cut before the clipping. Higher is tighter, lower is fuller.",
                 ),
+                ("Lows", "Drives the lows harder or softer than the rest. Their level stays."),
                 (
                     "Bias",
                     "How lopsided the clipping is: even to the left, warmer and more broken to the right.",
@@ -760,15 +763,6 @@ pub fn of(stage: Stage) -> &'static Help {
                 ),
                 ("Tone", "Rounds off the highs after the clipping."),
                 ("Level", "How loud the effect is."),
-            ],
-        },
-        Stage::Saturation => &Help {
-            about: "Warmth and density, like tape or a console pushed a little.",
-            controls: &[
-                ("Drive", "How much warmth and density is added."),
-                ("Lows", "Drives the lows harder or softer than the rest. Their level stays."),
-                ("Even", "Adds even harmonics, as tubes do."),
-                ("Tone", "Rounds off the highs."),
             ],
         },
         Stage::Crusher => &Help {

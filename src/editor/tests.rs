@@ -1779,16 +1779,16 @@ fn draw_pages() {
     window.click(done);
     params.set_copies(0, Vec::new());
     window.select(Stage::Drive);
-    let kind = window.on_card("Overdrive");
+    let kind = window.on_card("Warm");
     window.click(kind);
     window.frame(vec![]);
     save(&mut window, "choices");
     window.click(pos2(5.0, 5.0));
-    let drive = moves(&window, &Link::First(Stage::Saturation), "st_dr").target;
+    let drive = moves(&window, &Link::First(Stage::Crusher), "cr_bt").target;
     params.assign(0, Assignment::new(Source::Envelope, drive.clone(), 0.4));
     params.assign(0, Assignment::new(Source::Lfo1, drive, -0.1));
-    window.select(Stage::Saturation);
-    let knob = window.on_card("Drive") - vec2(0.0, 35.0);
+    window.select(Stage::Crusher);
+    let knob = window.on_card("Bits") - vec2(0.0, 35.0);
     window.right_click(knob);
     save(&mut window, "menu");
     window.click(pos2(5.0, 5.0));
@@ -1808,7 +1808,7 @@ fn draw_pages() {
     save(&mut window, "lesson");
     window.editor.guide.grant(guide::Wish::Explain);
     window.frame(vec![]);
-    let knob = window.on_card("Drive") - vec2(0.0, 35.0);
+    let knob = window.on_card("Bits") - vec2(0.0, 35.0);
     window.click(knob);
     window.frame(vec![]);
     save(&mut window, "explain");
@@ -1870,8 +1870,8 @@ fn a_speaker_file_is_chosen_from_the_list() {
 #[test]
 fn connecting_a_source_takes_clicks_and_drags_on_knobs() {
     let mut window = Window::with_host();
-    window.select(Stage::Saturation);
-    let knob = window.on_card("Drive") - vec2(0.0, 35.0);
+    window.select(Stage::Crusher);
+    let knob = window.on_card("Bits") - vec2(0.0, 35.0);
     window.show(Page::Motion);
     let buttons: Vec<Rect> = window
         .texts()
@@ -1886,29 +1886,29 @@ fn connecting_a_source_takes_clicks_and_drags_on_knobs() {
     assert_eq!(window.editor.page, Page::Chain);
     assert_eq!(window.editor.notes.connecting.get(), Some(Source::Lfo1));
     let params = window.editor.params.clone();
-    let set = params.layers[0].saturation.drive.value();
-    let link = Link::First(Stage::Saturation);
+    let set = params.layers[0].crusher.bits.value();
+    let link = Link::First(Stage::Crusher);
     let pull = |window: &Window, id: &str| moves(window, &link, id).pull(Source::Lfo1);
 
     window.click(knob);
-    assert_eq!(pull(&window, "st_dr"), Some(0.5));
+    assert_eq!(pull(&window, "cr_bt"), Some(0.5));
     window.drag(knob, knob + vec2(0.0, 30.0));
-    let less = pull(&window, "st_dr").unwrap();
+    let less = pull(&window, "cr_bt").unwrap();
     assert!(less < 0.5, "dragged down to {less}");
     window.click(knob);
-    assert_eq!(pull(&window, "st_dr"), None);
-    let on = params.layers[0].saturation.on.value();
-    let name = window.on_card("Saturation");
+    assert_eq!(pull(&window, "cr_bt"), None);
+    let on = params.layers[0].crusher.on.value();
+    let name = window.on_card("Crusher");
     window.click(name);
-    assert_eq!(pull(&window, "st_on"), Some(0.5));
-    assert_eq!(params.layers[0].saturation.on.value(), on, "the switch itself stays");
-    assert_eq!(params.layers[0].saturation.drive.value(), set, "the knob itself stays");
+    assert_eq!(pull(&window, "cr_on"), Some(0.5));
+    assert_eq!(params.layers[0].crusher.on.value(), on, "the switch itself stays");
+    assert_eq!(params.layers[0].crusher.bits.value(), set, "the knob itself stays");
 
     let done = window.centre_of("Done");
     window.click(done);
     assert_eq!(window.editor.notes.connecting.get(), None);
     window.click(name);
-    assert_ne!(params.layers[0].saturation.on.value(), on);
+    assert_ne!(params.layers[0].crusher.on.value(), on);
 }
 
 #[test]

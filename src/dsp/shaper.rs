@@ -3,6 +3,8 @@
 pub enum Shape {
     /// `tanh`, rounding off gradually.
     Soft,
+    /// Bends sooner than `tanh` and flattens later, as tape does.
+    Slow,
     /// Straight up to 1, then flat.
     Hard,
     /// A sine, which turns back down past its peak instead of staying there.
@@ -13,6 +15,7 @@ impl Shape {
     pub fn at(self, x: f64) -> f64 {
         match self {
             Self::Soft => x.tanh(),
+            Self::Slow => x / (1.0 + x * x).sqrt(),
             Self::Hard => x.clamp(-1.0, 1.0),
             Self::Fold => x.sin(),
         }
@@ -21,6 +24,7 @@ impl Shape {
     fn integral(self, x: f64) -> f64 {
         match self {
             Self::Soft => log_cosh(x),
+            Self::Slow => (1.0 + x * x).sqrt() - 1.0,
             Self::Hard if x.abs() <= 1.0 => 0.5 * x * x,
             Self::Hard => x.abs() - 0.5,
             Self::Fold => 1.0 - x.cos(),

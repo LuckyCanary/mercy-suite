@@ -18,8 +18,8 @@ use crate::dsp::{
     HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT,
     LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order,
     PhaserSettings, PitchSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings,
-    RingMode, RotarySettings, STEPS, SaturationSettings, Scale, SequencerSettings, SplitSettings,
-    Stage, SustainerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings, TremoloKind,
+    RingMode, RotarySettings, STEPS, Scale, SequencerSettings, SplitSettings, Stage,
+    SustainerSettings, SwellSettings, SynthFilterSettings, SynthVoiceSettings, TremoloKind,
     TremoloSettings, VocoderSettings, Voice, WahMover, WahSettings, Wave, WidthKind, WidthSettings,
     convolver,
 };
@@ -848,10 +848,10 @@ fn files_key(layer: usize) -> String {
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 29] = [
-    "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at",
-    "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty",
-    "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 30] = [
+    "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn",
+    "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky",
+    "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -968,8 +968,6 @@ pub struct LayerParams {
     pub wah: WahParams,
     #[nested(group = "Drive")]
     pub drive: DriveParams,
-    #[nested(group = "Saturation")]
-    pub saturation: SaturationParams,
     #[nested(group = "Crusher")]
     pub crusher: CrusherParams,
     #[nested(group = "Amp")]
@@ -1052,7 +1050,6 @@ const PLACES: [(&str, &str); Stage::ALL.len()] = [
     ("oc_pl", "Octaver"),
     ("wh_pl", "Wah"),
     ("dr_pl", "Drive"),
-    ("st_pl", "Saturation"),
     ("cr_pl", "Crusher"),
     ("am_pl", "Amp"),
     ("cb_pl", "Cabinet"),
@@ -1311,22 +1308,8 @@ pub struct DriveParams {
     pub bias: FloatParam,
     #[id = "dr_md"]
     pub mid: FloatParam,
-}
-
-#[derive(Params)]
-pub struct SaturationParams {
-    #[id = "st_on"]
-    pub on: BoolParam,
-    #[id = "st_dr"]
-    pub drive: FloatParam,
-    #[id = "st_tn"]
-    pub tone: FloatParam,
-    #[id = "st_mx"]
-    pub mix: FloatParam,
-    #[id = "st_lo"]
+    #[id = "dr_lo"]
     pub lows: FloatParam,
-    #[id = "st_ev"]
-    pub even: FloatParam,
 }
 
 #[derive(Params)]
@@ -1831,6 +1814,12 @@ pub enum DriveType {
     Octave,
     #[id = "fld"]
     Folder,
+    #[id = "wrm"]
+    Warm,
+    #[id = "tap"]
+    Tape,
+    #[id = "tub"]
+    Tube,
 }
 
 impl DriveType {
@@ -1844,6 +1833,9 @@ impl DriveType {
             Self::BigFuzz => DriveKind::BigFuzz,
             Self::Octave => DriveKind::Octave,
             Self::Folder => DriveKind::Folder,
+            Self::Warm => DriveKind::Warm,
+            Self::Tape => DriveKind::Tape,
+            Self::Tube => DriveKind::Tube,
         }
     }
 }
@@ -2612,7 +2604,6 @@ effects! {
     Octaver octaver: OctaverParams,
     Wah wah: WahParams,
     Drive drive: DriveParams,
-    Saturation saturation: SaturationParams,
     Crusher crusher: CrusherParams,
     Amp amp: AmpParams,
     Cabinet cabinet: CabinetParams,
@@ -2692,7 +2683,6 @@ impl LayerParams {
             octaver: OctaverParams::new(prefix),
             wah: WahParams::new(prefix),
             drive: DriveParams::new(prefix),
-            saturation: SaturationParams::new(prefix),
             crusher: CrusherParams::new(prefix),
             amp: AmpParams::new(prefix),
             cabinet: CabinetParams::new(prefix),
@@ -2991,6 +2981,7 @@ impl EffectKnobs for DriveParams {
             low_cut: octaves(&name("Drive Low Cut")),
             bias: percent_between(&name("Drive Bias"), 0.0, -1.0, 1.0),
             mid: decibels(&name("Drive Mid"), 0.0, -12.0, 12.0),
+            lows: decibels(&name("Drive Lows"), 0.0, -18.0, 18.0),
         }
     }
 
@@ -3000,40 +2991,12 @@ impl EffectKnobs for DriveParams {
             DriveSettings {
                 kind: self.kind.value().kind(),
                 drive_db: self.drive.value(),
+                lows_db: self.lows.value(),
                 low_cut_octaves: self.low_cut.value(),
                 bias: self.bias.value(),
                 mid_db: self.mid.value(),
                 tone_hz: self.tone.value(),
                 level_db: self.level.value(),
-                mix: self.mix.value(),
-            },
-        )
-    }
-}
-
-impl EffectKnobs for SaturationParams {
-    type Settings = SaturationSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Saturation"), false),
-            drive: decibels(&name("Saturation Drive"), 9.0, 0.0, 36.0),
-            tone: hertz(&name("Saturation Tone"), 20_000.0, 1_000.0, 20_000.0),
-            mix: percent(&name("Saturation Mix"), 1.0),
-            lows: decibels(&name("Saturation Lows"), 0.0, -18.0, 18.0),
-            even: percent(&name("Saturation Even"), 0.0),
-        }
-    }
-
-    fn settings(&self, _tempo: f32) -> (bool, SaturationSettings) {
-        (
-            self.on.value(),
-            SaturationSettings {
-                drive_db: self.drive.value(),
-                lows_db: self.lows.value(),
-                even: self.even.value(),
-                tone_hz: self.tone.value(),
                 mix: self.mix.value(),
             },
         )

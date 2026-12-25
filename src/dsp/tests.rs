@@ -342,7 +342,7 @@ fn wah_passes_its_band_and_follows_the_playing() {
     assert!(level_at_high(0.5) - level_at_high(0.003) > 12.0, "doesn't open when played harder");
 }
 
-const DRIVES: [DriveKind; 8] = [
+const DRIVES: [DriveKind; 11] = [
     DriveKind::Overdrive,
     DriveKind::Distortion,
     DriveKind::Fuzz,
@@ -351,6 +351,9 @@ const DRIVES: [DriveKind; 8] = [
     DriveKind::BigFuzz,
     DriveKind::Octave,
     DriveKind::Folder,
+    DriveKind::Warm,
+    DriveKind::Tape,
+    DriveKind::Tube,
 ];
 
 /// A drive with its other knobs in the middle.
@@ -358,6 +361,7 @@ fn drive(kind: DriveKind, drive_db: f32) -> DriveSettings {
     DriveSettings {
         kind,
         drive_db,
+        lows_db: 0.0,
         low_cut_octaves: 0.0,
         bias: 0.0,
         mid_db: 0.0,
@@ -366,9 +370,6 @@ fn drive(kind: DriveKind, drive_db: f32) -> DriveSettings {
         mix: 1.0,
     }
 }
-
-const SATURATION: SaturationSettings =
-    SaturationSettings { drive_db: 9.0, lows_db: 0.0, even: 0.0, tone_hz: 20_000.0, mix: 1.0 };
 
 const CRUSHER: CrusherSettings =
     CrusherSettings { bits: 8.0, downsample: 1.0, follow: 0.0, tone_hz: 20_000.0, mix: 1.0 };
@@ -1507,9 +1508,9 @@ fn trims_change_the_level_in_and_out() {
 }
 
 #[test]
-fn saturation_adds_harmonics_but_no_aliasing() {
-    let mut settings = all_off();
-    settings.layers[0].saturation = (true, SaturationSettings { drive_db: 30.0, ..SATURATION });
+fn warm_drive_adds_harmonics_but_no_aliasing() {
+    let mut settings =
+        with_drive(DriveSettings { tone_hz: 12_000.0, ..drive(DriveKind::Warm, 30.0) });
     let output = run(&settings, sine(7_000.0, 1.0));
     let fundamental = tone_db(&output, 7_000.0);
     // The fifth harmonic, 35 kHz, would fold back to 13 kHz. The seventh, 49 kHz, to 1 kHz.
@@ -1520,7 +1521,7 @@ fn saturation_adds_harmonics_but_no_aliasing() {
     let low = run(&settings, sine(500.0, 1.0));
     assert!(tone_db(&low, 1_500.0) - tone_db(&low, 500.0) > -15.0, "no third harmonic");
 
-    settings.layers[0].saturation.1.mix = 0.0;
+    settings.layers[0].drive.1.mix = 0.0;
     for hz in [50.0, 1_000.0, 19_500.0] {
         assert_near(tone_db(&run(&settings, sine(hz, 1.0)), hz), 0.0, 0.1, "dry path");
     }
@@ -2265,7 +2266,6 @@ fn everything_on() -> Settings {
     s.layers[0].compressor.0 = true;
     s.layers[0].wah.0 = true;
     s.layers[0].drive.0 = true;
-    s.layers[0].saturation.0 = true;
     s.layers[0].crusher.0 = true;
     s.layers[0].pitch.0 = true;
     s.layers[0].sequencer.0 = true;
@@ -3152,8 +3152,8 @@ fn reordering_only_interrupts_what_has_to_move() {
     assert_eq!(moved(&order_with(Stage::Reverb, 0), &settings), [Stage::Reverb]);
     // The drive plays, so whatever it changes places with moves around it instead.
     let mut swapped = Stage::ALL;
-    swapped.swap(Stage::Drive as usize, Stage::Saturation as usize);
-    assert_eq!(moved(&swapped, &settings), [Stage::Saturation]);
+    swapped.swap(Stage::Drive as usize, Stage::Crusher as usize);
+    assert_eq!(moved(&swapped, &settings), [Stage::Crusher]);
 }
 
 fn plain_layer() -> LayerSettings {
@@ -3321,12 +3321,6 @@ fn with_drive(settings: DriveSettings) -> Settings {
     all
 }
 
-fn with_saturation(settings: SaturationSettings) -> Settings {
-    let mut all = all_off();
-    all.layers[0].saturation = (true, settings);
-    all
-}
-
 /// Plays takes (see `preset_report`) through every drive at three settings and every
 /// acoustic guitar. Prints how much louder
 /// each makes them to the ear, which the trims in its voicings keep alike, then how far its lows,
@@ -3383,6 +3377,9 @@ fn drive_types_differ_as_promised() {
     let [.., soft, _] = harmonics(&with_drive(drive(DriveKind::Screamer, 13.5)), 0.15);
     let [.., hard, _] = harmonics(&with_drive(drive(DriveKind::Hard, 10.0)), 0.15);
     assert!(hard > soft, "fifth harmonic at {hard} dB hard, {soft} dB soft");
+    let [even, ..] = harmonics(&with_drive(drive(DriveKind::Warm, 18.0)), 0.15);
+    let [warm, ..] = harmonics(&with_drive(drive(DriveKind::Tube, 18.0)), 0.15);
+    assert!(even < -60.0 && warm > -25.0, "second harmonic at {even} and {warm} dB");
     // Folding keeps changing with the level, where clipping has long settled.
     let folded = |level| harmonics(&with_drive(drive(DriveKind::Folder, 34.0)), level)[1];
     assert!((folded(0.05) - folded(0.1)).abs() > 3.0, "{} and {}", folded(0.05), folded(0.1));
@@ -3404,7 +3401,7 @@ fn drive_types_stay_clear_of_aliasing() {
 
 #[test]
 fn drive_knobs_shape_the_clipping() {
-    for kind in [DriveKind::Overdrive, DriveKind::Distortion, DriveKind::Hard] {
+    for kind in [DriveKind::Overdrive, DriveKind::Distortion, DriveKind::Hard, DriveKind::Warm] {
         let second =
             |bias| harmonics(&with_drive(DriveSettings { bias, ..drive(kind, 24.0) }), 0.15)[0];
         assert!(second(-1.0) < -40.0, "{}: {} dB when even", kind as u8, second(-1.0));
@@ -3580,16 +3577,23 @@ fn drive_types_have_their_own_tone() {
     // The bass cut before its clipping would leave 28 dB less, but some passes beside it.
     let bass = level(DriveKind::Screamer, 60.0, 0.0) - level(DriveKind::Screamer, 720.0, 0.0);
     assert!((-20.0..-8.0).contains(&bass), "bass at {bass} dB");
+    // The gentle ones keep the whole range, and tape bends it.
+    let against_mids = |kind, hz| level(kind, hz, 0.0) - level(kind, 1_000.0, 0.0);
+    assert_near(against_mids(DriveKind::Warm, 80.0), 0.0, 0.3, "lows of Warm");
+    assert_near(against_mids(DriveKind::Tube, 80.0), 0.0, 0.3, "lows of Tube");
+    assert!(against_mids(DriveKind::Tape, 80.0) > 1.5, "no lift in the lows of Tape");
+    let highs = |kind| {
+        let settings = DriveSettings { tone_hz: 12_000.0, ..drive(kind, 0.0) };
+        let input = sine(7_500.0, 1.0).iter().map(|x| x * 0.005).collect();
+        tone_db(&run(&with_drive(settings), input), 7_500.0)
+    };
+    assert!(highs(DriveKind::Tape) < highs(DriveKind::Warm) - 2.0, "highs of Tape not rounded");
 }
 
 #[test]
-fn saturation_knobs_add_even_harmonics_and_drive_the_lows() {
-    let base = SaturationSettings { drive_db: 18.0, ..SATURATION };
-    let even = |even| harmonics(&with_saturation(SaturationSettings { even, ..base }), 0.3)[0];
-    assert!(even(0.0) < -60.0 && even(1.0) > -20.0, "{} and {} dB", even(0.0), even(1.0));
-
+fn the_lows_of_a_drive_can_be_driven_on_their_own() {
     let measure = |lows_db, level: f32| {
-        let settings = with_saturation(SaturationSettings { lows_db, ..base });
+        let settings = with_drive(DriveSettings { lows_db, ..drive(DriveKind::Warm, 18.0) });
         let output = run(&settings, sine(60.0, 1.0).iter().map(|x| x * level).collect());
         [tone_db(&output, 60.0), tone_db(&output, 180.0)]
     };
@@ -4396,7 +4400,8 @@ fn clipping_effects_sound_the_same_in_mono_and_stereo() {
     let mut cases = [all_off(), all_off(), all_off()];
     cases[0].layers[0].amp = amp(AmpKind::HighGain, 24.0, 6.0);
     cases[1].layers[0].drive = (true, drive(DriveKind::Fuzz, 24.0));
-    cases[2].layers[0].saturation = (true, SATURATION);
+    cases[2].layers[0].drive =
+        (true, DriveSettings { lows_db: 6.0, ..drive(DriveKind::Tape, 18.0) });
     for (index, settings) in cases.iter().enumerate() {
         let [_, played] = run_stereo(settings, guitar.clone(), right.clone());
         // Beside silence both channels are always worked out.

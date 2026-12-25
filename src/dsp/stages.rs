@@ -19,7 +19,6 @@ use super::pitch::{Autotune, PitchShifter};
 use super::reverb::Reverb;
 use super::ring_mod::RingMod;
 use super::rotary::Rotary;
-use super::saturation::Saturation;
 use super::sequencer::Sequencer;
 use super::slot::{AnySlot, Effect, Slot, mix_of};
 use super::split::{Return, Split};
@@ -201,7 +200,6 @@ stages! {
     Octaver octaver: Octaver,
     Wah wah: Wah,
     Drive drive: Drive,
-    Saturation saturation: Saturation,
     Crusher crusher: Crusher,
     Amp amp: Amp,
     Cabinet cabinet: Cabinet,

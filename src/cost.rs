@@ -16,7 +16,7 @@ pub fn of_stage(stage: Stage) -> f32 {
     match stage {
         Stage::Amp => 7.2,
         Stage::Acoustic => 4.0,
-        Stage::Drive | Stage::Saturation => 3.0,
+        Stage::Drive => 3.0,
         Stage::Pitch | Stage::Vocoder | Stage::Reverb => 2.2,
         Stage::Sequencer | Stage::SynthVoice => 1.8,
         Stage::Octaver | Stage::Sustainer | Stage::Autotune => 1.3,
