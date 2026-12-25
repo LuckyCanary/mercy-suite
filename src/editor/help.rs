@@ -241,6 +241,11 @@ const MORE: &[(&str, &str, &str)] = &[
         "Three, five or seven run against the beat and come around differently each bar.",
     ),
     (
+        "Amp",
+        "Bright",
+        "Like the bright switch of old amps, it keeps soft playing clear at low gain, and the sound doesn't get fizzy when you turn the gain up.",
+    ),
+    (
         "Trigger",
         "Level",
         "Set it between your soft and your hard playing. The bar on the right shows where you are now.",
@@ -326,7 +331,7 @@ const MORE: &[(&str, &str, &str)] = &[
     (
         "Amp",
         "Type",
-        "Clean stays clear longest. Crunch follows your picking. High gain is dirty throughout. Bass keeps the deep notes whole.",
+        "Clean stays clear longest. Crunch follows your picking. High gain is dirty throughout. Bass keeps the deep notes whole. Chime rings and breaks up early, for jangle and ambient. Modern is tight and dry, for low tunings.",
     ),
     (
         "Cabinet",
@@ -979,6 +984,10 @@ pub fn of(stage: Stage) -> &'static Help {
             controls: &[
                 ("Type", "The kind of amp."),
                 ("Gain", "Drives the preamp: the amount of distortion."),
+                (
+                    "Bright",
+                    "Lets highs past the gain, for sparkle. It does less the higher Gain is.",
+                ),
                 (
                     "Low cut",
                     "Moves the bass cut before the preamp. Higher is tighter, lower is fuller.",

@@ -32,6 +32,11 @@ const CAPTURE_MID_HZ: f32 = 650.0;
 /// Takes out the offset a capture may add, far below anything it plays.
 pub const OFFSET_HZ: f32 = 5.0;
 const MOST_STAGES: usize = 3;
+/// The bright switch of real amps lets highs past the gain knob, so it does the more the lower that
+/// is, and nothing all the way up.
+const BRIGHT_HZ: f32 = 1_600.0;
+const MOST_BRIGHT_DB: f32 = 12.0;
+const HIGHEST_GAIN_DB: f32 = 40.0;
 /// How low one half clips with Bias all the way up.
 const MOST_LOPSIDED: f32 = 0.25;
 
@@ -45,6 +50,10 @@ pub enum AmpKind {
     HighGain,
     /// Keeps the lowest notes whole, and growls when pushed.
     Bass,
+    /// Bright, and gives way early and softly.
+    Chime,
+    /// Drier and tighter than the high gain, with the low mids carved out.
+    Modern,
 }
 
 #[derive(Clone)]
@@ -56,6 +65,8 @@ pub struct AmpSettings {
     /// From -1, both halves of the wave clipped alike, over 0, as the kind has it, to 1, as
     /// lopsided as it gets.
     pub bias: f32,
+    /// How much of the highs goes past the gain, from 0 to 1.
+    pub bright: f32,
     pub bass_db: f32,
     pub mid_db: f32,
     pub treble_db: f32,
@@ -158,6 +169,35 @@ impl AmpKind {
                 stage_top_hz: 9_000.0,
                 resonance: [60.0, 2.0],
                 lift_db: 1.0,
+            },
+            // Set by ear from how such amps are described, and by `drive_report`, not measured.
+            Self::Chime => Voicing {
+                gain: 0.5,
+                stage_gains: &[1.6],
+                lopsided: 0.8,
+                low_cut_hz: 150.0,
+                high_cut_hz: 12_000.0,
+                mid_hz: 1_100.0,
+                mid_db: 1.0,
+                sag: 0.45,
+                coupling_hz: 40.0,
+                stage_top_hz: 13_000.0,
+                resonance: [100.0, 1.5],
+                lift_db: 7.5,
+            },
+            Self::Modern => Voicing {
+                gain: 3.5,
+                stage_gains: &[5.0, 3.0],
+                lopsided: 0.85,
+                low_cut_hz: 220.0,
+                high_cut_hz: 7_500.0,
+                mid_hz: 450.0,
+                mid_db: -4.0,
+                sag: 0.05,
+                coupling_hz: 90.0,
+                stage_top_hz: 9_000.0,
+                resonance: [85.0, 5.0],
+                lift_db: 4.0,
             },
         }
     }
@@ -358,8 +398,10 @@ struct TubeAmp {
     tone: [Smooth; 3],
     /// The speaker's resonance and the highs after the power stage, in dB.
     speaker: [Smooth; 2],
-    /// Low cut, high cut, bass, mid, treble, resonance and presence.
-    filters: [Glide; 7],
+    /// In dB.
+    bright: Smooth,
+    /// Low cut, high cut, bass, mid, treble, resonance, presence and bright.
+    filters: [Glide; 8],
     /// Between stages: the bass cut and the loss of highs.
     between: [Glide; 2],
     shift: Smooth,
@@ -374,7 +416,7 @@ struct Channel {
     oversampled: Times4,
     /// The average size of what goes into the first stage, which sets its shift.
     size: f32,
-    filters: [Svf; 7],
+    filters: [Svf; 8],
     stages: [Curve; MOST_STAGES],
     between: [[Svf; 2]; MOST_STAGES],
     power: Curve,
@@ -410,6 +452,7 @@ impl TubeAmp {
             tone: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
             filters: Default::default(),
             speaker: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
+            bright: Smooth::new(sample_rate, 20.0),
             between: Default::default(),
             shift: Smooth::new(sample_rate, 20.0),
             shift_keep: keep(rate, SHIFT_MS),
@@ -446,6 +489,9 @@ impl TubeAmp {
             smooth.set(db);
         }
         let [resonance, lift] = self.speaker.each_mut().map(|smooth| smooth.advance(frames.len()));
+        let past = 1.0 - (settings.gain_db / HIGHEST_GAIN_DB).clamp(0.0, 1.0);
+        self.bright.set(MOST_BRIGHT_DB * settings.bright * past);
+        let bright = self.bright.advance(frames.len());
         let rate = 4.0 * self.sample_rate;
         let targets = [
             Coefficients::high_pass(
@@ -459,6 +505,7 @@ impl TubeAmp {
             Coefficients::high_shelf(rate, TREBLE_HZ, BUTTERWORTH_Q, treble),
             Coefficients::bell(rate, resonance_hz, 1.2, resonance),
             Coefficients::high_shelf(rate, PRESENCE_HZ, BUTTERWORTH_Q, lift),
+            Coefficients::high_shelf(rate, BRIGHT_HZ, 0.5, bright),
         ];
         for (glide, target) in self.filters.iter_mut().zip(targets) {
             glide.aim(target, frames.len());
@@ -474,7 +521,7 @@ impl TubeAmp {
 
         let count = self.twins.count(frames, &mut self.channels);
         for frame in frames {
-            let [low_cut, high_cut, bass, mid, treble, resonance, lift] =
+            let [low_cut, high_cut, bass, mid, treble, resonance, lift, brightened] =
                 self.filters.each_mut().map(Glide::next);
             let between = self.between.each_mut().map(Glide::next);
             let shift = self.shift.next();
@@ -488,7 +535,10 @@ impl TubeAmp {
                 let Channel { size, oversampled, filters, stages, between: gaps, power, load } =
                     channel;
                 *sample = oversampled.process(*sample, |dry| {
-                    let input = gain * filters[0].process(&low_cut, dry);
+                    let mut input = gain * filters[0].process(&low_cut, dry);
+                    if bright > 0.0 {
+                        input = filters[7].process(&brightened, input);
+                    }
                     *size = input.abs() + (*size - input.abs()) * shift_keep;
                     let pass = |gap: &mut [Svf; 2], sound: f32| {
                         let tight = gap[0].process(&between[0], sound);
@@ -533,6 +583,7 @@ impl TubeAmp {
         ] {
             smooth.reset();
         }
+        self.bright.reset();
         self.tone.iter_mut().chain(&mut self.speaker).for_each(Smooth::reset);
         self.filters.iter_mut().chain(&mut self.between).for_each(Glide::reset);
         self.twins.reset();

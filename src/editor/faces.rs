@@ -289,6 +289,7 @@ fn amp(p: &AmpParams) -> Face<'_> {
     let face = Face::default()
         .knob("Type", &p.kind)
         .knob("Gain", &p.gain)
+        .knob("Bright", &p.bright)
         .centred_knob("Low cut", &p.low_cut)
         .centred_knob("Bias", &p.bias)
         .centred_knob("Bass", &p.bass)
@@ -301,7 +302,7 @@ fn amp(p: &AmpParams) -> Face<'_> {
         .knob("Mix", &p.mix);
     // A capture has the rest of the real amp built in.
     let idle = if p.capture.file.is_ready() {
-        vec!["Type", "Low cut", "Bias", "Presence", "Master", "Sag"]
+        vec!["Type", "Bright", "Low cut", "Bias", "Presence", "Master", "Sag"]
     } else {
         Vec::new()
     };

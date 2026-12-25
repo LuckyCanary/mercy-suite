@@ -1584,6 +1584,7 @@ fn amp(kind: AmpKind, gain_db: f32, master_db: f32) -> (bool, AmpSettings) {
         presence_db: 0.0,
         master_db,
         sag: 1.0,
+        bright: 0.0,
         level_db: 0.0,
         mix: 1.0,
         capture: Default::default(),
@@ -1591,7 +1592,32 @@ fn amp(kind: AmpKind, gain_db: f32, master_db: f32) -> (bool, AmpSettings) {
     (true, settings)
 }
 
-const AMPS: [AmpKind; 4] = [AmpKind::Clean, AmpKind::Crunch, AmpKind::HighGain, AmpKind::Bass];
+#[test]
+fn the_bright_switch_matters_less_the_higher_the_gain() {
+    // Far too quiet to clip.
+    let lifted = |gain_db, hz: f32| {
+        let level = |bright| {
+            let mut settings = all_off();
+            settings.layers[0].amp = amp(AmpKind::Clean, gain_db, 0.0);
+            settings.layers[0].amp.1.bright = bright;
+            tone_db(&run(&settings, quietly(1e-4, sine(hz, 1.0))), hz)
+        };
+        level(1.0) - level(0.0)
+    };
+    assert_near(lifted(0.0, 6_000.0), 12.0, 1.0, "highs at low gain");
+    assert_near(lifted(20.0, 6_000.0), 6.0, 1.0, "highs halfway");
+    assert_near(lifted(40.0, 6_000.0), 0.0, 0.1, "highs at full gain");
+    assert!(lifted(0.0, 200.0) < 1.0, "lows");
+}
+
+const AMPS: [AmpKind; 6] = [
+    AmpKind::Clean,
+    AmpKind::Crunch,
+    AmpKind::HighGain,
+    AmpKind::Bass,
+    AmpKind::Chime,
+    AmpKind::Modern,
+];
 
 #[test]
 fn amp_keeps_its_loudness_and_follows_dying_notes() {
@@ -1627,7 +1653,7 @@ fn amps_break_up_in_order_and_with_the_playing() {
             (2..8).map(|n| 10f32.powf(tone_db(&output, 220.0 * n as f32) / 10.0)).sum();
         10.0 * harmonics.log10() - tone_db(&output, 220.0)
     };
-    let [clean, crunch, high_gain, _] = AMPS.map(|kind| dirt(kind, 0.15));
+    let [clean, crunch, high_gain, ..] = AMPS.map(|kind| dirt(kind, 0.15));
     assert!(clean < -20.0, "clean at {clean} dB");
     assert!(crunch > clean + 6.0, "crunch at {crunch} dB, clean at {clean} dB");
     assert!(high_gain > crunch, "high gain at {high_gain} dB, crunch at {crunch} dB");
@@ -4263,10 +4289,19 @@ fn drive_report() {
         [8.0, 18.0, 28.0]
             .map(|db| (format!("{:>4} {db:>5}", *kind as u8), with_drive(drive(*kind, db))))
     });
+    let amps = AMPS.iter().flat_map(|kind| {
+        [8.0, 18.0, 28.0].map(|db| {
+            let mut settings = all_off();
+            settings.layers[0].amp = amp(*kind, db, 6.0);
+            (format!("amp {} {db:>5}", *kind as u8), settings)
+        })
+    });
     let guitars =
         ACOUSTICS.map(|kind| (format!("acoustic {}", kind as u8), acoustic(kind, |_| ())));
-    for (name, settings) in
-        std::iter::once(("untreated".to_owned(), all_off())).chain(drives).chain(guitars)
+    for (name, settings) in std::iter::once(("untreated".to_owned(), all_off()))
+        .chain(drives)
+        .chain(guitars)
+        .chain(amps)
     {
         let mut sums = [0.0; 4];
         for take in &takes {
