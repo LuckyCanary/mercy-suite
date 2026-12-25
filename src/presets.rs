@@ -1908,6 +1908,18 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
     (Stage::RingMod, "High", &[("rm_fq", 640.0), ("rm_mx", 0.5)]),
     (Stage::RingMod, "Slow Shift", &[("rm_md", 1.0), ("rm_fq", 2.0), ("rm_mx", 0.5)]),
     (Stage::RingMod, "Robot", &[("rm_fq", 55.0)]),
+    (Stage::RingMod, "Bells in Tune", &[("rm_nt", 1.0), ("rm_iv", 19.0), ("rm_mx", 0.5)]),
+    (Stage::RingMod, "Hollow Octave", &[("rm_nt", 1.0), ("rm_iv", 12.0), ("rm_mx", 0.8)]),
+    (
+        Stage::RingMod,
+        "Endless Rise",
+        &[("rm_md", 1.0), ("rm_fq", 1.0), ("rm_fb", 0.7), ("rm_mx", 0.5)],
+    ),
+    (
+        Stage::RingMod,
+        "Spiral Down",
+        &[("rm_md", 2.0), ("rm_fq", 25.0), ("rm_fb", 0.85), ("rm_mx", 0.45)],
+    ),
     (Stage::Modulator, "Light Chorus", &[("ch_dp", 0.25)]),
     (Stage::Modulator, "Medium Chorus", &[("ch_dp", 0.5)]),
     (Stage::Modulator, "Heavy Chorus", &[("ch_dp", 0.75)]),

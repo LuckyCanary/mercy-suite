@@ -188,6 +188,21 @@ const MORE: &[(&str, &str, &str)] = &[
         "Off sounds more like the machines of the seventies. On also needs more processor.",
     ),
     (
+        "Ring Mod",
+        "Follow note",
+        "Without it each note clashes with the tone in another way. Play single notes; over a chord the last note stays.",
+    ),
+    (
+        "Ring Mod",
+        "Interval",
+        "Whole octaves sound clean, a fifth is a hollow bell, and a semitone off is harsh on every note alike.",
+    ),
+    (
+        "Ring Mod",
+        "Feedback",
+        "Shift Up by half a hertz to two, with this at 70% and Mix at 50%, is the endlessly rising flanger.",
+    ),
+    (
         "Trigger",
         "Level",
         "Set it between your soft and your hard playing. The bar on the right shows where you are now.",
@@ -1048,6 +1063,12 @@ pub fn of(stage: Stage) -> &'static Help {
             about: "Bells and robots from a tone multiplied with the guitar, or a shift in hertz.",
             controls: &[
                 ("Mode", "Ring multiplies by a tone. Shift moves all frequencies up or down."),
+                ("Follow note", "The tone follows the note you play, so every note rings in tune."),
+                ("Interval", "How far the tone is above or below the note you play."),
+                (
+                    "Feedback",
+                    "Sends the result through again. With a slow shift it rises without end.",
+                ),
                 (
                     "Frequency",
                     "The tone, or how far to shift. A few hertz half mixed in make an endless phaser.",

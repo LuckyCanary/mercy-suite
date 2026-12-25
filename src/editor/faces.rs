@@ -379,7 +379,13 @@ fn vocoder(p: &VocoderParams) -> Face<'_> {
 }
 
 fn ring_mod(p: &RingModParams) -> Face<'_> {
-    Face::default().knob("Mode", &p.mode).knob("Frequency", &p.frequency).knob("Mix", &p.mix)
+    let face = Face::default().chip("Follow note", &p.follow).knob("Mode", &p.mode);
+    let face = if p.follow.value() {
+        face.centred_knob("Interval", &p.interval)
+    } else {
+        face.knob("Frequency", &p.frequency)
+    };
+    face.knob("Feedback", &p.feedback).knob("Mix", &p.mix)
 }
 
 fn modulator(p: &ModulatorParams) -> Face<'_> {

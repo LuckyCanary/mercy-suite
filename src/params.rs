@@ -853,15 +853,15 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 72] = [
-    "vc_fb", "vc_cl", "vc_fm", "ps_p1", "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar",
-    "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk",
-    "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc",
-    "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv",
-    "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn",
-    "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl",
-    "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd",
-    "sv_dy",
+const LATER: [&str; 75] = [
+    "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl", "vc_fm", "ps_p1", "ps_p2", "ps_p3", "ps_ls",
+    "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb",
+    "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2",
+    "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs",
+    "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm",
+    "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk",
+    "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_",
+    "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1544,6 +1544,12 @@ pub struct RingModParams {
     pub on: BoolParam,
     #[id = "rm_md"]
     pub mode: EnumParam<RingModeParam>,
+    #[id = "rm_nt"]
+    pub follow: BoolParam,
+    #[id = "rm_iv"]
+    pub interval: FloatParam,
+    #[id = "rm_fb"]
+    pub feedback: FloatParam,
     #[id = "rm_fq"]
     pub frequency: FloatParam,
     #[id = "rm_mx"]
@@ -3499,6 +3505,9 @@ impl EffectKnobs for RingModParams {
             on: switch(&name("Ring Mod"), false),
             mode: EnumParam::new(name("Ring Mod Mode"), RingModeParam::Ring),
             frequency: hertz(&name("Ring Mod Frequency"), 220.0, 1.0, 3_000.0),
+            follow: BoolParam::new(name("Ring Mod Follow"), false),
+            interval: semitones(&name("Ring Mod Interval"), 12.0),
+            feedback: percent_between(&name("Ring Mod Feedback"), 0.0, 0.0, 0.95),
             mix: percent(&name("Ring Mod Mix"), 1.0),
         }
     }
@@ -3508,6 +3517,8 @@ impl EffectKnobs for RingModParams {
             self.on.value(),
             RingModSettings {
                 mode: self.mode.value().mode(),
+                interval: self.follow.value().then(|| self.interval.value()),
+                feedback: self.feedback.value(),
                 hz: self.frequency.value(),
                 mix: self.mix.value(),
             },

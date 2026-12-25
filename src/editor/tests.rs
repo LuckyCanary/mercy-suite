@@ -1065,6 +1065,8 @@ fn every_effect_is_in_one_group_with_all_its_settings() {
             Stage::Modulator => 10,
             // What only the envelope or only Manual uses, and the wave on top of those.
             Stage::Wah => 7,
+            // The interval, while it doesn't follow the note.
+            Stage::RingMod => 1,
             // The levels and the tone of the octaves.
             Stage::Pitch => 4,
             _ => 0,

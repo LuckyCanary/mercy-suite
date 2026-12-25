@@ -1043,11 +1043,46 @@ fn analog_octaves_divide_the_note_by_two_and_four() {
     assert!(power_db(&run(&settings, hiss)) < -90.0, "buzzes on noise");
 }
 
+const RING_MOD: RingModSettings =
+    RingModSettings { mode: RingMode::Ring, hz: 100.0, interval: None, feedback: 0.0, mix: 1.0 };
+
+#[test]
+fn ring_mod_follows_the_note() {
+    let mut settings = all_off();
+    // Multiplied by its own frequency, a tone becomes the octave above, whatever the note.
+    settings.layers[0].ring_mod = (true, RingModSettings { interval: Some(0.0), ..RING_MOD });
+    for hz in [110.0, 164.8, 440.0] {
+        let input: Vec<f32> = sine(hz, 1.5).iter().map(|x| 0.5 * x).collect();
+        let output = run(&settings, input);
+        assert_near(tone_db(&output, 2.0 * hz), -12.0, 1.0, &format!("octave of {hz} Hz"));
+        assert!(tone_db(&output, hz) < -40.0, "{hz} Hz itself");
+    }
+    // By an octave more it becomes a hollow sound of the odd harmonics.
+    settings.layers[0].ring_mod.1.interval = Some(12.0);
+    let input: Vec<f32> = sine(220.0, 1.5).iter().map(|x| 0.5 * x).collect();
+    let output = run(&settings, input);
+    assert_near(tone_db(&output, 220.0), -12.0, 1.0, "difference");
+    assert_near(tone_db(&output, 660.0), -12.0, 1.0, "sum");
+}
+
+#[test]
+fn shifter_feedback_climbs_and_stays_bounded() {
+    let mut settings = all_off();
+    settings.layers[0].ring_mod =
+        (true, RingModSettings { mode: RingMode::ShiftUp, feedback: 0.95, ..RING_MOD });
+    let output = run(&settings, sine(440.0, 3.0).iter().map(|x| 0.3 * x).collect());
+    for step in 1..=5 {
+        let level = tone_db(&output, 440.0 + 100.0 * step as f32);
+        assert!(level > -20.0, "step {step} at {level} dB");
+    }
+    let peak = output.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    assert!(peak < 6.0, "peaks at {peak}");
+}
+
 #[test]
 fn ring_mod_makes_sum_and_difference_and_the_shifter_moves_by_hertz() {
     let mut settings = all_off();
-    settings.layers[0].ring_mod =
-        (true, RingModSettings { mode: RingMode::Ring, hz: 100.0, mix: 1.0 });
+    settings.layers[0].ring_mod = (true, RING_MOD);
     let input: Vec<f32> = sine(440.0, 1.5).iter().map(|x| 0.5 * x).collect();
     let output = run(&settings, input.clone());
     assert!(tone_db(&output, 340.0) > tone_db(&output, 440.0) + 30.0, "difference");
