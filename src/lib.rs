@@ -240,6 +240,12 @@ impl Plugin for Eightfold {
 }
 
 impl Eightfold {
+    /// What brings the instrument to the level that notes are judged by.
+    fn input_gain(&self) -> f32 {
+        let trim = &self.params.trim;
+        dsp::db_to_gain(trim.input.value() + trim.gain.value())
+    }
+
     /// The tempo of the playing, if it is to be followed and there is one yet.
     fn listen_for_tempo(&mut self, buffer: &mut Buffer, hint: f32) -> Option<f32> {
         if !self.params.tempo.follow.value() {
@@ -251,12 +257,13 @@ impl Eightfold {
         }
         self.is_following = true;
         let [left, right] = buffer.as_slice() else { return None };
+        let gain = self.input_gain();
         let mut found = None;
         for (left, right) in left.chunks(TEMPO_BLOCK).zip(right.chunks(TEMPO_BLOCK)) {
             // The host only fills the first channel for a mono track.
             let mono = left.iter().zip(right).map(|(left, right)| match self.mono_input {
-                true => *left,
-                false => 0.5 * (left + right),
+                true => gain * left,
+                false => 0.5 * gain * (left + right),
             });
             found = self.tempo.listen(mono, hint);
         }
