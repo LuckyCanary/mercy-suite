@@ -369,6 +369,9 @@ fn swell(p: &SwellParams) -> Face<'_> {
 
 fn vocoder(p: &VocoderParams) -> Face<'_> {
     Face::default()
+        .chip("32 bands", &p.fine)
+        .knob("Clarity", &p.clarity)
+        .centred_knob("Formant", &p.formant)
         .knob("Response", &p.response)
         .knob("Hiss", &p.hiss)
         .knob("Gate", &p.gate)

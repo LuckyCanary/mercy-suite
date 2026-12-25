@@ -173,6 +173,21 @@ const MORE: &[(&str, &str, &str)] = &[
         "At 0 the voices move exactly with you and melt into one thick note. A third of the way sounds like a tight band, all the way up like a loose choir.",
     ),
     (
+        "Vocoder",
+        "Clarity",
+        "Clips the guitar inside the vocoder, so there is sound for the words to shape even with a dark pickup, and plays s, t and k as noise. Start halfway.",
+    ),
+    (
+        "Vocoder",
+        "Formant",
+        "Two or three semitones already change who seems to be talking. All the way up is a cartoon.",
+    ),
+    (
+        "Vocoder",
+        "32 bands",
+        "Off sounds more like the machines of the seventies. On also needs more processor.",
+    ),
+    (
         "Trigger",
         "Level",
         "Set it between your soft and your hard playing. The bar on the right shows where you are now.",
@@ -1020,6 +1035,12 @@ pub fn of(stage: Stage) -> &'static Help {
             controls: &[
                 ("Response", "How fast it follows the voice. Short is clearer, long is smoother."),
                 ("Hiss", "Adds the s and t sounds of the voice."),
+                (
+                    "Clarity",
+                    "Makes words easier to understand, with a brighter, more synthetic guitar.",
+                ),
+                ("Formant", "Moves the vowels: up sounds small, down sounds big. The notes stay."),
+                ("32 bands", "Splits the sound twice as finely, for clearer vowels."),
                 ("Gate", "Shuts out breathing and room noise quieter than this."),
             ],
         },

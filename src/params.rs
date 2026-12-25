@@ -853,14 +853,15 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 69] = [
-    "ps_p1", "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy", "ch_dv",
-    "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr", "ch_ds",
-    "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2",
-    "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo",
-    "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at",
-    "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty",
-    "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 72] = [
+    "vc_fb", "vc_cl", "vc_fm", "ps_p1", "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar",
+    "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk",
+    "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc",
+    "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv",
+    "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn",
+    "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl",
+    "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd",
+    "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -1523,6 +1524,12 @@ pub struct VocoderParams {
     pub on: BoolParam,
     #[id = "vc_rs"]
     pub response: FloatParam,
+    #[id = "vc_fb"]
+    pub fine: BoolParam,
+    #[id = "vc_cl"]
+    pub clarity: FloatParam,
+    #[id = "vc_fm"]
+    pub formant: FloatParam,
     #[id = "vc_hs"]
     pub hiss: FloatParam,
     #[id = "vc_gt"]
@@ -3452,6 +3459,15 @@ impl EffectKnobs for VocoderParams {
         Self {
             on: switch(&name("Vocoder"), false),
             response: milliseconds(&name("Vocoder Response"), 10.0, 2.0, 100.0),
+            fine: BoolParam::new(name("Vocoder Fine Bands"), false),
+            clarity: percent(&name("Vocoder Clarity"), 0.0),
+            formant: FloatParam::new(
+                name("Vocoder Formant"),
+                0.0,
+                FloatRange::Linear { min: -12.0, max: 12.0 },
+            )
+            .with_unit(" st")
+            .with_value_to_string(formatters::v2s_f32_rounded(1)),
             hiss: percent(&name("Vocoder Hiss"), 0.3),
             gate: decibels(&name("Vocoder Gate"), -45.0, -80.0, -20.0),
             mix: percent(&name("Vocoder Mix"), 1.0),
@@ -3463,6 +3479,9 @@ impl EffectKnobs for VocoderParams {
             self.on.value(),
             VocoderSettings {
                 response_ms: self.response.value(),
+                fine: self.fine.value(),
+                clarity: self.clarity.value(),
+                formant: self.formant.value(),
                 hiss: self.hiss.value(),
                 gate_db: self.gate.value(),
                 mix: self.mix.value(),

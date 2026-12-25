@@ -1900,6 +1900,8 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
     (Stage::Vocoder, "Medium", &[("vc_rs", 14.0)]),
     (Stage::Vocoder, "Smooth Robot", &[("vc_rs", 43.0)]),
     (Stage::Vocoder, "More Consonants", &[("vc_rs", 5.0), ("vc_hs", 0.6)]),
+    (Stage::Vocoder, "Clear Words", &[("vc_cl", 0.7), ("vc_fb", 1.0), ("vc_rs", 7.0)]),
+    (Stage::Vocoder, "Giant", &[("vc_cl", 0.5), ("vc_fm", -5.0)]),
     (Stage::Vocoder, "Voice and Guitar", &[("vc_mx", 0.5)]),
     (Stage::RingMod, "Low", &[("rm_fq", 55.0), ("rm_mx", 0.5)]),
     (Stage::RingMod, "Medium", &[("rm_fq", 220.0), ("rm_mx", 0.5)]),

@@ -1553,11 +1553,168 @@ fn sawtooth(hz: f32, seconds: f32) -> Vec<f32> {
     (0..(seconds * RATE) as usize).map(|i| 0.5 * (2.0 * phase(i) - 1.0)).collect()
 }
 
+fn plain_vocoder() -> VocoderSettings {
+    VocoderSettings {
+        response_ms: 10.0,
+        hiss: 0.0,
+        gate_db: -60.0,
+        fine: false,
+        clarity: 0.0,
+        formant: 0.0,
+        mix: 1.0,
+    }
+}
+
+#[test]
+fn clarity_lets_a_dull_guitar_speak() {
+    let mut settings = all_off();
+    let level = |settings: &Settings, voice: &[f32], hz: f32| {
+        // Hardly any overtones, like a neck pickup with its tone down.
+        tone_db(&run_keyed(settings, sine(110.0, 1.5), voice), hz)
+    };
+    // An i, whose second formant is the 25th harmonic of this note.
+    let (low, high) = (sine(330.0, 1.5), sine(2_750.0, 1.5));
+    let voice: Vec<f32> = low.iter().zip(high).map(|(low, high)| 0.3 * low + 0.2 * high).collect();
+    settings.layers[0].vocoder = (true, plain_vocoder());
+    let dull = level(&settings, &voice, 2_750.0);
+    settings.layers[0].vocoder.1.clarity = 1.0;
+    let clear = level(&settings, &voice, 2_750.0);
+    assert!(clear > dull + 40.0 && clear > -45.0, "{dull} dB, clear {clear} dB");
+
+    // An s is noise, as the guitar can't play one.
+    let highs = Coefficients::high_pass(RATE, 4_000.0, BUTTERWORTH_Q);
+    let mut filter = Svf::default();
+    let hiss: Vec<f32> =
+        noise(5, 72_000).into_iter().map(|x| 0.2 * filter.process(&highs, x)).collect();
+    let output = run_keyed(&settings, sine(110.0, 1.5), &hiss);
+    let tail = &output[36_000..];
+    // The bands end at 7.5 kHz, which leaves out most of this one.
+    assert!(power_db(tail) > power_db(&hiss) - 15.0, "s at {} dB", power_db(tail));
+    assert!(tone_db(&output, 4_950.0) < power_db(tail) - 15.0, "a note in the s");
+}
+
+#[test]
+fn formant_moves_the_vowels_and_not_the_notes() {
+    let mut settings = all_off();
+    let voice: Vec<f32> = sine(880.0, 1.5).iter().map(|x| 0.3 * x).collect();
+    for fine in [false, true] {
+        for (formant, loudest) in [(0.0, 880.0), (12.0, 1_760.0), (-12.0, 440.0)] {
+            settings.layers[0].vocoder =
+                (true, VocoderSettings { fine, formant, ..plain_vocoder() });
+            let output = run_keyed(&settings, sawtooth(110.0, 1.5), &voice);
+            for other in [440.0, 880.0, 1_760.0].into_iter().filter(|hz| *hz != loudest) {
+                let (peak, other) = (tone_db(&output, loudest), tone_db(&output, other));
+                assert!(peak > other + 10.0, "{formant} st: {peak} dB, elsewhere {other} dB");
+            }
+        }
+    }
+}
+
+#[test]
+fn changing_the_bands_does_not_click() {
+    let mut chain = Chain::new(RATE);
+    let mut settings = all_off();
+    let (guitar, voice) = (sine(110.0, 2.0), sine(440.0, 2.0));
+    let mut output = Vec::new();
+    for (index, (guitar, voice)) in guitar.chunks(9_600).zip(voice.chunks(9_600)).enumerate() {
+        let vocoder = VocoderSettings { fine: index % 2 == 1, ..plain_vocoder() };
+        settings.layers[0].vocoder = (true, vocoder);
+        let mut left: Vec<f32> = guitar.iter().map(|x| 0.5 * x).collect();
+        let mut right = left.clone();
+        let voice: Vec<f32> = voice.iter().map(|x| 0.3 * x).collect();
+        chain.process(&settings, &mut left, &mut right, Some([&voice, &voice]));
+        output.extend(left);
+    }
+    let jump = output.windows(2).map(|pair| (pair[1] - pair[0]).abs()).fold(0.0, f32::max);
+    assert!(jump < 0.05, "jumps by {jump}");
+}
+
+/// How clearly the vocoder says what the voice takes in `EIGHTFOLD_VOICE` say, over the guitar
+/// takes in `EIGHTFOLD_AUDIO`: how closely the level of each part of the spectrum follows that of the
+/// voice while it talks (1 is exactly), and how much duller than the voice it is.
+/// `EIGHTFOLD_RENDER` names a folder for the results.
+#[test]
+#[ignore]
+fn vocoder_report() {
+    const PARTS: [f32; 6] = [300.0, 600.0, 1_200.0, 2_400.0, 4_800.0, 7_500.0];
+    let takes = |name: &str| -> Vec<(String, Vec<f32>)> {
+        let paths = std::env::var(name).unwrap_or_else(|_| panic!("{name} lists WAV files"));
+        let read = |path: &str| {
+            let file = std::path::Path::new(path).file_stem().unwrap();
+            (file.to_string_lossy().into_owned(), read_wav(path))
+        };
+        paths.split(';').map(read).collect()
+    };
+    let (guitars, voices) = (takes("EIGHTFOLD_AUDIO"), takes("EIGHTFOLD_VOICE"));
+    let renders = std::env::var_os("EIGHTFOLD_RENDER").map(std::path::PathBuf::from);
+    let levels = |sound: &[f32], hz: f32| -> Vec<f32> {
+        let band = Coefficients::band_pass(RATE, hz, 2.0);
+        let mut filters = [Svf::default(); 2];
+        let heard: Vec<f32> = sound
+            .iter()
+            .map(|x| filters.iter_mut().fold(*x, |x, filter| filter.process(&band, x)))
+            .collect();
+        heard.as_chunks::<960>().0.iter().map(|chunk| power_db(chunk)).collect()
+    };
+    for (name, fine, clarity) in [
+        ("plain", false, 0.0),
+        ("half", false, 0.5),
+        ("clear", false, 1.0),
+        ("fine", true, 0.0),
+        ("fine half", true, 0.5),
+        ("fine clear", true, 1.0),
+    ] {
+        let mut settings = all_off();
+        settings.layers[0].vocoder =
+            (true, VocoderSettings { fine, clarity, hiss: 0.3, gate_db: -45.0, ..plain_vocoder() });
+        let mut follows = [0.0; PARTS.len()];
+        let mut louder = [0.0; PARTS.len()];
+        let mut runs = 0.0;
+        for (at, (guitar_name, guitar)) in guitars.iter().enumerate() {
+            for (voice_name, voice) in &voices {
+                let length = guitar.len().min(voice.len());
+                let (guitar, voice) = (guitar[..length].to_vec(), &voice[..length]);
+                let output = run_keyed(&settings, guitar, voice);
+                if let Some(folder) = &renders {
+                    let file = folder.join(format!("{voice_name} {guitar_name} {name}.wav"));
+                    std::fs::write(file, crate::wav::tests::mono(RATE as u32, &output)).unwrap();
+                }
+                let output = &output[latency()..];
+                let is_heard = |sound: &[f32]| -> Vec<bool> {
+                    sound.as_chunks::<960>().0.iter().map(|chunk| power_db(chunk) > -45.0).collect()
+                };
+                let (talks, plays) = (is_heard(voice), is_heard(&guitars[at].1));
+                for (part, hz) in PARTS.into_iter().enumerate() {
+                    let pairs: Vec<(f32, f32)> = levels(voice, hz)
+                        .into_iter()
+                        .zip(levels(output, hz))
+                        .zip(talks.iter().zip(&plays))
+                        .filter(|(_, (talks, plays))| **talks && **plays)
+                        .map(|((voice, output), _)| (voice.max(-70.0), output.max(-70.0)))
+                        .collect();
+                    assert!(pairs.len() > 20, "{voice_name} and {guitar_name} hardly overlap");
+                    let count = pairs.len() as f32;
+                    let mean =
+                        |of: &dyn Fn(&(f32, f32)) -> f32| pairs.iter().map(of).sum::<f32>() / count;
+                    let (a, b) = (mean(&|pair| pair.0), mean(&|pair| pair.1));
+                    let shared = mean(&|pair| (pair.0 - a) * (pair.1 - b));
+                    let spread =
+                        mean(&|pair| (pair.0 - a).powi(2)) * mean(&|pair| (pair.1 - b).powi(2));
+                    follows[part] += shared / spread.sqrt();
+                    louder[part] += b - a;
+                }
+                runs += 1.0;
+            }
+        }
+        let (follows, louder) = (follows.map(|x| x / runs), louder.map(|x| x / runs));
+        println!("{name:>10}: follows {follows:5.2?}, louder {louder:5.1?} dB");
+    }
+}
+
 #[test]
 fn vocoder_gives_the_guitar_the_voice_s_shape() {
     let mut settings = all_off();
-    settings.layers[0].vocoder =
-        (true, VocoderSettings { response_ms: 10.0, hiss: 0.0, gate_db: -60.0, mix: 1.0 });
+    settings.layers[0].vocoder = (true, plain_vocoder());
     let guitar = sawtooth(110.0, 1.5);
 
     // A voice humming around 1 kHz brings out the guitar's harmonics there, at the guitar's
