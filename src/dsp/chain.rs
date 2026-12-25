@@ -78,6 +78,7 @@ pub struct Levels {
 
 impl Chain {
     pub fn new(sample_rate: f32) -> Self {
+        super::shaper::prepare();
         let limiter = Limiter::new(sample_rate);
         let layers: Box<[Layer; LAYERS]> = on_heap(|_| Layer::new(sample_rate));
         let longest = limiter.latency() + layers[0].longest_latency();
