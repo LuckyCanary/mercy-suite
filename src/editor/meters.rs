@@ -14,6 +14,10 @@ use crate::dsp::{LAYERS, Reduction, Stage, gain_to_db};
 use crate::guard::MOST_LOAD;
 use crate::params::{EightfoldParams, Link};
 
+/// Quieter than this (-60 dB) the sidechain is silent, and it counts as such after this many
+/// seconds.
+const SIDECHAIN_FLOOR: f32 = 1e-3;
+const SIDECHAIN_GAP: f32 = 3.0;
 const FLOOR_DB: f32 = -60.0;
 const REDUCTION_RANGE_DB: f32 = 20.0;
 /// How fast the bars fall back.
@@ -30,6 +34,8 @@ const HIGH_LOAD: f32 = 0.6;
 pub struct Meters {
     output: [AtomicF32; 2],
     limiter: AtomicF32,
+    /// The loudest sample of the sidechain.
+    sidechain: AtomicF32,
     /// The gate and the compressor of each layer.
     layers: [[AtomicF32; 2]; LAYERS],
     /// The latest note in hertz, or zero for none.
@@ -137,6 +143,11 @@ impl Meters {
         (0..LAYERS).filter(|layer| self.changing[*layer].swap(false, Ordering::Relaxed))
     }
 
+    pub fn hear_sidechain(&self, sound: [&[f32]; 2]) {
+        let peak = sound.into_iter().flatten().fold(0.0f32, |most, x| most.max(x.abs()));
+        self.sidechain.fetch_max(peak, Ordering::Relaxed);
+    }
+
     pub fn step_sound(&self, forward: bool) {
         self.steps.fetch_add(if forward { 1 } else { -1 }, Ordering::Relaxed);
     }
@@ -234,6 +245,8 @@ impl Meters {
 pub struct Bars {
     output_db: [f32; 2],
     pub limiter_db: f32,
+    /// For how many seconds there was no sound on the sidechain.
+    without_sidechain: f32,
     layers: [Reduction; LAYERS],
     /// By where the copy is in memory.
     copies: Vec<(usize, f32)>,
@@ -248,6 +261,7 @@ impl Default for Bars {
         Self {
             output_db: [FLOOR_DB; 2],
             limiter_db: 0.0,
+            without_sidechain: SIDECHAIN_GAP,
             layers: Default::default(),
             copies: Vec::new(),
             load: 0.0,
@@ -268,6 +282,8 @@ impl Bars {
             bar.gate_db = take(gate).max(bar.gate_db - fall).max(0.0);
             bar.compressor_db = take(compressor).max(bar.compressor_db - fall).max(0.0);
         }
+        let is_silent = take(&meters.sidechain) < SIDECHAIN_FLOOR;
+        self.without_sidechain = if is_silent { self.without_sidechain + seconds } else { 0.0 };
         self.limiter_db = take(&meters.limiter).max(self.limiter_db - fall).max(0.0);
         let before = std::mem::take(&mut self.copies);
         for copy in (0..LAYERS).flat_map(|layer| params.copies(layer)) {
@@ -281,6 +297,11 @@ impl Bars {
         self.load = meters.load.load(Ordering::Relaxed);
         self.worst_load =
             take(&meters.worst_load).max(self.worst_load - seconds / WORST_SECONDS).max(0.0);
+    }
+
+    /// Whether there was sound on the sidechain lately. Someone talking takes a breath.
+    pub fn hears_sidechain(&self) -> bool {
+        self.without_sidechain < SIDECHAIN_GAP
     }
 
     /// How far an effect turns the sound down, if it is one that does.

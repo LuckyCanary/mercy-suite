@@ -254,6 +254,9 @@ impl Plugin for Eightfold {
                 self.meters.measure_load(taken, sound);
             }
             self.meters.raise(&levels);
+            if let Some(sidechain) = sidechain {
+                self.meters.hear_sidechain(sidechain);
+            }
             self.repaint.request_repaint();
         }
 

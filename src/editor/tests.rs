@@ -889,6 +889,26 @@ fn drawing_on_an_lfo_turns_its_shape_into_a_curve() {
 }
 
 #[test]
+fn a_vocoder_tells_when_there_is_no_voice() {
+    let mut window = Window::with_host();
+    window.select(Stage::Vocoder);
+    let warns = |window: &mut Window| {
+        window.texts().iter().any(|(text, _)| text == "No sound on the sidechain")
+    };
+    let params = window.editor.params.clone();
+    let set = |on: f32| {
+        // SAFETY: the parameter is alive and used on one thread.
+        unsafe { params.layers[0].vocoder.on.as_ptr()._internal_set_normalized_value(on) };
+    };
+    set(0.0);
+    assert!(!warns(&mut window), "switched off it misses nothing");
+    set(1.0);
+    assert!(warns(&mut window));
+    window.editor.meters.hear_sidechain([&[0.0, 0.1], &[0.0, 0.0]]);
+    assert!(!warns(&mut window));
+}
+
+#[test]
 fn choices_open_as_a_list() {
     let mut window = Window::with_host();
     window.select(Stage::Drive);

@@ -20,8 +20,8 @@ use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, curve, help, squeeze, steps, the
 use crate::cost;
 use crate::dsp::{LAYERS, Stage};
 use crate::params::{
-    CompressorParams, CopyParams, EffectParams, EightfoldParams, LayerParams, Link, Subchain,
-    TremoloParams, TremoloType, stage_name,
+    CompressorParams, CopyParams, EffectParams, EightfoldParams, LayerParams, Link, RestartBy,
+    Subchain, TremoloParams, TremoloType, stage_name,
 };
 
 const LIST_WIDTH: f32 = 236.0;
@@ -1635,14 +1635,32 @@ fn draw_detail(
             *action = Some(wanted);
         }
     }
-    if link.is_copy() {
-        ui.painter().text(
-            pos2(left + 8.0, rest.center().y),
-            Align2::LEFT_CENTER,
-            "A copy: the host can't automate it yet",
-            theme::small(),
-            theme::TEXT_WEAK,
-        );
+    let note = if on && waits_for_sidechain(link, settings) && !bars.hears_sidechain() {
+        Some(("No sound on the sidechain", theme::WARNING))
+    } else {
+        link.is_copy().then_some(("A copy: the host can't automate it yet", theme::TEXT_WEAK))
+    };
+    if let Some((text, color)) = note {
+        let place = pos2(left + 8.0, rest.center().y);
+        ui.painter().text(place, Align2::LEFT_CENTER, text, theme::small(), color);
+    }
+}
+
+/// Whether the effect goes by the sound on the sidechain, as it is set.
+fn waits_for_sidechain(link: &Link, settings: &LayerParams) -> bool {
+    let compressor = |own: &CompressorParams| own.by_sidechain.value();
+    let tremolo = |own: &TremoloParams| own.restart.value() == RestartBy::Sidechain;
+    match link {
+        Link::First(Stage::Vocoder) => true,
+        Link::First(Stage::Compressor) => compressor(&settings.compressor),
+        Link::First(Stage::Tremolo) => tremolo(&settings.tremolo),
+        Link::First(_) => false,
+        Link::Copy(knobs) => match &**knobs {
+            EffectParams::Vocoder(_) => true,
+            EffectParams::Compressor(own) => compressor(own),
+            EffectParams::Tremolo(own) => tremolo(own),
+            _ => false,
+        },
     }
 }
 

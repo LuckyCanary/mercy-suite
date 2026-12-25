@@ -212,7 +212,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Bright and ringing, and rounds off when you dig in.",
         bank: Bank::Clean,
         values: &[
-            ("ly_lv", -2.0),
+            ("ly_lv", 0.0),
             ("cp_on", 1.0),
             ("cp_ty", 1.0),
             ("cp_th", -30.0),
@@ -452,7 +452,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Tight and dry, for low tunings and fast palm mutes.",
         bank: Bank::HighGain,
         values: &[
-            ("ly_lv", -8.5),
+            ("ly_lv", -6.5),
             ("gt_on", 1.0),
             ("gt_th", -48.0),
             ("gt_ky", 1.0),
@@ -662,7 +662,7 @@ pub const PRESETS: &[Preset] = &[
         about: "A lead with two players in thirds and fifths beside you. Set Key and Scale.",
         bank: Bank::Leads,
         values: &[
-            ("ly_lv", -7.5),
+            ("ly_lv", -6.2),
             ("am_on", 1.0),
             ("am_ty", 1.0),
             ("am_gn", 26.0),
@@ -773,7 +773,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Ringing chords into tape echoes that step back while you play.",
         bank: Bank::Ambient,
         values: &[
-            ("ly_lv", 1.0),
+            ("ly_lv", 2.8),
             ("cp_on", 1.0),
             ("cp_ty", 1.0),
             ("cp_th", -30.0),
@@ -1460,7 +1460,7 @@ pub const PRESETS: &[Preset] = &[
         about: "Hold a chord. The rhythm starts with your pick and breathes in level.",
         bank: Bank::Rhythm,
         values: &[
-            ("ly_lv", -1.0),
+            ("ly_lv", 0.0),
             ("am_on", 1.0),
             ("am_ty", 1.0),
             ("am_gn", 18.0),
@@ -1534,7 +1534,7 @@ pub const PRESETS: &[Preset] = &[
         about: "A synthesizer's filter that snaps open with every pick.",
         bank: Bank::Touch,
         values: &[
-            ("ly_lv", -3.0),
+            ("ly_lv", -0.5),
             ("cp_on", 1.0),
             ("cp_ty", 2.0),
             ("cp_th", -32.0),
