@@ -202,6 +202,8 @@ USE
   the layer you have selected. The arrows
   beside the name go through the sounds listed. A * means you have changed
   something since.
+- A layer you switch off lets its echoes and reverb ring out while the next
+  one plays. M silences it at once.
 - "Loop" at the top records a phrase and plays it for you to play over.
   "Save" writes it to Music\Mercy Suite as a WAV file, and "Open" plays any
   WAV file of up to two minutes. Either comes back, stopped, when you open

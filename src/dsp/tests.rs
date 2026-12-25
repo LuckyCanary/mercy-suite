@@ -1311,6 +1311,70 @@ fn echoes_ring_out_when_the_delay_is_switched_off() {
     assert!(power_db(&output[7 * RATE as usize..]) < -80.0);
 }
 
+#[test]
+fn echoes_ring_out_when_their_layer_is_switched_off() {
+    let mut on = all_off();
+    let layer = &mut on.layers[0];
+    layer.drive.0 = true;
+    layer.delay =
+        (true, DelaySettings { seconds: 0.5, mix: 0.5, ..echoes(DelayKind::Digital, 0.5) });
+    layer.eq.0 = true;
+    (layer.eq.1.low_db, layer.eq.1.high_db) = (6.0, -6.0);
+    // The EQ shapes the echoes, too.
+    let eq = layer.order.iter().position(|stage| *stage == Stage::Eq).unwrap();
+    let delay = layer.order.iter().position(|stage| *stage == Stage::Delay).unwrap();
+    layer.order[eq..=delay].rotate_left(1);
+    let mut off = on.clone();
+    off.layers[0].on = false;
+    // One note before the switch, one after it, and one once it is back on.
+    let mut input = vec![0.0; 14 * RATE as usize];
+    for start in [0.1, 1.3, 12.5] {
+        for (index, x) in sine(440.0, 0.1).into_iter().enumerate() {
+            input[(start * RATE) as usize + index] = 0.5 * x;
+        }
+    }
+    let kept = run_changing(&input, &[(0.0, &on)]);
+    let output = run_changing(&input, &[(0.0, &on), (0.9, &off), (12.0, &on)]);
+    let part = |sound: &[f32], from: f32| {
+        let start = latency() + (from * RATE) as usize;
+        sound[start..start + 4_000].to_vec()
+    };
+    for at in [1.1, 1.6, 2.1, 12.5, 13.0] {
+        assert!(power_db(&part(&kept, at)) > -45.0);
+        let pairs = part(&output, at).into_iter().zip(part(&kept, at));
+        let apart = pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(apart < 2e-3, "{apart} apart at {at} s");
+    }
+    for at in [1.3, 1.8, 11.0] {
+        assert!(power_db(&part(&output, at)) < -80.0, "nothing of the new note at {at} s");
+    }
+}
+
+#[test]
+fn a_layer_that_was_switched_off_stops_once_its_echoes_have_ended() {
+    let mut on = all_off();
+    on.layers[1].on = true;
+    on.layers[1].delay.0 = false;
+    on.layers[1].reverb = (true, ReverbSettings { decay_seconds: 1.0, ..REVERB });
+    let mut off = on.clone();
+    off.layers[1].on = false;
+    let mut chain = Chain::new(RATE);
+    let mut play = |settings: &Settings, seconds: f32, sound: f32| {
+        let mut left: Vec<f32> = sine(440.0, seconds).iter().map(|x| sound * x).collect();
+        let mut right = left.clone();
+        chain.process(settings, &mut left, &mut right, None);
+        chain.rings(settings)
+    };
+    assert!(play(&on, 0.5, 0.3));
+    assert!(play(&off, 0.3, 0.3), "it still rings");
+    assert!(!play(&off, 8.0, 0.3), "and ends though the guitar plays on");
+    // One that would never end stops at once.
+    on.layers[1].reverb.1.freeze = true;
+    off.layers[1].reverb.1.freeze = true;
+    assert!(play(&on, 0.5, 0.3));
+    assert!(!play(&off, 0.1, 0.3));
+}
+
 /// Plays `input`, and from each of the given seconds on a new sound.
 fn run_sounds(input: &[f32], sounds: &[(f32, &Settings)]) -> Vec<f32> {
     let mut chain = Chain::new(RATE);

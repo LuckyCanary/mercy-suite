@@ -2641,12 +2641,14 @@ pub(crate) mod report {
                     })
                     .sum::<f32>()
         };
-        let mut play = |chain: &mut Chain, samples: usize, loud: bool, size: usize| {
+        let mut play = |chain: &mut Chain, samples: usize, loud: bool, size: usize, on: bool| {
             let mut left: Vec<f32> =
                 (0..samples).map(|_| if loud { pluck() } else { 0.0 }).collect();
             let mut right = left.clone();
             for (left, right) in left.chunks_mut(size).zip(right.chunks_mut(size)) {
-                chain.process(&params.settings(120.0), left, right, None);
+                let mut settings = params.settings(120.0);
+                settings.layers[0].on = on;
+                chain.process(&settings, left, right, None);
             }
             left.extend(right);
             left
@@ -2663,7 +2665,9 @@ pub(crate) mod report {
             }
             let samples = (rate * [0.005, 0.03, 0.2, 0.7][random(4)]) as usize;
             let size = [1, 17, 64, 480, 2_048][random(5)];
-            let output = play(&mut chain, samples, true, size);
+            // Off now and then, for its echoes to ring out alone.
+            let on = random(4) > 0;
+            let output = play(&mut chain, samples, true, size, on);
             let peak = output.iter().fold(0.0f32, |most, x| most.max(x.abs()));
             assert!(
                 output.iter().all(|x| x.is_finite()) && peak < 16.0,
@@ -2674,8 +2678,8 @@ pub(crate) mod report {
         chain.change_sound(0);
         let quiet = Sound::parse("Quiet".to_owned(), "dl_on 0\nrv_on 0\n");
         set(&params, &quiet);
-        play(&mut chain, (26.0 * rate) as usize, false, 512);
-        let left = play(&mut chain, 4_800, false, 512);
+        play(&mut chain, (26.0 * rate) as usize, false, 512, true);
+        let left = play(&mut chain, 4_800, false, 512, true);
         let peak = left.iter().fold(0.0f32, |most, x| most.max(x.abs()));
         assert!(peak < 1e-4, "{peak} is left after seed {seed}, last {name}");
     }

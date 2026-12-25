@@ -172,6 +172,12 @@ macro_rules! stages {
                 }
             }
 
+            pub fn switch_off(&mut self, stage: Stage) {
+                match stage {
+                    $(Stage::$stage => self.$slot.0 = false,)*
+                }
+            }
+
             /// The mix of the first of an effect, if it has one.
             pub fn mix(&self, stage: Stage) -> Option<Mix> {
                 match stage {

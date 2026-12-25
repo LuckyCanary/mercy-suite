@@ -129,7 +129,10 @@ pub struct Layer {
     settling: bool,
     /// What the effects add to the latency with the settings last given.
     latency: usize,
+    /// How much of the guitar comes in.
     fader: Fader,
+    /// How much of the layer is heard. Follows `fader`, but stays up while its echoes ring out.
+    heard: Fader,
     gains: [Smooth; 2],
     wait: Tap,
 }
@@ -155,6 +158,7 @@ impl Layer {
             settling: false,
             latency: 0,
             fader: Fader::new(sample_rate),
+            heard: Fader::new(sample_rate),
             gains: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
             wait: Tap::new(sample_rate),
         }
@@ -173,7 +177,7 @@ impl Layer {
     /// Takes over the copies in the plan and leaves there what they replace, except for those
     /// that must fade out first: see [`hand_back`](Self::hand_back).
     pub fn take_over(&mut self, plan: &mut LayerPlan) {
-        if !self.fader.is_off() {
+        if !self.heard.is_off() {
             for copy in &mut plan.copies {
                 copy.slot.get_mut().switch_off();
             }
@@ -246,7 +250,7 @@ impl Layer {
         tempo: f32,
         watched: bool,
     ) {
-        if !(watched || self.is_moved(settings)) || (!settings.on && self.fader.is_off()) {
+        if !(watched || self.is_moved(settings)) || (!settings.on && self.heard.is_off()) {
             return;
         }
         let values = self.sources.advance(&settings.sources, macros, input, tempo, watched);
@@ -266,6 +270,10 @@ impl Layer {
 
     /// Takes over what decides the latency, and returns it in samples.
     pub fn prepare(&mut self, settings: &LayerSettings) -> usize {
+        if !settings.on {
+            // What it rings out with stays where it was.
+            return self.latency;
+        }
         // Those on their way out no longer count, just like effects that are switched off.
         // Neither does a subchain whose holder is off.
         self.update_wanted(&settings.order);
@@ -310,17 +318,47 @@ impl Layer {
 
     /// Whether an effect that can sound on forever is on, or a source may switch one on.
     pub fn rings(&self, settings: &LayerSettings) -> bool {
-        let endless = |copy: &EffectCopy| {
-            let is_heard = copy.on || !copy.slot.get().is_off();
-            is_heard && matches!(copy.knobs.stage(), Stage::Delay | Stage::Reverb)
-        };
-        settings.on
-            && (settings.delay.0
-                || settings.reverb.0
-                || !self.slots.delay.is_off()
-                || !self.slots.reverb.is_off()
-                || self.is_moved(settings)
-                || self.copies.iter().any(endless))
+        let starts = |copy: &EffectCopy| copy.on && echoes(copy.knobs.stage());
+        let is_on = settings.delay.0 || settings.reverb.0 || self.copies.iter().any(starts);
+        (settings.on && (is_on || self.is_moved(settings))) || self.has_echoes()
+    }
+
+    /// Whether echoes are heard, or may be any moment.
+    fn has_echoes(&self) -> bool {
+        let sounds = |copy: &EffectCopy| echoes(copy.knobs.stage()) && !copy.slot.get().is_off();
+        !self.slots.delay.is_off() || !self.slots.reverb.is_off() || self.copies.iter().any(sounds)
+    }
+
+    /// The settings to ring out with after the layer was switched off: the echoes are switched off
+    /// too, which lets them end by themselves, and so is what comes before them and gets nothing
+    /// any more. What comes after them goes on, or they would sound different all of a sudden.
+    fn ring_out(&mut self, settings: &mut LayerSettings) {
+        let mut is_behind = false;
+        for node in &self.playing {
+            let Some(stage) = stage_of(&self.copies, node.id) else { continue };
+            is_behind |= echoes(stage)
+                && match node.id {
+                    EffectId::First(stage) => !self.slots.get(stage).is_off(),
+                    EffectId::Copy(key) => {
+                        find(&self.copies, key).is_some_and(|copy| !copy.slot.get().is_off())
+                    }
+                };
+            // The echoes may come from in there.
+            let holds = matches!(stage, Stage::Split | Stage::Return)
+                || self.groups.iter().any(|group| group.holder == node.id);
+            // The synth plays by the guitar itself, whatever reaches it.
+            let goes_on = (is_behind && stage != Stage::SynthVoice) || holds;
+            if goes_on && !echoes(stage) {
+                continue;
+            }
+            match node.id {
+                EffectId::First(stage) => settings.switch_off(stage),
+                EffectId::Copy(key) => {
+                    let copy = self.copies.iter_mut().find(|copy| copy.key == key);
+                    copy.into_iter().for_each(|copy| copy.on = false);
+                }
+            }
+        }
     }
 
     /// See [`Chain::align`](super::chain::Chain::align).
@@ -352,7 +390,7 @@ impl Layer {
 
     /// Adds the layer to the mix, `latency` samples behind the input. An inaudible layer plays on
     /// in silence, so it comes back with its echoes and at the same latency. `waiting` keeps its
-    /// sound until the slowest layer has caught up.
+    /// sound until the slowest layer has caught up. One that is switched off lets its echoes end.
     pub fn process(
         &mut self,
         settings: &LayerSettings,
@@ -363,7 +401,8 @@ impl Layer {
         mix: &mut [Frame],
     ) {
         self.fader.set(settings.on);
-        if self.fader.is_off() {
+        self.heard.set(settings.on || self.has_echoes());
+        if self.heard.is_off() {
             self.switch_off(settings, waiting);
             return;
         }
@@ -371,7 +410,17 @@ impl Layer {
         let mut frames = [[0.0; 2]; BLOCK];
         let frames = &mut frames[..heard.frames.len()];
         frames.copy_from_slice(heard.frames);
-        self.run_effects(settings, heard, frames);
+        for frame in frames.iter_mut() {
+            let amount = self.fader.next();
+            *frame = frame.map(|sample| sample * amount);
+        }
+        if self.fader.is_off() {
+            let mut settings = settings.clone();
+            self.ring_out(&mut settings);
+            self.run_effects(&settings, heard, frames);
+        } else {
+            self.run_effects(settings, heard, frames);
+        }
 
         let level = if audible { db_to_gain(settings.level_db) } else { 0.0 };
         let level = level * settings.presence;
@@ -383,7 +432,7 @@ impl Layer {
         // A layer that is fading out no longer counts towards the latency.
         let wait = latency.saturating_sub(self.latency);
         for (frame, mix) in frames.iter().zip(mix) {
-            let amount = self.fader.next();
+            let amount = self.heard.next();
             self.wait.advance(wait);
             let channels = waiting.iter_mut().zip(&mut self.gains);
             for ((sample, mix), (line, gain)) in frame.iter().zip(mix).zip(channels) {
@@ -694,6 +743,7 @@ impl Layer {
         self.update_wanted(&settings.order);
         self.settle();
         self.fader.switch_off();
+        self.heard.switch_off();
         self.sources.reset();
         self.forget(waiting);
     }
@@ -702,6 +752,7 @@ impl Layer {
         self.each_slot(|slot| slot.reset());
         self.groups.iter_mut().for_each(Group::reset);
         self.fader.reset();
+        self.heard.reset();
         self.sources.reset();
         self.forget(waiting);
     }
@@ -728,6 +779,11 @@ impl Layer {
 
 fn find(copies: &[EffectCopy], key: Key) -> Option<&EffectCopy> {
     copies.iter().find(|copy| copy.key == key)
+}
+
+/// Whether an effect goes on after the sound that came in.
+fn echoes(stage: Stage) -> bool {
+    matches!(stage, Stage::Delay | Stage::Reverb)
 }
 
 fn stage_of(copies: &[EffectCopy], id: EffectId) -> Option<Stage> {
