@@ -2143,6 +2143,8 @@ fn draw_pages() {
     window.show(Page::Chain);
     window.select(Stage::Autotune);
     save(&mut window, "autotune");
+    window.select(Stage::Delay);
+    save(&mut window, "delay");
     window.select(Stage::Crusher);
     window.editor.browser.is_open = true;
     for index in [3, 9, 1] {

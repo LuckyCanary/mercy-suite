@@ -16,7 +16,7 @@ use super::controls::{
     draw_light, menu_entry, text_button,
 };
 use super::meters::Bars;
-use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, curve, help, keys, squeeze, steps, theme};
+use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, curve, echoes, help, keys, squeeze, steps, theme};
 use crate::cost;
 use crate::dsp::{LAYERS, Stage};
 use crate::params::{
@@ -1578,6 +1578,7 @@ fn draw_detail(
         Link::First(Stage::Compressor) => compressor(&settings.compressor),
         Link::First(Stage::Tremolo) => tremolo(&settings.tremolo),
         Link::First(Stage::Autotune) => keys::draw(&panel, aside, &settings.autotune),
+        Link::First(Stage::Delay) => echoes::draw(&panel, aside, &settings.delay),
         Link::First(Stage::Sequencer) => steps::sequencer(&panel, aside, &settings.sequencer),
         Link::First(_) => {}
         Link::Copy(knobs) => match &**knobs {
@@ -1585,6 +1586,7 @@ fn draw_detail(
             EffectParams::Compressor(own) => compressor(own),
             EffectParams::Tremolo(own) => tremolo(own),
             EffectParams::Autotune(own) => keys::draw(&panel, aside, own),
+            EffectParams::Delay(own) => echoes::draw(&panel, aside, own),
             EffectParams::Sequencer(own) => steps::sequencer(&panel, aside, own),
             _ => {}
         },

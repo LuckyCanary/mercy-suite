@@ -491,8 +491,10 @@ fn glitch(p: &GlitchParams) -> Face<'_> {
 }
 
 fn delay(p: &DelayParams) -> Face<'_> {
-    let face =
-        Face::default().chip("Ping-pong", &p.ping_pong).chip("Sync", &p.sync).knob("Type", &p.kind);
+    let face = Face { aside: 4, ..Face::default() }
+        .chip("Ping-pong", &p.ping_pong)
+        .chip("Sync", &p.sync)
+        .knob("Type", &p.kind);
     let face =
         if p.sync.value() { face.knob("Time", &p.division) } else { face.knob("Time", &p.time) };
     face.knob("Feedback", &p.feedback)

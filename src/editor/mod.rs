@@ -4,6 +4,7 @@ mod chain;
 mod compare;
 mod controls;
 mod curve;
+mod echoes;
 mod faces;
 mod files;
 mod guide;

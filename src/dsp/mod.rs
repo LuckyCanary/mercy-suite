@@ -140,7 +140,7 @@ fn keep(sample_rate: f32, milliseconds: f32) -> f32 {
 }
 
 /// Equal-power dry and wet gains, so the loudness holds steady across the Mix knob.
-fn mix_gains(mix: f32) -> (f32, f32) {
+pub fn mix_gains(mix: f32) -> (f32, f32) {
     let (wet, dry) = (mix * std::f32::consts::FRAC_PI_2).sin_cos();
     (dry, wet)
 }
