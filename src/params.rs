@@ -3033,6 +3033,13 @@ impl EffectKnobs for EqParams {
     }
 }
 
+impl CompressorParams {
+    /// How many dB it turns a level down, as it is set.
+    pub fn wanted_reduction(&self, level_db: f32) -> f32 {
+        crate::dsp::wanted_reduction(&self.settings(0.0).1, level_db)
+    }
+}
+
 impl EffectKnobs for CompressorParams {
     type Settings = CompressorSettings;
 

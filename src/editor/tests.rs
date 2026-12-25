@@ -905,6 +905,32 @@ fn drawing_on_a_pattern_starts_from_the_one_there_is() {
 }
 
 #[test]
+fn the_compressors_curve_is_dragged_by_its_points() {
+    let mut window = Window::with_host();
+    window.select(Stage::Compressor);
+    window.frame(vec![]);
+    let own = |window: &Window| {
+        let compressor = &window.editor.params.layers[0].compressor;
+        (compressor.threshold.value(), compressor.ratio.value())
+    };
+    let before = own(&window);
+    let at = |window: &Window, name: &str| {
+        let targets = window.editor.notes.targets.borrow();
+        targets.iter().find(|target| target.name == name).unwrap().rect.center()
+    };
+    let point = at(&window, "Threshold point");
+    window.drag(point, point - vec2(60.0, 0.0));
+    let (threshold, ratio) = own(&window);
+    assert!(threshold < before.0 - 5.0, "{threshold} dB");
+    assert_eq!(ratio, before.1);
+    window.frame(vec![]);
+    let point = at(&window, "Ratio point");
+    window.drag(point, point + vec2(0.0, 25.0));
+    assert!(own(&window).1 > before.1 + 0.5, "{}:1", own(&window).1);
+    assert_eq!(own(&window).0, threshold);
+}
+
+#[test]
 fn the_arrows_below_a_choice_step_through_it() {
     let mut window = Window::with_host();
     window.select(Stage::Compressor);

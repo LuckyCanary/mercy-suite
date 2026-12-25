@@ -66,7 +66,7 @@ pub use cabinet::{CabinetKind, CabinetSettings, HIGHEST_CUT, LOWEST_CUT, MOST_AL
 pub use capture::Capture;
 #[cfg(test)]
 pub use capture::tests as capture_files;
-pub use compressor::{CompressorKind, CompressorSettings};
+pub use compressor::{CompressorKind, CompressorSettings, wanted_reduction};
 pub use convolver::Convolver;
 pub use crossover::Range;
 pub use crusher::CrusherSettings;

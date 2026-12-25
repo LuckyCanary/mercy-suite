@@ -15,6 +15,7 @@ mod manual;
 mod meters;
 mod modulation;
 mod ranges;
+mod squeeze;
 mod steps;
 #[cfg(test)]
 mod tests;

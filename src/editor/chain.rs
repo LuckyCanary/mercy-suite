@@ -16,12 +16,12 @@ use super::controls::{
     draw_light, menu_entry, text_button,
 };
 use super::meters::Bars;
-use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, curve, help, steps, theme};
+use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, curve, help, squeeze, steps, theme};
 use crate::cost;
 use crate::dsp::{LAYERS, Stage};
 use crate::params::{
-    CopyParams, EffectParams, EightfoldParams, EqParams, LayerParams, Link, SequencerParams,
-    Subchain, TremoloParams, TremoloType, stage_name,
+    CompressorParams, CopyParams, EffectParams, EightfoldParams, LayerParams, Link, Subchain,
+    TremoloParams, TremoloType, stage_name,
 };
 
 const LIST_WIDTH: f32 = 236.0;
@@ -1565,28 +1565,25 @@ fn draw_detail(
     let on = link.switch(settings).value();
     let panel = Panel { ui, hand: own, color: card.color, on };
     let aside = card.aside(rect);
-    let draws = |eq: Option<&EqParams>,
-                 tremolo: Option<&TremoloParams>,
-                 sequencer: Option<&SequencerParams>| {
-        if let Some(eq) = eq {
-            curve::draw(&panel, aside, eq);
-        }
-        if let Some(tremolo) = tremolo.filter(|own| own.kind.value() == TremoloType::Pattern) {
-            steps::tremolo(&panel, aside, tremolo);
-        }
-        if let Some(sequencer) = sequencer {
-            steps::sequencer(&panel, aside, sequencer);
+    let compressor = |own: &CompressorParams| {
+        squeeze::draw(&panel, aside, own, bars.reduction(layer, link).unwrap_or(0.0));
+    };
+    let tremolo = |own: &TremoloParams| {
+        if own.kind.value() == TremoloType::Pattern {
+            steps::tremolo(&panel, aside, own);
         }
     };
     match link {
-        Link::First(Stage::Eq) => draws(Some(&settings.eq), None, None),
-        Link::First(Stage::Tremolo) => draws(None, Some(&settings.tremolo), None),
-        Link::First(Stage::Sequencer) => draws(None, None, Some(&settings.sequencer)),
+        Link::First(Stage::Eq) => curve::draw(&panel, aside, &settings.eq),
+        Link::First(Stage::Compressor) => compressor(&settings.compressor),
+        Link::First(Stage::Tremolo) => tremolo(&settings.tremolo),
+        Link::First(Stage::Sequencer) => steps::sequencer(&panel, aside, &settings.sequencer),
         Link::First(_) => {}
         Link::Copy(knobs) => match &**knobs {
-            EffectParams::Eq(own) => draws(Some(own), None, None),
-            EffectParams::Tremolo(own) => draws(None, Some(own), None),
-            EffectParams::Sequencer(own) => draws(None, None, Some(own)),
+            EffectParams::Eq(own) => curve::draw(&panel, aside, own),
+            EffectParams::Compressor(own) => compressor(own),
+            EffectParams::Tremolo(own) => tremolo(own),
+            EffectParams::Sequencer(own) => steps::sequencer(&panel, aside, own),
             _ => {}
         },
     }

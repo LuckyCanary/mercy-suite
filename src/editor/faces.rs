@@ -203,8 +203,9 @@ fn eq(p: &EqParams) -> Face<'_> {
 }
 
 fn compressor(p: &CompressorParams) -> Face<'_> {
-    let mut face =
-        Face::default().chip("HPF", &p.sidechain_filter).chip("Sidechain", &p.by_sidechain);
+    let mut face = Face { aside: 4, ..Face::default() }
+        .chip("HPF", &p.sidechain_filter)
+        .chip("Sidechain", &p.by_sidechain);
     if !p.by_sidechain.value() {
         face = face.chip("Auto makeup", &p.auto_makeup);
     }

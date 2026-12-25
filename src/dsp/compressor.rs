@@ -149,7 +149,7 @@ impl Compressor {
 }
 
 /// How far a level is turned down once the attack has passed.
-fn wanted_reduction(settings: &CompressorSettings, level_db: f32) -> f32 {
+pub fn wanted_reduction(settings: &CompressorSettings, level_db: f32) -> f32 {
     let slope = 1.0 - 1.0 / settings.ratio;
     let over = level_db - settings.threshold_db;
     let knee = settings.kind.knee_db();
