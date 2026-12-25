@@ -4344,6 +4344,32 @@ fn layers_mix_by_their_level_pan_mute_and_solo() {
 }
 
 #[test]
+fn every_layer_is_measured_as_it_goes_into_the_mix() {
+    let mut settings = all_off();
+    settings.layers[1] = LayerSettings { level_db: -6.0206, ..plain_layer() };
+    settings.layers[2] = LayerSettings { mute: true, ..plain_layer() };
+    let mut chain = Chain::new(RATE);
+    let mut peaks = |settings: &Settings| {
+        let mut left: Vec<f32> = sine(440.0, 0.2).iter().map(|x| 0.5 * x).collect();
+        let mut right = left.clone();
+        chain.process(settings, &mut left, &mut right, None);
+        // Without what still faded.
+        let (mut left, mut right) = (left[..4_800].to_vec(), right[..4_800].to_vec());
+        left.copy_from_slice(&sine(440.0, 0.1).iter().map(|x| 0.5 * x).collect::<Vec<_>>());
+        right.copy_from_slice(&left);
+        chain.process(settings, &mut left, &mut right, None).layer_peaks
+    };
+    let [first, second, third] = peaks(&settings);
+    assert_near(first, 0.5, 0.01, "as it came in");
+    assert_near(second, 0.25, 0.01, "at half");
+    assert_eq!(third, 0.0, "muted");
+    settings.layers[1].on = false;
+    assert_eq!(peaks(&settings)[1], 0.0, "off");
+    settings.bypass = true;
+    assert_eq!(peaks(&settings), [0.0; LAYERS], "bypassed");
+}
+
+#[test]
 fn switching_layers_does_not_click() {
     // The sharpest bend of the wave, which a click exceeds by far.
     let bend = |samples: &[f32]| {

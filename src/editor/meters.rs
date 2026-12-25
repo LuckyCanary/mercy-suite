@@ -38,6 +38,7 @@ pub struct Meters {
     sidechain: AtomicF32,
     /// The gate and the compressor of each layer.
     layers: [[AtomicF32; 2]; LAYERS],
+    layer_peaks: [AtomicF32; LAYERS],
     /// The latest note in hertz, or zero for none.
     pub(super) pitch: AtomicF32,
     tuning: AtomicBool,
@@ -232,6 +233,9 @@ impl Meters {
             gate.fetch_max(most.gate_db, Ordering::Relaxed);
             compressor.fetch_max(most.compressor_db, Ordering::Relaxed);
         }
+        for (meter, peak) in self.layer_peaks.iter().zip(levels.layer_peaks) {
+            meter.fetch_max(peak, Ordering::Relaxed);
+        }
         if let Some(sights) = &levels.triggers {
             self.show_triggers(sights);
         }
@@ -244,6 +248,8 @@ impl Meters {
 /// The bars as currently drawn.
 pub struct Bars {
     output_db: [f32; 2],
+    /// How loud each layer is in the mix.
+    layers_db: [f32; LAYERS],
     pub limiter_db: f32,
     /// For how many seconds there was no sound on the sidechain.
     without_sidechain: f32,
@@ -261,6 +267,7 @@ impl Default for Bars {
     fn default() -> Self {
         Self {
             output_db: [FLOOR_DB; 2],
+            layers_db: [FLOOR_DB; LAYERS],
             limiter_db: 0.0,
             without_sidechain: SIDECHAIN_GAP,
             layers: Default::default(),
@@ -277,7 +284,8 @@ impl Bars {
     pub fn update(&mut self, meters: &Meters, params: &EightfoldParams, seconds: f32) {
         let fall = FALL_DB_PER_SECOND * seconds;
         let take = |meter: &AtomicF32| meter.swap(0.0, Ordering::Relaxed);
-        for (bar, meter) in self.output_db.iter_mut().zip(&meters.output) {
+        let peaks = self.layers_db.iter_mut().zip(&meters.layer_peaks);
+        for (bar, meter) in self.output_db.iter_mut().zip(&meters.output).chain(peaks) {
             *bar = gain_to_db(take(meter)).max(*bar - fall).max(FLOOR_DB);
         }
         for (bar, [gate, compressor]) in self.layers.iter_mut().zip(&meters.layers) {
@@ -300,6 +308,16 @@ impl Bars {
         self.load = meters.load.load(Ordering::Relaxed);
         self.worst_load =
             take(&meters.worst_load).max(self.worst_load - seconds / WORST_SECONDS).max(0.0);
+    }
+
+    /// A line that is as long as the layer is loud.
+    pub fn draw_layer(&self, ui: &Ui, rect: Rect, layer: usize) {
+        let share = (1.0 - self.layers_db[layer] / FLOOR_DB).clamp(0.0, 1.0);
+        ui.painter().rect_filled(
+            rect.with_max_x(rect.left() + share * rect.width()),
+            1.0,
+            theme::ACCENT,
+        );
     }
 
     /// Whether there was sound on the sidechain lately. Someone talking takes a breath.

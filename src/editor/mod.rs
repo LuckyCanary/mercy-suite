@@ -755,7 +755,7 @@ impl EightfoldEditor {
             hand.explain(
                 &response,
                 "Layers are whole chains side by side. Click one to see its effects, its light to \
-                 hear it.",
+                 hear it. The line below shows how loud it is.",
             );
             if response.clicked() {
                 self.layer = index;
@@ -768,6 +768,12 @@ impl EightfoldEditor {
                 let outline = Stroke::new(1.0, theme::ACCENT);
                 ui.painter().rect_stroke(strip, theme::CORNER, outline, StrokeKind::Inside);
             }
+
+            let line = Rect::from_min_max(
+                pos2(strip.left() + 10.0, strip.bottom() - 4.0),
+                pos2(strip.right() - 10.0, strip.bottom() - 2.0),
+            );
+            self.bars.draw_layer(ui, line, index);
 
             let mix = &layer.mix;
             let on = mix.on.value();

@@ -135,6 +135,8 @@ pub struct Layer {
     heard: Fader,
     gains: [Smooth; 2],
     wait: Tap,
+    /// The loudest sample of the last run of frames, as it went into the mix.
+    pub peak: f32,
 }
 
 impl Layer {
@@ -161,6 +163,7 @@ impl Layer {
             heard: Fader::new(sample_rate),
             gains: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
             wait: Tap::new(sample_rate),
+            peak: 0.0,
         }
     }
 
@@ -431,6 +434,7 @@ impl Layer {
         }
         // A layer that is fading out no longer counts towards the latency.
         let wait = latency.saturating_sub(self.latency);
+        self.peak = 0.0;
         for (frame, mix) in frames.iter().zip(mix) {
             let amount = self.heard.next();
             self.wait.advance(wait);
@@ -438,7 +442,9 @@ impl Layer {
             for ((sample, mix), (line, gain)) in frame.iter().zip(mix).zip(channels) {
                 // Fading only what comes out would let the sound start with a click after the wait.
                 line.push(sample * amount);
-                *mix += self.wait.read(line) * amount * gain.next();
+                let sound = self.wait.read(line) * amount * gain.next();
+                self.peak = self.peak.max(sound.abs());
+                *mix += sound;
             }
         }
     }
@@ -746,6 +752,7 @@ impl Layer {
         self.heard.switch_off();
         self.sources.reset();
         self.forget(waiting);
+        self.peak = 0.0;
     }
 
     pub fn reset(&mut self, waiting: &mut [DelayLine; 2]) {

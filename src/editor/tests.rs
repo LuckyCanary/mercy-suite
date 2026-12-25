@@ -1930,6 +1930,7 @@ fn draw_pages() {
         window.editor.meters.measure_load(0.012, 0.1);
         window.editor.meters.raise(&crate::dsp::chain::Levels {
             output_peak: [0.5, 0.4],
+            layer_peaks: [0.4, 0.02, 0.0],
             limiter_db: 3.0,
             layers: [crate::dsp::Reduction { gate_db: 12.0, compressor_db: 5.0 }; LAYERS],
             ..Default::default()

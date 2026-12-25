@@ -63,6 +63,7 @@ pub struct Levels {
     pub output_peak: Frame,
     pub limiter_db: f32,
     pub layers: [Reduction; LAYERS],
+    pub layer_peaks: [f32; LAYERS],
     /// Those of the layer that is watched.
     pub triggers: Option<[Sight; TRIGGERS]>,
     /// Where its sources are.
@@ -203,6 +204,9 @@ impl Chain {
             }
             for (layer, most) in self.layers.iter().zip(&mut levels.layers) {
                 layer.measure(most);
+            }
+            for (layer, peak) in self.layers.iter().zip(&mut levels.layer_peaks) {
+                *peak = peak.max(layer.peak);
             }
             levels.limiter_db = levels.limiter_db.max(self.limiter.peak_reduction_db);
         }
