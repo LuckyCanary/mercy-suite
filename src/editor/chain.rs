@@ -16,7 +16,7 @@ use super::controls::{
     draw_light, menu_entry, text_button,
 };
 use super::meters::Bars;
-use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, help, theme};
+use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, curve, help, theme};
 use crate::cost;
 use crate::dsp::{LAYERS, Stage};
 use crate::params::{
@@ -1558,7 +1558,20 @@ fn draw_detail(
         menu: Some((menus, link.clone())),
     };
     let rows = knob_rows(card.face.knobs.len());
-    let rest = card.draw(ui, Hand { for_copy: link.is_copy(), ..hand }, rect, rows);
+    let own = Hand { for_copy: link.is_copy(), ..hand };
+    let rest = card.draw(ui, own, rect, rows);
+    let eq = match link {
+        Link::First(Stage::Eq) => Some(&settings.eq),
+        Link::Copy(knobs) => match &**knobs {
+            EffectParams::Eq(params) => Some(params),
+            _ => None,
+        },
+        Link::First(_) => None,
+    };
+    if let Some(eq) = eq {
+        let on = link.switch(settings).value();
+        curve::draw(&Panel { ui, hand: own, color: card.color, on }, card.aside(rect), eq);
+    }
 
     let mut left = rest.left() + 8.0;
     let members = params.members(layer, link);

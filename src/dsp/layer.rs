@@ -12,7 +12,6 @@ use super::delay::DelaySettings;
 use super::delay_line::{DelayLine, Tap};
 use super::drive::DriveSettings;
 use super::eq::EqSettings;
-use super::filter::FilterSettings;
 use super::flanger::FlangerSettings;
 use super::gate::GateSettings;
 use super::glitch::GlitchSettings;
@@ -55,7 +54,6 @@ pub struct LayerSettings {
     /// How much of it its triggers let through, from 0 to 1.
     pub presence: f32,
     pub gate: (bool, GateSettings),
-    pub filter: (bool, FilterSettings),
     pub eq: (bool, EqSettings),
     pub compressor: (bool, CompressorSettings),
     pub sustainer: (bool, SustainerSettings),

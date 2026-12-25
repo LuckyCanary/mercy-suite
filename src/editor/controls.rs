@@ -31,7 +31,7 @@ const START_ANGLE: f32 = 0.75 * PI;
 const SWEEP: f32 = 1.5 * PI;
 /// Pixels of vertical movement for the whole range.
 const DRAG_DISTANCE: f32 = 200.0;
-const FINE: f32 = 0.1;
+pub const FINE: f32 = 0.1;
 const POINTS_PER_NOTCH: f32 = 50.0;
 
 /// What the footer says while the pointer rests on nothing in particular.
@@ -66,7 +66,7 @@ impl Setting<'_> {
         self.value() > 0.5
     }
 
-    fn default(self) -> f32 {
+    pub fn default(self) -> f32 {
         // SAFETY: see `value`.
         unsafe { self.param.default_normalized_value() }
     }
@@ -221,14 +221,14 @@ pub struct Hand<'a> {
 }
 
 impl Hand<'_> {
-    fn begin(&self, setting: Setting) {
+    pub fn begin(&self, setting: Setting) {
         if !self.for_copy {
             // SAFETY: the setting is borrowed.
             unsafe { self.host.raw_begin_set_parameter(setting.param) };
         }
     }
 
-    fn set(&self, setting: Setting, value: f32) {
+    pub fn set(&self, setting: Setting, value: f32) {
         self.notes.edited.set(true);
         // SAFETY: the setting is borrowed, and storing its value is a single atomic write that the
         // audio thread may read at any time.
@@ -241,7 +241,7 @@ impl Hand<'_> {
         }
     }
 
-    fn end(&self, setting: Setting) {
+    pub fn end(&self, setting: Setting) {
         if self.for_copy {
             self.mark_edit();
         } else {
@@ -562,7 +562,7 @@ impl Panel<'_> {
     }
 
     /// One step per notch. Touchpads send fractions of a notch, which add up until they make one.
-    fn turn_with_wheel(&self, setting: Setting, id: Id) {
+    pub fn turn_with_wheel(&self, setting: Setting, id: Id) {
         let (scrolled, fine) = self.ui.input(|input| {
             let scrolled: f32 = input
                 .events

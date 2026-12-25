@@ -1,6 +1,6 @@
 # Mercy Suite
 
-A VST3 (and CLAP) multi-effect: input trim, gate, filter, EQ, compressor, sustainer, octaver, wah,
+A VST3 (and CLAP) multi-effect: input trim, gate, EQ, compressor, sustainer, octaver, wah,
 drive, bitcrusher, amp, cabinet, pitch shifter with harmony voices, pitch sequencer,
 synth voice, swell, vocoder, autotune, acoustic, ring mod, chorus, flanger, phaser, tremolo, rotary,
 delay, reverb, width, limiter and output trim. That is the default order. The tremolo also chops

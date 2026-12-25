@@ -55,6 +55,17 @@ impl Coefficients {
         let g = warp(sample_rate, frequency) * a.sqrt();
         Self::new(g, k, [a * a, k * (1.0 - a) * a, 1.0 - a * a])
     }
+
+    /// How many dB louder or softer it makes a tone.
+    pub fn response_db(&self, sample_rate: f32, hz: f32) -> f32 {
+        let [a1, a2, _, input, band, low] = self.0;
+        let g = a2 / a1;
+        let k = (1.0 / a1 - 1.0 - g * g) / g;
+        let w = warp(sample_rate, hz) / g;
+        let (re, im) = (1.0 - w * w, k * w);
+        let passed = (input * re + low).hypot(input * im + band * w);
+        super::gain_to_db(passed / re.hypot(im))
+    }
 }
 
 fn warp(sample_rate: f32, frequency: f32) -> f32 {

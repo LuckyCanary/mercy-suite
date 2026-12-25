@@ -8,7 +8,6 @@ use super::crusher::Crusher;
 use super::delay::Delay;
 use super::drive::Drive;
 use super::eq::Eq as Equalizer;
-use super::filter::Filter;
 use super::flanger::Flanger;
 use super::gate::Gate;
 use super::glitch::Glitch;
@@ -192,7 +191,6 @@ macro_rules! stages {
 
 stages! {
     Gate gate: Gate,
-    Filter filter: Filter,
     Eq eq: Equalizer,
     Compressor compressor: Compressor,
     Sustainer sustainer: Sustainer,

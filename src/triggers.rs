@@ -444,11 +444,10 @@ mod tests {
 
     #[test]
     fn effects_change_places_with_the_playing() {
-        // A closed low cut in exchange for a closed high cut, so loud notes are lost to one and
-        // soft ones to the other.
-        let params = with(&[("ta_lv", -20.0), ("fl_on", 0.0), ("fl_lc", 2_000.0), ("eq_on", 1.0)]);
-        params.assign(0, Assignment::read("t1>fl_on", 1.0).unwrap());
-        params.assign(0, Assignment::read("t1>eq_on", -1.0).unwrap());
+        // A closed low cut in exchange for an effect that leaves the sound as it is.
+        let params = with(&[("ta_lv", -20.0), ("eq_on", 0.0), ("eq_lc", 2_000.0), ("wd_on", 1.0)]);
+        params.assign(0, Assignment::read("t1>eq_on", 1.0).unwrap());
+        params.assign(0, Assignment::read("t1>wd_on", -1.0).unwrap());
         let input = notes(&[(0.0, 110.0, 0.02), (1.0, 110.0, 0.5)], 2.0);
         for buffer in [32, 480, 96_000] {
             let output = play(&params, &input, buffer);

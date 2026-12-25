@@ -3,6 +3,7 @@ mod cards;
 mod chain;
 mod compare;
 mod controls;
+mod curve;
 mod faces;
 mod files;
 mod guide;
@@ -196,7 +197,7 @@ impl Group {
     fn stages(self) -> &'static [Stage] {
         use Stage::*;
         match self {
-            Group::Dynamics => &[Gate, Eq, Compressor, Filter, Sustainer],
+            Group::Dynamics => &[Gate, Eq, Compressor, Sustainer],
             Group::Drive => &[Drive, Octaver, Amp, Crusher, Cabinet],
             Group::Modulation => &[Wah, RingMod, Chorus, Flanger, Phaser, Tremolo, Rotary],
             Group::Rhythm => &[Sequencer, Glitch],

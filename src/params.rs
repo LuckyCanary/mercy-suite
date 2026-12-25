@@ -11,16 +11,17 @@ use crate::dsp::copies::{Knobs, Moved, Owner, Placed, Publisher, Within};
 use crate::dsp::modulation::{MovedKnobs, Source};
 use crate::dsp::subchain::Amount;
 use crate::dsp::{
-    AcousticKind, AcousticSettings, AmpKind, AmpSettings, AutotuneSettings, BodyKind, CabinetKind,
-    CabinetSettings, Capture, ChorusSettings, CompressorSettings, Convolver, CrusherSettings,
-    Cycles, DelayKind, DelaySettings, DriveKind, DriveSettings, EffectSettings, EqSettings,
-    FilterSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT,
-    HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT, LayerSettings,
-    LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order, PhaserSettings,
-    PitchSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings, RingMode,
-    RotarySettings, STEPS, Scale, SequencerSettings, SplitSettings, Stage, SustainerSettings,
-    SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings, VocoderSettings, Voice,
-    WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings, convolver,
+    AcousticKind, AcousticSettings, AmpKind, AmpSettings, AutotuneSettings, Bell, BodyKind,
+    CabinetKind, CabinetSettings, Capture, ChorusSettings, CompressorSettings, Convolver,
+    CrusherSettings, Cut, Cycles, DelayKind, DelaySettings, DriveKind, DriveSettings,
+    EffectSettings, EqSettings, FlangerSettings, GateSettings, GlitchMode, GlitchSettings,
+    HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic, LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT,
+    LayerSettings, LimiterSettings, MAX_DELAY_SECONDS, MOST_ALIGN_MS, OctaverSettings, Order,
+    PhaserSettings, PitchSettings, ReturnSettings, ReverbKind, ReverbSettings, RingModSettings,
+    RingMode, RotarySettings, STEPS, Scale, SequencerSettings, SplitSettings, Stage,
+    SustainerSettings, SwellSettings, SynthVoiceSettings, TremoloKind, TremoloSettings,
+    VocoderSettings, Voice, WahKind, WahMover, WahSettings, Wave, WidthKind, WidthSettings,
+    convolver,
 };
 use crate::files::{self, FileSlot};
 use crate::modulation::{
@@ -845,13 +846,18 @@ fn files_key(layer: usize) -> String {
     format!("l{}_files", layer + 1)
 }
 
+/// Where the EQ cuts nothing, and the ends of its curve.
+pub const LOWEST_HZ: f32 = 20.0;
+pub const HIGHEST_HZ: f32 = 20_000.0;
+
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 35] = [
-    "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm",
-    "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk",
-    "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_",
-    "at_", "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 43] = [
+    "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy",
+    "wh_dv", "wh_wv", "wh_dr", "dr_lo", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty",
+    "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp",
+    "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_",
+    "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -954,8 +960,6 @@ unsafe impl Params for EightfoldParams {
 pub struct LayerParams {
     #[nested(group = "Gate")]
     pub gate: GateParams,
-    #[nested(group = "Filter")]
-    pub filter: FilterParams,
     #[nested(group = "EQ")]
     pub eq: EqParams,
     #[nested(group = "Compressor")]
@@ -1041,7 +1045,6 @@ pub struct MixParams {
 /// The id of each effect's place in the order, and the effect's name, in the default order.
 const PLACES: [(&str, &str); Stage::ALL.len()] = [
     ("gt_pl", "Gate"),
-    ("fl_pl", "Filter"),
     ("eq_pl", "EQ"),
     ("cp_pl", "Compressor"),
     ("su_pl", "Sustainer"),
@@ -1168,18 +1171,6 @@ pub struct GateParams {
 }
 
 #[derive(Params)]
-pub struct FilterParams {
-    #[id = "fl_on"]
-    pub on: BoolParam,
-    #[id = "fl_lc"]
-    pub low_cut: FloatParam,
-    #[id = "fl_hc"]
-    pub high_cut: FloatParam,
-    #[id = "fl_rs"]
-    pub resonance: FloatParam,
-}
-
-#[derive(Params)]
 pub struct EqParams {
     #[id = "eq_on"]
     pub on: BoolParam,
@@ -1197,6 +1188,22 @@ pub struct EqParams {
     pub high: FloatParam,
     #[id = "eq_hf"]
     pub high_frequency: FloatParam,
+    #[id = "eq_lc"]
+    pub low_cut: FloatParam,
+    #[id = "eq_ls"]
+    pub low_slope: EnumParam<Slope>,
+    #[id = "eq_m2"]
+    pub second_mid: FloatParam,
+    #[id = "eq_f2"]
+    pub second_mid_frequency: FloatParam,
+    #[id = "eq_q2"]
+    pub second_mid_q: FloatParam,
+    #[id = "eq_hc"]
+    pub high_cut: FloatParam,
+    #[id = "eq_hs"]
+    pub high_slope: EnumParam<Slope>,
+    #[id = "eq_rs"]
+    pub resonance: FloatParam,
 }
 
 #[derive(Params)]
@@ -2203,6 +2210,31 @@ pub enum GateKey {
     Guitar,
 }
 
+/// How steeply the EQ cuts, per octave.
+#[derive(Enum, Clone, Copy, PartialEq)]
+pub enum Slope {
+    #[id = "12"]
+    #[name = "12 dB"]
+    Twelve,
+    #[id = "24"]
+    #[name = "24 dB"]
+    TwentyFour,
+    #[id = "36"]
+    #[name = "36 dB"]
+    ThirtySix,
+    #[id = "48"]
+    #[name = "48 dB"]
+    FortyEight,
+}
+
+impl Slope {
+    /// A cut from [`cut`], which is off at its default.
+    fn cut(self, frequency: &FloatParam) -> Cut {
+        let hz = frequency.value();
+        Cut { on: !is_off(hz, frequency.default_plain_value()), hz, stages: self as usize + 1 }
+    }
+}
+
 #[derive(Enum, Clone, Copy, PartialEq)]
 pub enum WidthType {
     #[id = "ste"]
@@ -2574,7 +2606,6 @@ macro_rules! effects {
 
 effects! {
     Gate gate: GateParams,
-    Filter filter: FilterParams,
     Eq eq: EqParams,
     Compressor compressor: CompressorParams,
     Sustainer sustainer: SustainerParams,
@@ -2652,7 +2683,6 @@ impl LayerParams {
         };
         Self {
             gate: GateParams::new(prefix),
-            filter: FilterParams::new(prefix),
             eq: EqParams::new(prefix),
             compressor: CompressorParams::new(prefix),
             sustainer: SustainerParams::new(prefix),
@@ -2737,28 +2767,10 @@ impl EffectKnobs for GateParams {
     }
 }
 
-impl EffectKnobs for FilterParams {
-    type Settings = FilterSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Filter"), false),
-            low_cut: hertz(&name("Filter Low Cut"), 20.0, 20.0, 2_000.0),
-            high_cut: hertz(&name("Filter High Cut"), 20_000.0, 200.0, 20_000.0),
-            resonance: q(&name("Filter Resonance"), 0.707, 0.5, 8.0),
-        }
-    }
-
-    fn settings(&self, _tempo: f32) -> (bool, FilterSettings) {
-        (
-            self.on.value(),
-            FilterSettings {
-                low_cut: self.low_cut.value(),
-                high_cut: self.high_cut.value(),
-                resonance: self.resonance.value(),
-            },
-        )
+impl EqParams {
+    /// How many dB louder or softer it makes a tone, as it is set.
+    pub fn response_db(&self, sample_rate: f32, hz: f32) -> f32 {
+        self.settings(0.0).1.response_db(sample_rate, hz)
     }
 }
 
@@ -2776,6 +2788,14 @@ impl EffectKnobs for EqParams {
             mid_q: q(&name("EQ Mid Q"), 0.9, 0.3, 6.0),
             high: decibels(&name("EQ High"), 0.0, -15.0, 15.0),
             high_frequency: hertz(&name("EQ High Freq"), 8_000.0, 2_000.0, 16_000.0),
+            low_cut: cut(&name("EQ Low Cut"), LOWEST_HZ, 2_000.0, LOWEST_HZ),
+            low_slope: EnumParam::new(name("EQ Low Slope"), Slope::Twelve),
+            second_mid: decibels(&name("EQ Mid 2"), 0.0, -15.0, 15.0),
+            second_mid_frequency: hertz(&name("EQ Mid 2 Freq"), 2_500.0, 200.0, 8_000.0),
+            second_mid_q: q(&name("EQ Mid 2 Q"), 0.9, 0.3, 6.0),
+            high_cut: cut(&name("EQ High Cut"), 200.0, HIGHEST_HZ, HIGHEST_HZ),
+            high_slope: EnumParam::new(name("EQ High Slope"), Slope::Twelve),
+            resonance: q(&name("EQ Resonance"), 0.707, 0.5, 8.0),
         }
     }
 
@@ -2783,13 +2803,25 @@ impl EffectKnobs for EqParams {
         (
             self.on.value(),
             EqSettings {
+                low_cut: self.low_slope.value().cut(&self.low_cut),
                 low_db: self.low.value(),
                 low_hz: self.low_frequency.value(),
-                mid_db: self.mid.value(),
-                mid_hz: self.mid_frequency.value(),
-                mid_q: self.mid_q.value(),
+                mids: [
+                    Bell {
+                        db: self.mid.value(),
+                        hz: self.mid_frequency.value(),
+                        q: self.mid_q.value(),
+                    },
+                    Bell {
+                        db: self.second_mid.value(),
+                        hz: self.second_mid_frequency.value(),
+                        q: self.second_mid_q.value(),
+                    },
+                ],
                 high_db: self.high.value(),
                 high_hz: self.high_frequency.value(),
+                high_cut: self.high_slope.value().cut(&self.high_cut),
+                resonance: self.resonance.value(),
             },
         )
     }
@@ -3842,12 +3874,16 @@ fn hertz(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
         .with_string_to_value(formatters::s2v_f32_hz_then_khz())
 }
 
+fn is_off(hz: f32, off: f32) -> bool {
+    (hz / off - 1.0).abs() < 1e-3
+}
+
 /// A filter that is off at one end of its range, which is also its default.
 fn cut(name: &str, min: f32, max: f32, off: f32) -> FloatParam {
     let hertz = formatters::v2s_f32_hz_then_khz(0);
     FloatParam::new(name, off, logarithmic(min, max))
         .with_value_to_string(Arc::new(move |value| {
-            if (value / off - 1.0).abs() < 1e-3 { "Off".to_owned() } else { hertz(value) }
+            if is_off(value, off) { "Off".to_owned() } else { hertz(value) }
         }))
         .with_string_to_value(Arc::new(move |text| {
             if text.trim().eq_ignore_ascii_case("off") {
@@ -3925,7 +3961,7 @@ mod tests {
         // SAFETY: `params` is alive and nothing else uses it.
         unsafe { params.places.of(Stage::Reverb).as_ptr()._internal_set_normalized_value(0.0) };
         let order = params.order();
-        assert_eq!(order[..3], [Stage::Gate, Stage::Reverb, Stage::Filter]);
+        assert_eq!(order[..3], [Stage::Gate, Stage::Reverb, Stage::Eq]);
         assert!(Stage::ALL.iter().all(|stage| order.contains(stage)));
     }
 
@@ -3935,7 +3971,7 @@ mod tests {
         add_missing(&mut saved);
         assert_eq!(saved.len(), EightfoldParams::default().param_map().len());
         assert!(matches!(saved["dl_pl"], ParamValue::I32(0)), "a saved place stays");
-        assert!(matches!(saved["fl_pl"], ParamValue::I32(1)));
+        assert!(matches!(saved["eq_pl"], ParamValue::I32(1)));
         assert!(matches!(saved["ly_on"], ParamValue::Bool(true)));
         assert!(matches!(saved["l2_ly_on"], ParamValue::Bool(false)));
     }
@@ -4422,7 +4458,7 @@ mod tests {
     #[test]
     fn subchains_are_saved_and_undone_with_their_holders() {
         // The holder may come after what it holds, and all in a subchain share its blend.
-        let text = "c0 dr_ in dl_ 1\nc1 fl_ in c2 0.25\nc2 eq_ rv_\nc3 ch_ in c2 0.25\n";
+        let text = "c0 dr_ in dl_ 1\nc1 dr_ in c2 0.25\nc2 eq_ rv_\nc3 ch_ in c2 0.25\n";
         let params = EightfoldParams::default();
         params.set_copies(0, read_copies(text));
         let expected = [
@@ -4451,17 +4487,17 @@ mod tests {
     #[test]
     fn a_subchain_goes_with_its_holder_and_is_only_one_deep() {
         let params = EightfoldParams::default();
-        params.set_copies(0, read_copies("c0 eq_ -\nc1 dr_ in c0 1\nc2 fl_ in dl_ 1\n"));
-        for id in ["m1>c1_dr_dr", "m1>c2_fl_hc", "m1>dl_mx"] {
+        params.set_copies(0, read_copies("c0 eq_ -\nc1 dr_ in c0 1\nc2 eq_ in dl_ 1\n"));
+        for id in ["m1>c1_dr_dr", "m1>c2_eq_hc", "m1>dl_mx"] {
             params.assign(0, Assignment::read(id, 0.5).unwrap());
         }
         params.remove(0, &Link::Copy(params.copies(0)[0].knobs.clone()));
-        assert_eq!(write_copies(&params.copies(0)), "c2 fl_ in dl_ 1\n");
+        assert_eq!(write_copies(&params.copies(0)), "c2 eq_ in dl_ 1\n");
         params.remove(0, &Link::First(Stage::Delay));
         assert!(params.copies(0).is_empty() && params.assignments(0).is_empty());
 
         // One in the subchain of another that is in one itself, or of one that isn't there.
-        params.set_copies(0, read_copies("c0 eq_ in dl_ 1\nc1 dr_ in c0 1\nc2 fl_ in c9 1\n"));
+        params.set_copies(0, read_copies("c0 eq_ in dl_ 1\nc1 dr_ in c0 1\nc2 eq_ in c9 1\n"));
         let within = holders(&params.copies(0));
         assert!(within[0].is_some() && within[1].is_none() && within[2].is_none(), "{within:?}");
     }

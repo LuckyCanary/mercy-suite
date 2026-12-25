@@ -432,29 +432,29 @@ fn copy(stage: Stage, after: Option<Stage>) -> CopyParams {
 #[test]
 fn dragging_a_tile_moves_the_effect_and_its_light_switches_it() {
     let mut window = Window::new();
-    for stage in [Stage::Gate, Stage::Filter, Stage::Eq] {
+    for stage in [Stage::Gate, Stage::Eq, Stage::Compressor] {
         window.editor.params.show(0, stage, true);
     }
-    assert_eq!(window.chain(), ["Gate", "Filter", "EQ", "Delay", "Reverb", "Limiter"]);
+    assert_eq!(window.chain(), ["Gate", "EQ", "Compressor", "Delay", "Reverb", "Limiter"]);
     let gate = window.tile("Gate");
     window.click(gate);
     assert!(window.requests().is_empty(), "a click only shows its knobs");
     window.click(gate - vec2(45.0, 25.0));
     assert_eq!(window.requests()[1], ("set", "Gate On".to_owned(), 1.0));
 
-    let eq = window.tile("EQ");
+    let compressor = window.tile("Compressor");
     window.frame(vec![Event::PointerMoved(gate)]);
     window.frame(vec![button(gate, true)]);
     window.frame(vec![Event::PointerMoved(gate + vec2(40.0, 0.0))]);
-    window.frame(vec![Event::PointerMoved(eq)]);
+    window.frame(vec![Event::PointerMoved(compressor)]);
     assert!(window.requests().is_empty(), "nothing changes before the tile is dropped");
-    window.frame(vec![button(eq, false)]);
+    window.frame(vec![button(compressor, false)]);
     let last = Stage::ALL.len() as f32 - 1.0;
     let set: Vec<_> =
         window.requests().into_iter().filter(|(action, ..)| *action == "set").collect();
     assert_eq!(
         set,
-        [("Filter Place", 0.0), ("EQ Place", 1.0), ("Gate Place", 2.0)].map(|(name, place)| (
+        [("EQ Place", 0.0), ("Compressor Place", 1.0), ("Gate Place", 2.0)].map(|(name, place)| (
             "set",
             name.to_owned(),
             place / last
@@ -529,36 +529,36 @@ fn an_effect_has_a_chain_of_its_own() {
     let open = window.centre_of("Subchain");
     window.click(open);
     assert_eq!(window.chain(), ["Delay"], "the holder, and no limiter");
-    for name in ["Drive", "Filter"] {
+    for name in ["Drive", "EQ"] {
         let entry = window.entry(name);
         window.click(entry);
     }
-    assert_eq!(window.chain(), ["Delay", "Drive", "Filter"]);
+    assert_eq!(window.chain(), ["Delay", "Drive", "EQ"]);
     let holder = Link::First(Stage::Delay);
     let stages = |params: &EightfoldParams, holder: &Link| -> Vec<Stage> {
         params.members(0, holder).iter().map(CopyParams::stage).collect()
     };
-    assert_eq!(stages(&params, &holder), [Stage::Drive, Stage::Filter]);
+    assert_eq!(stages(&params, &holder), [Stage::Drive, Stage::Eq]);
     assert!(!params.layers[0].drive.on.value(), "the layer's own stays out of it");
 
     // Nothing gets in front of the holder, which can't be dragged.
-    let (filter, delay) = (window.tile("Filter"), window.tile("Delay"));
-    window.drag(filter, delay - vec2(40.0, 0.0));
-    assert_eq!(window.chain(), ["Delay", "Filter", "Drive"]);
-    let (filter, delay) = (window.tile("Filter"), window.tile("Delay"));
-    window.drag(delay, filter + vec2(60.0, 0.0));
-    assert_eq!(window.chain(), ["Delay", "Filter", "Drive"]);
+    let (eq, delay) = (window.tile("EQ"), window.tile("Delay"));
+    window.drag(eq, delay - vec2(40.0, 0.0));
+    assert_eq!(window.chain(), ["Delay", "EQ", "Drive"]);
+    let (eq, delay) = (window.tile("EQ"), window.tile("Delay"));
+    window.drag(delay, eq + vec2(60.0, 0.0));
+    assert_eq!(window.chain(), ["Delay", "EQ", "Drive"]);
 
     // Out of it, behind the holder.
     let drive = window.tile("Drive");
     window.right_click(drive);
     let out = window.centre_of("Move out of the subchain");
     window.click(out);
-    assert_eq!(window.chain(), ["+ Filter", "Delay", "Drive", "Reverb", "Limiter"]);
+    assert_eq!(window.chain(), ["+ EQ", "Delay", "Drive", "Reverb", "Limiter"]);
 
     // The subchain comes along with a duplicate, and what moves it too.
     let member = Link::Copy(params.members(0, &holder)[0].knobs.clone());
-    let knob = moves(&window, &member, "fl_hc").target;
+    let knob = moves(&window, &member, "eq_hc").target;
     params.assign(0, Assignment::new(Source::Envelope, knob, 0.5));
     let delay = window.tile("Delay");
     window.click(delay);
@@ -567,13 +567,13 @@ fn an_effect_has_a_chain_of_its_own() {
     let copies = params.copies(0);
     let twin = copies.iter().find(|copy| copy.stage() == Stage::Delay).unwrap();
     let twin = Link::Copy(twin.knobs.clone());
-    assert_eq!(stages(&params, &twin), [Stage::Filter]);
+    assert_eq!(stages(&params, &twin), [Stage::Eq]);
     let member = Link::Copy(params.members(0, &twin)[0].knobs.clone());
-    assert_eq!(moves(&window, &member, "fl_hc").pulls, [(Source::Envelope, 0.5)]);
+    assert_eq!(moves(&window, &member, "eq_hc").pulls, [(Source::Envelope, 0.5)]);
     let remove = window.centre_of("Remove");
     window.click(remove);
-    assert_eq!(stages(&params, &holder), [Stage::Filter]);
-    assert_eq!(params.copies(0).len(), 2, "the filter and the drive that moved out");
+    assert_eq!(stages(&params, &holder), [Stage::Eq]);
+    assert_eq!(params.copies(0).len(), 2, "the EQ and the drive that moved out");
 }
 
 #[test]
@@ -1284,8 +1284,8 @@ fn moves(window: &Window, link: &Link, id: &str) -> KnobMoves {
 #[test]
 fn the_menu_of_a_knob_lets_a_source_move_it() {
     let mut window = Window::new();
-    window.select(Stage::Filter);
-    let there = |window: &Window| moves(window, &Link::First(Stage::Filter), "fl_hc").pulls;
+    window.select(Stage::Eq);
+    let there = |window: &Window| moves(window, &Link::First(Stage::Eq), "eq_hc").pulls;
     let marks = |window: &Window| {
         let requests = window.requests();
         assert!(requests.iter().all(|(_, name, _)| name == "Chain Edits"), "{requests:?}");
@@ -1309,6 +1309,38 @@ fn the_menu_of_a_knob_lets_a_source_move_it() {
     window.click(pos2(amount.x + 87.0, amount.y));
     assert!(there(&window).is_empty());
     assert_eq!(marks(&window), 1);
+}
+
+#[test]
+fn dragging_a_point_of_the_eq_moves_its_frequency_and_level() {
+    let mut window = Window::with_host();
+    window.select(Stage::Eq);
+    let params = window.editor.params.clone();
+    let eq = &params.layers[0].eq;
+    let point = |window: &Window, name: &str| {
+        let targets = window.editor.notes.targets.borrow();
+        let found = targets.iter().find(|t| t.kind == Kind::Button && t.name == name);
+        found.unwrap().rect.center()
+    };
+    window.requests();
+    let mid = point(&window, "Mid 2");
+    window.drag(mid, mid + vec2(40.0, -30.0));
+    assert!(eq.second_mid.value() > 3.0 && eq.second_mid_frequency.value() > 4_000.0);
+    let requests = window.requests();
+    let count = |action: &str| requests.iter().filter(|(own, ..)| *own == action).count();
+    assert_eq!((count("begin"), count("end")), (2, 2), "one change of each");
+    let moved = point(&window, "Mid 2");
+    assert!((moved - mid - vec2(40.0, -30.0)).length() < 1.0, "it stays under the pointer");
+
+    // The points of the cuts wait at the ends, where they are off.
+    assert!(!eq.low_cut.to_string().contains("Hz"));
+    let cut = point(&window, "Low cut");
+    window.drag(cut, cut + vec2(100.0, 0.0));
+    assert!((50.0..500.0).contains(&eq.low_cut.value()), "{}", eq.low_cut.value());
+    let cut = point(&window, "Low cut");
+    window.click(cut);
+    window.click(cut);
+    assert_eq!(eq.low_cut.to_string(), "Off");
 }
 
 #[test]
@@ -1781,8 +1813,22 @@ fn draw_pages() {
     window.select(Stage::Wah);
     window.frame(vec![]);
     save(&mut window, "wah");
+    window.select(Stage::Eq);
+    let map = params.layers[0].param_map();
+    let preset = crate::presets::EFFECT_PRESETS.iter().find(|(_, name, _)| *name == "Fit the Mix");
+    for (id, value) in preset.unwrap().2.iter().chain(&[("eq_on", 1.0)]) {
+        let (_, param, _) = map.iter().find(|(own, ..)| own == id).unwrap();
+        // SAFETY: the parameters are alive and used on one thread.
+        unsafe { param._internal_set_normalized_value(param.preview_normalized(*value)) };
+    }
+    let targets = window.editor.notes.targets.borrow();
+    let point = targets.iter().find(|t| t.kind == Kind::Button && t.name == "Mid 2").unwrap();
+    let at = point.rect.center();
+    drop(targets);
+    window.frame(vec![Event::PointerMoved(at)]);
+    save(&mut window, "eq");
     window.select(Stage::Drive);
-    let kind = window.on_card("Warm");
+    let kind = window.on_card(&params.layers[0].drive.kind.to_string());
     window.click(kind);
     window.frame(vec![]);
     save(&mut window, "choices");

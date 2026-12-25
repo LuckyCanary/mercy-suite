@@ -129,6 +129,23 @@ const MORE: &[(&str, &str, &str)] = &[
         "Lows clip into mud first, so cutting them before the preamp keeps riffs tight.",
     ),
     (
+        "EQ",
+        "Low slope",
+        "12 dB sounds natural. Steeper ones take out rumble and leave the notes right above it alone.",
+    ),
+    (
+        "EQ",
+        "High slope",
+        "12 dB sounds natural. Steeper ones take out fizz and leave the bite right below it alone.",
+    ),
+    (
+        "EQ",
+        "Mid 2",
+        "One band can clear the mud around 350 Hz while the other adds bite around 2.5 kHz.",
+    ),
+    ("EQ", "Mid 2 freq", "Lift the band, sweep this until it sounds worst, then cut there."),
+    ("EQ", "Mid 2 Q", "Below 1 for shaping the tone, above 3 for taking out one ringing note."),
+    (
         "Wah",
         "Manual",
         "For moving the wah yourself: automate Position, or connect a macro or another source to it.",
@@ -672,17 +689,17 @@ pub fn of(stage: Stage) -> &'static Help {
                 ),
             ],
         },
-        Stage::Filter => &Help {
-            about: "Cuts away the lowest lows and highest highs.",
+        Stage::Eq => &Help {
+            about: "Shapes the tone: cuts at both ends, and lifts or lowers what is between them.",
             controls: &[
                 ("Low cut", "Removes everything below, such as rumble and boom."),
+                ("Low slope", "How steeply the low cut falls, per octave."),
                 ("High cut", "Removes everything above, such as fizz and hiss."),
+                ("High slope", "How steeply the high cut falls, per octave."),
                 ("Resonance", "Lifts the edge of both cuts for a more vocal sound."),
-            ],
-        },
-        Stage::Eq => &Help {
-            about: "Shapes the tone in three bands.",
-            controls: &[
+                ("Mid 2", "Lifts or cuts around a second frequency."),
+                ("Mid 2 freq", "The centre of the second middle band."),
+                ("Mid 2 Q", "How narrow the second middle band is."),
                 ("Low", "Lifts or cuts the lows."),
                 ("Low freq", "Lows reach up to about here."),
                 ("Mid", "Lifts or cuts around the middle frequency."),

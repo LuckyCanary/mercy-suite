@@ -22,8 +22,7 @@ pub fn of_stage(stage: Stage) -> f32 {
         Stage::Octaver | Stage::Sustainer | Stage::Autotune => 1.3,
         Stage::Gate | Stage::Chorus | Stage::Rotary => 0.5,
         Stage::Cabinet | Stage::Delay | Stage::Flanger => 0.4,
-        Stage::Filter
-        | Stage::Eq
+        Stage::Eq
         | Stage::Compressor
         | Stage::Wah
         | Stage::Crusher

@@ -1,5 +1,5 @@
 MERCY SUITE - a full effects chain in one plugin
-Gate, filter, EQ, compressor, wah, drive (overdrive, distortion, fuzz),
+Gate, EQ, compressor, wah, drive (overdrive, distortion, fuzz),
 bitcrusher, amp and cabinet, pitch shifter and harmonizer, swell, vocoder,
 chorus, flanger, phaser, tremolo/auto-pan, delay, reverb, stereo width and
 limiter, with input and output trim.
@@ -62,6 +62,9 @@ USE
   Low-pass and High-pass make it a synthesizer's filter, and 24 dB cuts
   more steeply. Sync times the sweep to the song, Wave wobbles the filter
   on top of your playing, and Drive makes a high Resonance growl.
+- EQ: drag the points on its curve, or turn the knobs. The outer two are the
+  low and high cut, off at the ends. The mouse wheel over a point makes a
+  cut steeper or a mid narrower, and a double-click levels it.
 - Split and Return: a Split sends the sound two ways. One goes on along the
   chain, the other down a path of its own: double-click the Split, or click
   "Other path", to put effects there. A Return further along adds both up

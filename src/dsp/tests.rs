@@ -109,10 +109,16 @@ fn off_and_bypassed_only_delay_the_sound() {
 }
 
 #[test]
-fn filter_and_eq_change_the_promised_frequencies() {
+fn the_eq_changes_the_promised_frequencies() {
     let mut settings = all_off();
-    settings.layers[0].filter =
-        (true, FilterSettings { low_cut: 200.0, high_cut: 5_000.0, resonance: svf::BUTTERWORTH_Q });
+    settings.layers[0].eq = (
+        true,
+        EqSettings {
+            low_cut: Cut { on: true, hz: 200.0, stages: 1 },
+            high_cut: Cut { on: true, hz: 5_000.0, stages: 1 },
+            ..all_off_eq()
+        },
+    );
     assert_near(tone_db(&run(&settings, sine(200.0, 1.0)), 200.0), -3.0, 0.2, "low cut");
     assert_near(tone_db(&run(&settings, sine(5_000.0, 1.0)), 5_000.0), -3.0, 0.2, "high cut");
     assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), 0.0, 0.1, "between");
@@ -120,7 +126,7 @@ fn filter_and_eq_change_the_promised_frequencies() {
     let mut settings = all_off();
     settings.layers[0].eq.0 = true;
     settings.layers[0].eq.1.low_db = 6.0;
-    settings.layers[0].eq.1.mid_db = -9.0;
+    settings.layers[0].eq.1.mids[0].db = -9.0;
     settings.layers[0].eq.1.high_db = 4.0;
     assert_near(tone_db(&run(&settings, sine(25.0, 1.0)), 25.0), 6.0, 0.3, "low");
     assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), -9.0, 0.3, "mid");
@@ -130,19 +136,76 @@ fn filter_and_eq_change_the_promised_frequencies() {
     settings.layers[0].eq.1 = EqSettings {
         low_db: 12.0,
         low_hz: 400.0,
-        mid_db: 0.0,
-        mid_hz: 1_000.0,
-        mid_q: 4.0,
-        high_db: 0.0,
-        high_hz: 8_000.0,
+        mids: [Bell { db: 0.0, hz: 1_000.0, q: 4.0 }; 2],
+        ..all_off_eq()
     };
     assert_near(tone_db(&run(&settings, sine(400.0, 1.0)), 400.0), 6.0, 0.5, "moved low shelf");
     assert_near(tone_db(&run(&settings, sine(4_000.0, 1.0)), 4_000.0), 0.0, 0.3, "above it");
     // A narrow bell leaves an octave away nearly alone.
     settings.layers[0].eq.1.low_db = 0.0;
-    settings.layers[0].eq.1.mid_db = -12.0;
+    settings.layers[0].eq.1.mids[0].db = -12.0;
     assert_near(tone_db(&run(&settings, sine(1_000.0, 1.0)), 1_000.0), -12.0, 0.3, "narrow mid");
     assert!(tone_db(&run(&settings, sine(2_000.0, 1.0)), 2_000.0) > -1.5, "too wide");
+}
+
+/// Every slope is flat up to its frequency, 3 dB down there and then falls by what it says.
+#[test]
+fn cuts_are_as_steep_as_they_say() {
+    for stages in 1..=4 {
+        let mut settings = all_off();
+        let eq = EqSettings { low_cut: Cut { on: true, hz: 1_000.0, stages }, ..all_off_eq() };
+        settings.layers[0].eq = (true, eq.clone());
+        let level = |hz| tone_db(&run(&settings, sine(hz, 1.0)), hz);
+        assert_near(level(1_000.0), -3.0, 0.2, "at the edge");
+        assert_near(level(4_000.0), 0.0, 0.1, "above it");
+        let fall = level(500.0) - level(250.0);
+        assert_near(fall, 12.0 * stages as f32, 1.0, "an octave");
+    }
+}
+
+/// What the window draws is what is heard.
+#[test]
+fn the_curve_of_the_eq_is_its_sound() {
+    let eq = EqSettings {
+        low_cut: Cut { on: true, hz: 80.0, stages: 2 },
+        low_db: 5.0,
+        low_hz: 200.0,
+        mids: [Bell { db: -8.0, hz: 500.0, q: 2.0 }, Bell { db: 6.0, hz: 2_500.0, q: 0.8 }],
+        high_db: -4.0,
+        high_hz: 6_000.0,
+        high_cut: Cut { on: true, hz: 9_000.0, stages: 3 },
+        resonance: 2.0,
+    };
+    let mut settings = all_off();
+    settings.layers[0].eq = (true, eq.clone());
+    for hz in [50.0, 80.0, 200.0, 500.0, 1_200.0, 2_500.0, 6_000.0, 9_000.0, 14_000.0] {
+        let heard = tone_db(&run(&settings, sine(hz, 1.0)), hz);
+        assert_near(eq.response_db(RATE, hz), heard, 0.2, &format!("at {hz} Hz"));
+    }
+}
+
+/// Switching a cut or its slope fades. Without that the wave bends over a hundred times as sharply
+/// as the tone itself.
+#[test]
+fn switching_a_slope_does_not_click() {
+    let mut settings = all_off();
+    settings.layers[0].eq = (true, all_off_eq());
+    let input: Vec<f32> = sine(110.0, 3.0).iter().map(|x| 0.5 * x).collect();
+    let (mut left, mut right) = (input.clone(), input);
+    let mut chain = Chain::new(RATE);
+    let step = RATE as usize / 4;
+    let cuts = [(false, 1), (true, 1), (true, 4), (true, 2), (false, 2), (true, 4)];
+    let blocks = left.chunks_mut(step).zip(right.chunks_mut(step));
+    for ((left, right), (on, stages)) in blocks.zip(cuts.into_iter().cycle()) {
+        settings.layers[0].eq.1.low_cut = Cut { on, hz: 150.0, stages };
+        chain.process(&settings, left, right, None);
+    }
+    let bend = |samples: &[f32]| {
+        samples.windows(3).map(|w| (w[0] - 2.0 * w[1] + w[2]).abs()).fold(0.0, f32::max)
+    };
+    let steady = bend(&left[step / 2..step]);
+    let sharpest = bend(&left[step / 2..]);
+    assert!(sharpest < 20.0 * steady, "bends by {sharpest}, steady {steady}");
 }
 
 #[test]
@@ -2136,8 +2199,8 @@ fn switching_effects_does_not_click() {
     let mut output = Vec::new();
     for (step, block) in input.chunks(4_800).enumerate() {
         let mut settings = all_off();
-        settings.layers[0].filter.0 = step % 2 == 1;
         settings.layers[0].eq.0 = step % 3 == 1;
+        settings.layers[0].eq.1.high_cut.on = step % 2 == 1;
         settings.layers[0].eq.1.low_db = if step % 2 == 0 { 6.0 } else { -6.0 };
         settings.layers[0].compressor.0 = step % 4 == 1;
         settings.layers[0].chorus.0 = step % 5 == 1;
@@ -2277,8 +2340,9 @@ fn everything_on() -> Settings {
     s.layers[0].gate.0 = true;
     s.layers[0].acoustic.0 = true;
     s.layers[0].acoustic.1.kind = AcousticKind::Twelve;
-    s.layers[0].filter.0 = true;
     s.layers[0].eq.0 = true;
+    s.layers[0].eq.1.low_cut = Cut { on: true, hz: 40.0, stages: 4 };
+    s.layers[0].eq.1.high_cut = Cut { on: true, hz: 12_000.0, stages: 4 };
     s.layers[0].compressor.0 = true;
     s.layers[0].wah.0 = true;
     s.layers[0].drive.0 = true;
@@ -3066,8 +3130,8 @@ fn order_with(stage: Stage, place: usize) -> Order {
 #[test]
 fn effects_run_in_the_chosen_order() {
     let mut settings = all_off();
-    settings.layers[0].filter.0 = true;
-    settings.layers[0].filter.1.high_cut = 500.0;
+    settings.layers[0].eq.0 = true;
+    settings.layers[0].eq.1.high_cut = Cut { on: true, hz: 500.0, stages: 1 };
     settings.layers[0].drive.0 = true;
     let input: Vec<f32> = sine(440.0, 1.0).iter().map(|x| 0.5 * x).collect();
     let third = |settings: &Settings| {
@@ -3075,7 +3139,7 @@ fn effects_run_in_the_chosen_order() {
         tone_db(&output, 1_320.0) - tone_db(&output, 440.0)
     };
     let filter_first = third(&settings);
-    settings.layers[0].order = order_with(Stage::Filter, Stage::ALL.len() - 1);
+    settings.layers[0].order = order_with(Stage::Eq, Stage::ALL.len() - 1);
     let filter_last = third(&settings);
     assert!(filter_last < filter_first - 10.0, "{filter_last} dB after, {filter_first} dB before");
 }
@@ -3903,9 +3967,8 @@ fn poly_copy(after: Option<Stage>) -> copies::Placed {
 }
 
 fn low_pass_copy(after: Option<Stage>, high_cut: f32) -> copies::Placed {
-    copy(Stage::Filter, after, move || {
-        EffectSettings::Filter(FilterSettings { low_cut: 20.0, high_cut, resonance: 0.7 })
-    })
+    let high_cut = Cut { on: true, hz: high_cut, stages: 1 };
+    copy(Stage::Eq, after, move || EffectSettings::Eq(EqSettings { high_cut, ..all_off_eq() }))
 }
 
 fn chain_with(copies: Vec<copies::Placed>) -> Chain {
@@ -4035,13 +4098,14 @@ fn changing_copies_while_playing_neither_clicks_nor_allocates() {
 
 fn all_off_eq() -> EqSettings {
     EqSettings {
+        low_cut: Cut { on: false, hz: 20.0, stages: 1 },
         low_db: 0.0,
         low_hz: 100.0,
-        mid_db: 0.0,
-        mid_hz: 1_000.0,
-        mid_q: 0.7,
+        mids: [Bell { db: 0.0, hz: 1_000.0, q: 0.7 }; 2],
         high_db: 0.0,
         high_hz: 8_000.0,
+        high_cut: Cut { on: false, hz: 20_000.0, stages: 1 },
+        resonance: svf::BUTTERWORTH_Q,
     }
 }
 

@@ -60,7 +60,6 @@ macro_rules! faces {
 
 faces! {
     Gate gate,
-    Filter filter,
     Eq eq,
     Compressor compressor,
     Sustainer sustainer,
@@ -171,22 +170,25 @@ fn gate(p: &GateParams) -> Face<'_> {
         .knob("Key", &p.key)
 }
 
-fn filter(p: &FilterParams) -> Face<'_> {
-    Face::default()
-        .knob("Low cut", &p.low_cut)
-        .knob("High cut", &p.high_cut)
-        .knob("Resonance", &p.resonance)
-}
-
 fn eq(p: &EqParams) -> Face<'_> {
-    Face::default()
+    // Two rows, the lows above the highs.
+    let face = Face::default()
+        .knob("Low cut", &p.low_cut)
+        .knob("Low slope", &p.low_slope)
         .centred_knob("Low", &p.low)
         .knob("Low freq", &p.low_frequency)
         .centred_knob("Mid", &p.mid)
         .knob("Mid freq", &p.mid_frequency)
         .knob("Mid Q", &p.mid_q)
+        .knob("Resonance", &p.resonance)
+        .knob("High cut", &p.high_cut)
+        .knob("High slope", &p.high_slope)
         .centred_knob("High", &p.high)
         .knob("High freq", &p.high_frequency)
+        .centred_knob("Mid 2", &p.second_mid)
+        .knob("Mid 2 freq", &p.second_mid_frequency)
+        .knob("Mid 2 Q", &p.second_mid_q);
+    Face { aside: 7, ..face }
 }
 
 fn compressor(p: &CompressorParams) -> Face<'_> {

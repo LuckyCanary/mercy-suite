@@ -747,9 +747,9 @@ mod tests {
     /// What is saved, and what the host and the window read, is where the knob was set.
     #[test]
     fn moved_knobs_stay_where_they_were_set() {
-        let params = with(&[("fl_on", 1.0), ("fl_hc", 1_000.0), ("mc_3", 1.0)]);
-        assign(&params, "lfo1>fl_hc", 0.3);
-        assign(&params, "m3>fl_lc", 0.5);
+        let params = with(&[("eq_on", 1.0), ("eq_hc", 1_000.0), ("mc_3", 1.0)]);
+        assign(&params, "lfo1>eq_hc", 0.3);
+        assign(&params, "m3>eq_lc", 0.5);
         let read = |params: &EightfoldParams| -> Vec<(f32, f32)> {
             let map = params.param_map();
             // SAFETY: `params` is borrowed for the whole call.
@@ -763,9 +763,9 @@ mod tests {
         play(&params, &sine(110.0, 0.3, 0.3));
         assert_eq!(before, read(&params));
         // Half the range of a logarithmic knob from 20 to 2,000 Hz is 200 Hz.
-        assert_near(moved_value(&params, 0, &first("fl_lc")).unwrap(), 0.5, 1e-3);
-        let set = params.layers[0].filter.high_cut.unmodulated_normalized_value();
-        let moved = moved_value(&params, 0, &first("fl_hc")).unwrap();
+        assert_near(moved_value(&params, 0, &first("eq_lc")).unwrap(), 0.5, 1e-3);
+        let set = params.layers[0].eq.high_cut.unmodulated_normalized_value();
+        let moved = moved_value(&params, 0, &first("eq_hc")).unwrap();
         assert!((moved - set).abs() > 0.05, "{set} was moved to {moved}");
         assert_eq!(moved_value(&params, 0, &first("dr_dr")), None);
     }
@@ -786,8 +786,8 @@ mod tests {
     #[test]
     fn a_macro_moves_a_copy_and_leaves_the_first() {
         let params = with(&[]);
-        params.set_copies(0, read_copies("c4 fl_ -\nc4_fl_on 1\n"));
-        assign(&params, "m2>c4_fl_hc", -1.0);
+        params.set_copies(0, read_copies("c4 eq_ -\nc4_eq_on 1\n"));
+        assign(&params, "m2>c4_eq_hc", -1.0);
         let input = sine(4_000.0, 0.3, 0.5);
         let open = power_db(&play(&params, &input)[12_000..]);
         set_id(&params, "mc_2", 1.0);
@@ -795,8 +795,8 @@ mod tests {
         assert!(shut < open - 40.0, "{open} dB, then {shut} dB");
         // Switches move too.
         set_id(&params, "mc_2", 0.0);
-        assign(&params, "m2>c4_fl_on", -1.0);
-        assign(&params, "m1>c4_fl_hc", -1.0);
+        assign(&params, "m2>c4_eq_on", -1.0);
+        assign(&params, "m1>c4_eq_hc", -1.0);
         set_id(&params, "mc_1", 1.0);
         let on = power_db(&play(&params, &input)[12_000..]);
         set_id(&params, "mc_2", 1.0);
@@ -807,7 +807,7 @@ mod tests {
     #[test]
     fn a_switch_does_not_flutter_around_the_middle() {
         let params = with(&[]);
-        assign(&params, "m1>fl_on", 1.0);
+        assign(&params, "m1>eq_on", 1.0);
         let mut chain = Chain::new(RATE);
         params.attach(chain.publisher(RATE));
         for (position, on) in
@@ -815,15 +815,15 @@ mod tests {
         {
             set_id(&params, "mc_1", position);
             chain.process(&params.settings(120.0), &mut [0.0; 9_600], &mut [0.0; 9_600], None);
-            assert_eq!(moved_value(&params, 0, &first("fl_on")), Some(on), "at {position}");
+            assert_eq!(moved_value(&params, 0, &first("eq_on")), Some(on), "at {position}");
         }
     }
 
     /// The sources see the same blocks however the host cuts up the sound.
     #[test]
     fn the_hosts_buffers_make_no_difference() {
-        let params = with(&[("fl_on", 1.0), ("fl_hc", 1_000.0), ("la_rt", 7.0), ("dr_on", 1.0)]);
-        for id in ["lfo1>fl_hc", "env>dr_dr", "note>dr_tn", "pitch>dr_md"] {
+        let params = with(&[("eq_on", 1.0), ("eq_hc", 1_000.0), ("la_rt", 7.0), ("dr_on", 1.0)]);
+        for id in ["lfo1>eq_hc", "env>dr_dr", "note>dr_tn", "pitch>dr_md"] {
             assign(&params, id, 0.4);
         }
         let input = plucks(0.5, 1.0);
