@@ -23,11 +23,14 @@ pub struct PedalParams {
     previous: BoolParam,
     #[nested(array)]
     favourites: [FavouriteParams; FAVOURITES],
+    // Behind the others, as hosts may know those by their number.
+    #[id = "pd_ca"]
+    catch: BoolParam,
 }
 
 /// How many of the favourites have a button of their own.
 pub const FAVOURITES: usize = 8;
-const BUTTONS: usize = 6 + FAVOURITES;
+const BUTTONS: usize = 7 + FAVOURITES;
 
 #[derive(Params)]
 struct FavouriteParams {
@@ -44,6 +47,8 @@ pub enum Press {
     },
     /// One of the favourites, by its place among them.
     Favourite(usize),
+    /// Saves what was just played.
+    Catch,
 }
 
 impl Press {
@@ -62,6 +67,7 @@ impl Press {
         Self::Favourite(5),
         Self::Favourite(6),
         Self::Favourite(7),
+        Self::Catch,
     ];
 }
 
@@ -78,6 +84,7 @@ impl Default for PedalParams {
             favourites: std::array::from_fn(|index| FavouriteParams {
                 load: button(&format!("Favourite {}", index + 1)),
             }),
+            catch: button("Catch"),
         }
     }
 }
@@ -88,6 +95,7 @@ impl PedalParams {
         let first = [&self.record, &self.stop, &self.undo, &self.clear, &self.next, &self.previous];
         std::array::from_fn(|index| match index.checked_sub(first.len()) {
             None => first[index],
+            Some(FAVOURITES) => &self.catch,
             Some(place) => &self.favourites[place].load,
         })
     }

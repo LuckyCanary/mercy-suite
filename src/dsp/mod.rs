@@ -7,6 +7,7 @@ mod bands;
 mod body;
 mod cabinet;
 mod capture;
+pub mod catch;
 pub mod chain;
 mod compressor;
 mod convolver;

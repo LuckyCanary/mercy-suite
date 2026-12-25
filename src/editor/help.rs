@@ -809,6 +809,7 @@ pub const LOOP_STOP: &str = "Stops the loop, or plays it from the start.";
 pub const LOOP_UNDO: &str = "Takes out what you added last, or puts it back.";
 pub const LOOP_CLEAR: &str =
     "Forgets the loop, to make room for another. A file it was saved as stays.";
+pub const CATCH: &str = "Saves the last two minutes you played, without any effects, as a WAV file. It is always listening. For a pedal, right-click here.";
 pub const LOOP_SAVE: &str =
     "Saves a WAV file in Music, under Mercy Suite. The loop then comes back with the project.";
 pub const LOOP_OPEN: &str =

@@ -19,6 +19,7 @@ use std::time::Instant;
 use nice_plug::prelude::*;
 use nice_plug_egui::{EguiEditor, EguiEditorState, RepaintNotifier};
 
+use dsp::catch::{Catcher, Errand};
 use dsp::chain::Chain;
 use dsp::looper::Command;
 use dsp::loudness::Matcher;
@@ -56,6 +57,7 @@ struct Eightfold {
     guard: Guard,
     is_following: bool,
     presses: Presses,
+    catcher: Catcher,
     /// Its place in Mercy Mix.
     channel: mix::Channel,
     /// How much is heard while the tuner mutes the plugin or lets go, so neither clicks.
@@ -67,8 +69,10 @@ struct Eightfold {
 
 impl Default for Eightfold {
     fn default() -> Self {
+        let params: Arc<EightfoldParams> = Arc::default();
         Self {
-            params: Arc::default(),
+            catcher: Catcher::new(48_000.0, &params.catch),
+            params,
             meters: Arc::default(),
             editor_state: EguiEditorState::from_size(editor::WINDOW_SIZE, 1.0),
             repaint: RepaintNotifier::new(),
@@ -87,6 +91,14 @@ impl Default for Eightfold {
             latency: 0,
         }
     }
+}
+
+/// What the audio thread can't do itself, as it takes memory or files.
+enum Task {
+    /// The looper sets its memory aside with the first order.
+    Loop(Command),
+    Catch(Errand),
+    AskCatch,
 }
 
 impl Plugin for Eightfold {
@@ -120,8 +132,7 @@ impl Plugin for Eightfold {
 
     type Editor = EguiEditor<EightfoldEditor>;
     type SysExMessage = ();
-    /// The looper sets its memory aside with the first order, which the audio thread can't.
-    type BackgroundTask = Command;
+    type BackgroundTask = Task;
 
     fn params(&self) -> Arc<dyn Params> {
         self.params.clone()
@@ -129,7 +140,12 @@ impl Plugin for Eightfold {
 
     fn task_executor(&mut self) -> TaskExecutor<Self> {
         let looper = self.params.looper.control.clone();
-        Box::new(move |command| looper.send(command))
+        let catch = self.params.catch.clone();
+        Box::new(move |task| match task {
+            Task::Loop(command) => looper.send(command),
+            Task::Catch(errand) => catch.run(errand),
+            Task::AskCatch => catch.ask(),
+        })
     }
 
     fn filter_state(state: &mut PluginState) {
@@ -160,6 +176,7 @@ impl Plugin for Eightfold {
         self.tempo = TempoFinder::new(buffer_config.sample_rate);
         self.matcher = Matcher::new(buffer_config.sample_rate);
         self.channel = mix::Channel::new(buffer_config.sample_rate);
+        self.catcher = Catcher::new(buffer_config.sample_rate, &self.params.catch);
         mix::Tracks::shared().join(&self.params.track);
         self.is_live = buffer_config.process_mode == ProcessMode::Realtime;
         self.guard = Guard::new(buffer_config.process_mode);
@@ -187,7 +204,7 @@ impl Plugin for Eightfold {
             match press {
                 Press::Loop(command) => {
                     if !self.params.looper.control.send_at_once(command) {
-                        context.execute_background(command);
+                        context.execute_background(Task::Loop(command));
                     }
                 }
                 // Loading a sound takes files and more, so the window does it, if it is open.
@@ -197,6 +214,7 @@ impl Plugin for Eightfold {
                 Press::Favourite(place) if self.editor_state.is_open() => {
                     self.meters.ask_favourite(place);
                 }
+                Press::Catch => context.execute_background(Task::AskCatch),
                 Press::Sound { .. } | Press::Favourite(_) => {}
             }
         }
@@ -228,6 +246,12 @@ impl Plugin for Eightfold {
         // The host only fills the first channel.
         if self.mono_input {
             right.copy_from_slice(left);
+        }
+        if self.is_live {
+            let project = context.transport().tempo.filter(|tempo| *tempo > 0.0);
+            if let Some(errand) = self.catcher.hear(&self.params.catch, left, right, project) {
+                context.execute_background(Task::Catch(errand));
+            }
         }
         let sidechain = aux.inputs.first().and_then(|voice| match voice.as_slice_immutable() {
             [left, right] => Some([&**left, &**right]),

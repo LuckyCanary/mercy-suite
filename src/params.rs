@@ -8,6 +8,7 @@ use nice_plug::plugin::ParamValue;
 use nice_plug::prelude::*;
 
 use crate::dsp::auto_level::{AutoLevelSettings, Found};
+use crate::dsp::catch::CatchControl;
 use crate::dsp::chain::Settings;
 use crate::dsp::copies::{Knobs, Moved, Owner, Placed, Publisher, Within};
 use crate::dsp::looper::{LoopControl, LooperSettings};
@@ -46,6 +47,7 @@ pub struct EightfoldParams {
     pub auto_level: AutoLevelParams,
     /// Its place in Mercy Mix.
     pub track: Arc<Track>,
+    pub catch: Arc<CatchControl>,
     pub limiter: LimiterParams,
     pub looper: LooperParams,
     pub tempo: TempoParams,
@@ -3085,6 +3087,7 @@ impl Default for EightfoldParams {
             looper: LooperParams::new(),
             auto_level: AutoLevelParams::new(),
             track: Arc::default(),
+            catch: Arc::default(),
             macros: MacroParams::default(),
             layers: Arc::from(on_heap(|index| match index {
                 0 => LayerParams::new("", true),

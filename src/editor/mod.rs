@@ -434,7 +434,7 @@ impl EightfoldEditor {
         if let Some(hint) = self.guide.hint() {
             self.notes.hint.set(hint);
         }
-        self.draw_footer(ui, top_left + vec2(0.0, PAGE_HEIGHT + GAP / 2.0));
+        self.draw_footer(ui, host, top_left + vec2(0.0, PAGE_HEIGHT + GAP / 2.0));
         // It looks at the whole window, and may turn to another page.
         let mut guide = std::mem::take(&mut self.guide);
         guide.draw(self, ui);
@@ -595,7 +595,7 @@ impl EightfoldEditor {
         }
     }
 
-    fn draw_footer(&self, ui: &Ui, top_left: egui::Pos2) {
+    fn draw_footer(&self, ui: &Ui, host: &GuiContext, top_left: egui::Pos2) {
         let footer = Rect::from_min_size(top_left, vec2(ROW_WIDTH, FOOTER_HEIGHT));
         let load = Rect::from_min_size(
             pos2(footer.right() - 190.0, footer.top()),
@@ -613,23 +613,43 @@ impl EightfoldEditor {
             None,
         );
         zoom::draw(ui, &self.notes, size);
+        let catch =
+            Rect::from_min_size(pos2(load.left() - 96.0, footer.top()), vec2(84.0, FOOTER_HEIGHT));
+        let control = &self.params.catch;
+        let seconds = control.seconds();
+        let caught = format!("Catch {}:{:02}", seconds as u32 / 60, seconds as u32 % 60);
+        let response = text_button(ui, catch, egui::Id::unique("catch"), &caught);
+        self.notes.point(&response, Kind::Button, "Catch", help::CATCH);
+        self.offer_to_pedal(&response, Press::Catch, host);
+        if response.clicked() {
+            // It sets memory aside, which would hold up the window for a moment.
+            let control = control.clone();
+            std::thread::spawn(move || control.ask());
+        }
         if self.bars.is_stopped {
             self.draw_stop(
                 ui,
-                Rect::from_min_max(footer.min, pos2(load.left() - 12.0, footer.max.y)),
+                Rect::from_min_max(footer.min, pos2(catch.left() - 12.0, footer.max.y)),
             );
             return;
         }
         if let Some(source) = self.notes.connecting.get() {
             self.draw_connecting(
                 ui,
-                Rect::from_min_max(footer.min, pos2(load.left() - 12.0, footer.max.y)),
+                Rect::from_min_max(footer.min, pos2(catch.left() - 12.0, footer.max.y)),
                 source,
             );
             return;
         }
         let text = footer.min + vec2(2.0, 4.0);
-        cut_text(ui, text, load.left() - text.x - 12.0, self.notes.hint.get(), theme::TEXT_WEAK);
+        let room = catch.left() - text.x - 12.0;
+        match control.news() {
+            Some(news) => {
+                cut_text(ui, text, room, &news, theme::ACCENT);
+                ui.request_repaint();
+            }
+            None => cut_text(ui, text, room, self.notes.hint.get(), theme::TEXT_WEAK),
+        }
     }
 
     /// Says what clicks do while a source is being connected, and ends it.

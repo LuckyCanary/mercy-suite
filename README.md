@@ -143,6 +143,10 @@ changed.
   The window loads the sounds, so those two need it open. They go through what the browser lists;
   its favourites are kept by name in a file beside the presets' folder.
 
+- Catch (`dsp/catch.rs`) remembers the input in a ring. Saving swaps the ring for an empty one instead
+  of copying it, so the audio thread never waits. The 46 MB at 48 kHz are set aside once something is
+  played, not for every track that has the plugin. Renders aren't remembered.
+
 - The looper (`dsp/looper.rs`) sits behind the layers and before the limiter. The window sets its
   memory aside on the first command and reads the loop back through `LoopControl`: the audio thread
   fills a copy a little at a time, and gives up on it if the loop changes meanwhile. Only the last
