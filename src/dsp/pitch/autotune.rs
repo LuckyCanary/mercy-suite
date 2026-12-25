@@ -8,6 +8,11 @@ use super::{Scale, VOICES};
 /// How much closer, in semitones, another note must be before a note already held gives way, so
 /// that one played between two doesn't flutter.
 const HOLD: f32 = 0.15;
+/// That much more where vibrato is kept, or a wide one would reach the notes beside it.
+const HOLD_VIBRATO: f32 = 0.35;
+/// How long the middle of a note is averaged over, in seconds. It starts with less, so that a note
+/// that is slid into counts from where it arrives.
+const MIDDLE: std::ops::Range<f32> = 0.01..0.12;
 
 #[derive(Clone)]
 pub struct AutotuneSettings {
@@ -16,6 +21,8 @@ pub struct AutotuneSettings {
     pub speed_ms: f32,
     /// How far towards it, from 0 to 1.
     pub amount: f32,
+    /// How much of what moves around the middle of a note stays, from 0 to 1.
+    pub vibrato: f32,
     pub mix: f32,
 }
 
@@ -26,6 +33,10 @@ pub struct Autotune {
     splicer: Splicer,
     /// The note it moves to, as a MIDI note number.
     target: Option<i32>,
+    /// How far the middle of the note played is from that, in semitones, and how long it has
+    /// lasted, in seconds.
+    middle: f32,
+    age: f32,
     /// In semitones.
     correction: f32,
     ratio: Smooth,
@@ -38,23 +49,34 @@ impl Autotune {
             sample_rate,
             splicer: Splicer::new(sample_rate, Tracker::prompt(sample_rate)),
             target: None,
+            middle: 0.0,
+            age: 0.0,
             correction: 0.0,
             ratio: Smooth::new(sample_rate, 2.0),
             mix: Smooth::new(sample_rate, 20.0),
         }
     }
 
-    /// The note of the scale nearest to the one played, given between whole notes.
-    fn aim(&mut self, scale: Scale, played: f32) -> Option<f32> {
+    /// How far it is to the note of the scale nearest to the one played, given between whole notes.
+    fn aim(&mut self, settings: &AutotuneSettings, played: f32, seconds: f32) -> Option<f32> {
+        let scale = settings.scale;
+        let hold = HOLD + settings.vibrato * HOLD_VIBRATO;
         let far = |note: i32| (note as f32 - played).abs();
         let middle = played.round() as i32;
         let nearest = (middle - 6..=middle + 6)
             .filter(|note| scale.has(*note))
             .min_by(|a, b| far(*a).total_cmp(&far(*b)))?;
-        let held = self.target.filter(|held| scale.has(*held) && far(*held) < far(nearest) + HOLD);
+        let held = self.target.filter(|held| scale.has(*held) && far(*held) < far(nearest) + hold);
         let target = held.unwrap_or(nearest);
+        let wanted = target as f32 - played;
+        if self.target != Some(target) {
+            (self.middle, self.age) = (wanted, 0.0);
+        }
         self.target = Some(target);
-        Some(target as f32 - played)
+        let lasts = (self.age / 6.0).clamp(MIDDLE.start, MIDDLE.end);
+        self.middle += (wanted - self.middle) * (1.0 - (-seconds / lasts).exp());
+        self.age += seconds;
+        Some(lerp(wanted, self.middle, settings.vibrato))
     }
 }
 
@@ -67,12 +89,13 @@ impl Effect for Autotune {
     }
 
     fn process(&mut self, settings: &AutotuneSettings, frames: &mut [Frame]) {
+        let seconds = frames.len() as f32 / self.sample_rate;
         let played = self
             .splicer
             .period()
             .map(|period| 69.0 + 12.0 * (self.sample_rate / period / 440.0).log2());
         let wanted = match played {
-            Some(played) => self.aim(settings.scale, played).unwrap_or(0.0),
+            Some(played) => self.aim(settings, played, seconds).unwrap_or(0.0),
             None => {
                 self.target = None;
                 0.0

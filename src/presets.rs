@@ -2436,6 +2436,7 @@ pub const EFFECT_PRESETS: &[(Stage, &str, Values)] = &[
     (Stage::Autotune, "Natural", &[("at_sp", 195.0), ("at_am", 0.8)]),
     (Stage::Autotune, "Medium", &[("at_sp", 70.0)]),
     (Stage::Autotune, "Robot", &[("at_sp", 0.0)]),
+    (Stage::Autotune, "Keep Vibrato", &[("at_sp", 25.0), ("at_vb", 1.0)]),
     (Stage::Autotune, "Doubled", &[("at_sp", 40.0), ("at_mx", 0.5)]),
     (Stage::Acoustic, "Steel", &[("ac_ty", 0.0)]),
     (Stage::Acoustic, "12-String", &[("ac_ty", 1.0)]),

@@ -522,10 +522,11 @@ fn reverb(p: &ReverbParams) -> Face<'_> {
 }
 
 fn autotune(p: &AutotuneParams) -> Face<'_> {
-    Face::default()
+    Face { aside: 4, ..Face::default() }
         .knob("Key", &p.key)
         .knob("Scale", &p.scale)
         .knob("Speed", &p.speed)
+        .knob("Vibrato", &p.vibrato)
         .knob("Amount", &p.amount)
         .knob("Mix", &p.mix)
 }

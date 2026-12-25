@@ -4062,10 +4062,10 @@ fn voice_report() {
             );
         }
 
-        let tune = |speed_ms: f32, amount: f32| -> Vec<f32> {
+        let tune = |speed_ms: f32, amount: f32, vibrato: f32| -> Vec<f32> {
             let mut tuner = pitch::Autotune::new(SUNG_RATE);
             let scale = Scale { key: 0, notes: 0xfff };
-            let settings = AutotuneSettings { scale, speed_ms, amount, mix: 1.0 };
+            let settings = AutotuneSettings { scale, speed_ms, amount, vibrato, mix: 1.0 };
             let mut frames: Vec<Frame> = take.iter().map(|x| [*x, *x]).collect();
             for block in frames.chunks_mut(32) {
                 tuner.process(&settings, block);
@@ -4076,10 +4076,13 @@ fn voice_report() {
             median(pitch.iter().flatten().map(|p| 10.0 * p.1.max(1e-6).log10()).collect())
         };
         line += &format!(" | rough {:5.1} dB", rough(&truth));
-        for (name, speed_ms, amount) in
-            [("through", 0.0, 0.0), ("0 ms", 0.0, 1.0), ("70 ms", 70.0, 1.0)]
-        {
-            let output = tune(speed_ms, amount);
+        for (name, speed_ms, amount, vibrato) in [
+            ("through", 0.0, 0.0, 0.0),
+            ("0 ms", 0.0, 1.0, 0.0),
+            ("70 ms", 70.0, 1.0, 0.0),
+            ("vibrato", 25.0, 1.0, 1.0),
+        ] {
+            let output = tune(speed_ms, amount, vibrato);
             let tuned = sung_pitch(&output, SUNG_RATE);
             let notes: Vec<f32> = tuned.iter().flatten().map(|p| note(p.0)).collect();
             let cents: Vec<f32> = notes.iter().map(|n| 100.0 * (n - n.round()).abs()).collect();
@@ -4090,12 +4093,19 @@ fn voice_report() {
                     (a, b) => a.is_none() && b.is_none(),
                 })
                 .collect::<Vec<_>>();
+            // How far the middle of each note that lasts is off, whatever moves around it.
+            let lasting = runs.iter().filter(|run| run[0].is_some() && run.len() >= 40);
+            let middles = lasting.map(|run| {
+                let middle = median(run.iter().flatten().map(|p| note(p.0)).collect());
+                100.0 * (middle - middle.round()).abs()
+            });
+            let middle = median(middles.collect());
             let short = runs
                 .windows(3)
                 .filter(|w| w.iter().all(|run| run[0].is_some()) && w[1].len() < 12)
                 .count() as f32;
             line += &format!(
-                " | {name}: kept {:3.0}%, off {:4.1} c, >20 c {:4.1}%, jumps {:4.2}/s, rough {:5.1}",
+                " | {name}: kept {:3.0}%, off {:4.1} c, held {middle:4.1} c, >20 c {:4.1}%, jumps {:4.2}/s, rough {:5.1}",
                 share(notes.len()),
                 median(cents),
                 100.0 * far,
@@ -5515,7 +5525,7 @@ fn autotune_moves_notes_into_the_scale_at_its_speed() {
         let mut settings = all_off();
         let scale = Scale { key: 0, notes };
         settings.layers[0].autotune =
-            (true, AutotuneSettings { scale, speed_ms, amount, mix: 1.0 });
+            (true, AutotuneSettings { scale, speed_ms, amount, vibrato: 0.0, mix: 1.0 });
         run(&settings, input)
     };
     let cents = |output: &[f32], hz: f32| 1_200.0 * (mean_hz(output) / hz).log2();
@@ -5547,7 +5557,7 @@ fn autotune_at_full_speed_flattens_a_wide_vibrato() {
     let mut settings = all_off();
     let scale = Scale { key: 9, notes: 1 };
     settings.layers[0].autotune =
-        (true, AutotuneSettings { scale, speed_ms: 0.0, amount: 1.0, mix: 1.0 });
+        (true, AutotuneSettings { scale, speed_ms: 0.0, amount: 1.0, vibrato: 0.0, mix: 1.0 });
     let mut phase = 0.0;
     let sung: Vec<f32> = (0..(3.0 * RATE) as usize)
         .map(|i| {
@@ -5566,6 +5576,44 @@ fn autotune_at_full_speed_flattens_a_wide_vibrato() {
     };
     let (before, after) = (spread(&sung), spread(&run(&settings, sung.clone())));
     assert!(before > 40.0 && after < 0.5 * before, "{before} cents before, {after} after");
+}
+
+#[test]
+fn autotune_can_move_a_note_and_keep_its_vibrato() {
+    // Sharp, slid into from below, with a vibrato that reaches halfway to the next note.
+    let mut phase = 0.0;
+    let sung: Vec<f32> = (0..(3.0 * RATE) as usize)
+        .map(|i| {
+            let at = i as f32 / RATE;
+            let bend = 0.2 + 0.3 * (TAU * 5.5 * at).sin() - 0.7 * (1.0 - at / 0.12).max(0.0);
+            phase = (phase + 220.0 * (bend / 12.0).exp2() / RATE).fract();
+            (1..6).map(|n| (TAU * phase * n as f32).sin() / n as f32).sum::<f32>() * 0.2
+        })
+        .collect();
+    let tune = |vibrato: f32| {
+        let mut settings = all_off();
+        let scale = Scale { key: 0, notes: 0xfff };
+        settings.layers[0].autotune =
+            (true, AutotuneSettings { scale, speed_ms: 20.0, amount: 1.0, vibrato, mix: 1.0 });
+        run(&settings, sung.clone())
+    };
+    // The middle, and how far it moves around that.
+    let measure = |sound: &[f32], from: f32| {
+        let pitch = sung_pitch(&sound[(from * RATE) as usize..], RATE);
+        let cents = pitch.iter().flatten().map(|p| 1_200.0 * (RATE / p.0 / 220.0).log2());
+        let mut cents: Vec<f32> = cents.collect();
+        cents.sort_by(f32::total_cmp);
+        let part = |share: f32| cents[(share * cents.len() as f32) as usize];
+        (0.5 * (part(0.05) + part(0.95)), 0.5 * (part(0.95) - part(0.05)))
+    };
+    let (middle, width) = measure(&sung, 0.5);
+    assert!((middle - 20.0).abs() < 4.0 && width > 25.0, "{middle} {width}");
+    for from in [0.3, 1.0] {
+        let (middle, width) = measure(&tune(1.0), from);
+        assert!(middle.abs() < 8.0 && width > 22.0, "{middle} {width} from {from} s");
+    }
+    let (middle, width) = measure(&tune(0.0), 0.5);
+    assert!(middle.abs() < 8.0 && width < 24.5, "{middle} {width} without it");
 }
 
 /// They work out the second channel only while it differs, which nobody may hear.

@@ -1310,6 +1310,7 @@ pub fn of(stage: Stage) -> &'static Help {
                     "Speed",
                     "How fast notes snap: 0 ms is the robot voice, slower keeps vibrato and slides.",
                 ),
+                ("Vibrato", "How much of your vibrato stays, even when notes snap fast."),
                 ("Amount", "How far notes are pulled. 100% is all the way."),
             ],
         },

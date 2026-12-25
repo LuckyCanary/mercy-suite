@@ -8,6 +8,7 @@ mod faces;
 mod files;
 mod guide;
 mod help;
+mod keys;
 mod lessons;
 mod level;
 mod looper;

@@ -80,7 +80,9 @@ USE
   each other, whatever is on them.
 - Autotune: pulls single notes to the nearest one in the Key and Scale. Off
   takes all twelve notes. Speed 0 is the robot voice, 100 ms and more sound
-  natural. Chords pass uncorrected.
+  natural. Vibrato keeps yours even when notes snap fast. The keys show
+  which notes it moves to: click one to leave it out. Chords pass
+  uncorrected.
 - Drive: Type picks the pedal. Overdrive is warm and open, Distortion
   scooped, Fuzz thick. Screamer pushes the mids and lets some clean bass
   through, for tightening an amp. Hard clip is gritty, Big fuzz smooth and

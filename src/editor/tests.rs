@@ -1201,6 +1201,8 @@ fn every_effect_is_in_one_group_with_all_its_settings() {
             Stage::Wah => 7,
             // The interval, while it doesn't follow the note.
             Stage::RingMod => 1,
+            // The notes left out, which are clicked on the keys.
+            Stage::Autotune => 1,
             // The levels and the tone of the octaves.
             Stage::Pitch => 5,
             _ => 0,
@@ -2118,6 +2120,10 @@ fn draw_pages() {
     save(&mut window, "connect");
     let done = window.centre_of("Done");
     window.click(done);
+    window.show(Page::Chain);
+    window.select(Stage::Autotune);
+    save(&mut window, "autotune");
+    window.select(Stage::Crusher);
     window.editor.browser.is_open = true;
     for index in [3, 9, 1] {
         let name = window.editor.library.sounds[index].name.clone();
@@ -2212,6 +2218,33 @@ fn a_loop_is_opened_and_comes_back_with_the_project() {
     std::fs::remove_file(&path).unwrap();
     params.deserialize_fields(&saved);
     assert!(told(&mut window, "file not found"));
+}
+
+#[test]
+fn notes_are_left_out_of_autotune_on_its_keys() {
+    let mut window = Window::with_host();
+    window.select(Stage::Autotune);
+    let params = window.editor.params.clone();
+    let own = &params.layers[0].autotune;
+    let set = |param: ParamPtr, value: f32| {
+        // SAFETY: the parameters are alive and used on one thread.
+        unsafe { param._internal_set_normalized_value(value) };
+    };
+    // G major, whose notes are G A B C D E F#.
+    set(own.key.as_ptr(), own.key.preview_normalized(crate::params::KeyNote::G));
+    set(own.scale.as_ptr(), own.scale.preview_normalized(crate::params::ScaleKind::Major));
+    assert_eq!(own.scale_notes(), 0b1010_1101_0101);
+    let notes = || params.settings(120.0).layers[0].autotune.1.scale.notes;
+    let major = notes();
+    let key = window.centre_of("F#");
+    window.click(key);
+    // The seventh of the key.
+    assert_eq!(notes(), major & !(1 << 11));
+    let other = window.centre_of("F");
+    window.click(other);
+    assert_eq!(notes(), major & !(1 << 11), "not in the scale anyway");
+    window.click(key);
+    assert_eq!(notes(), major);
 }
 
 #[test]

@@ -1786,6 +1786,11 @@ pub struct AutotuneParams {
     pub amount: FloatParam,
     #[id = "at_mx"]
     pub mix: FloatParam,
+    #[id = "at_vb"]
+    pub vibrato: FloatParam,
+    /// One bit for each note from C that it doesn't move to though the scale has it.
+    #[id = "at_lo"]
+    pub left_out: IntParam,
 }
 
 #[derive(Params)]
@@ -4113,6 +4118,17 @@ impl EffectKnobs for ReverbParams {
     }
 }
 
+const ALL_NOTES: u16 = 0xfff;
+
+impl AutotuneParams {
+    /// The notes of the scale in its key, one bit for each from C.
+    pub fn scale_notes(&self) -> u16 {
+        let key = self.key.value() as u8;
+        let notes = self.scale.value().notes().unwrap_or(ALL_NOTES);
+        (notes << key | notes >> (12 - key)) & ALL_NOTES
+    }
+}
+
 impl EffectKnobs for AutotuneParams {
     type Settings = AutotuneSettings;
 
@@ -4127,18 +4143,29 @@ impl EffectKnobs for AutotuneParams {
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
             amount: percent(&name("Autotune Amount"), 1.0),
             mix: percent(&name("Autotune Mix"), 1.0),
+            vibrato: percent(&name("Autotune Vibrato"), 0.0),
+            left_out: IntParam::new(
+                name("Autotune Left Out"),
+                0,
+                IntRange::Linear { min: 0, max: ALL_NOTES.into() },
+            )
+            .non_automatable(),
         }
     }
 
     fn settings(&self, _tempo: f32) -> (bool, AutotuneSettings) {
-        const ALL_NOTES: u16 = 0xfff;
-        let notes = self.scale.value().notes().unwrap_or(ALL_NOTES);
+        let key = self.key.value() as u8;
+        // The settings count from the key.
+        let left_out = self.left_out.value() as u16;
+        let left_out = (left_out >> key | left_out << (12 - key)) & ALL_NOTES;
+        let notes = self.scale.value().notes().unwrap_or(ALL_NOTES) & !left_out;
         (
             self.on.value(),
             AutotuneSettings {
-                scale: Scale { key: self.key.value() as u8, notes },
+                scale: Scale { key, notes },
                 speed_ms: self.speed.value(),
                 amount: self.amount.value(),
+                vibrato: self.vibrato.value(),
                 mix: self.mix.value(),
             },
         )
