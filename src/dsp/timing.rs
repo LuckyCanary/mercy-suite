@@ -2,6 +2,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use nice_plug::prelude::AtomicF32;
+
 use super::handover::Shared;
 use super::onsets::Picking;
 
@@ -114,6 +116,8 @@ pub struct TimingControl {
     /// Whether the song plays.
     playing: AtomicBool,
     picks: Shared<Picks>,
+    /// How loud the click is, or zero for none.
+    pub click: AtomicF32,
 }
 
 impl TimingControl {
@@ -201,6 +205,95 @@ impl Timer {
     }
 }
 
+/// How long the click takes to fade, and how high it is on the first beat of a bar and on others.
+const FADE_SECONDS: f32 = 0.012;
+const CLICK_HZ: [f32; 2] = [1_600.0, 1_000.0];
+/// A beat this long ago, in seconds, was missed by a jump of the song, and is left out.
+const MISSED_SECONDS: f64 = 0.005;
+
+/// Where the song is, in quarter notes.
+#[derive(Clone, Copy, Debug)]
+pub struct Song {
+    pub at: f64,
+    pub bar: f64,
+    /// How many quarter notes a beat has, and how many beats a bar.
+    pub beat: f64,
+    pub beats: i64,
+    pub tempo: f32,
+}
+
+/// Plays a click on the beats of the song.
+pub struct Clicker {
+    rate: f32,
+    /// How loud what is left of the last click is.
+    level: f32,
+    phase: f32,
+    step: f32,
+    /// The beat that clicked last, and where the song was then, in quarter notes.
+    last: Option<f64>,
+    at: f64,
+}
+
+impl Clicker {
+    pub fn new(rate: f32) -> Self {
+        Self { rate, level: 0.0, phase: 0.0, step: 0.0, last: None, at: 0.0 }
+    }
+
+    /// Adds the click to the sound, `latency` samples late, as the host plays everything from the
+    /// plugin that much early. Without a song the last click fades.
+    pub fn play(
+        &mut self,
+        song: Option<Song>,
+        gain: f32,
+        latency: usize,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) {
+        if song.is_none() {
+            self.last = None;
+            if self.level <= 0.0 {
+                return;
+            }
+        }
+        let fade = (-1.0 / (FADE_SECONDS * self.rate)).exp();
+        for (index, (left, right)) in left.iter_mut().zip(right).enumerate() {
+            if let Some(song) = song {
+                self.look(&song, index as f64 - latency as f64, gain);
+            }
+            if self.level > 0.0 {
+                let click = self.level * (std::f32::consts::TAU * self.phase).sin();
+                self.phase = (self.phase + self.step).fract();
+                self.level *= fade;
+                if self.level < 1e-5 {
+                    self.level = 0.0;
+                }
+                *left += click;
+                *right += click;
+            }
+        }
+    }
+
+    /// Starts a click if a beat falls on this sample.
+    fn look(&mut self, song: &Song, sample: f64, gain: f32) {
+        let per_second = f64::from(song.tempo) / 60.0;
+        let at = song.at + sample * per_second / f64::from(self.rate);
+        // Hosts round, so going back a little is no jump.
+        if at < self.at - MISSED_SECONDS * per_second {
+            self.last = None;
+        }
+        self.at = at;
+        let count = ((at - song.bar) / song.beat + 1e-6).floor();
+        let beat = song.bar + count * song.beat;
+        let is_new = self.last.is_none_or(|last| (beat - last).abs() > 0.5 * song.beat);
+        if is_new && at - beat < MISSED_SECONDS * per_second {
+            let is_first = (count as i64).rem_euclid(song.beats.max(1)) == 0;
+            self.last = Some(beat);
+            (self.level, self.phase) = (gain, 0.0);
+            self.step = CLICK_HZ[usize::from(!is_first)] / self.rate;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::f32::consts::TAU;
@@ -246,6 +339,100 @@ mod tests {
         assert!(!control.is_playing() && control.picks().all().len() == late.len());
         timer.hear(&control, Some(0.0), TEMPO, &[0.0; 64], &[0.0; 64]);
         assert!(control.is_playing() && control.picks().all().is_empty());
+    }
+
+    /// Where the clicks start when the song plays from one place to another in blocks of a size, and
+    /// how high they are.
+    fn clicks(
+        from: f64,
+        to: f64,
+        block: usize,
+        latency: usize,
+        meter: (f64, i64),
+    ) -> Vec<(f64, f32)> {
+        let mut clicker = Clicker::new(RATE);
+        let mut sound = Vec::new();
+        let mut steps = Vec::new();
+        let per_sample = 2.0 / f64::from(RATE);
+        let bar = meter.0 * meter.1 as f64;
+        while from + sound.len() as f64 * per_sample < to {
+            let at = from + sound.len() as f64 * per_sample;
+            let song = Song {
+                at,
+                bar: (at / bar).floor() * bar,
+                beat: meter.0,
+                beats: meter.1,
+                tempo: TEMPO,
+            };
+            let (mut left, mut right) = (vec![0.0; block], vec![0.0; block]);
+            clicker.play(Some(song), 0.5, latency, &mut left, &mut right);
+            assert_eq!(left, right);
+            sound.extend(left);
+            steps.resize(sound.len(), clicker.step);
+        }
+        let mut found = Vec::new();
+        let mut quiet = 1_000;
+        for (index, sample) in sound.iter().enumerate() {
+            if sample.abs() > 1e-4 {
+                if quiet > 400 {
+                    let hz = steps[(index + block).min(steps.len() - 1)] * RATE;
+                    found.push((from + index as f64 * per_sample, hz));
+                }
+                quiet = 0;
+            } else {
+                quiet += 1;
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn it_clicks_once_on_every_beat_whatever_the_blocks() {
+        for block in [1, 64, 441, 512, 4_096] {
+            let found = clicks(0.0, 9.8, block, 0, (1.0, 4));
+            assert_eq!(found.len(), 10, "blocks of {block}: {found:?}");
+            for (index, (at, hz)) in found.iter().enumerate() {
+                assert!((at - index as f64).abs() < 0.001, "{at} instead of {index}");
+                let high = if index % 4 == 0 { 1_600.0 } else { 1_000.0 };
+                assert!((hz - high).abs() < 1.0, "{index}: {hz} Hz in blocks of {block}");
+            }
+        }
+        // Seven eighths, and a start between two beats.
+        let found = clicks(0.0, 6.9, 480, 0, (0.5, 7));
+        assert_eq!(found.iter().filter(|(_, hz)| *hz > 1_500.0).count(), 2, "{found:?}");
+        assert_eq!(found.len(), 14);
+        let found = clicks(2.5, 4.4, 480, 0, (1.0, 4));
+        assert_eq!(found.len(), 2, "{found:?}");
+        // The host plays the plugin's sound early by its delay.
+        let found = clicks(0.5, 2.9, 480, 2_400, (1.0, 4));
+        assert!((found[0].0 - 1.1).abs() < 0.001, "{found:?}");
+    }
+
+    #[test]
+    fn a_click_follows_the_song_back_and_fades_once_it_stops() {
+        let mut clicker = Clicker::new(RATE);
+        let song = |at: f64| Some(Song { at, bar: 0.0, beat: 1.0, beats: 4, tempo: TEMPO });
+        let mut play = |song: Option<Song>, gain: f32| {
+            let (mut left, mut right) = (vec![0.0; 480], vec![0.0; 480]);
+            clicker.play(song, gain, 0, &mut left, &mut right);
+            left.iter().fold(0.0f32, |most, sample| most.max(sample.abs()))
+        };
+        assert!(play(song(0.0), 0.5) > 0.3);
+        assert!(play(None, 0.5) > 0.05, "it fades instead of stopping short");
+        for _ in 0..40 {
+            play(None, 0.5);
+        }
+        assert_eq!(play(None, 0.5), 0.0);
+        // A loop of one beat, and a jump between two beats.
+        assert!(play(song(0.0), 0.5) > 0.3);
+        for block in 1..50 {
+            play(song(f64::from(block) * 0.02), 0.5);
+        }
+        assert!(play(song(0.0), 0.5) > 0.3);
+        for block in 1..45 {
+            play(song(f64::from(block) * 0.02), 0.5);
+        }
+        assert!(play(song(2.5), 0.5) < 1e-3);
     }
 
     #[test]

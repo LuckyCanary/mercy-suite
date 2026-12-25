@@ -368,7 +368,10 @@ impl EightfoldEditor {
         self.tuner.is_open &= !self.browser.is_open && !self.guide.is_open;
         self.loops &= !self.browser.is_open && !self.guide.is_open && !self.tuner.is_open;
         self.meters.silence(self.tuner.is_muting());
-        self.meters.timing.want(self.tuner.is_open && self.tuner.shows_timing);
+        let is_timing = self.tuner.is_open && self.tuner.shows_timing;
+        self.meters.timing.want(is_timing);
+        let click = if is_timing { self.timing.click_gain() } else { 0.0 };
+        self.meters.timing.click.store(click, Ordering::Relaxed);
         self.resume_if_lighter();
         let steps = self.meters.take_steps();
         for _ in 0..steps.unsigned_abs().min(MOST_STEPS) {

@@ -33,10 +33,24 @@ fn the_timing_is_heard_and_listens_only_while_it_shows() {
     window.frame(vec![]);
     let meters = window.editor.meters.clone();
     assert!(meters.timing.is_wanted() && !meters.is_silenced(), "something to play to");
+    let click = || meters.timing.click.load(Ordering::Relaxed);
+    let soft = click();
+    assert!(soft > 0.0);
+    let button = window.centre_of("Click soft");
+    window.click(button);
+    window.frame(vec![]);
+    assert!(click() > soft);
+    window.click(button);
+    window.frame(vec![]);
+    assert_eq!(click(), 0.0);
+    window.click(button);
+    window.frame(vec![]);
+    assert_eq!(click(), soft);
     let back = window.centre_of("Tuning");
     window.click(back);
     window.frame(vec![]);
     assert!(!meters.timing.is_wanted() && meters.is_silenced());
+    assert_eq!(click(), 0.0, "it stops with the page");
     window.editor.tuner.show(false);
     window.frame(vec![]);
     assert!(!meters.timing.is_wanted() && !meters.is_silenced());
@@ -63,12 +77,12 @@ fn early_and_late_show_once_zero_is_set() {
 #[test]
 fn what_the_timing_remembers_survives_damage() {
     let mut page = TimingPage::default();
-    page.read("grid 1/16\ndelay 11.5\n");
+    page.read("grid 1/16\nclick loud\ndelay 11.5\n");
     let mut other = TimingPage::default();
     other.read(&page.written());
-    assert_eq!(other.written(), "grid 1/16\ndelay 11.5\n");
-    other.read("delay NaN\ndelay\ndelay 9999\ngrid 1/5\n");
-    assert_eq!(other.written(), "grid 1/16\ndelay 11.5\n");
+    assert_eq!(other.written(), "grid 1/16\nclick loud\ndelay 11.5\n");
+    other.read("delay NaN\ndelay\ndelay 9999\ngrid 1/5\nclick\nclick ?\n");
+    assert_eq!(other.written(), "grid 1/16\nclick loud\ndelay 11.5\n");
 }
 
 #[test]

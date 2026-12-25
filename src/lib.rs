@@ -14,6 +14,7 @@ mod triggers;
 mod wav;
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use nice_plug::prelude::*;
@@ -25,7 +26,7 @@ use dsp::looper::Command;
 use dsp::loudness::Matcher;
 use dsp::report::Reporter;
 use dsp::tempo::TempoFinder;
-use dsp::timing::Timer;
+use dsp::timing::{Clicker, Song, Timer};
 use dsp::tuner::Tuner;
 use editor::{EightfoldEditor, Meters};
 use guard::Guard;
@@ -53,6 +54,7 @@ struct Eightfold {
     chain: Chain,
     tuner: Tuner,
     timer: Timer,
+    clicker: Clicker,
     tempo: TempoFinder,
     matcher: Matcher,
     /// A render has to sound as the project will, not as two sounds compare.
@@ -85,6 +87,7 @@ impl Default for Eightfold {
             chain: Chain::new(48_000.0),
             tuner: Tuner::new(48_000.0),
             timer: Timer::new(48_000.0),
+            clicker: Clicker::new(48_000.0),
             tempo: TempoFinder::new(48_000.0),
             matcher: Matcher::new(48_000.0),
             is_live: true,
@@ -184,6 +187,7 @@ impl Plugin for Eightfold {
         self.params.attach(self.chain.publisher(buffer_config.sample_rate));
         self.tuner = Tuner::new(buffer_config.sample_rate);
         self.timer = Timer::new(buffer_config.sample_rate);
+        self.clicker = Clicker::new(buffer_config.sample_rate);
         self.tempo = TempoFinder::new(buffer_config.sample_rate);
         self.matcher = Matcher::new(buffer_config.sample_rate);
         self.channel = mix::Channel::new(buffer_config.sample_rate);
@@ -305,6 +309,11 @@ impl Plugin for Eightfold {
                 *right *= self.heard;
             }
         }
+        // After everything else, and never in what the host records or renders.
+        let click = self.meters.timing.click.load(Ordering::Relaxed);
+        let is_clicking = editor_open && self.is_live && click > 0.0;
+        let place = clicked_song(context.transport()).filter(|_| is_clicking);
+        self.clicker.play(place, click, self.chain.latency(), left, right);
         if editor_open && self.meters.scope.is_wanted() {
             self.meters.scope.hear(left, right, context.transport().sample_rate);
         }
@@ -328,13 +337,23 @@ impl Plugin for Eightfold {
             self.repaint.request_repaint();
         }
 
-        if self.chain.rings(&settings) {
+        if self.chain.rings(&settings) || place.is_some() {
             ProcessStatus::KeepAlive
         } else {
             let tail = (SHORT_TAIL_SECONDS * context.transport().sample_rate) as usize;
             ProcessStatus::Tail((tail + self.chain.latency()) as u32)
         }
     }
+}
+
+/// Where the song is for the click, while it plays without being recorded.
+fn clicked_song(transport: &Transport) -> Option<Song> {
+    let at = transport.pos_beats().filter(|_| transport.playing && !transport.recording)?;
+    let tempo = transport.tempo.filter(|tempo| *tempo > 0.0).unwrap_or(DEFAULT_TEMPO) as f32;
+    let beats = i64::from(transport.time_sig_numerator.unwrap_or(4).max(1));
+    let beat = 4.0 / f64::from(transport.time_sig_denominator.unwrap_or(4).max(1));
+    let bar = transport.bar_start_pos_beats.unwrap_or(0.0);
+    Some(Song { at, bar, beat, beats, tempo })
 }
 
 impl Eightfold {

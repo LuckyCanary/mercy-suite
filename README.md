@@ -155,6 +155,7 @@ changed.
   for the sign in the tuner's place.
 - The timing view (`dsp/timing.rs`, `editor/timing.rs`) can't know the delay of the interface, and no host
   tells it, so the player measures it with Set zero. Until then picks are only measured by each other.
+  Its click is added last, late by the plugin's own latency, since the host plays the plugin early by it.
 
 - Catch (`dsp/catch.rs`) remembers the input in a ring. Saving swaps the ring for an empty one instead
   of copying it, so the audio thread never waits. The 46 MB at 48 kHz are set aside once something is

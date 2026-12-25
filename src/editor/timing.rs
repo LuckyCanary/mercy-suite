@@ -21,10 +21,14 @@ const LONGEST_DELAY_MS: f32 = 300.0;
 /// How many steps a beat has, which picks are measured to.
 const GRIDS: [(&str, u32); 4] = [("1/4", 1), ("1/8", 2), ("1/8 triplets", 3), ("1/16", 4)];
 
+/// How loud the click can be. The first is none.
+const CLICKS: [(&str, f32); 3] = [("Click off", 0.0), ("Click soft", 0.1), ("Click loud", 0.35)];
+
 /// What it is measured by. That is remembered on this computer, as the delay belongs to the
 /// interface and not to a project.
 pub struct TimingPage {
     pub grid: usize,
+    pub click: usize,
     /// How late the guitar arrives in milliseconds, once that was measured.
     pub delay_ms: Option<f32>,
     /// Whether changes are written down, which starts once the file was read.
@@ -33,7 +37,7 @@ pub struct TimingPage {
 
 impl Default for TimingPage {
     fn default() -> Self {
-        Self { grid: 1, delay_ms: None, remembers: false }
+        Self { grid: 1, click: 1, delay_ms: None, remembers: false }
     }
 }
 
@@ -81,6 +85,10 @@ impl TimingPage {
                     let known = GRIDS.iter().position(|(name, _)| *name == value);
                     self.grid = known.unwrap_or(self.grid);
                 }
+                "click" => {
+                    let known = CLICKS.iter().position(|(name, _)| name.ends_with(value));
+                    self.click = known.unwrap_or(self.click);
+                }
                 "delay" => {
                     let delay = value.parse().ok();
                     let delay = delay.filter(|ms: &f32| ms.abs() <= LONGEST_DELAY_MS);
@@ -93,7 +101,8 @@ impl TimingPage {
 
     pub fn written(&self) -> String {
         let delay = self.delay_ms.map_or(String::new(), |ms| format!("delay {ms:.1}\n"));
-        format!("grid {}\n{delay}", GRIDS[self.grid].0)
+        let click = CLICKS[self.click].0.trim_start_matches("Click ");
+        format!("grid {}\nclick {click}\n{delay}", GRIDS[self.grid].0)
     }
 
     /// It works without remembering, too, so errors don't matter.
@@ -102,6 +111,11 @@ impl TimingPage {
             let _ = file.parent().map(std::fs::create_dir_all);
             let _ = std::fs::write(file, self.written());
         }
+    }
+
+    /// How loud the click is, as a gain.
+    pub fn click_gain(&self) -> f32 {
+        CLICKS[self.click].1
     }
 
     pub fn draw(&mut self, ui: &Ui, notes: &Notes, control: &TimingControl, rect: Rect) {
@@ -119,7 +133,11 @@ impl TimingPage {
                 ("Play along".to_owned(), format!("{missing} more picks to go."))
             }
             None => {
-                let how = "Turn on the metronome, start the song in your DAW and play along.";
+                let how = if self.click == 0 {
+                    "Turn on your DAW's metronome, start the song there and play along."
+                } else {
+                    "Start the song in your DAW and play along with the click."
+                };
                 ("Timing".to_owned(), how.to_owned())
             }
         };
@@ -162,7 +180,7 @@ impl TimingPage {
         };
         let steps = GRIDS[self.grid].1;
         for (index, (name, _)) in GRIDS.into_iter().enumerate() {
-            let place = at(-370.0 + 96.0 * index as f32, 90.0);
+            let place = at(-450.0 + 96.0 * index as f32, 90.0);
             let response = text_button(ui, place, Id::unique(("timing grid", index)), name);
             if index == self.grid {
                 let line = Rect::from_min_max(place.left_bottom() - vec2(0.0, 2.0), place.max);
@@ -175,7 +193,16 @@ impl TimingPage {
                 self.remember();
             }
         }
-        let response = text_button(ui, at(40.0, 90.0), Id::unique("timing zero"), "Set zero");
+        let name = CLICKS[self.click].0;
+        let response = text_button(ui, at(-48.0, 90.0), Id::unique("timing click"), name);
+        let hint = "A metronome while the song plays and this page is open: off, soft or loud. It is \
+                    silent while your DAW records, so use the DAW's own for that.";
+        notes.point(&response, Kind::Button, "Click", hint);
+        if response.clicked() {
+            self.click = (self.click + 1) % CLICKS.len();
+            self.remember();
+        }
+        let response = text_button(ui, at(60.0, 90.0), Id::unique("timing zero"), "Set zero");
         let hint = "Leaves out the delay of your interface. Play along with the click as tightly \
                     as you can, then click here. Once is enough, until you change the interface \
                     or its buffer.";
@@ -191,7 +218,7 @@ impl TimingPage {
             (None, true) => "Play along first, then click it".to_owned(),
             (None, false) => "Click it while you play tightly".to_owned(),
         };
-        let place = middle + vec2(142.0, 0.0);
+        let place = middle + vec2(162.0, 0.0);
         ui.painter().text(place, Align2::LEFT_CENTER, text, theme::small(), theme::TEXT_WEAK);
     }
 }

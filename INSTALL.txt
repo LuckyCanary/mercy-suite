@@ -47,8 +47,9 @@ USE
   button turns red and tells how far your strings are off, once several held
   notes in a row were. Bends, vibrato and chords don't count.
 - "Timing" in the corner of the tuner's page shows how early or late each pick is.
-  Turn on your DAW's metronome, start the song, choose the shortest notes you play and
-  play along. To leave out the delay of your interface, play as tightly as you can
+  Choose the shortest notes you play, start the song in your DAW and play along with the
+  click. Its button makes it soft, loud or silent. It only sounds on this page, and not
+  while your DAW records: use the DAW's metronome then. To leave out the delay of your interface, play as tightly as you can
   and click Set zero, once. Whether you rush or drag shows without that, too.
 - Click an effect's name to switch it on or off.
 - Drag a knob up or down. Hold Shift for fine steps, double-click to reset,
