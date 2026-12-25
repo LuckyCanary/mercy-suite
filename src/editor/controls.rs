@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Align2, Area, Button, Color32, Event, Id, Key, MouseWheelUnit, Order, Popup,
+    Align, Align2, Area, Button, Color32, Event, Id, Key, MouseWheelUnit, Order, Popup,
     PopupCloseBehavior, Pos2, Rect, Response, ScrollArea, Sense, SetOpenCommand, Shape, Stroke,
     StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
 };
@@ -25,6 +25,8 @@ pub const KNOB_SIZE: Vec2 = vec2(68.0, 96.0);
 const RADIUS: f32 = 24.0;
 /// Where a modulation's range is drawn, outside the knob's own ring.
 const MODULATION_RADIUS: f32 = 28.5;
+/// The box that shows a choice, in the place of a knob's dial.
+const CHOICE_SIZE: Vec2 = vec2(74.0, 40.0);
 /// The bottom part of a knob, which shows its value and takes a typed one.
 const VALUE_HEIGHT: f32 = 20.0;
 const START_ANGLE: f32 = 0.75 * PI;
@@ -323,6 +325,102 @@ pub struct Panel<'a> {
 }
 
 impl Panel<'_> {
+    /// A setting that is one of several names. Clicking it opens the list, and the arrows below step
+    /// through it. Everything else works as on a knob.
+    fn choice(
+        &self,
+        rect: Rect,
+        control: Control,
+        hint: &'static str,
+        moves: Option<&KnobMoves>,
+        choices: &[(f32, String)],
+    ) {
+        let Self { ui, hand, on, .. } = *self;
+        let Control { label, setting, .. } = control;
+        let response = ui.interact(rect, setting.id(), Sense::click_and_drag());
+        let hovered = response.hovered() || response.dragged();
+        hand.notes.note(response.interact_rect, hovered, Kind::Knob, label, hint, Some(setting));
+        let moved = -response.drag_delta().y / DRAG_DISTANCE;
+        let connects = hand.notes.connecting.get().zip(moves);
+        match connects {
+            Some((source, moves)) => modulation::connect(ui, hand, source, moves, &response, moved),
+            None => self.turn(setting, &response, moved),
+        }
+        let centre = pos2(rect.center().x, rect.top() + RADIUS + 6.0);
+        let body = Rect::from_center_size(centre, CHOICE_SIZE);
+        let below = Rect::from_min_max(pos2(rect.left(), rect.bottom() - VALUE_HEIGHT), rect.max);
+        let idle = connects.is_none() && !response.dragged();
+        let over_steps = idle && ui.rect_contains_pointer(below);
+        self.edit_value(setting, &response, body, idle && !over_steps, moves);
+
+        let value = setting.value();
+        let name = setting.text(value);
+        let current = choices.iter().position(|(_, other)| *other == name).unwrap_or(0);
+        let painter = ui.painter();
+        let color = theme::dim_unless(on, self.color);
+        let lit = hovered && !over_steps;
+        painter.rect_filled(body, 6.0, if lit { theme::TRACK } else { theme::RAISED });
+        let edge = Stroke::new(1.0, if lit { color } else { theme::TRACK });
+        painter.rect_stroke(body, 6.0, edge, StrokeKind::Inside);
+        let text = theme::dim_unless(on, theme::TEXT);
+        let mut job =
+            egui::text::LayoutJob::simple(name, theme::small(), text, CHOICE_SIZE.x - 8.0);
+        job.halign = Align::Center;
+        let galley = painter.layout_job(job);
+        let top = pos2(centre.x, centre.y - galley.size().y / 2.0);
+        painter.galley(top, galley, text);
+
+        // Where sources move it, as on a knob's outer ring.
+        let across = |position: f32| body.left() + 5.0 + position * (body.width() - 10.0);
+        if let Some((low, high)) = setting.moved_range(moves) {
+            let line = Rect::from_x_y_ranges(
+                across(low)..=across(high),
+                body.bottom() + 1.0..=body.bottom() + 3.0,
+            );
+            painter.rect_filled(line, 1.0, theme::dim_unless(on, theme::MOTION));
+        }
+        if let Some(moves) = moves.filter(|moves| !moves.pulls.is_empty()) {
+            let now = pos2(across(moves.now.unwrap_or(value)), body.bottom() + 2.0);
+            painter.circle_filled(now, 3.0, theme::dim_unless(on, theme::TEXT));
+        }
+
+        painter.text(
+            pos2(centre.x, below.top() - 1.0),
+            Align2::CENTER_BOTTOM,
+            label,
+            theme::small(),
+            theme::dim_unless(on, theme::TEXT_WEAK),
+        );
+        if let Some(pull) = connects.and_then(|(source, moves)| moves.pull(source)) {
+            let (at, text) = (below.center(), modulation::amount_text(pull));
+            painter.text(at, Align2::CENTER_CENTER, text, theme::value(), theme::MOTION);
+            return;
+        }
+        let pointer = ui.input(|input| input.pointer.hover_pos()).filter(|_| over_steps);
+        for (direction, next) in
+            [(Vec2::LEFT, current.checked_sub(1)), (Vec2::RIGHT, Some(current + 1))]
+        {
+            let next = next.and_then(|next| choices.get(next));
+            let is_over = pointer.is_some_and(|at| (at.x - centre.x) * direction.x > 0.0);
+            let color = match next {
+                Some(_) if is_over => theme::TEXT,
+                Some(_) => theme::dim_unless(on, theme::TEXT_WEAK),
+                None => theme::TRACK,
+            };
+            draw_arrow(ui, below.center() + 24.0 * direction, direction, color);
+            if let Some((value, _)) = next.filter(|_| is_over && response.clicked()) {
+                hand.change(setting, *value);
+            }
+        }
+        painter.text(
+            below.center(),
+            Align2::CENTER_CENTER,
+            format!("{}/{}", current + 1, choices.len()),
+            theme::small(),
+            theme::dim_unless(on, theme::TEXT_WEAK),
+        );
+    }
+
     /// `moves` is what moves it, or nothing for a knob that can't be moved.
     pub fn knob(
         &self,
@@ -331,6 +429,10 @@ impl Panel<'_> {
         hint: &'static str,
         moves: Option<&KnobMoves>,
     ) {
+        if let Some(choices) = control.setting.choices() {
+            self.choice(rect, control, hint, moves, &choices);
+            return;
+        }
         let Self { ui, hand, on, .. } = *self;
         let Control { label, setting, origin } = control;
         let response = ui.interact(rect, setting.id(), Sense::click_and_drag());

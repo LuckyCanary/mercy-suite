@@ -876,6 +876,22 @@ fn choices_open_as_a_list() {
     assert_eq!(kind.to_string(), "Big fuzz");
 }
 
+#[test]
+fn the_arrows_below_a_choice_step_through_it() {
+    let mut window = Window::with_host();
+    window.select(Stage::Compressor);
+    let kind = |window: &Window| window.editor.params.layers[0].compressor.kind.to_string();
+    let count = window.centre_of("1/3");
+    // There is nothing before the first.
+    window.click(count - vec2(24.0, 0.0));
+    assert_eq!(kind(&window), "Clean");
+    for expected in ["Optical", "Squash", "Squash"] {
+        window.click(count + vec2(24.0, 0.0));
+        assert_eq!(kind(&window), expected);
+    }
+    assert_eq!(window.requests().iter().filter(|(action, ..)| *action == "set").count(), 2);
+}
+
 /// Typing what a knob shows must lead back to about the same value.
 #[test]
 fn every_value_shown_can_be_typed() {
