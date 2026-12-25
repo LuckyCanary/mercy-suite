@@ -201,6 +201,10 @@ impl Plugin for Eightfold {
         true
     }
 
+    fn deactivate(&mut self) {
+        self.params.catch.rest();
+    }
+
     fn reset(&mut self) {
         self.chain.reset();
         self.tuner.reset();

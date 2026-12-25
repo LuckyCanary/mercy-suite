@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use nice_plug::prelude::AtomicF32;
@@ -14,6 +14,8 @@ use crate::takes::jam::{self, Meter};
 use crate::{files, library, wav};
 
 pub const LONGEST_SECONDS: f32 = 120.0;
+/// Some tests ask for rates that would take a gigabyte. Above 192 kHz less is remembered.
+const MOST_FRAMES: usize = LONGEST_SECONDS as usize * 192_000;
 /// Shorter ones aren't worth a file.
 pub const LEAST_SECONDS: f32 = 2.0;
 /// Quieter than this nobody plays. It goes on for a while after, for what still rings.
@@ -41,7 +43,7 @@ struct Ring {
 impl Ring {
     fn new(rate: f32, has_effects: bool) -> Self {
         let room = || {
-            let mut frames = vec![[0.0; 2]; (LONGEST_SECONDS * rate) as usize];
+            let mut frames = vec![[0.0; 2]; ((LONGEST_SECONDS * rate) as usize).min(MOST_FRAMES)];
             // The system only hands memory over once it is written to, which would otherwise be on
             // the audio thread.
             let touch = |frame: &mut Frame| *std::hint::black_box(frame) = [0.0; 2];
@@ -117,6 +119,8 @@ pub struct CatchControl {
     /// The last jam, for as long as the plugin is there.
     jam: Mutex<Option<News>>,
     has_effects: AtomicBool,
+    /// Whether the plugin plays. Held by whatever works for it on another thread.
+    active: Mutex<bool>,
     /// How late the effects are, in samples.
     latency: AtomicUsize,
     /// Where the choice is remembered on this computer.
@@ -152,6 +156,7 @@ impl CatchControl {
             news: Mutex::new(None),
             jam: Mutex::new(None),
             has_effects: AtomicBool::new(true),
+            active: Mutex::new(false),
             latency: AtomicUsize::new(0),
             file: None,
             folder,
@@ -214,6 +219,7 @@ impl CatchControl {
 
     /// Writes a jam as tab for these strings. Takes a while, so not for the window's thread.
     pub fn write_tab(&self, jam: &Path, meter: Option<Meter>, strings: &[i32]) {
+        let _active = self.at_work();
         self.tell("Finding the notes...".to_owned());
         match jam::write_tab(jam, meter, strings) {
             Ok((file, text)) => self.show(News { text, file: Some(file), jam: None }),
@@ -222,8 +228,22 @@ impl CatchControl {
         }
     }
 
-    /// Sets memory aside, so not for the audio thread.
-    fn make_room(&self) {
+    /// To be held while working on another thread than the host's.
+    fn at_work(&self) -> MutexGuard<'_, bool> {
+        self.active.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits for what is still being done, and lets no more memory be set aside. A host may unload
+    /// the plugin right after, and the code of a thread that still runs would be gone.
+    pub fn rest(&self) {
+        *self.at_work() = false;
+    }
+
+    /// Sets memory aside, so not for the audio thread. `rest` waits for it while the lock is held.
+    fn make_room(&self, active: &MutexGuard<'_, bool>) {
+        if !**active {
+            return;
+        }
         loop {
             let rate = self.rate.load(Ordering::Acquire);
             if rate <= 0.0 {
@@ -246,14 +266,15 @@ impl CatchControl {
             self.tell("There is nothing to catch yet. Play something first.".to_owned());
             return;
         }
-        self.make_room();
+        self.make_room(&self.at_work());
         self.is_asked.store(true, Ordering::Release);
     }
 
     /// Does what [`Catcher::hear`] asked for. Not for the audio thread.
     pub fn run(&self, errand: Errand) {
+        let active = self.at_work();
         match errand {
-            Errand::Room => self.make_room(),
+            Errand::Room => self.make_room(&active),
             Errand::Save => {
                 let caught = self.caught.wait().take();
                 if let Some(ring) = caught {
@@ -312,6 +333,7 @@ pub struct Catcher {
 impl Catcher {
     /// Not for the audio thread.
     pub fn new(rate: f32, control: &CatchControl) -> Self {
+        *control.at_work() = true;
         control.rate.store(rate, Ordering::Release);
         let _outdated = control.room.wait().take();
         control.seconds.store(0.0, Ordering::Relaxed);
@@ -544,6 +566,29 @@ mod tests {
         control.run(Errand::Room);
         assert_eq!(catcher.hear(&control, &[0.1; 64], &[0.1; 64], None), None);
         assert!(catcher.ring.is_some_and(|ring| ring.rate == RATE));
+    }
+
+    #[test]
+    fn it_waits_for_what_is_being_done_before_the_plugin_goes() {
+        let control = CatchControl::saving_in(None);
+        let _catcher = Catcher::new(RATE, &control);
+        let is_done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let work = control.at_work();
+            let rest = scope.spawn(|| {
+                control.rest();
+                assert!(is_done.load(Ordering::Relaxed), "it went before the work was done");
+            });
+            std::thread::sleep(Duration::from_millis(30));
+            is_done.store(true, Ordering::Relaxed);
+            drop(work);
+            rest.join().unwrap();
+        });
+        control.run(Errand::Room);
+        assert!(control.room.wait().is_none(), "nothing new is started");
+        let _catcher = Catcher::new(RATE, &control);
+        control.run(Errand::Room);
+        assert!(control.room.wait().is_some(), "until it plays again");
     }
 
     #[test]
