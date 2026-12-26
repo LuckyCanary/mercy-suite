@@ -840,6 +840,51 @@ fn low_notes_shift_without_warble() {
     }
 }
 
+/// Shifts notes down a fourth and tells how much of the sound lies between their harmonics.
+fn roughness_db(shifting: Shifting, notes: &[f32]) -> f32 {
+    const SIZE: usize = 1 << 15;
+    let semitones = -5.0f32;
+    let harmonics = || notes.iter().flat_map(|hz| (1..=12).map(move |h| (hz * h as f32, h as f32)));
+    let mut input = vec![0.0; (1.5 * RATE) as usize];
+    for (hz, h) in harmonics() {
+        input.iter_mut().zip(sine(hz, 1.5)).for_each(|(sum, x)| *sum += 0.1 / h * x);
+    }
+    let mut settings = all_off();
+    settings.layers[0].pitch = (true, shifter(shifting, &[(semitones, 1.0)], 1.0));
+    let output = run(&settings, input);
+    let mut data: Vec<fft::Complex> = output[output.len() - SIZE..]
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            fft::Complex::new(x * (TAU * 0.5 * i as f32 / SIZE as f32).sin().powi(4), 0.0)
+        })
+        .collect();
+    fft::Fft::new(SIZE).forward(&mut data);
+    let per_bin = RATE / SIZE as f32;
+    let (mut wanted, mut between) = (0.0, 0.0);
+    for (bin, value) in data[..SIZE / 2].iter().enumerate() {
+        let hz = bin as f32 * per_bin;
+        let shifted = |(note, _)| note * (semitones / 12.0).exp2();
+        let near = harmonics().map(shifted).any(|tone| (tone - hz).abs() < 4.0 * per_bin);
+        *(if near { &mut wanted } else { &mut between }) += value.norm().powi(2);
+    }
+    10.0 * (between / wanted).log10()
+}
+
+/// Cutting each partial off where the next begins would make low notes rough in Fast and close
+/// ones in Poly.
+#[test]
+fn poly_and_fast_shift_low_and_close_notes_cleanly() {
+    for (shifting, notes, limit) in [
+        (Shifting::Fast, &[82.41][..], -36.0),
+        (Shifting::Poly, &[82.41], -55.0),
+        (Shifting::Poly, &[82.41, 123.47, 164.81], -45.0),
+    ] {
+        let rough = roughness_db(shifting, notes);
+        assert!(rough < limit, "{shifting:?} is {rough} dB rough on {notes:?}");
+    }
+}
+
 #[test]
 fn poly_shifts_every_note_of_a_chord() {
     let notes = [110.0, 138.59, 164.81];

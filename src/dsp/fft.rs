@@ -31,6 +31,11 @@ impl Complex {
         self.im.atan2(self.re)
     }
 
+    /// One divided by it.
+    pub fn recip(self) -> Self {
+        self.conj().scale(1.0 / (self.re * self.re + self.im * self.im))
+    }
+
     pub fn scale(self, factor: f32) -> Self {
         Self::new(self.re * factor, self.im * factor)
     }
