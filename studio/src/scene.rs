@@ -30,6 +30,17 @@ pub struct Before {
     tracks: Value,
 }
 
+impl Before {
+    pub fn to_json(&self) -> Value {
+        json!({ "collection": self.collection, "video": self.video, "tracks": self.tracks })
+    }
+
+    pub fn from_json(value: &Value) -> Option<Self> {
+        let collection = value["collection"].as_str()?.to_owned();
+        Some(Self { collection, video: value["video"].clone(), tracks: value["tracks"].clone() })
+    }
+}
+
 /// What the player's own scenes already know: the cameras and the sound of the guitar.
 #[derive(Default)]
 struct Borrowed {
@@ -80,11 +91,11 @@ pub struct Prepared {
 }
 
 pub fn prepare(obs: &mut Obs, wish: &Wish) -> Result<Prepared, Trouble> {
-    let mut notices = Vec::new();
     let collections = obs.ask("GetSceneCollectionList", json!({}))?;
     let current = text(&collections["currentSceneCollectionName"]).to_owned();
     let is_recording = obs.ask("GetRecordStatus", json!({}))?["outputActive"] == true;
     let (mut before, mut borrowed) = (None, Borrowed::default());
+    let is_known = list(&collections, "sceneCollections").iter().any(|name| *name == STUDIO);
     if current != STUDIO {
         if is_recording {
             let why = "it is recording already. Stop that first".to_owned();
@@ -100,12 +111,31 @@ pub fn prepare(obs: &mut Obs, wish: &Wish) -> Result<Prepared, Trouble> {
             json!({ "parameterCategory": "SimpleOutput", "parameterName": "RecTracks" });
         let tracks = obs.ask("GetProfileParameter", of_tracks)?["parameterValue"].clone();
         before = Some(Before { collection: current, video, tracks });
-        let is_known = list(&collections, "sceneCollections").iter().any(|name| *name == STUDIO);
-        let request = if is_known { "SetCurrentSceneCollection" } else { "CreateSceneCollection" };
-        obs.ask(request, json!({ "sceneCollectionName": STUDIO }))?;
-        set_tracks(obs, &TRACKS.into())?;
     }
+    let entered = if before.is_some() { enter(obs, is_known) } else { Ok(()) };
+    let result = entered.and_then(|()| set_up(obs, wish, borrowed, is_recording));
+    if let (Err(_), Some(before)) = (&result, &before) {
+        // What went wrong first is what the player has to know.
+        let _ = put_back(obs, before);
+    }
+    Ok(Prepared { before, notices: result? })
+}
 
+/// Changes to the scenes of this program.
+fn enter(obs: &mut Obs, is_known: bool) -> Result<(), Trouble> {
+    let request = if is_known { "SetCurrentSceneCollection" } else { "CreateSceneCollection" };
+    obs.ask(request, json!({ "sceneCollectionName": STUDIO }))?;
+    set_tracks(obs, &TRACKS.into())
+}
+
+/// Tells what is missing, for the player to mend.
+fn set_up(
+    obs: &mut Obs,
+    wish: &Wish,
+    borrowed: Borrowed,
+    is_recording: bool,
+) -> Result<Vec<String>, Trouble> {
+    let mut notices = Vec::new();
     let [width, height] = wish.layout.canvas();
     let video = obs.ask("GetVideoSettings", json!({}))?;
     if video["baseWidth"] != width as u64 || video["baseHeight"] != height as u64 {
@@ -191,7 +221,7 @@ pub fn prepare(obs: &mut Obs, wish: &Wish) -> Result<Prepared, Trouble> {
 
     arrange(obs, wish)?;
     obs.ask("SetCurrentProgramScene", json!({ "sceneName": STUDIO }))?;
-    Ok(Prepared { before, notices })
+    Ok(notices)
 }
 
 fn create(obs: &mut Obs, name: &str, kind: &str, settings: Value) -> Result<(), Trouble> {
@@ -269,7 +299,7 @@ pub fn put_back(obs: &mut Obs, before: &Before) -> Result<(), Trouble> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
@@ -277,17 +307,23 @@ mod tests {
 
     /// As much of OBS as is needed: scene collections with inputs.
     #[derive(Default)]
-    struct Model {
-        collection: String,
+    pub struct Model {
+        pub collection: String,
         collections: Vec<String>,
         inputs: Vec<(String, String, String, Value)>,
         size: [u64; 2],
         cameras: usize,
         is_recording: bool,
+        /// Where the video goes.
+        pub video: String,
+        pub refuses: &'static str,
     }
 
     impl Model {
         fn reply(&mut self, request: &str, data: &Value) -> Result<Value, i64> {
+            if request == self.refuses {
+                return Err(600);
+            }
             let name = text(&data["inputName"]).to_owned();
             let here = self.collection.clone();
             let mine = |input: &&mut (String, String, String, Value)| input.0 == here;
@@ -302,7 +338,16 @@ mod tests {
                     }
                     json!({})
                 }
-                "GetRecordStatus" => json!({ "outputActive": self.is_recording }),
+                "GetRecordStatus" => json!({ "outputActive": self.is_recording,
+                    "outputDuration": 1_500 }),
+                "StartRecord" => {
+                    self.is_recording = true;
+                    json!({})
+                }
+                "StopRecord" => {
+                    self.is_recording = false;
+                    json!({ "outputPath": self.video })
+                }
                 "GetVideoSettings" => {
                     json!({ "baseWidth": self.size[0], "baseHeight": self.size[1] })
                 }
@@ -361,7 +406,7 @@ mod tests {
         }
     }
 
-    fn own_scenes() -> Model {
+    pub fn own_scenes() -> Model {
         let input = |name: &str, kind: &str, settings| {
             ("Untitled".to_owned(), name.to_owned(), kind.to_owned(), settings)
         };
@@ -374,14 +419,14 @@ mod tests {
             ],
             size: [1920, 1080],
             cameras: 0,
-            is_recording: false,
+            ..Model::default()
         }
     }
 
-    type Asked = Vec<(String, Value)>;
+    pub type Asked = Vec<(String, Value)>;
 
     /// Does something with an OBS like that, and gives back what it is like after.
-    fn with<T>(model: Model, act: impl FnOnce(&mut Obs) -> T) -> (T, Asked, Arc<Mutex<Model>>) {
+    pub fn with<T>(model: Model, act: impl FnOnce(&mut Obs) -> T) -> (T, Asked, Arc<Mutex<Model>>) {
         let model = Arc::new(Mutex::new(model));
         let shared = model.clone();
         let (address, thread) =
@@ -394,6 +439,15 @@ mod tests {
 
     fn wish(layout: Layout) -> Wish {
         Wish { layout, on: layout.parts().to_vec(), live_mic: false }
+    }
+
+    #[test]
+    fn a_failure_leaves_the_own_scenes() {
+        let model = Model { refuses: "CreateScene", ..own_scenes() };
+        let (is_err, _, model) =
+            with(model, |obs| prepare(obs, &wish(Layout::Playthrough)).is_err());
+        assert!(is_err);
+        assert_eq!(model.lock().unwrap().collection, "Untitled");
     }
 
     #[test]

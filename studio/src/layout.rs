@@ -87,9 +87,14 @@ impl Layout {
             Self::Tone => "Mercy Suite large, you in the corner. For showing a sound.",
             Self::Playthrough => "Only you, as large as it gets. For demos and covers.",
             Self::TabFocus => "A large tab with you above it. For going note by note.",
-            Self::CloseUp => "Two cameras side by side with the tab. For technique.",
+            Self::CloseUp => "Two cameras side by side. For technique.",
             Self::Short => "Tall, for Shorts, TikTok and Reels.",
         }
+    }
+
+    /// The others are about the tab, which can't be put into the video yet.
+    pub fn is_ready(self) -> bool {
+        !matches!(self, Self::Lesson | Self::TabFocus)
     }
 
     /// What is on when the layout is chosen for the first time.

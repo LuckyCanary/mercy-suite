@@ -1,7 +1,290 @@
-fn main() {}
-#[cfg(test)]
+//! Mercy Studio: one button that records a guitar video, with OBS for the picture and Reaper for
+//! the guitar. Reaper's script `Lesson Video.lua` opens it.
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
 mod layout;
-#[cfg(test)]
 mod obs;
-#[cfg(test)]
+mod reaper;
 mod scene;
+mod session;
+
+use std::fs::{File, OpenOptions};
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use eframe::egui::{
+    self, Align2, Button, CentralPanel, Color32, FontId, RichText, Sense, Stroke, StrokeKind, Ui,
+    ViewportBuilder, ViewportCommand, pos2, vec2,
+};
+use serde_json::{Value, json};
+
+use layout::{Layout, Part};
+use reaper::Reaper;
+use scene::Wish;
+use session::{Phase, Session, State};
+
+const RED: Color32 = Color32::from_rgb(200, 50, 50);
+const AMBER: Color32 = Color32::from_rgb(230, 170, 80);
+
+fn main() -> eframe::Result {
+    let folder = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default())
+        .join("Mercy Suite")
+        .join("Studio");
+    let _ = std::fs::create_dir_all(&folder);
+    // As long as this file is open, a second window only calls the first one to the front.
+    let mut alone = OpenOptions::new();
+    alone.write(true).create(true).truncate(true).share_mode(0);
+    let Ok(lock) = alone.open(folder.join("open")) else {
+        let _ = std::fs::write(folder.join("show"), "");
+        return Ok(());
+    };
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_title("Mercy Studio")
+            .with_inner_size([460.0, 560.0])
+            .with_min_inner_size([400.0, 480.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Mercy Studio",
+        options,
+        Box::new(move |creation| {
+            let ctx = creation.egui_ctx.clone();
+            let session = Session::new(&folder, move || ctx.request_repaint());
+            Ok(Box::new(App {
+                choice: Choice::load(&folder),
+                reaper: Reaper::new(&folder),
+                session,
+                folder,
+                is_closing: false,
+                _lock: lock,
+            }))
+        }),
+    )
+}
+
+/// What the player chose, kept for the next time.
+#[derive(Clone, Debug, PartialEq)]
+struct Choice {
+    layout: Layout,
+    /// What is on, for each layout.
+    on: [Vec<Part>; Layout::ALL.len()],
+    live_mic: bool,
+    with_reaper: bool,
+}
+
+impl Default for Choice {
+    fn default() -> Self {
+        let on = Layout::ALL.map(|layout| {
+            layout.parts().iter().copied().filter(|part| *part != Part::Tab).collect()
+        });
+        Self { layout: Layout::Playthrough, on, live_mic: false, with_reaper: true }
+    }
+}
+
+impl Choice {
+    fn load(folder: &Path) -> Self {
+        let text = std::fs::read(folder.join("choice.json")).unwrap_or_default();
+        Self::from_json(&serde_json::from_slice(&text).unwrap_or_default())
+    }
+
+    fn save(&self, folder: &Path) {
+        // Without it, the next time only starts with the usual choice.
+        let _ = std::fs::write(folder.join("choice.json"), self.to_json().to_string());
+    }
+
+    fn from_json(value: &Value) -> Self {
+        let mut choice = Self::default();
+        let ready = Layout::ALL.into_iter().filter(|layout| layout.is_ready());
+        for layout in ready {
+            if value["layout"] == layout.name() {
+                choice.layout = layout;
+            }
+        }
+        for (layout, on) in Layout::ALL.into_iter().zip(&mut choice.on) {
+            if let Some(names) = value["on"][layout.name()].as_array() {
+                let is_on = |part: &Part| names.iter().any(|name| *name == part.name());
+                *on = Part::ALL.into_iter().filter(is_on).collect();
+            }
+        }
+        choice.live_mic = value["live_mic"].as_bool().unwrap_or(choice.live_mic);
+        choice.with_reaper = value["with_reaper"].as_bool().unwrap_or(choice.with_reaper);
+        choice
+    }
+
+    fn to_json(&self) -> Value {
+        let names = |on: &[Part]| on.iter().map(|part| part.name()).collect::<Vec<_>>();
+        let on = Layout::ALL.into_iter().zip(&self.on);
+        json!({
+            "layout": self.layout.name(),
+            "on": on.map(|(layout, on)| (layout.name().to_owned(), json!(names(on))))
+                .collect::<serde_json::Map<_, _>>(),
+            "live_mic": self.live_mic,
+            "with_reaper": self.with_reaper,
+        })
+    }
+
+    fn on(&mut self) -> &mut Vec<Part> {
+        let index = Layout::ALL.iter().position(|layout| *layout == self.layout);
+        &mut self.on[index.unwrap_or(0)]
+    }
+}
+
+struct App {
+    folder: PathBuf,
+    session: Session,
+    reaper: Reaper,
+    choice: Choice,
+    /// The window waits until the recording is saved.
+    is_closing: bool,
+    _lock: File,
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        ctx.request_repaint_after(Duration::from_millis(500));
+        if std::fs::remove_file(self.folder.join("show")).is_ok() {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+        let is_idle = self.session.state().phase == Phase::Idle;
+        if ctx.input(|input| input.viewport().close_requested()) && !is_idle {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            if !self.is_closing {
+                self.is_closing = true;
+                self.session.stop();
+            }
+        } else if self.is_closing && is_idle {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        CentralPanel::default().show(ui, |ui| {
+            let state = self.session.state();
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            let before = self.choice.clone();
+            ui.add_enabled_ui(state.phase == Phase::Idle, |ui| self.choices(ui));
+            if self.choice != before {
+                self.choice.save(&self.folder);
+            }
+            ui.add_space(8.0);
+            self.button(ui, &state.phase);
+            self.outcome(ui, &state);
+        });
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.reaper.say_goodbye();
+    }
+}
+
+impl App {
+    fn choices(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for layout in Layout::ALL.into_iter().filter(|layout| layout.is_ready()) {
+                ui.selectable_value(&mut self.choice.layout, layout, layout.name());
+            }
+        });
+        ui.weak(self.choice.layout.about());
+        preview(ui, self.choice.layout, self.choice.on());
+        ui.horizontal_wrapped(|ui| {
+            let on = self.choice.on();
+            for part in Part::ALL.into_iter().filter(|part| *part != Part::Tab) {
+                let mut is_on = on.contains(&part);
+                if ui.checkbox(&mut is_on, part.name()).changed() {
+                    // In the order of all parts, whatever was clicked first.
+                    let is_wanted = |x: &Part| if *x == part { is_on } else { on.contains(x) };
+                    *on = Part::ALL.into_iter().filter(is_wanted).collect();
+                }
+            }
+        });
+        ui.checkbox(&mut self.choice.live_mic, "Record my voice too")
+            .on_hover_text("From the microphone that Windows uses, on a track of its own.");
+        ui.checkbox(&mut self.choice.with_reaper, "Record in Reaper too")
+            .on_hover_text("On the tracks that are armed there.");
+        if self.choice.with_reaper && self.reaper.told().is_none() {
+            ui.colored_label(AMBER, "Reaper isn't listening. Click Lesson Video there.");
+        }
+    }
+
+    fn button(&self, ui: &mut Ui, phase: &Phase) {
+        let (label, color, is_on) = match phase {
+            Phase::Idle => ("Record".to_owned(), RED, true),
+            Phase::Busy(what) => ((*what).to_owned(), Color32::DARK_GRAY, false),
+            Phase::Recording(since) => {
+                let seconds = since.elapsed().as_secs();
+                (format!("Stop   {}:{:02}", seconds / 60, seconds % 60), RED, true)
+            }
+        };
+        let text = RichText::new(label).size(22.0).color(Color32::WHITE);
+        let button = Button::new(text).fill(color).min_size(vec2(ui.available_width(), 56.0));
+        if ui.add_enabled(is_on, button).clicked() {
+            if *phase == Phase::Idle {
+                let mut choice = self.choice.clone();
+                let on = std::mem::take(choice.on());
+                let wish = Wish { layout: choice.layout, on, live_mic: choice.live_mic };
+                self.session.record(wish, choice.with_reaper);
+            } else {
+                self.session.stop();
+            }
+        }
+    }
+
+    fn outcome(&self, ui: &mut Ui, state: &State) {
+        for notice in &state.notices {
+            ui.colored_label(AMBER, notice);
+        }
+        if !state.trouble.is_empty() {
+            ui.colored_label(Color32::LIGHT_RED, &state.trouble);
+        }
+        if let Some(video) = &state.video {
+            ui.horizontal(|ui| {
+                ui.label("Saved.");
+                if ui.button("Show the video").clicked() {
+                    // It takes the path only like this, in one piece with its quotes.
+                    use std::os::windows::process::CommandExt;
+                    let _ = Command::new("explorer")
+                        .raw_arg(format!("/select,\"{}\"", video.display()).replace('/', "\\"))
+                        .spawn();
+                }
+            });
+        }
+    }
+}
+
+/// The picture in small, with the names of what is where.
+fn preview(ui: &mut Ui, layout: Layout, on: &[Part]) {
+    let canvas = layout.canvas();
+    let room = vec2(ui.available_width(), 220.0);
+    let scale = (room.x / canvas[0]).min(room.y / canvas[1]);
+    let (area, _) = ui.allocate_exact_size(room, Sense::hover());
+    let size = vec2(canvas[0], canvas[1]) * scale;
+    let picture = egui::Rect::from_center_size(area.center(), size);
+    let painter = ui.painter_at(picture);
+    painter.rect_filled(picture, 0.0, Color32::BLACK);
+    for (part, place) in layout.places(on) {
+        let corner = picture.min + vec2(place.x, place.y) * scale;
+        let size = vec2(place.width, place.height) * scale;
+        let area = egui::Rect::from_min_size(pos2(corner.x, corner.y), size);
+        let line = Stroke::new(1.0, Color32::GRAY);
+        painter.rect(area, 2.0, Color32::from_gray(45), line, StrokeKind::Inside);
+        let font = FontId::proportional(13.0);
+        painter.text(area.center(), Align2::CENTER_CENTER, part.name(), font, Color32::LIGHT_GRAY);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choices_are_kept() {
+        let mut choice = Choice { layout: Layout::Tone, live_mic: true, ..Choice::default() };
+        *choice.on() = vec![Part::Suite];
+        assert_eq!(Choice::from_json(&choice.to_json()), choice);
+        assert_eq!(Choice::from_json(&Value::Null), Choice::default());
+    }
+}

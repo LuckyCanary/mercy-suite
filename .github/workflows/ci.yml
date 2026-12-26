@@ -50,6 +50,12 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      - name: Check Mercy Studio
+        run: |
+          cargo fmt --manifest-path studio/Cargo.toml --check
+          cargo clippy --manifest-path studio/Cargo.toml --locked --all-targets --target-dir target/studio -- -D warnings
+          cargo test --manifest-path studio/Cargo.toml --locked --target-dir target/studio
+
       # A debug build: the allocation check is compiled out of release builds.
       - name: Build with the allocation check
         run: cargo build --locked --features check-allocs

@@ -9,6 +9,7 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
 | `Drum Beats.lua` | Beats and song sections as ordinary items, from `Drum Beats Library.lua` |
 | `Make Tab.lua` | Tab or MIDI from the selected recordings |
 | `Play Along.lua` | Play along to a tab, with a score for practice, and keep recordings with a tab that matches them |
+| `Lesson Video.lua` | Opens Mercy Studio, and records in Reaper along with its video |
 | `Balance Tracks.lua` | Sets Reaper's faders by role and loudness |
 
 - In `reaper-kb.ini` they have the flag 516, so that running one again starts a new instance
