@@ -10,9 +10,9 @@ end
 local function answer()
   local file = io.open(folder .. "\\reaper.txt", "r")
   if not file then return {} end
-  local seen, state, from, project, trouble, takes = file:read("l", "l", "l", "l", "l", "l")
+  local seen, state, from, project, trouble, takes, saved = file:read("l", "l", "l", "l", "l", "l", "l")
   file:close()
-  return { seen = tonumber(seen), state = state, from = tonumber(from), project = project, trouble = trouble, takes = takes }
+  return { seen = tonumber(seen), state = state, from = tonumber(from), project = project, trouble = trouble, takes = takes, saved = saved }
 end
 
 local function wish(t, word, seconds, path)
@@ -116,7 +116,7 @@ return {
     -- Beyond the end, where the last take was left.
     reaper.SetEditCurPos(3, false, false)
 
-    reaper.Main_SaveProjectEx(0, t.folder .. "lesson.rpp", 0)
+    reaper.Main_SaveProjectEx(0, t.folder .. "lesson.rpp", 8) -- as this file from now on
 
     wish(t, "takes")
     t.near(answer().from, 0, 0.001, "where the lesson starts")
@@ -156,6 +156,34 @@ return {
     wish(t, "video", 0, video)
     t.equal((videos()), "001", "the videos that are seen")
     t.equal(reaper.CountTrackMediaItems(track_of("Other takes")), 2, "recordings that wait")
+    wish(t, "close")
+  end },
+
+  { "saves the take that is shown up to its last note", function(t)
+    local material = dofile(t.scripts .. "test/Lesson Material.lua")(t)
+    local guitar = t.track("Guitar")
+    -- The hand goes to the mouse at 4.5 s, when the lesson is over.
+    local item = t.item(guitar, t.guitar("ending", 6, { { 1, 1.9, 50 }, { 2, 3, 52 }, { 4.5, 4.7, 45 } }))
+    t.item(t.track("Video"), material.video())
+    for key, value in pairs{ take = "1", home = reaper.GetTrackGUID(guitar) } do
+      reaper.GetSetMediaItemInfo_String(item, "P_EXT:mercy_" .. key, value, true)
+    end
+    for key, value in pairs{ take = "1", till = "5.5", size = "320x180" } do reaper.SetProjExtState(0, "MercyLesson", key, value) end
+    reaper.AddProjectMarker(0, false, 1, 0, "C major", -1)
+    reaper.GetSet_LoopTimeRange(true, false, 0.2, 0.7, false)
+    start(t, "studio saves")
+    t.wait_for(function() return answer().state == "stopped" end, 3, "the first answer")
+    wish(t, "save")
+    t.wait_for(function() local now = answer() return now.saved and now.saved ~= "" or now.trouble ~= "" and now.trouble end, 40, "the video")
+    t.equal(answer().trouble, "")
+    local path = answer().saved
+    t.has(path, " lesson.mp4")
+    local source = reaper.PCM_Source_CreateFromFile(path)
+    local length = reaper.GetMediaSourceLength(source)
+    t.ok(length > 2 and length < 3, "the video's length: " .. length)
+    t.near(reaper.GetMediaItemInfo_Value(item, "D_LENGTH"), 6, 0.05, "the guitar's length afterwards")
+    local from, to = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
+    t.near(from, 0.2, 0.001, "the selection's start") t.near(to, 0.7, 0.001, "the selection's end")
     wish(t, "close")
   end },
 

@@ -43,6 +43,8 @@ local trouble, last, last_state = "", 0, nil
 -- The take of a lesson that is being recorded, whether another one follows, and those since the last
 -- video, with when they began.
 local pass, goes_on, passes = nil, false, {}
+-- Since when a video waits to be saved, and the last one that was.
+local saving, saved = nil, ""
 
 local function find_track(name)
   for i = 0, reaper.CountTracks(0) - 1 do
@@ -192,16 +194,16 @@ local function follow_pass()
 end
 
 local function tell()
-  local now, state = reaper.time_precise(), (pass or is_recording()) and "recording" or "stopped"
+  local now, state = reaper.time_precise(), saving and "saving" or (pass or is_recording()) and "recording" or "stopped"
   local _, most = take_items()
   local takes = string.format("%d %d", math.max(most, pass and pass.number or 0), shown_take())
-  local told = seen .. state .. trouble .. takes
+  local told = seen .. state .. trouble .. takes .. saved
   if told == last_state and now - last < 0.5 then return end
   local _, project = reaper.EnumProjects(-1)
   local draft = folder .. "\\reaper.part"
   local file = io.open(draft, "w")
   if not file then return end
-  file:write(seen, "\n", state, "\n", string.format("%.4f", start), "\n", project, "\n", trouble, "\n", takes, "\n")
+  file:write(seen, "\n", state, "\n", string.format("%.4f", start), "\n", project, "\n", trouble, "\n", takes, "\n", saved, "\n")
   file:close()
   -- Windows doesn't rename onto a file that is there. The program looks again if it is missing.
   os.remove(folder .. "\\reaper.txt")
@@ -264,6 +266,13 @@ local function look_at(number)
   reaper.Main_OnCommand(1007, 0)
 end
 
+local function save_video()
+  saving = nil
+  if reaper.GetPlayState() ~= 0 then reaper.Main_OnCommand(1016, 0) end
+  local target, problem = dofile(HERE .. "Save Video.lua").save(test.folder and test.folder .. "\\")
+  saved, trouble = target or "", problem or ""
+end
+
 local function obey(word, seconds, path)
   trouble = ""
   if (word == "record" or word == "takes") and not is_recording() and not pass then
@@ -273,7 +282,7 @@ local function obey(word, seconds, path)
     end
     local till = lesson_end()
     if reaper.GetPlayState() ~= 0 then reaper.Main_OnCommand(1016, 0) end
-    passes = {}
+    passes, saved = {}, ""
     start = till and 0 or reaper.GetCursorPosition()
     reaper.SetExtState(EXT, "start", tostring(start), false)
     goes_on = till ~= nil and word == "takes"
@@ -285,6 +294,15 @@ local function obey(word, seconds, path)
     add_video(seconds, path)
   elseif word == "take" and not is_recording() then
     look_at(seconds // 1 | 0)
+  elseif word == "save" and not is_recording() then
+    -- Reaper stands still meanwhile, so Mercy Studio has to know first.
+    saving, saved = reaper.time_precise(), ""
+  elseif word == "next" and not is_recording() then
+    if reaper.IsProjectDirty(0) ~= 0 and lesson_end() then reaper.Main_SaveProject(0, false) end
+    if reaper.GetPlayState() ~= 0 then reaper.Main_OnCommand(1016, 0) end
+    saved = ""
+    reaper.SetExtState("MercyLesson", "after", (reaper.GetProjectName(0):gsub("%.[rR][pP][pP]$", "")), false)
+    if not test.folder then dofile(HERE .. "New Lesson.lua") end
   end
 end
 
@@ -313,6 +331,7 @@ local function run()
     end
     obey(word, seconds, path)
   end
+  if saving and reaper.time_precise() - saving > 0.3 then save_video() end
   follow_pass()
   tell()
   reaper.defer(run)

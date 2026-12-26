@@ -276,6 +276,10 @@ impl App {
 
     fn takes(&self, ui: &mut Ui) {
         let Some(told) = self.reaper.told().filter(|told| told.takes > 0) else { return };
+        if told.is_saving {
+            ui.label("Reaper is saving the video. That takes about as long as it is.");
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             for take in 1..=told.takes {
                 let button = ui.selectable_label(take == told.shown, format!("Take {take}"));
@@ -287,6 +291,22 @@ impl App {
                 }
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            let save = ui.button(format!("Save take {} as a video", told.shown));
+            if save.on_hover_text("With the tab in it, up to the last note.").clicked() {
+                self.reaper.save();
+            }
+            let next = ui.button("Next lesson");
+            if next.on_hover_text("Makes a project for the next part of the tab.").clicked() {
+                self.reaper.next_lesson();
+            }
+        });
+        if !told.trouble.is_empty() {
+            ui.colored_label(Color32::LIGHT_RED, &told.trouble);
+        }
+        if let Some(video) = &told.saved {
+            show_file(ui, "The lesson is saved.", video);
+        }
     }
 
     fn outcome(&self, ui: &mut Ui, state: &State) {
@@ -296,19 +316,25 @@ impl App {
         if !state.trouble.is_empty() {
             ui.colored_label(Color32::LIGHT_RED, &state.trouble);
         }
-        if let Some(video) = &state.video {
-            ui.horizontal(|ui| {
-                ui.label("Saved.");
-                if ui.button("Show the video").clicked() {
-                    // It takes the path only like this, in one piece with its quotes.
-                    use std::os::windows::process::CommandExt;
-                    let _ = Command::new("explorer")
-                        .raw_arg(format!("/select,\"{}\"", video.display()).replace('/', "\\"))
-                        .spawn();
-                }
-            });
+        let is_lesson = self.reaper.told().is_some_and(|told| told.takes > 0);
+        // Of a lesson, the video that counts is the one with the tab in it.
+        if let Some(video) = state.video.as_ref().filter(|_| !is_lesson) {
+            show_file(ui, "Saved.", video);
         }
     }
+}
+
+fn show_file(ui: &mut Ui, text: &str, file: &Path) {
+    ui.horizontal(|ui| {
+        ui.label(text);
+        if ui.button("Show the video").clicked() {
+            // It takes the path only like this, in one piece with its quotes.
+            use std::os::windows::process::CommandExt;
+            let _ = Command::new("explorer")
+                .raw_arg(format!("/select,\"{}\"", file.display()).replace('/', "\\"))
+                .spawn();
+        }
+    });
 }
 
 /// The picture in small, with what the camera sees, or else the names of what is where.

@@ -100,6 +100,29 @@ return {
     t.near(length, 5.5, 0.001, "the tab's length")
   end },
 
+  { "goes on to the next lesson and closes the last", function(t)
+    local app, part, lessons, material = start(t)
+    local folder = t.folder:gsub("/", "\\") .. "series\\"
+    reaper.SetExtState("MercyLesson", "file", material.guitar_pro(), false)
+    reaper.SetExtState("MercyLesson", "folder", folder, false)
+    reaper.SetExtState("MercyLesson", "tempo", "90", false)
+    app.make(part, lessons[1], app.FORMATS[1], 60, folder)
+    local function projects() local count = 0 while reaper.EnumProjects(count) do count = count + 1 end return count end
+    local count = projects()
+    local function front() return reaper.GetProjectName(0) end
+    app.follow("C major")
+    t.wait_for(function() return front() == "G major.rpp" or new_lesson_test.said end, 30, "the next lesson")
+    t.equal(new_lesson_test.said, nil)
+    t.near(reaper.Master_GetTempo(), 90, 0.001, "tempo")
+    t.wait(0.3)
+    t.equal(projects(), count, "open projects")
+    t.equal(front(), "G major.rpp", "the project in front")
+    app.follow("G major")
+    t.wait_for(function() return new_lesson_test.said end, 30, "a message")
+    t.has(new_lesson_test.said, "the last lesson")
+    for _, key in ipairs{ "file", "folder", "tempo" } do reaper.DeleteExtState("MercyLesson", key, false) end
+  end },
+
   { "says what is wrong with a file", function(t)
     new_lesson_test = {}
     t.run("New Lesson")

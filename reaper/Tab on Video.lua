@@ -11,8 +11,8 @@ local tabs = dofile(HERE .. "Play Along Library.lua")
 local list = dofile(HERE .. "Play Along Songs.lua")
 local listen = dofile(HERE .. "Mercy Listen.lua")
 local places = dofile(HERE .. "Tab on Video Places.lua")
-local focus = dofile(HERE .. "Guitar Focus Drawing.lua")
 local drawing = dofile(HERE .. "Tab on Video Drawing.lua")
+local saving = dofile(HERE .. "Save Video.lua")
 local test = tab_on_video_test
 
 local function say(text) if test then test.said = text else reaper.MB(text, "Tab on Video", 0) end end
@@ -92,11 +92,7 @@ end
 
 -- The video ------------------------------------------------------------------------------------
 
-local function is_video(item)
-  local take = reaper.GetActiveTake(item)
-  local source = take and not reaper.TakeIsMIDI(take) and reaper.GetMediaItemTake_Source(take)
-  return source and reaper.GetMediaSourceType(source) == "VIDEO"
-end
+local is_video = saving.is_video
 
 local function has_sound(item)
   local take = reaper.GetActiveTake(item)
@@ -220,100 +216,9 @@ end
 
 -- Saving -----------------------------------------------------------------------------------------
 
-local function base64(text)
-  local signs = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-  return (text:gsub("..?.?", function(part)
-    local a, b, c = part:byte(1, 3)
-    local bits, out = a << 16 | (b or 0) << 8 | (c or 0), ""
-    for i = 3, 0, -1 do
-      local sign = bits >> 6 * i & 63
-      out = out .. (i < 3 - #part and "=" or signs:sub(sign + 1, sign + 1))
-    end
-    return out
-  end))
-end
-
--- Windows' own encoder: H.264 and AAC. Kilobits for the picture and the sound, then the size.
-local function mp4(width, height, rate)
-  return base64(string.pack("<c4i4i4i4i4i4i4i4fi4i4", " FMW", 0, 0, 16000, 0, 192, width, height, rate, 1, 95) .. "\0\0")
-end
-
--- The width and height of a video, from its file, as Reaper doesn't tell them to scripts.
-local function size_of(path)
-  local file = io.open(path, "rb")
-  if not file then return end
-  local length, piece = file:seek("end"), 4 * 1024 * 1024
-  file:seek("set", 0)
-  local start = file:read(piece) or ""
-  file:seek("set", math.max(0, length - piece))
-  local texts = { start, file:read("a") or "" }
-  file:close()
-  -- Matroska, as OBS writes it.
-  local wide, high = start:match("\xB0\x82(..)\xBA\x82(..)")
-  if start:sub(1, 4) == "\x1A\x45\xDF\xA3" and wide then return (string.unpack(">I2", wide)), (string.unpack(">I2", high)) end
-  for _, text in ipairs(texts) do
-    local at = 1
-    while true do
-      local _, found = text:find("tkhd", at, true)
-      if not found then break end
-      -- The second version has longer times.
-      local place = found + (text:byte(found + 1) == 1 and 89 or 77)
-      if #text >= place + 7 then
-        local width, height = string.unpack(">I4I4", text, place)
-        if width > 0 and height > 0 then return width >> 16, height >> 16 end
-      end
-      at = found + 1
-    end
-  end
-end
-
-local SETTINGS = { "RENDER_SETTINGS", "RENDER_BOUNDSFLAG", "RENDER_STARTPOS", "RENDER_ENDPOS", "RENDER_SRATE", "RENDER_CHANNELS", "RENDER_TAILFLAG", "RENDER_ADDTOPROJ", "RENDER_NORMALIZE", "RENDER_NORMALIZE_TARGET", "RENDER_BRICKWALL" }
-local TEXTS = { "RENDER_FILE", "RENDER_PATTERN", "RENDER_FORMAT", "RENDER_FORMAT2" }
-
 local function save()
-  local video
-  for i = 0, reaper.CountMediaItems(0) - 1 do
-    local item = reaper.GetMediaItem(0, i)
-    if not video and is_video(item) then video = item end
-  end
-  if not video then return say("There is no video in this project.") end
-  local path = reaper.GetMediaSourceFileName(reaper.GetMediaItemTake_Source(reaper.GetActiveTake(video)))
-  local folder, name = path:match("^(.*[\\/])(.-)%.?[^%.\\/]*$")
-  folder = test and test.folder or folder
-  local before, texts = {}, {}
-  for _, key in ipairs(SETTINGS) do before[key] = reaper.GetSetProjectInfo(0, key, 0, false) end
-  for _, key in ipairs(TEXTS) do texts[key] = select(2, reaper.GetSetProjectInfo_String(0, key, "", false)) end
-  local from, to = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
-  local own = { RENDER_SETTINGS = 0, RENDER_BOUNDSFLAG = to - from > 0.2 and 2 or 1, RENDER_SRATE = 48000, RENDER_CHANNELS = 2, RENDER_TAILFLAG = 0, RENDER_ADDTOPROJ = 0, RENDER_NORMALIZE = 0 }
-  for key, value in pairs(own) do reaper.GetSetProjectInfo(0, key, value, true) end
-  -- The next video starts with this one's focus.
-  focus.remember()
-  local width, height = select(2, reaper.GetProjExtState(0, "MercyLesson", "size")):match("(%d+)x(%d+)")
-  -- A lesson has only the guitar as it was played, so it gets the loudness that video sites play at:
-  -- -14 LUFS, and no peak over -1 dB.
-  if width then
-    reaper.GetSetProjectInfo(0, "RENDER_NORMALIZE", 1 | 64, true)
-    reaper.GetSetProjectInfo(0, "RENDER_NORMALIZE_TARGET", 10 ^ (-14 / 20), true)
-    reaper.GetSetProjectInfo(0, "RENDER_BRICKWALL", 10 ^ (-1 / 20), true)
-  end
-  if width then width, height, name = tonumber(width), tonumber(height), reaper.GetProjectName(0):gsub("%.[rR][pP][pP]$", "")
-  else width, height = size_of(path) end
-  if not width then width, height = 1920, 1080 end
-  local target = listen.free_path(folder, name .. " with tab", ".mp4")
-  local rate = reaper.TimeMap_curFrameRate(0)
-  if rate < 50 then rate = 60 end
-  local file = { RENDER_FILE = folder:gsub("[\\/]$", ""), RENDER_PATTERN = target:match("([^\\/]*)%.mp4$"), RENDER_FORMAT = mp4(width, height, rate), RENDER_FORMAT2 = "" }
-  for _, key in ipairs(TEXTS) do reaper.GetSetProjectInfo_String(0, key, file[key], true) end
-  -- Reaper may have let go of the files while another program was in front, and would save silence.
-  reaper.Main_OnCommand(40101, 0)
-  -- With the settings just made, closing its window when it is done.
-  reaper.Main_OnCommand(42230, 0)
-  for key, value in pairs(before) do reaper.GetSetProjectInfo(0, key, value, true) end
-  for key, value in pairs(texts) do reaper.GetSetProjectInfo_String(0, key, value, true) end
-  local written = io.open(target, "rb")
-  if not written then return say("The video wasn't saved.") end
-  written:close()
-  say("Saved:\n" .. target)
+  local path, problem = saving.save(test and test.folder)
+  say(path and "Saved:\n" .. path or problem)
 end
 
 -- The menu ---------------------------------------------------------------------------------------
@@ -376,7 +281,7 @@ local function show_menu(song, choice, part)
 end
 
 if test then
-  test.api = { open = open, find_all = find_all, put_bars = put_bars, save = save, size_of = size_of, change_look = change_look, keep = keep, sounds = sounds, card_track = card_track }
+  test.api = { open = open, find_all = find_all, put_bars = put_bars, save = save, size_of = saving.size_of, change_look = change_look, keep = keep, sounds = sounds, card_track = card_track }
   return
 end
 

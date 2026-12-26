@@ -190,11 +190,6 @@ local function open(path, done)
   wait()
 end
 
-if test then
-  test.api = { open = open, make = make, FORMATS = FORMATS }
-  return
-end
-
 local function choose_file()
   local ok, path = reaper.GetUserFileNameForRead(kept("file", ""), "The tab for your lessons", "gp")
   if ok then keep("file", path) return path end
@@ -211,6 +206,33 @@ local function start_lesson(part, lesson, format)
   if not path then return say("The project couldn't be made in\n" .. folder()) end
   if problem then say(problem) end
   dofile(HERE .. "Lesson Video.lua")
+end
+
+-- Makes or opens the lesson after the one with this name.
+local function follow(name)
+  open(kept("file", ""), function(_, part, lessons)
+    local at
+    for i, lesson in ipairs(lessons) do if file_name(lesson.name) == name then at = i end end
+    local lesson = at and lessons[at + 1]
+    if not lesson then
+      return say(at and "That was the last lesson of this tab." or "This project isn't a lesson of the tab that was used last.")
+    end
+    local own = tabs.section(part, lesson.first, lesson.last, 1).tempos[1].bpm
+    local before = reaper.EnumProjects(-1)
+    local path, _, problem = make(part, lesson, FORMATS[tonumber(kept("format", 1))], tonumber(kept("tempo", own)), folder())
+    if not path then return say("The project couldn't be made in\n" .. folder()) end
+    if problem then say(problem) end
+    -- A dozen lessons at once would fill the memory. They are saved with each take, and once more here
+    -- as plugins can say late that they have changed.
+    local now = reaper.EnumProjects(-1)
+    if now ~= before and select(2, reaper.GetProjExtState(before, EXT, "till")) ~= "" then
+      reaper.SelectProjectInstance(before)
+      reaper.Main_SaveProject(0, false)
+      reaper.Main_OnCommand(40860, 0)
+      reaper.SelectProjectInstance(now)
+    end
+    if not test then dofile(HERE .. "Lesson Video.lua") end
+  end)
 end
 
 local function start()
@@ -239,4 +261,11 @@ local function start()
     if actions[pick] and actions[pick]() then reaper.defer(start) end
   end)
 end
-start()
+if test then
+  test.api = { open = open, make = make, follow = follow, FORMATS = FORMATS }
+  return
+end
+-- Lesson Video.lua asks for the next one.
+local after = reaper.GetExtState(EXT, "after")
+reaper.DeleteExtState(EXT, "after", false)
+if after ~= "" then follow(after) else start() end

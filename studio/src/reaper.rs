@@ -7,6 +7,8 @@ use std::time::{Duration, Instant, SystemTime};
 const PATIENCE: Duration = Duration::from_secs(5);
 /// The script writes twice a second. After this long it isn't running any more.
 const ALIVE: Duration = Duration::from_secs(3);
+/// While it saves a video, Reaper does nothing else.
+const SAVING: Duration = Duration::from_secs(600);
 
 /// What Reaper is doing, as of a moment ago.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -23,15 +25,20 @@ pub struct Told {
     pub takes: usize,
     /// The one that is seen and heard, from 1.
     pub shown: usize,
+    pub is_saving: bool,
+    /// The last video that was saved, until something is recorded again.
+    pub saved: Option<PathBuf>,
 }
 
 impl Told {
     fn read(text: &str) -> Option<Self> {
         let mut lines = text.lines();
         let mut next = || lines.next().map(str::to_owned);
+        let (seen, state) = (next()?.parse().ok()?, next()?);
         let mut told = Self {
-            seen: next()?.parse().ok()?,
-            is_recording: next()? == "recording",
+            seen,
+            is_recording: state == "recording",
+            is_saving: state == "saving",
             start: next()?.parse().ok()?,
             project: next()?,
             trouble: next().unwrap_or_default(),
@@ -41,6 +48,7 @@ impl Told {
         let mut takes = takes.split(' ').map(|number| number.parse().unwrap_or_default());
         told.takes = takes.next().unwrap_or_default();
         told.shown = takes.next().unwrap_or_default();
+        told.saved = next().filter(|path| !path.is_empty()).map(PathBuf::from);
         Some(told)
     }
 }
@@ -62,9 +70,7 @@ impl Reaper {
 
     /// Lets the script end.
     pub fn say_goodbye(&self) {
-        if let Some(told) = self.told() {
-            let _ = self.write(told.seen + 1, "close");
-        }
+        self.wish("close");
     }
 
     fn write(&self, number: u64, wish: &str) -> std::io::Result<()> {
@@ -78,7 +84,8 @@ impl Reaper {
         let file = self.folder.join("reaper.txt");
         let written = std::fs::metadata(&file).ok()?.modified().ok()?;
         let age = SystemTime::now().duration_since(written).unwrap_or_default();
-        (age < ALIVE).then(|| Told::read(&std::fs::read_to_string(file).ok()?)).flatten()
+        let told = Told::read(&std::fs::read_to_string(file).ok()?)?;
+        (age < if told.is_saving { SAVING } else { ALIVE }).then_some(told)
     }
 
     /// Puts a video into the project, of which `seconds` are from before Reaper's recording.
@@ -86,11 +93,26 @@ impl Reaper {
         self.ask(&format!("video\n{seconds:.4}\n{}", video.display())).map(|_| ())
     }
 
-    /// Shows and plays a take, or stops it. The script is quick enough not to wait for.
-    pub fn look_at(&self, take: usize) {
+    /// Asks for what needs no answer: what comes of it is told anyway.
+    fn wish(&self, wish: &str) {
         if let Some(told) = self.told() {
-            let _ = self.write(told.seen + 1, &format!("take\n{take}"));
+            let _ = self.write(told.seen + 1, wish);
         }
+    }
+
+    /// Shows and plays a take, or stops it.
+    pub fn look_at(&self, take: usize) {
+        self.wish(&format!("take\n{take}"));
+    }
+
+    /// Saves the take that is shown as a video.
+    pub fn save(&self) {
+        self.wish("save");
+    }
+
+    /// Goes on to the next lesson of the tab.
+    pub fn next_lesson(&self) {
+        self.wish("next");
     }
 
     /// Asks for `record`, `takes` or `stop`, and waits until Reaper has done so.
@@ -167,6 +189,10 @@ pub mod tests {
     fn takes_are_told_but_not_by_an_older_script() {
         let told = Told::read("7\nrecording\n0.0\nC.rpp\n\n3 2\n").unwrap();
         assert_eq!((told.takes, told.shown), (3, 2));
+        assert!(told.saved.is_none() && !told.is_saving);
+        let told = Told::read("8\nsaving\n0.0\nC.rpp\n\n3 2\nC:/x/C lesson.mp4\n").unwrap();
+        assert!(told.is_saving && !told.is_recording);
+        assert_eq!(told.saved, Some(PathBuf::from("C:/x/C lesson.mp4")));
         assert_eq!(Told::read("7\nstopped\n0.0\nC.rpp\n").unwrap().takes, 0);
     }
 
