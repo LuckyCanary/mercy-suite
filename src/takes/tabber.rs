@@ -1,7 +1,7 @@
 //! Records a phrase for tab: a bar of count-in, then the playing. As the clock is its own, it knows
 //! where every beat is.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nice_plug::prelude::AtomicF32;
@@ -56,6 +56,8 @@ pub struct TabControl {
     /// Of the project, or zero for none.
     tempo: AtomicF32,
     phrase: Mutex<Option<Arc<Phrase>>>,
+    /// The fret that new tabs are played around, or zero for none.
+    near: AtomicI32,
     message: Mutex<String>,
     /// Only freed by the window, as the audio thread must not.
     playing: Shared<Option<Playing>>,
@@ -102,6 +104,15 @@ impl TabControl {
 
     pub fn phrase(&self) -> Option<Arc<Phrase>> {
         open(&self.phrase).clone()
+    }
+
+    pub fn near(&self) -> Option<i32> {
+        Some(self.near.load(Ordering::Relaxed)).filter(|fret| *fret > 0)
+    }
+
+    /// Where on the neck tabs are played from now on.
+    pub fn play_near(&self, near: Option<i32>) {
+        self.near.store(near.unwrap_or(0), Ordering::Relaxed);
     }
 
     /// Puts a corrected phrase in place of the one there.
@@ -193,7 +204,7 @@ impl TabControl {
         let sound = Arc::new(Sound { samples: sound.as_slice().into(), rate });
         let grid = Grid::new(meter.tempo, start - late, meter.count, meter.unit);
         let grid = grid.ok_or("This tempo or time signature can't be written down.".to_owned());
-        self.finish(grid.map(|grid| Phrase { notes, grid, sound, moves: Vec::new() }));
+        self.finish(grid.map(|grid| Phrase { notes, grid, sound, moves: Vec::new(), near: None }));
     }
 
     /// Makes the tab of a jam that was caught, whose beats have to be guessed.
@@ -208,7 +219,7 @@ impl TabControl {
             Ok(phrase) if phrase.notes.is_empty() => self.tell("No notes were heard."),
             Ok(phrase) => {
                 self.tell("");
-                self.change(Arc::new(phrase));
+                self.change(Arc::new(Phrase { near: self.near(), ..phrase }));
             }
             Err(why) => self.tell(why),
         }

@@ -608,9 +608,10 @@ pub struct Sheet {
 }
 
 impl Sheet {
-    pub fn new(notes: &[Note], grid: &Grid, strings: &[i32]) -> Self {
+    /// Played around a fret if there is one, as for [`music_xml_near`].
+    pub fn new(notes: &[Note], grid: &Grid, strings: &[i32], near: Option<i32>) -> Self {
         let (written, steps) = write_down(notes, grid);
-        let frets = find_frets(&written, strings, None, grid.tempo);
+        let frets = find_frets(&written, strings, near, grid.tempo);
         let bar = grid.bar();
         let first = written.first().map_or(0, |note| note.from.div_euclid(bar) * bar);
         let last = written.last().map_or(bar, |note| note.to - first);
@@ -1324,7 +1325,7 @@ mod tests {
         assert_eq!((written[0].from, written[1].from), (0, QUARTER));
         let (xml, missing) = music_xml(&notes, &GRID, &STANDARD);
         assert_eq!((xml.matches("<chord/>").count(), missing), (4, 0));
-        assert_eq!(Sheet::new(&notes, &GRID, &STANDARD).notes.len(), 6);
+        assert_eq!(Sheet::new(&notes, &GRID, &STANDARD, None).notes.len(), 6);
     }
 
     #[test]

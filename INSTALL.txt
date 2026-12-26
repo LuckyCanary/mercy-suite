@@ -226,7 +226,8 @@ USE
   pedal, right-click it.
   For a minute "Make tab" then shows the jam as tab, and "Show
   file" opens the folder. Its rhythm only fits if you played to the project's tempo.
-- "Tab" at the top records a riff as tab. Choose your tuning, click Record, wait for
+- "Tab" at the top records a riff as tab. Choose your tuning and where on the neck
+  you play, or leave that on Automatic. Click Record, wait for
   four clicks and play to them, notes or chords, then click Stop. The tab shows up on the
   page, and "Open in Guitar Pro" takes it there. If your DAW plays, its song leads
   instead of the clicks. Set zero on the Timing page makes the rhythm more exact.

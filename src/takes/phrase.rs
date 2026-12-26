@@ -62,6 +62,8 @@ pub struct Phrase {
     pub sound: Arc<Sound>,
     /// Empty if the tab goes by the time of the recording.
     pub moves: Vec<Move>,
+    /// The fret to play around, or none for wherever such notes are usually played.
+    pub near: Option<i32>,
 }
 
 /// A part of the recording, in its seconds, and the notes in it.
@@ -77,11 +79,21 @@ pub type Changed = (Phrase, usize);
 
 impl Phrase {
     pub fn sheet(&self, strings: &[i32]) -> Sheet {
-        Sheet::new(&self.notes, &self.grid, strings)
+        Sheet::new(&self.notes, &self.grid, strings, self.near)
     }
 
     pub fn music_xml(&self, strings: &[i32]) -> String {
-        tab::music_xml(&self.notes, &self.grid, strings).0
+        tab::music_xml_near(&self.notes, &self.grid, strings, self.near).0
+    }
+
+    /// Written for another part of the neck. Strings chosen by hand are free again, as they were
+    /// chosen for the part before.
+    pub fn moved_to(&self, near: Option<i32>) -> Self {
+        let mut moved = Self { near, ..self.clone() };
+        for note in &mut moved.notes {
+            note.open = None;
+        }
+        moved
     }
 
     /// How much later a note of the tab is there than in the recording, in seconds.
@@ -364,6 +376,7 @@ mod tests {
             notes: notes.iter().map(note).collect(),
             grid: Grid::new(120.0, 0.0, 4, 4).unwrap(),
             sound: Arc::new(Sound { samples, rate: RATE }),
+            near: None,
             moves: Vec::new(),
         }
     }
