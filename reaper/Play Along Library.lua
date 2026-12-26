@@ -322,7 +322,169 @@ function M.compare(section, heard)
     for _, one in ipairs(bar.differences) do bar.cost = bar.cost + (one.guess and GUESS_COST or OPEN_COST) end
     bar.score = 1 - bar.cost / math.max(1, #bar.right + #bar.differences)
   end
-  return { shift = shift, bars = bars }
+  return { shift = shift, bars = bars, notes = notes }
+end
+
+-- Judging ----------------------------------------------------------------------------------
+
+local function hertz(pitch) return 440 * 2 ^ ((pitch - 69) / 12) end
+
+-- Whether a pitch is in a piece of sound: how far its overtones stand out from what is a semitone
+-- beside them, as a power of two, and how much stronger they are than in the piece before. Only
+-- overtones that no other note of the tab explains count, so the last value, their number, is 0
+-- for an octave in a chord.
+local function evidence(pitch, others, now, before, bin, length)
+  local base, sum, count, strong, earlier = hertz(pitch), 0, 0, 0, 0
+  local function most(list, from, to)
+    local best = 0
+    for i = math.max(1, math.floor(from / bin + 0.5)), math.min(#list, math.floor(to / bin + 0.5)) do best = math.max(best, list[i]) end
+    return best
+  end
+  for h = 1, 10 do
+    local f, own = base * h, true
+    for _, other in ipairs(others) do
+      local ratio = f / hertz(other)
+      if ratio > 0.9 and math.abs(ratio / math.max(1, math.floor(ratio + 0.5)) - 1) < 0.035 then own = false end
+    end
+    -- In a short piece, low pitches are too blurred to tell a semitone.
+    if own and f < 4500 and f * 0.06 > 1.6 / length then
+      local peak = most(now, f * 0.98, f * 1.02)
+      local beside = math.max(most(now, f * 0.93, f * 0.957), most(now, f * 1.043, f * 1.07))
+      sum = sum + math.max(-2, math.min(3, math.log((peak + 1e-9) / (beside + 1e-9), 2)))
+      count = count + 1
+      strong, earlier = strong + peak, earlier + most(before, f * 0.98, f * 1.02)
+    end
+  end
+  return count > 0 and sum / count or 0, strong / (earlier + 1e-9), count
+end
+
+-- Limits measured with the rendered sound of tabs: notes that were played, against pitches and
+-- times that weren't.
+local THERE, NOT_THERE, STRUCK, NOT_STRUCK = 0.3, -0.5, 1.1, 0.6
+local BIG_CHORD = 4
+-- Below this part of the loudest note, nothing was played.
+local SILENT = 0.01
+
+-- How well a pass was played. Every note of the tab gets a `verdict`: "hit", "missed", or "unsure"
+-- if the sound can't tell. What the ear found is a hit. For the rest, the sound itself is asked
+-- whether this one note is there, as the ear leaves out more than a player does. `look` comes from
+-- Mercy Listen.lua, `lead` is where the section starts in its sound, and `finish` how far it goes.
+function M.judge(section, result, look, lead, finish)
+  local notes, all, by_bar = result.notes, { hit = 0, missed = 0, unsure = 0, late = {} }, {}
+  for i in ipairs(section.bars) do by_bar[i] = { hit = 0, missed = 0, unsure = 0, late = {} } end
+  local loudest = 0
+  local function level(piece, length)
+    local most = 0
+    for _, strength in ipairs(piece) do most = math.max(most, strength) end
+    return most / length
+  end
+  for i = 1, #notes, math.max(1, #notes // 20) do
+    loudest = math.max(loudest, level(look(lead + notes[i].from + result.shift, 0.1), 0.1))
+  end
+  local function verdict_of(note)
+    if note.right then return "hit" end
+    local at, gap, others, ringing = note.from, 0.25, {}, false
+    for _, other in ipairs(notes) do
+      if other.from > at + 0.03 then gap = math.min(gap, other.from - at) end
+      if other.from < at + 0.02 and other.to > at - 0.05 then
+        if other.pitch ~= note.pitch then others[#others + 1] = other.pitch
+        elseif other.from < at - 0.02 then ringing = true end
+      end
+    end
+    local length = math.max(0.06, gap - 0.03)
+    local start = lead + at + result.shift
+    local now, bin = look(start, length)
+    if level(now, length) < loudest * SILENT then return "missed" end
+    if note.marks.ghost_note or note.marks.palm_mute and note.pitch < 48 and length < 0.15 then return "unsure" end
+    local before = look(math.max(0, start - length - 0.03), length)
+    local there, rise, count = evidence(note.pitch, others, now, before, bin, length)
+    if count == 0 then return "unsure" end
+    if there < NOT_THERE then return explained(note, note.pitch + 1) and "unsure" or "missed" end
+    if there < THERE then return note.sound and "missed" or "unsure" end
+    if ringing and rise < STRUCK then return rise < NOT_STRUCK and "missed" or "unsure" end
+    return "hit"
+  end
+  for _, note in ipairs(notes) do
+    -- Not judged if the recording ended before.
+    if note.from + result.shift < finish - 0.1 then note.verdict = verdict_of(note) end
+  end
+  -- One note of a big chord is easily drowned by the others.
+  local drowned = {}
+  for _, note in ipairs(notes) do
+    if note.verdict == "missed" then
+      local size, hits = 0, 0
+      for _, other in ipairs(notes) do
+        if math.abs(other.from - note.from) < 0.02 then size, hits = size + 1, hits + (other.verdict == "hit" and 1 or 0) end
+      end
+      if size >= BIG_CHORD and hits * 2 >= size then drowned[#drowned + 1] = note end
+    end
+  end
+  for _, note in ipairs(drowned) do note.verdict = "unsure" end
+  for _, note in ipairs(notes) do
+    if note.verdict then
+      local sum = by_bar[note.bar]
+      sum[note.verdict] = sum[note.verdict] + 1
+      if note.right then sum.late[#sum.late + 1] = note.sound.at - note.from end
+    end
+  end
+  local function finish_sum(sum)
+    local judged, total, square = sum.hit + sum.missed, 0, 0
+    sum.percent = judged > 0 and 100 * sum.hit / judged or nil
+    for _, late in ipairs(sum.late) do total = total + late end
+    sum.average = #sum.late > 0 and total / #sum.late or nil
+    for _, late in ipairs(sum.late) do square = square + (late - sum.average) ^ 2 end
+    sum.wander = #sum.late > 1 and math.sqrt(square / #sum.late) or nil
+    return sum
+  end
+  for _, sum in ipairs(by_bar) do
+    -- A bar that is mostly unsure says nothing about the player.
+    if sum.unsure > sum.hit + sum.missed then sum.hit, sum.missed, sum.unsure = 0, 0, sum.hit + sum.missed + sum.unsure end
+    finish_sum(sum)
+    all.hit, all.missed, all.unsure = all.hit + sum.hit, all.missed + sum.missed, all.unsure + sum.unsure
+    table.move(sum.late, 1, #sum.late, #all.late + 1, all.late)
+  end
+  all.bars = by_bar
+  local last = notes[#notes]
+  all.complete = last ~= nil and last.verdict ~= nil
+  return finish_sum(all)
+end
+
+-- The weakest one to four neighbouring bars, over all the passes: the worst one, and those beside
+-- it that didn't go well either. Nothing if every bar went well.
+function M.worst(judged, bars)
+  local percent, worst = {}, nil
+  for bar = 1, bars do
+    local sum, count = 0, 0
+    for _, pass in ipairs(judged) do
+      if pass.bars[bar].percent then sum, count = sum + pass.bars[bar].percent, count + 1 end
+    end
+    percent[bar] = count > 0 and sum / count or 100
+    if percent[bar] < 100 and (not worst or percent[bar] < percent[worst]) then worst = bar end
+  end
+  if not worst then return nil end
+  local first, last = worst, worst
+  while last - first < 3 do
+    local before, after = percent[first - 1] or 100, percent[last + 1] or 100
+    if math.min(before, after) >= 90 then break end
+    if before < after then first = first - 1 else last = last + 1 end
+  end
+  return first, last
+end
+
+-- Practice history: a line for each pass, with tabs between the date, song, part, bars, speed and
+-- percent.
+function M.read_history(path, song, part, bars)
+  local found, best = {}, nil
+  for line in (read(path) or ""):gmatch("[^\r\n]+") do
+    local date, s, p, b, speed, percent = line:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(%d+)\t([%d%.]+)$")
+    if s == song and p == part and b == bars then
+      local one = { date = date, speed = tonumber(speed), percent = tonumber(percent) }
+      found[#found + 1] = one
+      -- The same percent counts for more at a higher speed.
+      if not best or one.percent * one.speed > best.percent * best.speed then best = one end
+    end
+  end
+  return found, best
 end
 
 -- The pass to use for each bar: few differences, but no change of pass for a small gain, as each

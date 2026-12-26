@@ -4,7 +4,8 @@
 -- Pick a song and some bars, and "Set up" puts them into the project as a loop with a click. Every
 -- time round is a pass. Mercy Suite hears each pass, the best one is used for each bar, and where
 -- it differs from the tab you say what you played. What is kept is a clip of the clean guitar and
--- a text with the notes. What was set up is stored with the track, so it is there again later.
+-- a text with the notes. Each pass is also scored against the tab, for practice: the weakest bars
+-- can be looped alone, and the speed can go up when a pass went well. What was set up is stored with the track, so it is there again later.
 
 local HERE = debug.getinfo(1, "S").source:match("^@(.*[\\/])")
 local tabs = dofile(HERE .. "Play Along Library.lua")
@@ -14,6 +15,7 @@ local tracks = dofile(HERE .. "Mercy Tracks.lua")
 local EXT, TITLE, SETUP = "MercyPlayAlong", "Play Along", "P_EXT:play_along"
 local test = play_along_test or {}
 local CLIPS = test.clips or os.getenv("USERPROFILE") .. [[\Music\Mercy Suite\Test Clips\]]
+local HISTORY = test.history or os.getenv("USERPROFILE") .. [[\Music\Mercy Suite\Practice history.txt]]
 local AT_ONCE = 2
 local NOTES = { [0] = "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B" }
 local TUNINGS = {
@@ -37,7 +39,7 @@ local songs = tabs.songs(folder) or {}
 local screen, message = "pick", nil
 -- What is picked: a song, its part, and the bars.
 local pick = { search = "", speed = tonumber(kept("speed", "100")) }
--- What is set up in the project: { track, start, section, song, part }.
+-- What is set up in the project: { track, start, section, song, part, target }.
 local session
 
 -- Picking ----------------------------------------------------------------------------------
@@ -104,13 +106,21 @@ local function free_bar()
   return beats > 0.0001 and bar + 1 or bar
 end
 
--- The track to record on: the selected one if it takes a guitar.
+-- The track to record on: the selected one if it takes a guitar, else the one used before.
 local function selected_track()
   local track = reaper.CountSelectedTracks(0) == 1 and reaper.GetSelectedTrack(0, 0)
   if not track then return nil end
   local input = reaper.GetMediaTrackInfo_Value(track, "I_RECINPUT")
   local _, role = reaper.GetSetMediaTrackInfo_String(track, "P_EXT:play_along_backing", "", false)
   return input >= 0 and input < 4096 and role == "" and track or nil
+end
+
+local function backing_track(target)
+  for i = 0, reaper.CountTracks(0) - 1 do
+    local track = reaper.GetTrack(0, i)
+    local _, kept_target = reaper.GetSetMediaTrackInfo_String(track, "P_EXT:play_along_backing", "", false)
+    if kept_target == target then return track end
+  end
 end
 
 local function set_tempos(section, bar)
@@ -135,14 +145,20 @@ local function set_tempos(section, bar)
   reaper.UpdateTimeline()
 end
 
-local function add_backing(section, name, own, origin, index)
-  reaper.InsertTrackAtIndex(index, false)
-  local track = reaper.GetTrack(0, index)
-  reaper.GetSetMediaTrackInfo_String(track, "P_NAME", own and name .. " (your part)" or name, true)
-  reaper.GetSetMediaTrackInfo_String(track, "P_EXT:play_along_backing", "1", true)
-  reaper.SetMediaTrackInfo_Value(track, "D_VOL", 0.2)
-  reaper.SetMediaTrackInfo_Value(track, "B_MUTE", own and 1 or 0)
-  reaper.TrackFX_AddByName(track, "ReaSynth", false, -1)
+-- Another part's notes, on the track that already has this part if there is one. Returns whether
+-- there is a new track.
+local function add_backing(section, part, own, origin, index)
+  local track, new = backing_track(part.target), false
+  if not track then
+    new = true
+    reaper.InsertTrackAtIndex(index, false)
+    track = reaper.GetTrack(0, index)
+    reaper.GetSetMediaTrackInfo_String(track, "P_NAME", own and part.name .. " (your part)" or part.name, true)
+    reaper.GetSetMediaTrackInfo_String(track, "P_EXT:play_along_backing", part.target, true)
+    reaper.SetMediaTrackInfo_Value(track, "D_VOL", 0.2)
+    reaper.SetMediaTrackInfo_Value(track, "B_MUTE", own and 1 or 0)
+    reaper.TrackFX_AddByName(track, "ReaSynth", false, -1)
+  end
   local item = reaper.CreateNewMIDIItemInProj(track, origin, origin + section.length)
   local take = reaper.GetActiveTake(item)
   for _, note in ipairs(section.notes) do
@@ -151,6 +167,7 @@ local function add_backing(section, name, own, origin, index)
     reaper.MIDI_InsertNote(take, false, false, from, math.max(to - 5, from + 10), 0, note.pitch, 80, true)
   end
   reaper.MIDI_Sort(take)
+  return new
 end
 
 local function recording() return reaper.GetPlayState() & 4 == 4 end
@@ -162,10 +179,22 @@ end
 
 local passes, pinned, left_out, chosen, bar_shown = {}, {}, {}, {}, 1
 
+local result_shown, history, best = 1, {}, nil
+local function bars_name(section) return section.first .. "-" .. section.last end
+
 local function start_session(new)
   session = new
   session.origin = session.start + session.section.lead
-  passes, pinned, left_out, chosen, bar_shown = {}, {}, {}, {}, 1
+  passes, pinned, left_out, chosen, bar_shown, result_shown = new.passes or {}, {}, {}, {}, 1, 1
+  history, best = tabs.read_history(HISTORY, session.song, session.part, bars_name(session.section))
+end
+
+-- Stored with the track, for the next time the window opens.
+local function store_session()
+  local section = session.section
+  reaper.GetSetMediaTrackInfo_String(session.track, SETUP, table.concat({
+    string.format("%.9f", session.start), section.first, section.last, math.floor(section.speed * 100 + 0.5), session.target, session.song, session.part,
+  }, "\t"), true)
 end
 
 -- Puts the picked bars into the project, as one undo step.
@@ -177,7 +206,8 @@ local function set_up()
     bar, moved = free_bar() or 0, true
   end
   local section = tabs.section(pick.tab, pick.first, pick.last, pick.speed / 100)
-  local track, problem = selected_track(), nil
+  local used = session and reaper.ValidatePtr2(0, session.track, "MediaTrack*") and session.track
+  local track, problem = selected_track() or used, nil
   reaper.Undo_BeginBlock()
   reaper.PreventUIRefresh(1)
   set_tempos(section, bar)
@@ -189,10 +219,8 @@ local function set_up()
     reaper.SetMediaTrackInfo_Value(track, "I_FREEMODE", 2)
   end
   reaper.SetMediaTrackInfo_Value(track, "I_RECARM", 1)
-  start_session{ track = track, start = start, section = section, song = pick.song.name, part = pick.part.name }
-  reaper.GetSetMediaTrackInfo_String(track, SETUP, table.concat({
-    string.format("%.9f", start), pick.first, pick.last, pick.speed, pick.part.target, session.song, session.part,
-  }, "\t"), true)
+  start_session{ track = track, start = start, section = section, song = pick.song.name, part = pick.part.name, target = pick.part.target }
+  store_session()
   local index = math.floor(reaper.GetMediaTrackInfo_Value(track, "IP_TRACKNUMBER"))
   for _, part in ipairs(pick.song.parts) do
     local own = part == pick.part
@@ -200,8 +228,7 @@ local function set_up()
     if tab and #tab.bars >= pick.first then
       local backing = tabs.section(tab, pick.first, math.min(pick.last, #tab.bars), section.speed)
       if #backing.notes > 0 then
-        add_backing(backing, part.name, own, session.origin, index)
-        index = index + 1
+        if add_backing(backing, part, own, session.origin, index) then index = index + 1 end
       end
     end
   end
@@ -228,7 +255,7 @@ local function find_session()
     local tab = start and tabs.load(folder .. "/" .. target)
     if tab and tonumber(last) <= #tab.bars then
       start_session{
-        track = track, start = tonumber(start), song = song, part = part,
+        track = track, start = tonumber(start), song = song, part = part, target = target,
         section = tabs.section(tab, tonumber(first), tonumber(last), tonumber(speed) / 100),
       }
       return true
@@ -240,9 +267,44 @@ end
 
 -- Recording and listening ------------------------------------------------------------------
 
+-- The same song and part again: other bars or another speed, after everything else, so that what
+-- is recorded stays as it is. The whole part stays within reach.
+local function practice(first, last, speed)
+  for _, song in ipairs(songs) do
+    for _, part in ipairs(song.parts) do
+      if part.target == session.target then
+        local whole = session.whole
+        if not whole and (first ~= session.section.first or last ~= session.section.last) then whole = session end
+        local before = session
+        pick.song, pick.part, pick.tab = song, part, tabs.load(part.path)
+        if not pick.tab then return false end
+        pick.first, pick.last, pick.speed = first, last, speed
+        reaper.SetOnlyTrackSelected(session.track)
+        set_up()
+        if session == before then return false end
+        if whole and whole.track == session.track then session.whole = whole end
+        return true
+      end
+    end
+  end
+  message = "This song isn't in the folder of the tabs any more."
+  return false
+end
+
+local playing_until
+local function stop_playing()
+  if not playing_until then return false end
+  reaper.OnStopButton()
+  reaper.GetSetRepeat(1)
+  playing_until = nil
+  return true
+end
+
 local function record()
   if not recording() then
-    message = nil
+    stop_playing()
+    if session.next_speed and not practice(session.section.first, session.section.last, session.next_speed) then return end
+    screen, message = "play", nil
     loop_on()
     reaper.SetMediaTrackInfo_Value(session.track, "I_RECARM", 1)
     reaper.SetEditCurPos(session.start, true, false)
@@ -285,7 +347,24 @@ local function recorded()
   return found
 end
 
-local queue, jobs, heard_now = {}, {}, {}
+local queue, jobs, heard_now, just_played = {}, {}, {}, false
+
+local function practice_worst()
+  local judged = {}
+  for i, pass in ipairs(passes) do judged[i] = pass.judged end
+  local first, last = tabs.worst(judged, #session.section.bars)
+  if not first then message = "Every bar went well." return end
+  local from = session.section.first - 1
+  practice(from + first, from + last, math.floor(session.section.speed * 100 + 0.5))
+end
+
+local function back_to_whole()
+  start_session(session.whole)
+  store_session()
+  loop_on()
+  reaper.SetEditCurPos(session.start, true, false)
+  screen, message = "play", nil
+end
 
 local function choose_passes()
   chosen = tabs.choose(passes, #session.section.bars, pinned)
@@ -305,6 +384,46 @@ local function hear()
     if known[pass.key] then heard_now[i] = known[pass.key] else queue[#queue + 1] = pass end
   end
   message = #heard_now == 0 and "Nothing is recorded in these bars yet." or nil
+  if #queue == 0 and #passes > 0 then screen = "result" end
+end
+
+-- How well a pass was played, asking its sound where the ear missed something.
+local function judge(pass, result)
+  local look, close = listen.spectra(pass.take)
+  local judged = tabs.judge(session.section, result, look, pass.from - pass.late, pass.late + pass.length)
+  close()
+  return judged
+end
+
+local function log_pass(judged)
+  if not judged.complete or not judged.percent then return end
+  reaper.RecursiveCreateDirectory(HISTORY:match("^(.*)[\\/]"), 0)
+  local file = io.open(HISTORY, "ab")
+  if not file then message = "The practice history couldn't be saved." return end
+  file:write(table.concat({
+    os.date("%Y-%m-%d %H:%M"), session.song, session.part, bars_name(session.section),
+    math.floor(session.section.speed * 100 + 0.5), string.format("%.1f", judged.percent),
+  }, "\t"), "\n")
+  file:close()
+end
+
+-- Shows the best of the new passes. If it was good enough, the next recording is faster.
+local function show_result()
+  local best_new, percent
+  for i, pass in ipairs(passes) do
+    if pass.new then
+      pass.new = false
+      if just_played then log_pass(pass.judged) end
+      if pass.judged.percent and pass.judged.complete and (not percent or pass.judged.percent > percent) then best_new, percent = i, pass.judged.percent end
+    end
+  end
+  history, best = tabs.read_history(HISTORY, session.song, session.part, bars_name(session.section))
+  screen, result_shown, bar_shown = "result", best_new or math.min(result_shown, #passes), 1
+  local by, target = kept("faster", ""):match("^(%d+) (%d+)$")
+  local speed = math.floor(session.section.speed * 100 + 0.5)
+  if just_played and by and percent and percent >= tonumber(target) and speed < 100 then
+    session.next_speed = math.min(100, speed + tonumber(by))
+  end
 end
 
 local function keep_listening()
@@ -326,7 +445,8 @@ local function keep_listening()
       if notes and job.session == session then
         for _, note in ipairs(notes) do note[1], note[2] = note[1] + job.pass.late, note[2] + job.pass.late end
         local result = tabs.compare(session.section, notes)
-        job.pass.bars, job.pass.shift = result.bars, result.shift
+        job.pass.bars, job.pass.shift, job.pass.notes, job.pass.new = result.bars, result.shift, result.notes, true
+        job.pass.judged = judge(job.pass, result)
       elseif not notes then message = problem end
       if #jobs == 0 and #queue == 0 and job.session == session then
         passes = {}
@@ -335,9 +455,9 @@ local function keep_listening()
           -- A pass chosen by hand may have moved to another place in the list, and one without
           -- any notes doesn't matter.
           pinned, message = {}, nil
+          session.passes = passes
           choose_passes()
-          screen, bar_shown = "review", 1
-          for bar = 1, #chosen do if open_questions(bar) > 0 then bar_shown = bar break end end
+          show_result()
         end
       end
     end
@@ -345,6 +465,12 @@ local function keep_listening()
 end
 
 -- Answers ----------------------------------------------------------------------------------
+
+local function review()
+  if #chosen == 0 then choose_passes() end
+  screen, bar_shown, message = "review", 1, nil
+  for bar = 1, #chosen do if open_questions(bar) > 0 then bar_shown = bar break end end
+end
 
 local function shown() return passes[chosen[bar_shown]].bars[bar_shown] end
 
@@ -358,10 +484,9 @@ local function next_pass()
   choose_passes()
 end
 
-local playing_until
-local function play_bar()
-  if playing_until then reaper.OnStopButton() return end
-  local pass, bar = passes[chosen[bar_shown]], session.section.bars[bar_shown]
+local function play_bar(pass)
+  if stop_playing() then return end
+  local bar = session.section.bars[bar_shown]
   if not reaper.ValidatePtr2(0, pass.item, "MediaItem*") then return end
   if reaper.GetMediaTrackInfo_Value(session.track, "I_FREEMODE") == 2 then
     reaper.SetMediaTrackInfo_Value(session.track, "C_LANEPLAYS:" .. pass.lane, 1)
@@ -380,9 +505,7 @@ local function watch_playing()
   if on and reaper.GetPlayPosition() < playing_until.time then return end
   -- Playing takes a moment to start.
   if not on and reaper.time_precise() - playing_until.since < 0.3 then return end
-  if on then reaper.OnStopButton() end
-  reaper.GetSetRepeat(1)
-  playing_until = nil
+  stop_playing()
 end
 
 -- Keeping bars of the same pass again replaces the clip made of them before.
@@ -467,8 +590,13 @@ local function marks_of(notes)
   return marks
 end
 
--- A piece of tab from the time `left`. `now` lights up the notes that sound.
-local function draw_tab(section, marks, x, y, w, h, left, per_second, now)
+-- A colour for how well a bar went.
+local function how_well(percent)
+  return not percent and { 70, 75, 88 } or percent >= 95 and { 44, 124, 76 } or percent >= 80 and { 150, 118, 40 } or { 160, 66, 66 }
+end
+
+-- A piece of tab from the time `left`. Bars that were judged have their colour below. `now` lights up the notes that sound.
+local function draw_tab(section, marks, x, y, w, h, left, per_second, now, judged)
   local strings = #section.strings
   local gap = h / (strings + 1.6)
   local size, top = gap * 1.05, y + gap * 1.3
@@ -480,7 +608,11 @@ local function draw_tab(section, marks, x, y, w, h, left, per_second, now)
     gfx.rect(x, top + (i - 1) * gap, w, math.max(1, scale))
   end
   font(gap * 0.6)
-  for _, bar in ipairs(section.bars) do
+  for i, bar in ipairs(section.bars) do
+    if judged and bar.to > left and bar.from < right then
+      local start, finish = math.max(x, to_x(bar.from)), math.min(x + w, to_x(bar.to))
+      colour(how_well(judged.bars[i].percent)) gfx.rect(start, y + h - 7 * scale, finish - start - 2, 7 * scale)
+    end
     if bar.from >= left - 0.001 and bar.from <= right then
       colour(GREY, 0.9) gfx.rect(to_x(bar.from), top, 2 * scale, gap * (strings - 1))
       text(tostring(bar.number), to_x(bar.from) + 4 * scale, y, gap * 3, gap * 0.8, 4)
@@ -653,7 +785,7 @@ local function draw_play(w, h, pad)
   local per_second = tab_width(section, tab_w, big)
   local cursor = tab_w * 0.2
   draw_strings(section, pad, top, names, big)
-  draw_tab(section, session.marks, pad + names, top, tab_w, big, now - cursor / per_second, per_second, on and now)
+  draw_tab(section, session.marks, pad + names, top, tab_w, big, now - cursor / per_second, per_second, on and now, passes[result_shown] and passes[result_shown].judged)
   colour(TEAL) gfx.rect(pad + names + cursor, top, 3 * s, big)
   if now < 0 then
     -- The free bar counts down to the first one.
@@ -674,7 +806,10 @@ local function draw_play(w, h, pad)
   local y, rec = h - pad - bh, recording()
   if button("record", rec and "Stop" or "Record", pad, y, 170 * s, bh, RED, #jobs > 0) then record() end
   if button("bars", "Other bars", pad + 180 * s, y, 120 * s, bh, nil, rec) then screen, message = "pick", nil end
-  if button("hear", #passes > 0 and "Compare" or "Listen", pad + 310 * s, y, 120 * s, bh, nil, rec or #jobs > 0) then hear() end
+  if button("hear", #passes > 0 and "Results" or "Listen", pad + 310 * s, y, 120 * s, bh, nil, rec or #jobs > 0) then
+    just_played = false
+    hear()
+  end
   if #jobs > 0 or #queue > 0 then
     font(16 * s) colour(AMBER)
     text(string.format("Listening, %d of %d passes to go...", #jobs + #queue, #heard_now), pad + 445 * s, y, w - 455 * s, bh, 4)
@@ -682,6 +817,111 @@ local function draw_play(w, h, pad)
     font(16 * s) colour(GREY)
     text("Play loosely. It goes round until you press Stop, or the space bar.", pad + 445 * s, y, w - 455 * s, bh, 4)
   else draw_message(pad + 445 * s, y, w - 455 * s, bh) end
+end
+
+local function timing(sum)
+  if not sum.average then return "" end
+  local ms = math.floor(math.abs(sum.average) * 1000 + 0.5)
+  return (ms == 0 and "on time on average" or string.format("%d ms %s on average", ms, sum.average > 0 and "late" or "early"))
+    .. (sum.wander and string.format(", wandering by %d ms", math.floor(sum.wander * 1000 + 0.5)) or "")
+end
+
+local function choose_faster()
+  local now, menu, values = kept("faster", ""), {}, { "" }
+  menu[1] = (now == "" and "!" or "") .. "Off"
+  for _, by in ipairs{ 5, 10 } do
+    for _, target in ipairs{ 80, 90, 95 } do
+      local value = by .. " " .. target
+      values[#values + 1] = value
+      menu[#menu + 1] = string.format("%s%d%% faster once %d%% of the notes are right", now == value and "!" or "", by, target)
+    end
+  end
+  gfx.x, gfx.y = gfx.mouse_x, gfx.mouse_y
+  local picked = gfx.showmenu(table.concat(menu, "|"))
+  if picked > 0 then
+    keep("faster", values[picked])
+    session.next_speed = nil
+  end
+end
+
+local function draw_result(w, h, pad)
+  local s, section, pass = scale, session.section, passes[result_shown]
+  if not pass then screen = "play" return end
+  draw_title(w, pad)
+  local judged, y, bh, full = pass.judged, pad * 2 + 26 * s, 36 * s, w - pad * 2
+  font(72 * s, true)
+  colour(judged.percent and WHITE or GREY)
+  text(judged.percent and string.format("%.0f%%", judged.percent) or "?", pad, y, 190 * s, 90 * s, 4)
+  local x = pad + 200 * s
+  font(16 * s) colour(WHITE)
+  text(string.format("Pass %d of %d, bars %d to %d at %.0f%% speed%s", result_shown, #passes, section.first, section.last, section.speed * 100, judged.complete and "" or ", not played to the end"), x, y, full * 0.5, 26 * s, 4)
+  text(string.format("%d notes hit, %d missed, %d can't be judged", judged.hit, judged.missed, judged.unsure), x, y + 28 * s, full * 0.5, 26 * s, 4)
+  text(judged.average and "Timing: " .. timing(judged) or "", x, y + 56 * s, full * 0.5, 26 * s, 4)
+  -- The best and the latest passes of these bars.
+  x = pad + full * 0.72
+  font(15 * s, true) colour(AMBER)
+  text(best and string.format("Best: %.0f%% at %d%% speed, %s", best.percent, best.speed, best.date:sub(1, 10)) or "No history yet", x, y, w - x - pad, 20 * s, 4)
+  font(13 * s) colour(GREY)
+  for i = 0, 3 do
+    local one = history[#history - i]
+    if one then text(string.format("%s   %.0f%% at %d%% speed", one.date, one.percent, one.speed), x, y + (22 + i * 17) * s, w - x - pad, 17 * s, 4) end
+  end
+  y = y + 100 * s
+
+  local columns = math.min(#section.bars, 16)
+  local cell_w, cell_h = math.min(full / columns, 110 * s), 42 * s
+  for i, bar in ipairs(section.bars) do
+    local cx, cy, sum = pad + (i - 1) % columns * cell_w, y + (i - 1) // columns * cell_h, judged.bars[i]
+    colour(how_well(sum.percent)) gfx.rect(cx, cy, cell_w - 3, cell_h - 3)
+    if i == bar_shown then colour(WHITE) for k = 0, math.floor(2 * s) do gfx.rect(cx + k, cy + k, cell_w - 3 - 2 * k, cell_h - 3 - 2 * k, false) end end
+    colour(WHITE)
+    font(14 * s, true) text("Bar " .. bar.number, cx, cy + 2 * s, cell_w - 3, 19 * s)
+    font(12 * s) text(sum.percent and string.format("%.0f%%", sum.percent) or sum.unsure > 0 and "can't tell" or "-", cx, cy + 20 * s, cell_w - 3, 16 * s)
+    -- A click plays the bar, and another one on the same bar stops it.
+    if area("result" .. i, cx, cy, cell_w - 3, cell_h - 3) then
+      local again = playing_until and bar_shown == i
+      stop_playing()
+      bar_shown = i
+      if not again then play_bar(pass) end
+    end
+  end
+  y = y + math.ceil(#section.bars / columns) * cell_h + 4 * s
+
+  local place, sum = section.bars[bar_shown], judged.bars[bar_shown]
+  local below = pad * 3 + bh * 2 + 24 * s
+  local names, tab_h = 30 * s, math.min(260 * s, h - y - below)
+  local marks = {}
+  for _, note in ipairs(pass.notes) do
+    if note.bar == bar_shown then
+      marks[#marks + 1] = { from = note.from, to = note.to, string = note.string, label = tostring(note.fret), colour = note.verdict == "hit" and GREEN or note.verdict == "missed" and PINK or GREY }
+    end
+  end
+  draw_strings(section, pad, y, names, tab_h)
+  local space = (place.to - place.from) * 1.04
+  draw_tab(section, marks, pad + names, y, full - names, tab_h, place.from - space * 0.02, (full - names) / space)
+  if playing_until then
+    local at = (reaper.GetPlayPosition() - session.origin - pass.shift - place.from) / space + 0.02
+    if at >= 0 and at < 1 then colour(TEAL) gfx.rect(pad + names + at * (full - names), y, 3 * s, tab_h) end
+  end
+  font(14 * s) colour(GREY)
+  text(string.format("Bar %d%s.  Green was hit, pink missed, grey can't be judged. Click a bar to hear it.", place.number, sum.average and ": " .. timing(sum) or ""), pad, y + tab_h + 2 * s, full, 20 * s, 4)
+
+  x, y = pad, h - pad * 2 - bh * 2
+  local function add(id, label, width, tint, off)
+    local hit = button(id, label, x, y, width * s, bh, tint, off)
+    x = x + (width + 6) * s
+    return hit
+  end
+  if add("again", session.next_speed and string.format("Record at %d%%", session.next_speed) or "Record again", 150, RED) then record() return end
+  if add("worst", "Practice the worst bars", 200, TEAL) then practice_worst() return end
+  if session.whole and add("whole", "The whole part again", 180) then back_to_whole() return end
+  local by, target = kept("faster", ""):match("^(%d+) (%d+)$")
+  if add("faster", by and string.format("+%s%% speed at %s%%", by, target) or "Speed up: off", 160) then choose_faster() end
+  if add("other pass", "Next pass", 110, nil, #passes < 2) then result_shown = result_shown % #passes + 1 end
+  x, y = pad, y + bh + pad
+  if add("bars", "Other bars", 120) then screen, message = "pick", nil return end
+  if add("review", "Check and keep as test clip", 230) then review() return end
+  draw_message(x + 6 * s, y, w - x - pad, bh)
 end
 
 local function string_name(section, number)
@@ -773,13 +1013,13 @@ local function draw_review(w, h, pad)
     x = x + (width + 6) * s
     return hit
   end
-  if add("play bar", playing_until and "Stop" or "Hear this bar", 130) then play_bar() end
+  if add("play bar", playing_until and "Stop" or "Hear this bar", 130) then play_bar(passes[chosen[bar_shown]]) end
   if add("pass", string.format("Pass %d of %d", chosen[bar_shown], #passes), 120, nil, #passes < 2) then next_pass() end
   if add("all tab", "Whole bar: the tab", 160, nil, none) then answer_bar("tab") end
   if add("all heard", "Whole bar: as heard", 170, nil, none) then answer_bar("heard") end
   if add("out", left_out[bar_shown] and "Use this bar" or "Leave this bar out", 160) then left_out[bar_shown] = not left_out[bar_shown] or nil end
   x, y = pad, y + bh + pad
-  if add("more", "More passes", 130) then screen, message = "play", nil end
+  if add("more", "Back", 90) then screen, message = "result", nil end
   if add("keep", "Keep as test clip", 170, TEAL) then keep_clips() end
   draw_message(x + 6 * s, y, w - x - pad, bh)
 end
@@ -797,9 +1037,9 @@ end
 local function press(key)
   if screen == "pick" then type_search(key)
   elseif key == 26 then reaper.Undo_DoUndo2(0)
-  elseif screen == "play" and key == 32 and #jobs == 0 then record()
+  elseif (screen == "play" or screen == "result") and key == 32 and #jobs == 0 then record()
   elseif screen == "review" then
-    if key == 32 then play_bar()
+    if key == 32 then play_bar(passes[chosen[bar_shown]])
     elseif key == 1818584692 then bar_shown, scroll = math.max(1, bar_shown - 1), 0
     elseif key == 1919379572 then bar_shown, scroll = math.min(#chosen, bar_shown + 1), 0 end
   end
@@ -824,7 +1064,7 @@ local function loop()
   if session then
     if was_recording and not recording() then to_hear = true end
     if to_hear and #jobs == 0 and #queue == 0 then
-      to_hear = false
+      to_hear, just_played = false, true
       hear()
     end
     was_recording = recording()
@@ -832,8 +1072,8 @@ local function loop()
     watch_playing()
   end
   colour(BACK) gfx.rect(0, 0, gfx.w, gfx.h)
-  local draw = screen == "pick" and draw_pick or screen == "play" and draw_play or draw_review
-  draw(gfx.w, gfx.h, 10 * scale)
+  local draw = { pick = draw_pick, play = draw_play, result = draw_result, review = draw_review }
+  draw[screen](gfx.w, gfx.h, 10 * scale)
   gfx.update()
   local key = gfx.getchar()
   if key == -1 or key == 27 or reaper.GetExtState(EXT, "owner") ~= me then return end
@@ -865,9 +1105,9 @@ end
 if play_along_test then
   play_along_test.api = {
     songs = songs, pick = pick, choose_song = choose_song, choose_part = choose_part, set_up = set_up, record = record,
-    hear = hear, answer_bar = answer_bar, next_pass = next_pass, play_bar = play_bar, keep_clips = keep_clips, tabs = tabs,
+    hear = hear, review = review, show_bar = function(i) bar_shown = i play_bar(passes[result_shown]) end, practice_worst = practice_worst, back_to_whole = back_to_whole, answer_bar = answer_bar, next_pass = next_pass, play_bar = function() play_bar(passes[chosen[bar_shown]]) end, keep_clips = keep_clips, tabs = tabs,
     show = function(name, bar) screen, bar_shown = name, bar or bar_shown end,
-    state = function() return { screen = screen, session = session, passes = passes, chosen = chosen, message = message, left_out = left_out, jobs = #jobs + #queue } end,
+    state = function() return { screen = screen, session = session, passes = passes, chosen = chosen, message = message, left_out = left_out, best = best, history = history, shown = result_shown, jobs = #jobs + #queue } end,
   }
 end
 

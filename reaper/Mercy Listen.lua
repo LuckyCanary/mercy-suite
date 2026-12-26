@@ -40,6 +40,24 @@ function M.write_sound(item, path, range)
   return true
 end
 
+-- Looks into the sound of a take: a function that gives the strengths of the frequencies in a piece
+-- of it, with the first at 0 Hz, and the distance between two in Hz. The second one ends it.
+function M.spectra(take)
+  local rate, size = 11025, 4096
+  local accessor, buffer = reaper.CreateTakeAudioAccessor(take), reaper.new_array(size)
+  return function(from, length)
+    local count = math.min(size, math.floor(length * rate))
+    buffer.clear()
+    reaper.GetAudioAccessorSamples(accessor, rate, 1, from, count, buffer)
+    for i = 1, count do buffer[i] = buffer[i] * (0.5 - 0.5 * math.cos(2 * math.pi * (i - 0.5) / count)) end
+    for i = count + 1, size do buffer[i] = 0 end
+    buffer.fft_real(size, true)
+    local parts, strengths = buffer.table(), {}
+    for i = 1, size // 2 - 1 do strengths[i] = math.sqrt(parts[2 * i + 1] ^ 2 + parts[2 * i + 2] ^ 2) end
+    return strengths, rate / size
+  end, function() reaper.DestroyAudioAccessor(accessor) end
+end
+
 -- A name without the characters that files can't have.
 function M.file_name(name) return (name:gsub('[<>:"/\\|%?%*%c]', " ")) end
 
