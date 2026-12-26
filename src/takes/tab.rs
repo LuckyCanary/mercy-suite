@@ -3,21 +3,30 @@
 
 use std::fmt::Write;
 
+use super::technique::Technique;
 use super::{Note, STEP};
 
-/// How a quarter note is divided, which fits sixteenths and triplets of eighths.
-const QUARTER: i32 = 12;
-const SIXTEENTH: i32 = 3;
-const TRIPLET: i32 = 4;
-/// Triplets must fit a beat by this much better than sixteenths, in ticks, or sloppy playing would
-/// be full of them.
-const TRIPLET_LEAD: f64 = 0.5;
+/// How a quarter note is divided, which fits every one of `DIVISIONS`.
+pub(super) const QUARTER: i32 = 840;
+const SIXTEENTH: i32 = QUARTER / 4;
+/// What a beat may be divided into, and how unlikely that is before any note is seen.
+const DIVISIONS: [(i32, f64); 6] = [(4, 0.0), (3, 1.0), (6, 1.5), (5, 2.0), (8, 2.0), (7, 4.0)];
+/// A beat mostly goes on as the one before.
+const CHANGE: f64 = 1.0;
+/// How far off notes are played and found, in seconds.
+const SLOPPY: f64 = 0.015;
+/// Where a note is off by more, something else is wrong with it.
+const WORST: f64 = 6.0;
+/// Two notes on one place, of which one would be lost.
+const CLASH: f64 = 6.0;
 /// The finder is sure of a note about this long after its pick, in seconds.
 pub const LATE: f64 = 0.015;
-const HIGHEST_FRET: i32 = 24;
+pub const HIGHEST_FRET: i32 = 24;
 const HIGHEST_HAND: i32 = 21;
 /// How many frets above the first finger the little one gets, with a stretch.
 const REACH: i32 = 4;
+/// A slide that would have to change the string, or a bend or vibrato of an open one.
+const IMPOSSIBLE: f64 = 1.0;
 /// In MIDI, ticks per quarter note.
 const MIDI_QUARTER: f64 = 480.0;
 
@@ -49,161 +58,490 @@ impl Grid {
     fn tick(&self, seconds: f64) -> f64 {
         (self.beat + seconds * self.tempo / 60.0) * f64::from(QUARTER)
     }
+
+    /// The moment in the take of a place in ticks.
+    fn seconds(&self, tick: f64) -> f64 {
+        (tick / f64::from(QUARTER) - self.beat) * 60.0 / self.tempo
+    }
 }
 
-/// A note on the grid, in ticks from the start of a bar.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A note or a chord on the grid, in ticks from the start of a bar.
+#[derive(Clone, Debug, PartialEq)]
 struct Written {
     from: i32,
     to: i32,
-    pitch: i32,
+    /// From the lowest.
+    pitches: Vec<i32>,
+    /// Which note of the take each is, and the string it was put on by hand, as in [`Note::open`].
+    notes: Vec<usize>,
+    opens: Vec<Option<i32>>,
+    /// Of a single note.
+    technique: Technique,
+}
+
+/// Notes that start this close to the first of them are one chord, as a strum takes a moment.
+const STRUM_STEPS: usize = 12;
+
+fn chords(notes: &[Note]) -> Vec<&[Note]> {
+    /// What starts this close together is a chord in any case. Later notes are part of a strum if
+    /// the others ring on for as long again, as they don't in a fast run.
+    const AT_ONCE: usize = 5;
+    let mut chords = Vec::new();
+    let mut rest = notes;
+    while let Some(first) = rest.first() {
+        let belongs = |at: &usize| {
+            let from = rest[*at].from;
+            let rings = |note: &Note| note.to >= from + STRUM_STEPS;
+            from <= first.from + AT_ONCE
+                || from < first.from + STRUM_STEPS && rest[..*at].iter().all(rings)
+        };
+        let count = 1 + (1..rest.len()).take_while(belongs).count();
+        let (chord, after) = rest.split_at(count);
+        chords.push(chord);
+        rest = after;
+    }
+    chords
 }
 
 fn nearest(tick: f64, grid: i32) -> i32 {
     (tick / f64::from(grid)).round() as i32 * grid
 }
 
-/// Puts the notes on the grid: each beat gets sixteenths or triplets, whichever its notes are
-/// closer to. A note that rings until about the next one lasts until there.
-fn write_down(notes: &[Note], grid: &Grid) -> Vec<Written> {
-    let start = |note: &Note| grid.tick(note.from as f64 * f64::from(STEP) - LATE);
-    let end = |note: &Note| grid.tick(note.to as f64 * f64::from(STEP));
-    // Before the first beat of the bar the take starts in, a note may still belong to it.
-    let beat_of = |tick: f64| ((tick + 0.5 * f64::from(SIXTEENTH)) / f64::from(QUARTER)).floor();
-    let grid_of = |beat: f64| {
-        let ticks: Vec<f64> =
-            notes.iter().map(start).filter(|tick| beat_of(*tick) == beat).collect();
-        let error = |grid: i32| {
-            ticks.iter().map(|tick| (tick - f64::from(nearest(*tick, grid))).abs()).sum::<f64>()
-                / ticks.len().max(1) as f64
-        };
-        // One or two notes aren't a triplet yet, unless they stand right on it.
-        // Where bars don't end with a beat, one could cross the line.
-        let is_even = grid.bar() % QUARTER == 0;
-        let is_triplet =
-            is_even && ticks.len() >= 2 && error(TRIPLET) + TRIPLET_LEAD < error(SIXTEENTH);
-        if is_triplet { TRIPLET } else { SIXTEENTH }
+/// How surprising a note is at this place of a beat with so many.
+fn surprise(division: i32, place: i32) -> f64 {
+    let share = match (division, place.rem_euclid(division)) {
+        (4, 0) => 0.4,
+        (4, 2) => 0.3,
+        (4, _) => 0.15,
+        (8, 0) => 0.3,
+        (8, 4) => 0.2,
+        (8, 2 | 6) => 0.1,
+        (8, _) => 0.075,
+        _ => 1.0 / f64::from(division),
     };
-    let mut written: Vec<Written> = Vec::new();
-    for note in notes {
-        let from = nearest(start(note), grid_of(beat_of(start(note)))).max(0);
-        let pitch = note.target().round() as i32;
-        if let Some(last) = written.last_mut() {
-            // Two on one place are a slip of the finger or of the finder.
-            if last.from >= from {
-                continue;
-            }
-            // Short breaks between notes aren't rests.
-            let is_joined = last.to + SIXTEENTH >= from;
-            last.to = if is_joined { from } else { last.to.min(from) };
-        }
-        let end = end(note);
-        let to = nearest(end, grid_of(beat_of(end))).max(from + 1);
-        written.push(Written { from, to, pitch });
-    }
-    // An end off the grid of its beat, or on the start, moves to the next place.
-    let starts: Vec<i32> = written.iter().map(|note| note.from).collect();
-    for note in &mut written {
-        let beat = note.to.div_euclid(QUARTER);
-        let has_triplet = starts.iter().any(|from| {
-            from.div_euclid(QUARTER) == beat && from.rem_euclid(QUARTER) % SIXTEENTH != 0
-        });
-        if !starts.contains(&note.to) {
-            let step = if has_triplet { TRIPLET } else { SIXTEENTH };
-            note.to = nearest(f64::from(note.to), step);
-        }
-        if note.to <= note.from {
-            let is_triplet = note.from.rem_euclid(QUARTER) % SIXTEENTH != 0
-                || has_triplet && note.from.div_euclid(QUARTER) == beat;
-            note.to = note.from + if is_triplet { TRIPLET } else { SIXTEENTH };
-        }
-    }
-    written
+    -share.ln()
 }
 
-/// Where a note is played: the string, counted from the lowest, the fret, and the fret the first
-/// finger is at.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Place {
-    string: usize,
-    fret: i32,
+/// Into what each beat is divided, by the ticks of the notes in it: what they are close to, unless
+/// something simpler, or what the beats around it have, is about as close.
+fn divide(beats: &[Vec<f64>], grid: &Grid) -> Vec<i32> {
+    // Where bars don't end with a beat, a tuplet could cross the line.
+    let fits = |division: i32| division % 4 == 0 || grid.bar() % QUARTER == 0;
+    let divisions: Vec<(i32, f64)> =
+        DIVISIONS.into_iter().filter(|(division, _)| fits(*division)).collect();
+    let sloppy = SLOPPY * grid.tempo / 60.0 * f64::from(QUARTER);
+    let cost = |ticks: &[f64], (division, unlikely): (i32, f64)| {
+        let mut cost = if ticks.is_empty() { 0.0 } else { unlikely };
+        let mut last = None;
+        for tick in ticks {
+            let step = QUARTER / division;
+            let place = nearest(*tick, step);
+            let off = (tick - f64::from(place)) / sloppy;
+            cost += (0.5 * off * off).min(WORST) + surprise(division, place / step);
+            cost += if last == Some(place) { CLASH } else { 0.0 };
+            last = Some(place);
+        }
+        cost
+    };
+    let cheapest = |totals: &[f64]| {
+        (0..totals.len()).min_by(|a, b| totals[*a].total_cmp(&totals[*b])).unwrap_or(0)
+    };
+    // The cheapest way through all beats, and for each beat from where it is reached.
+    let mut totals = vec![0.0; divisions.len()];
+    let mut origins: Vec<Vec<usize>> = Vec::new();
+    for ticks in beats {
+        let best = cheapest(&totals);
+        let from = |at: usize| if totals[at] <= totals[best] + CHANGE { at } else { best };
+        let origin: Vec<usize> = (0..totals.len()).map(from).collect();
+        let total = |(at, from): (usize, &usize)| {
+            let change = if *from == at { 0.0 } else { CHANGE };
+            totals[*from] + change + cost(ticks, divisions[at])
+        };
+        totals = origin.iter().enumerate().map(total).collect();
+        origins.push(origin);
+    }
+    let mut at = cheapest(&totals);
+    let mut chosen: Vec<i32> = Vec::new();
+    for origin in origins.iter().rev() {
+        chosen.push(divisions[at].0);
+        at = origin[at];
+    }
+    chosen.reverse();
+    chosen
+}
+
+/// Puts the notes on the grid. A note that rings until about the next one lasts until there. Also
+/// returns the step of the grid in each beat with a note, in ticks.
+fn write_down(notes: &[Note], grid: &Grid) -> (Vec<Written>, Vec<i32>) {
+    /// Shortly before a beat, a note belongs to it.
+    const EARLY: f64 = 1.0 / 16.0;
+    let chords = chords(notes);
+    let start = |chord: &&[Note]| grid.tick(chord[0].from as f64 * f64::from(STEP) - LATE).max(0.0);
+    // What most of its notes last, as one string may ring on.
+    let end = |chord: &[Note]| {
+        let mut ends: Vec<usize> = chord.iter().map(|note| note.to).collect();
+        ends.sort_unstable();
+        grid.tick(ends[ends.len() / 2] as f64 * f64::from(STEP)).max(0.0)
+    };
+    let beat_of = |tick: f64| (tick / f64::from(QUARTER) + EARLY) as usize;
+    let starts: Vec<f64> = chords.iter().map(start).collect();
+    let mut beats = vec![Vec::new(); starts.last().map_or(0, |last| beat_of(*last) + 1)];
+    for tick in &starts {
+        beats[beat_of(*tick)].push(*tick);
+    }
+    let divisions = divide(&beats, grid);
+    // Where nothing starts, no tuplet is needed for a note to end in.
+    let step = |beat: usize| match beats.get(beat) {
+        Some(ticks) if !ticks.is_empty() => QUARTER / divisions[beat],
+        _ => SIXTEENTH,
+    };
+    let mut written: Vec<Written> = Vec::new();
+    let mut count = 0;
+    for (chord, tick) in chords.iter().zip(&starts) {
+        let first = count;
+        count += chord.len();
+        let from = nearest(*tick, step(beat_of(*tick)));
+        // Two on one place are a slip of the finger or of the finder.
+        if written.last().is_some_and(|last| last.from >= from) {
+            continue;
+        }
+        let mut heads: Vec<(i32, Option<i32>, usize)> = chord
+            .iter()
+            .enumerate()
+            .map(|(at, note)| (note.target().round() as i32, note.open, first + at))
+            .collect();
+        // Once for each pitch, or for each string that it was put on.
+        heads.sort_unstable_by_key(|(pitch, open, at)| (*pitch, open.is_none(), *open, *at));
+        heads.dedup_by(|next, last| next.0 == last.0 && (next.1.is_none() || next.1 == last.1));
+        let end = end(chord);
+        let to = nearest(end, step((end / f64::from(QUARTER)) as usize));
+        let shortest = from + step((from / QUARTER) as usize);
+        let technique = match chord {
+            [note] => note.technique,
+            _ => Technique::default(),
+        };
+        written.push(Written {
+            from,
+            to: to.max(shortest),
+            pitches: heads.iter().map(|head| head.0).collect(),
+            notes: heads.iter().map(|head| head.2).collect(),
+            opens: heads.iter().map(|head| head.1).collect(),
+            technique,
+        });
+    }
+    for at in 1..written.len() {
+        let next = written[at].from;
+        let last = &mut written[at - 1];
+        // Short breaks between notes aren't rests.
+        last.to = if last.to + SIXTEENTH >= next { next } else { last.to };
+    }
+    let steps = (0..beats.len()).map(step).collect();
+    (written, steps)
+}
+
+/// Where a note is played: the string, counted from the lowest, and the fret. None if there is no
+/// place for it.
+type Place = Option<(usize, i32)>;
+
+/// A way to play a note or a chord, and the fret the first finger is at.
+#[derive(Clone, Debug, PartialEq)]
+struct Shape {
+    places: Vec<Place>,
     hand: i32,
 }
 
-/// All ways to play a note. A fretted one is within reach of the hand, an open one is played with
-/// the hand anywhere.
-fn places(pitch: i32, strings: &[i32]) -> Vec<Place> {
-    let mut places = Vec::new();
-    for (string, open) in strings.iter().enumerate() {
-        let fret = pitch - open;
-        let hands = match fret {
-            0 => 1..=HIGHEST_HAND,
-            1..=HIGHEST_FRET => (fret - REACH).max(1)..=fret.min(HIGHEST_HAND),
-            _ => continue,
-        };
-        places.extend(hands.map(|hand| Place { string, fret, hand }));
+impl Shape {
+    fn string(&self) -> usize {
+        self.places.iter().flatten().map(|(string, _)| *string).next().unwrap_or(0)
     }
-    places
+
+    /// How unusual it is, wherever the hand came from. These numbers and those of `change` are
+    /// learned from 186 tabs and four of the guitarists in GuitarSet. For other artists they put
+    /// 76% of the notes on the string they are written on, for two other guitarists 70% of single
+    /// lines and 82% of chords on the string they were played on.
+    fn cost(&self) -> f64 {
+        let places = || self.places.iter().flatten();
+        let each = places().map(|(_, fret)| {
+            let usual = match fret {
+                0 if self.hand > 4 => 0.248,
+                0 => -0.125,
+                1..=4 => -0.121,
+                5..=7 => -0.114,
+                8..=9 => -0.078,
+                10..=12 => -0.012,
+                13..=15 => 0.042,
+                16..=19 => 0.143,
+                _ => 0.265,
+            };
+            let stretch = match fret - self.hand {
+                3 => 0.420,
+                REACH => 0.208,
+                _ => 0.0,
+            };
+            usual + stretch
+        });
+        // Strings in between have to be muted.
+        let skipped = places()
+            .zip(places().skip(1))
+            .map(|(a, b)| b.0.abs_diff(a.0).saturating_sub(1))
+            .sum::<usize>();
+        // One finger can hold the lowest fret on several strings, the others take one each.
+        let fingers = places().filter(|(_, fret)| *fret > self.hand).count()
+            + usize::from(places().any(|(_, fret)| *fret == self.hand));
+        each.sum::<f64>() + 0.225 * skipped as f64 + 1.286 * fingers.saturating_sub(4) as f64
+            - 0.013 * f64::from(self.hand)
+    }
+
+    /// How unusual it is to go on to this one.
+    fn change(&self, next: &Self) -> f64 {
+        let moved = f64::from((self.hand - next.hand).abs());
+        let shift = if moved > 0.0 { 0.051 * moved - 0.032 } else { 0.0 };
+        shift + 0.036 * self.string().abs_diff(next.string()) as f64
+    }
 }
 
-/// The string and fret of each note, so that the hand moves little. Nothing for notes the
-/// instrument doesn't have.
-fn find_frets(pitches: &[i32], strings: &[i32]) -> Vec<Option<(usize, i32)>> {
-    let playable: Vec<(usize, Vec<Place>)> = pitches
+/// All ways to play a chord, each note on a string above the one before. A fretted note is within
+/// reach of the hand, an open one is played with the hand anywhere.
+fn shapes(pitches: &[i32], strings: &[i32]) -> Vec<Shape> {
+    fn add(pitches: &[i32], strings: &[i32], from: usize, shape: &mut Shape, all: &mut Vec<Shape>) {
+        let Some((pitch, rest)) = pitches.split_first() else {
+            return all.push(shape.clone());
+        };
+        for (string, open) in strings.iter().enumerate().skip(from) {
+            let fret = pitch - open;
+            let is_near = (shape.hand..=shape.hand + REACH).contains(&fret);
+            if fret == 0 || is_near && fret <= HIGHEST_FRET {
+                shape.places.push(Some((string, fret)));
+                add(rest, strings, string + 1, shape, all);
+                shape.places.pop();
+            }
+        }
+    }
+    let mut all = Vec::new();
+    for hand in 1..=HIGHEST_HAND {
+        let mut shape = Shape { places: Vec::new(), hand };
+        add(pitches, strings, 0, &mut shape, &mut all);
+    }
+    all
+}
+
+/// Keeps the notes that were put on a string by hand there.
+fn hold(shapes: &mut Vec<Shape>, held: &[Place]) {
+    let fits = |shape: &Shape| {
+        held.iter().zip(&shape.places).all(|(held, place)| held.is_none() || held == place)
+    };
+    if shapes.iter().any(fits) {
+        return shapes.retain(fits);
+    }
+    // No hand is known to play this, but it was asked for. Others make room on the string.
+    for shape in shapes {
+        let is_free = |(string, _): &(usize, i32)| held.iter().flatten().all(|x| x.0 != *string);
+        for (held, place) in held.iter().zip(&mut shape.places) {
+            *place = held.or(place.filter(is_free));
+        }
+    }
+}
+
+/// The strings and frets of each note or chord, so that the hand moves little. What the instrument
+/// or a hand can't play is left out, the highest note first.
+fn find_frets(written: &[Written], strings: &[i32]) -> Vec<Vec<Place>> {
+    let playable: Vec<Vec<Shape>> = written
         .iter()
-        .enumerate()
-        .map(|(index, pitch)| (index, places(*pitch, strings)))
-        .filter(|(_, places)| !places.is_empty())
+        .map(|Written { pitches, opens, .. }| {
+            let held: Vec<Place> = pitches
+                .iter()
+                .zip(opens)
+                .map(|(pitch, open)| {
+                    let string = strings.iter().position(|string| Some(*string) == *open)?;
+                    let fret = pitch - strings[string];
+                    (0..=HIGHEST_FRET).contains(&fret).then_some((string, fret))
+                })
+                .collect();
+            let has = |pitch: &i32| {
+                strings.iter().any(|open| (0..=HIGHEST_FRET).contains(&(pitch - open)))
+            };
+            let mut kept: Vec<usize> =
+                (0..pitches.len()).filter(|index| has(&pitches[*index])).collect();
+            loop {
+                let chosen: Vec<i32> = kept.iter().map(|index| pitches[*index]).collect();
+                let mut found = shapes(&chosen, strings);
+                if found.is_empty() {
+                    kept.pop();
+                    continue;
+                }
+                for shape in &mut found {
+                    let mut places = vec![None; pitches.len()];
+                    kept.iter()
+                        .zip(&shape.places)
+                        .for_each(|(index, place)| places[*index] = *place);
+                    shape.places = places;
+                }
+                hold(&mut found, &held);
+                return found;
+            }
+        })
         .collect();
-    let alone = |Place { fret, hand, .. }: Place| {
-        let is_open_high_up = fret == 0 && hand > 4;
-        let is_stretched = fret - hand == REACH;
-        0.03 * f64::from(hand)
-            + if is_open_high_up { 0.5 } else { 0.0 }
-            + if is_stretched { 0.6 } else { 0.0 }
-    };
-    let between = |a: Place, b: Place| {
-        let moved = (a.hand - b.hand).abs();
-        let shift = if moved > 0 { 1.0 + 0.2 * f64::from(moved) } else { 0.0 };
-        shift + 0.1 * a.string.abs_diff(b.string) as f64
-    };
-    // The cheapest way to each place of each note, and where it came from.
+    // The cheapest way to each shape of each chord, and where it came from.
     let mut ways: Vec<Vec<(f64, usize)>> = Vec::new();
-    for (index, (_, places)) in playable.iter().enumerate() {
-        let costs = places.iter().map(|place| {
-            let Some(before) = index.checked_sub(1) else { return (alone(*place), 0) };
-            let from = playable[before].1.iter().zip(&ways[before]).enumerate();
-            let costs = from.map(|(at, (last, (cost, _)))| (cost + between(*last, *place), at));
-            let best = costs.min_by(|a, b| a.0.total_cmp(&b.0)).expect("notes have places");
-            (best.0 + alone(*place), best.1)
+    for (index, shapes) in playable.iter().enumerate() {
+        let Technique { bend, vibrato, .. } = written[index].technique;
+        let costs = shapes.iter().map(|shape| {
+            let is_open = shape.places.iter().flatten().any(|(_, fret)| *fret == 0);
+            let is_impossible = is_open && (bend.is_some() || vibrato);
+            let cost = shape.cost() + if is_impossible { IMPOSSIBLE } else { 0.0 };
+            let Some(before) = index.checked_sub(1) else { return (cost, 0) };
+            let from = playable[before].iter().zip(&ways[before]).enumerate();
+            let slides = written[before].technique.slide.is_some();
+            let costs = from.map(|(at, (last, (cost, _)))| {
+                let breaks = slides && last.string() != shape.string();
+                (cost + last.change(shape) + if breaks { IMPOSSIBLE } else { 0.0 }, at)
+            });
+            let best = costs.min_by(|a, b| a.0.total_cmp(&b.0)).expect("chords have shapes");
+            (best.0 + cost, best.1)
         });
         let costs = costs.collect();
         ways.push(costs);
     }
-    let mut found = vec![None; pitches.len()];
     let last = ways
         .last()
         .and_then(|ways| (0..ways.len()).min_by(|a, b| ways[*a].0.total_cmp(&ways[*b].0)));
-    let Some(mut at) = last else { return found };
-    for ((index, places), ways) in playable.iter().zip(&ways).rev() {
-        found[*index] = Some((places[at].string, places[at].fret));
+    let Some(mut at) = last else { return Vec::new() };
+    let mut found = Vec::new();
+    for (shapes, ways) in playable.iter().zip(&ways).rev() {
+        found.push(shapes[at].places.clone());
         at = ways[at].1;
     }
+    found.reverse();
     found
 }
 
+/// Where each note of a take is played.
+#[cfg(test)]
+pub(super) fn places_of(notes: &[Note], strings: &[i32]) -> Vec<Option<(usize, i32)>> {
+    let written: Vec<Written> = chords(notes)
+        .into_iter()
+        .map(|chord| {
+            let mut pitches: Vec<i32> =
+                chord.iter().map(|note| note.pitch.round() as i32).collect();
+            pitches.sort_unstable();
+            pitches.dedup();
+            let (notes, opens) = (Vec::new(), vec![None; pitches.len()]);
+            Written { from: 0, to: 0, pitches, notes, opens, technique: Technique::default() }
+        })
+        .collect();
+    let frets = find_frets(&written, strings);
+    let find = |(chord, (written, places)): (&[Note], (Written, Vec<Place>))| {
+        let place = |note: &Note| {
+            let at = written.pitches.iter().position(|pitch| *pitch == note.pitch.round() as i32);
+            at.and_then(|at| places[at])
+        };
+        chord.iter().map(place).collect::<Vec<_>>()
+    };
+    chords(notes).into_iter().zip(written.clone().into_iter().zip(frets)).flat_map(find).collect()
+}
+
+/// A note of a tab, in ticks from the start of the bar it is counted from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SheetNote {
+    /// Which note of the take it is.
+    pub note: usize,
+    pub from: i32,
+    pub to: i32,
+    /// The string, counted from the lowest, and the fret. None if the instrument doesn't have it.
+    pub place: Option<(usize, i32)>,
+    /// With a slide only if the next note is on the same string.
+    pub technique: Technique,
+}
+
+/// A tab to be drawn, with the same notes as the one for other programs.
+#[derive(Clone, Debug)]
+pub struct Sheet {
+    /// Ticks in a beat and a bar.
+    pub beat: i32,
+    pub bar: i32,
+    /// From the first bar with a note.
+    pub notes: Vec<SheetNote>,
+    pub bars: i32,
+    /// Where that bar is, in ticks, and the step of the grid in each beat with a note.
+    first: i32,
+    steps: Vec<i32>,
+}
+
+impl Sheet {
+    pub fn new(notes: &[Note], grid: &Grid, strings: &[i32]) -> Self {
+        let (written, steps) = write_down(notes, grid);
+        let frets = find_frets(&written, strings);
+        let bar = grid.bar();
+        let first = written.first().map_or(0, |note| note.from.div_euclid(bar) * bar);
+        let last = written.last().map_or(bar, |note| note.to - first);
+        let slides = find_slides(&written, &frets);
+        let notes = written.iter().zip(frets).zip(slides).flat_map(|((chord, places), slides)| {
+            let (from, to) = (chord.from - first, chord.to - first);
+            let places = chord.notes.iter().zip(places);
+            let slide = chord.technique.slide.filter(|_| slides);
+            let technique = Technique { slide, ..chord.technique };
+            places.map(move |(note, place)| SheetNote { note: *note, from, to, place, technique })
+        });
+        Self {
+            beat: 4 * QUARTER / grid.unit,
+            bar,
+            notes: notes.collect(),
+            bars: (last + bar - 1) / bar,
+            first,
+            steps,
+        }
+    }
+
+    /// The note on a string at a place.
+    pub fn at(&self, tick: i32, string: usize) -> Option<&SheetNote> {
+        let is_there = |place: (usize, i32)| place.0 == string;
+        self.notes.iter().find(|note| note.from == tick && note.place.is_some_and(is_there))
+    }
+
+    /// The fret to start from for a note that was missed: that of the nearest one, first on its
+    /// string.
+    pub fn likely_fret(&self, tick: i32, string: usize) -> i32 {
+        let places = self.notes.iter().filter_map(|note| Some((note.from, note.place?)));
+        let nearest = places.min_by_key(|(from, place)| {
+            let other = if place.0 == string { 0 } else { self.beat };
+            (from - tick).abs() + other
+        });
+        nearest.map_or(0, |(_, (_, fret))| fret)
+    }
+
+    /// The nearest place that a note can be at.
+    pub fn nearest(&self, tick: i32) -> i32 {
+        let tick = (tick + self.first).max(0);
+        let beat = (tick / QUARTER) as usize;
+        let step = self.steps.get(beat).copied().unwrap_or(SIXTEENTH);
+        nearest(f64::from(tick), step) - self.first
+    }
+
+    /// Where a moment of the take is, in ticks.
+    pub fn tick(&self, grid: &Grid, seconds: f64) -> i32 {
+        grid.tick(seconds).round() as i32 - self.first
+    }
+
+    /// The moment in the take of a place in ticks.
+    pub fn seconds(&self, grid: &Grid, tick: i32) -> f64 {
+        grid.seconds(f64::from(tick + self.first))
+    }
+}
+
 /// The parts of a stretch that can be written as one note each: whole beats together, and what is
-/// left of others by itself.
-fn pieces(from: i32, to: i32) -> Vec<(i32, i32)> {
-    const LENGTHS: [i32; 5] = [48, 36, 24, 12, 0];
+/// left of others by itself, in steps of what the beat is divided into.
+fn pieces(from: i32, to: i32, step: impl Fn(i32) -> i32) -> Vec<(i32, i32)> {
     let mut pieces = Vec::new();
     let mut at = from;
     while at < to {
-        let next_beat = (at.div_euclid(QUARTER) + 1) * QUARTER;
-        let whole = LENGTHS.into_iter().find(|length| at + length <= to).unwrap_or(0);
-        let end = match at.rem_euclid(QUARTER) == 0 && whole > 0 {
-            true => at + whole,
-            false => next_beat.min(to),
+        let whole = ((to - at) / QUARTER).min(4);
+        let end = if at.rem_euclid(QUARTER) == 0 && whole > 0 {
+            at + whole * QUARTER
+        } else {
+            let beat = at.div_euclid(QUARTER);
+            let step = step(beat);
+            let steps = (((beat + 1) * QUARTER).min(to) - at) / step;
+            at + [6, 4, 3, 2].into_iter().find(|count| *count <= steps).unwrap_or(1) * step
         };
         pieces.push((at, end));
         at = end;
@@ -211,19 +549,29 @@ fn pieces(from: i32, to: i32) -> Vec<(i32, i32)> {
     pieces
 }
 
-/// Its type, whether it has a dot, and whether it is part of a triplet.
-fn value(length: i32) -> (&'static str, bool, bool) {
-    match length {
-        48 => ("whole", false, false),
-        36 => ("half", true, false),
-        24 => ("half", false, false),
-        12 => ("quarter", false, false),
-        9 => ("eighth", true, false),
-        8 => ("quarter", false, true),
-        6 => ("eighth", false, false),
-        4 => ("eighth", false, true),
-        _ => ("16th", false, false),
-    }
+/// The step of a beat with notes and rests at these places.
+fn step_of(places: impl Iterator<Item = i32>) -> i32 {
+    let places: Vec<i32> = places.map(|place| place.rem_euclid(QUARTER)).collect();
+    let fits = |step: &i32| places.iter().all(|place| place % step == 0);
+    [8, 3, 6, 5, 7].map(|division| QUARTER / division).into_iter().find(fits).unwrap_or(1)
+}
+
+/// So many notes in the time of so many of this type.
+type Tuplet = (i32, i32, &'static str);
+
+/// The type of a note, whether it has a dot, and the tuplet it is part of.
+fn value(length: i32, step: i32) -> (&'static str, bool, Option<Tuplet>) {
+    const TYPES: [&str; 6] = ["32nd", "16th", "eighth", "quarter", "half", "whole"];
+    let (tuplet, thirty_seconds) = match QUARTER / step {
+        // Whole beats are never in a tuplet.
+        _ if length % QUARTER == 0 => (None, length / (QUARTER / 8)),
+        3 => (Some((3, 2, "eighth")), 4 * length / step),
+        division @ 5..=7 => (Some((division, 4, "16th")), 2 * length / step),
+        _ => (None, length / step),
+    };
+    let has_dot = thirty_seconds % 3 == 0;
+    let plain = if has_dot { thirty_seconds / 3 * 2 } else { thirty_seconds };
+    (TYPES[(plain.max(1).ilog2() as usize).min(5)], has_dot, tuplet)
 }
 
 const NAMES: [(&str, i32); 12] = [
@@ -247,12 +595,32 @@ fn spell(pitch: i32) -> (&'static str, i32, i32) {
     (step, alter, pitch.div_euclid(12) - 1)
 }
 
+/// Which notes slide into the next one: only on the same string, and without a break.
+fn find_slides(written: &[Written], frets: &[Vec<Place>]) -> Vec<bool> {
+    let mut slides: Vec<_> = written
+        .windows(2)
+        .zip(frets.windows(2))
+        .map(|(notes, places)| {
+            let pitch = notes[0].technique.slide;
+            let string = |places: &[Place]| places.first().copied().flatten().map(|place| place.0);
+            let is_whole = notes[0].to == notes[1].from
+                && pitch.is_some_and(|pitch| {
+                    notes[0].pitches != [pitch] && notes[1].pitches == [pitch]
+                });
+            let is_one_string = string(&places[0]).is_some_and(|x| string(&places[1]) == Some(x));
+            is_whole && is_one_string
+        })
+        .collect();
+    slides.push(false);
+    slides
+}
+
 /// The tab, and how many notes the instrument doesn't have.
 pub fn music_xml(notes: &[Note], grid: &Grid, strings: &[i32]) -> (String, usize) {
-    let written = write_down(notes, grid);
-    let pitches: Vec<i32> = written.iter().map(|note| note.pitch).collect();
-    let frets = find_frets(&pitches, strings);
-    let missing = frets.iter().filter(|fret| fret.is_none()).count();
+    let (written, _) = write_down(notes, grid);
+    let frets = find_frets(&written, strings);
+    let missing = frets.iter().flatten().filter(|place| place.is_none()).count();
+    let slides = find_slides(&written, &frets);
     let bar = grid.bar();
     // The bars before the first note are left out.
     let first = written.first().map_or(0, |note| note.from.div_euclid(bar));
@@ -309,75 +677,129 @@ pub fn music_xml(notes: &[Note], grid: &Grid, strings: &[i32]) -> (String, usize
             }
         }
         parts.extend((at < end).then_some((at, end, None)));
+        let places: Vec<i32> = parts.iter().flat_map(|(from, to, _)| [*from, *to]).collect();
+        let step = |beat: i32| {
+            step_of(places.iter().copied().filter(|place| place.div_euclid(QUARTER) == beat))
+        };
         let pieces: Vec<(i32, i32, Option<usize>)> = parts
             .into_iter()
             .flat_map(|(from, to, note)| {
-                pieces(from, to).into_iter().map(move |(from, to)| (from, to, note))
+                pieces(from, to, step).into_iter().map(move |(from, to)| (from, to, note))
             })
             .collect();
         for (from, to, note) in pieces {
-            let (kind, has_dot, is_triplet) = value(to - from);
-            put(format_args!("<note>"));
-            let mut ties = (false, false);
-            if let Some(index) = note {
-                let (step, alter, octave) = spell(written[index].pitch);
-                ties = (from > written[index].from, to < written[index].to);
-                put(format_args!("<pitch><step>{step}</step>"));
-                if alter != 0 {
-                    put(format_args!("<alter>{alter}</alter>"));
+            let (kind, has_dot, tuplet) = value(to - from, step(from.div_euclid(QUARTER)));
+            // Tuplets fill their beat, as no note is written across the beats beside them.
+            let opens = tuplet.is_some() && from.rem_euclid(QUARTER) == 0;
+            let closes = tuplet.is_some() && to.rem_euclid(QUARTER) == 0;
+            let ties = note.map_or((false, false), |index| {
+                (from > written[index].from, to < written[index].to)
+            });
+            let techniques = note
+                .map_or(String::new(), |index| write_techniques(&written, &slides, index, ties));
+            // A rest, or every note of the chord, with what is written once at the first.
+            let heads: Vec<Option<(i32, Place)>> = note.map_or(vec![None], |index| {
+                let notes = written[index].pitches.iter().zip(&frets[index]);
+                notes.map(|(pitch, place)| Some((*pitch, *place))).collect()
+            });
+            for (number, head) in heads.into_iter().enumerate() {
+                put(format_args!("<note>{}", if number > 0 { "<chord/>" } else { "" }));
+                if let Some((pitch, _)) = head {
+                    let (step, alter, octave) = spell(pitch);
+                    put(format_args!("<pitch><step>{step}</step>"));
+                    if alter != 0 {
+                        put(format_args!("<alter>{alter}</alter>"));
+                    }
+                    put(format_args!("<octave>{octave}</octave></pitch>"));
+                } else {
+                    put(format_args!("<rest/>"));
                 }
-                put(format_args!("<octave>{octave}</octave></pitch>"));
-            } else {
-                put(format_args!("<rest/>"));
-            }
-            put(format_args!("<duration>{}</duration>", to - from));
-            for (is_there, name) in [(ties.0, "stop"), (ties.1, "start")] {
-                if is_there {
-                    put(format_args!("<tie type=\"{name}\"/>"));
-                }
-            }
-            put(format_args!("<voice>1</voice><type>{kind}</type>"));
-            if has_dot {
-                put(format_args!("<dot/>"));
-            }
-            if is_triplet {
-                put(format_args!(
-                    "<time-modification><actual-notes>3</actual-notes>\
-                     <normal-notes>2</normal-notes><normal-type>eighth</normal-type>\
-                     </time-modification>"
-                ));
-            }
-            // Triplets fill their beat, as no note is written across the beats beside them.
-            let opens = is_triplet && from.rem_euclid(QUARTER) == 0;
-            let closes = is_triplet && to.rem_euclid(QUARTER) == 0;
-            let fret = note.and_then(|index| frets[index]);
-            if ties.0 || ties.1 || opens || closes || fret.is_some() {
-                put(format_args!("<notations>"));
+                put(format_args!("<duration>{}</duration>", to - from));
                 for (is_there, name) in [(ties.0, "stop"), (ties.1, "start")] {
                     if is_there {
-                        put(format_args!("<tied type=\"{name}\"/>"));
+                        put(format_args!("<tie type=\"{name}\"/>"));
                     }
                 }
-                for (is_there, name) in [(opens, "start"), (closes, "stop")] {
-                    if is_there {
-                        put(format_args!("<tuplet type=\"{name}\"/>"));
-                    }
+                put(format_args!("<voice>1</voice><type>{kind}</type>"));
+                if has_dot {
+                    put(format_args!("<dot/>"));
                 }
-                if let Some((string, fret)) = fret {
-                    // They count from the highest.
-                    let string = strings.len() - string;
+                if let Some((count, instead, kind)) = tuplet {
                     put(format_args!(
-                        "<technical><string>{string}</string><fret>{fret}</fret></technical>"
+                        "<time-modification><actual-notes>{count}</actual-notes>\
+                         <normal-notes>{instead}</normal-notes><normal-type>{kind}</normal-type>\
+                         </time-modification>"
                     ));
                 }
-                put(format_args!("</notations>"));
+                let (opens, closes) = (opens && number == 0, closes && number == 0);
+                let place = head.and_then(|(_, place)| place);
+                if ties.0 || ties.1 || opens || closes || place.is_some() {
+                    put(format_args!("<notations>"));
+                    for (is_there, name) in [(ties.0, "stop"), (ties.1, "start")] {
+                        if is_there {
+                            put(format_args!("<tied type=\"{name}\"/>"));
+                        }
+                    }
+                    for (is_there, name) in [(opens, "start"), (closes, "stop")] {
+                        if is_there {
+                            put(format_args!("<tuplet type=\"{name}\"/>"));
+                        }
+                    }
+                    if let Some((string, fret)) = place {
+                        // They count from the highest.
+                        let string = strings.len() - string;
+                        put(format_args!(
+                            "<technical><string>{string}</string><fret>{fret}</fret></technical>\
+                             {techniques}"
+                        ));
+                    }
+                    put(format_args!("</notations>"));
+                }
+                if note.is_some_and(|index| written[index].technique.vibrato) {
+                    // Where Guitar Pro looks for it.
+                    put(format_args!("<?GP <root><vibrato type=\"Slight\"/></root>?>"));
+                }
+                put(format_args!("</note>\n"));
             }
-            put(format_args!("</note>\n"));
         }
         put(format_args!("</measure>\n"));
     }
     put(format_args!("</part>\n</score-partwise>\n"));
     (xml, missing)
+}
+
+/// How a single note is played, for one of the parts it is written in, which are tied to the part
+/// before and after.
+fn write_techniques(
+    written: &[Written],
+    slides: &[bool],
+    index: usize,
+    ties: (bool, bool),
+) -> String {
+    let mut text = String::new();
+    let Technique { bend, vibrato, .. } = written[index].technique;
+    if let Some(bend) = bend.filter(|_| !ties.0) {
+        let steps = bend.steps;
+        text += &format!("<technical><bend><bend-alter>{steps}</bend-alter></bend>");
+        if bend.released {
+            text += &format!("<bend><bend-alter>-{steps}</bend-alter><release/></bend>");
+        }
+        text += "</technical>";
+    }
+    let mut slide = |end: &str| {
+        text += &format!("<slide line-type=\"solid\" number=\"1\" type=\"{end}\"/>");
+    };
+    // The last part goes on to the first one of the next note.
+    if index > 0 && slides[index - 1] && !ties.0 {
+        slide("stop");
+    }
+    if slides[index] && !ties.1 {
+        slide("start");
+    }
+    if vibrato {
+        text += "<ornaments><wavy-line type=\"start\"/><wavy-line type=\"stop\"/></ornaments>";
+    }
+    text
 }
 
 /// The notes as they were played, not moved to the grid. The first bar is the one the take starts
@@ -442,7 +864,11 @@ mod tests {
     }
 
     fn ticks(notes: &[Note]) -> Vec<(i32, i32, i32)> {
-        write_down(notes, &GRID).iter().map(|note| (note.pitch, note.from, note.to)).collect()
+        write_down(notes, &GRID)
+            .0
+            .iter()
+            .map(|note| (note.pitches[0], note.from, note.to))
+            .collect()
     }
 
     #[test]
@@ -461,15 +887,48 @@ mod tests {
             0.012,
         );
         let expected = [
-            (52, 0, 6),
-            (55, 6, 9),
-            (57, 9, 12),
-            (59, 12, 16),
-            (62, 16, 20),
-            (64, 20, 24),
-            (52, 36, 72),
+            (52, 0, 420),
+            (55, 420, 630),
+            (57, 630, 840),
+            (59, 840, 1120),
+            (62, 1120, 1400),
+            (64, 1400, 1680),
+            (52, 2520, 5040),
         ];
         assert_eq!(ticks(&notes), expected);
+    }
+
+    /// Four beats of each kind, played by a hand that is off by about 10 ms.
+    #[test]
+    fn each_beat_gets_the_tuplet_that_was_played() {
+        let mut seed = 3u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(seed >> 16) / 65_536.0
+        };
+        for tempo in [80.0, 120.0, 150.0] {
+            let grid = Grid::new(tempo, 0.0, 4, 4).unwrap();
+            let kinds = [4, 5, 2, 3, 1, 6, 8, 5, 4, 7];
+            let (mut notes, mut expected) = (Vec::new(), Vec::new());
+            for beat in 0..4 * kinds.len() {
+                let count = kinds[beat / 4];
+                for at in 0..count {
+                    let off = 0.020 * (random() + random() + random() - 1.5);
+                    let start =
+                        |at: i32| (beat as f64 + f64::from(at) / f64::from(count)) * 60.0 / tempo;
+                    let step = |seconds: f64| (seconds / f64::from(STEP)).max(0.0) as usize;
+                    let (from, to) = (step(start(at) + LATE + off), step(start(at + 1) - 0.005));
+                    notes.push(Note::new(from, to, 50.0 + at as f32));
+                    expected.push(beat as i32 * QUARTER + at * (QUARTER / count));
+                }
+            }
+            let found: Vec<i32> =
+                write_down(&notes, &grid).0.iter().map(|note| note.from).collect();
+            let right = found.iter().filter(|from| expected.contains(from)).count();
+            // At 150, the fastest are 50 ms apart.
+            let least = if tempo < 150.0 { 98 } else { 90 };
+            assert!(right * 100 >= expected.len() * least);
+        }
     }
 
     #[test]
@@ -484,7 +943,7 @@ mod tests {
             let mut at = 0.3 + random();
             let mut notes = Vec::new();
             for _ in 0..200 {
-                let length = 0.12 + 1.2 * random() * random();
+                let length = 0.09 + 1.2 * random() * random();
                 notes.push((40 + (30.0 * random()) as i32, at, at + length));
                 at += length + if random() > 0.7 { random() } else { 0.0 };
             }
@@ -492,7 +951,7 @@ mod tests {
             let (xml, _) = music_xml(&played(&notes, 0.0), &grid, &STANDARD);
             for (number, measure) in xml.split("<measure ").skip(1).enumerate() {
                 let mut total = 0;
-                let mut in_triplet = 0;
+                let mut in_tuplet = 0;
                 for note in measure.split("<note>").skip(1) {
                     let inside = |from: &str| {
                         let start = note.find(from).unwrap() + from.len();
@@ -500,24 +959,30 @@ mod tests {
                     };
                     let length: i32 = inside("<duration>").parse().unwrap();
                     let kind = match inside("<type>") {
-                        "whole" => 48,
-                        "half" => 24,
-                        "quarter" => 12,
-                        "eighth" => 6,
-                        _ => 3,
+                        "whole" => 4 * QUARTER,
+                        "half" => 2 * QUARTER,
+                        "quarter" => QUARTER,
+                        "eighth" => QUARTER / 2,
+                        "16th" => QUARTER / 4,
+                        _ => QUARTER / 8,
                     };
                     let dotted = if note.contains("<dot/>") { kind * 3 / 2 } else { kind };
-                    let is_triplet = note.contains("<time-modification>");
-                    let written = if is_triplet { dotted * 2 / 3 } else { dotted };
+                    let is_tuplet = note.contains("<time-modification>");
+                    let written = if is_tuplet {
+                        let number = |name: &str| inside(name).parse::<i32>().unwrap();
+                        dotted * number("<normal-notes>") / number("<actual-notes>")
+                    } else {
+                        dotted
+                    };
                     assert_eq!(length, written, "{count}/{unit}, bar {number}: {note}");
-                    in_triplet += if is_triplet { length } else { 0 };
+                    in_tuplet += if is_tuplet { length } else { 0 };
                     total += length;
                 }
-                assert_eq!(total, count * 48 / unit, "{count}/{unit}, bar {number}");
+                assert_eq!(total, count * 4 * QUARTER / unit, "{count}/{unit}, bar {number}");
                 assert_eq!(
-                    in_triplet % 12,
+                    in_tuplet % QUARTER,
                     0,
-                    "{count}/{unit}, bar {number} has part of a triplet"
+                    "{count}/{unit}, bar {number} has part of a tuplet"
                 );
                 assert_eq!(
                     measure.matches("<tuplet type=\"start\"").count(),
@@ -527,22 +992,73 @@ mod tests {
         }
     }
 
+    /// The places of chords played one after the other.
+    fn frets(chords: &[&[i32]]) -> Vec<Vec<Place>> {
+        let written = |(at, pitches): (usize, &&[i32])| {
+            let from = at as i32 * QUARTER;
+            let (notes, opens) = (Vec::new(), vec![None; pitches.len()]);
+            let technique = Technique::default();
+            Written { from, to: from + QUARTER, pitches: pitches.to_vec(), notes, opens, technique }
+        };
+        find_frets(&chords.iter().enumerate().map(written).collect::<Vec<_>>(), &STANDARD)
+    }
+
     #[test]
     fn frets_are_right_and_stay_in_one_place() {
         // A minor pentatonic from the fifth fret, as nearly everyone plays it.
-        let scale = [45, 48, 50, 52, 55, 57, 60, 62, 64, 67, 69, 72];
-        let frets = find_frets(&scale, &STANDARD);
-        for (pitch, place) in scale.iter().zip(&frets) {
-            let (string, fret) = place.unwrap();
-            assert_eq!(STANDARD[string] + fret, *pitch);
+        let scale = [45, 48, 50, 52, 55, 57, 60, 62, 64, 67, 69, 72].map(|pitch| [pitch]);
+        let notes: Vec<&[i32]> = scale.iter().map(|note| &note[..]).collect();
+        for (pitch, places) in scale.iter().zip(frets(&notes)) {
+            let (string, fret) = places[0].unwrap();
+            assert_eq!(STANDARD[string] + fret, pitch[0]);
         }
-        let high = find_frets(&scale[4..], &STANDARD);
+        let high = frets(&notes[4..]);
         let fretted: Vec<i32> =
-            high.iter().map(|place| place.unwrap().1).filter(|f| *f > 0).collect();
+            high.iter().map(|places| places[0].unwrap().1).filter(|f| *f > 0).collect();
         let reach = fretted.iter().max().unwrap() - fretted.iter().min().unwrap();
         assert!(reach <= 5, "the hand moves over {reach} frets: {high:?}");
-        assert_eq!(find_frets(&[20, 40], &STANDARD), [None, Some((0, 0))]);
-        assert!(find_frets(&[], &STANDARD).is_empty());
+        assert_eq!(frets(&[&[20], &[40]]), [vec![None], vec![Some((0, 0))]]);
+        assert!(frets(&[]).is_empty());
+    }
+
+    #[test]
+    fn chords_get_the_shapes_hands_know() {
+        let shape = |pitches: &[i32]| -> Vec<(usize, i32)> {
+            frets(&[pitches])[0].iter().map(|place| place.unwrap()).collect()
+        };
+        // Open E, open C, a power chord on F and a barred one on A sharp.
+        assert_eq!(
+            shape(&[40, 47, 52, 56, 59, 64]),
+            [(0, 0), (1, 2), (2, 2), (3, 1), (4, 0), (5, 0)]
+        );
+        assert_eq!(shape(&[48, 52, 55, 60, 64]), [(1, 3), (2, 2), (3, 0), (4, 1), (5, 0)]);
+        assert_eq!(shape(&[41, 48, 53]), [(0, 1), (1, 3), (2, 3)]);
+        let barred = shape(&[46, 53, 58, 62, 65]);
+        let low = [(1, 1), (2, 3), (3, 3), (4, 3), (5, 1)];
+        assert!(barred == low || barred == [(0, 6), (1, 8), (2, 8), (3, 7), (4, 6)]);
+        // Three low notes no two hands could hold keep what one can.
+        assert_eq!(frets(&[&[40, 41, 42]])[0], [Some((0, 0)), None, None]);
+    }
+
+    #[test]
+    fn a_strum_is_one_chord_and_each_of_its_notes_is_written() {
+        let strum = |quarters: f64, pitches: &[i32]| -> Vec<Note> {
+            let each = pitches.iter().enumerate();
+            each.flat_map(|(index, pitch)| {
+                let from = quarters + index as f64 * 0.02;
+                played(&[(*pitch, from, from + 0.9)], 0.0)
+            })
+            .collect()
+        };
+        let mut notes = strum(0.0, &[41, 48, 53]);
+        notes.extend(strum(1.0, &[46, 53, 58]));
+        let (written, _) = write_down(&notes, &GRID);
+        let pitches: Vec<&[i32]> = written.iter().map(|chord| &chord.pitches[..]).collect();
+        assert_eq!(pitches, [[41, 48, 53], [46, 53, 58]]);
+        assert_eq!((written[0].from, written[1].from), (0, QUARTER));
+        let (xml, missing) = music_xml(&notes, &GRID, &STANDARD);
+        assert_eq!((xml.matches("<chord/>").count(), missing), (4, 0));
+        assert_eq!(Sheet::new(&notes, &GRID, &STANDARD).notes.len(), 6);
     }
 
     #[test]
@@ -565,6 +1081,40 @@ mod tests {
         ] {
             assert!(xml.contains(part), "{part} is missing from {xml}");
         }
+    }
+
+    #[test]
+    fn techniques_are_written_once_and_slides_have_both_ends() {
+        use crate::takes::technique::Bend;
+
+        // The first one goes over the bar and is written in two parts.
+        let mut notes =
+            played(&[(64, 3.0, 5.0), (66, 5.0, 6.0), (69, 6.0, 7.0), (62, 7.0, 8.0)], 0.0);
+        notes[0].technique.slide = Some(66);
+        notes[1].technique.bend = Some(Bend { steps: 2, released: true });
+        notes[2].technique.vibrato = true;
+        // It was corrected since, so there is nothing to slide to.
+        notes[2].technique.slide = Some(60);
+        let (xml, _) = music_xml(&notes, &GRID, &STANDARD);
+        let parts: Vec<&str> =
+            xml.split("<note>").skip(1).filter(|part| part.contains("<pitch>")).collect();
+        let has = |text: &str| -> Vec<usize> {
+            (0..parts.len()).filter(|part| parts[*part].contains(text)).collect()
+        };
+        assert_eq!(parts.len(), 5);
+        assert_eq!(has("<slide line-type=\"solid\" number=\"1\" type=\"start\"/>"), [1]);
+        assert_eq!(has("<slide line-type=\"solid\" number=\"1\" type=\"stop\"/>"), [2]);
+        assert_eq!(has("<bend-alter>2</bend-alter></bend><bend><bend-alter>-2<"), [2]);
+        assert_eq!(has("<?GP <root><vibrato type=\"Slight\"/></root>?></note>"), [3]);
+        // Both ends are on one string.
+        let string = |part: &str| part.split("<string>").nth(1).unwrap().as_bytes()[0];
+        assert_eq!(string(parts[1]), string(parts[2]));
+
+        // An open string can't be bent.
+        let mut open = played(&[(41, 0.0, 1.0), (45, 1.0, 2.0)], 0.0);
+        assert!(music_xml(&open, &GRID, &STANDARD).0.contains("<fret>0</fret>"));
+        open[1].technique.bend = Some(Bend { steps: 1, released: false });
+        assert!(music_xml(&open, &GRID, &STANDARD).0.contains("<fret>5</fret>"));
     }
 
     #[test]

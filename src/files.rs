@@ -192,6 +192,25 @@ pub fn save_new(
     }
 }
 
+/// Opens a tab in Guitar Pro, or else in whatever opens such files.
+pub fn open_tab(path: &Path) {
+    let guitar_pro = ["8", "7"].into_iter().find_map(|version| {
+        let folders = ["ProgramFiles", "ProgramFiles(x86)"].into_iter();
+        let mut programs = folders.filter_map(std::env::var_os).map(|folder| {
+            Path::new(&folder).join(format!("Arobas Music/Guitar Pro {version}/GuitarPro.exe"))
+        });
+        programs.find(|program| program.is_file())
+    });
+    let program = guitar_pro.unwrap_or_else(|| {
+        PathBuf::from(match () {
+            () if cfg!(windows) => "explorer.exe",
+            () if cfg!(target_os = "macos") => "open",
+            () => "xdg-open",
+        })
+    });
+    let _ = std::process::Command::new(program).arg(path).spawn();
+}
+
 /// Shows a file in its folder, from where it can be dragged into other programs.
 pub fn reveal(path: &Path) {
     #[cfg(windows)]
@@ -229,6 +248,43 @@ pub fn parse(text: &str) -> BTreeMap<String, String> {
         .filter(|(_, value)| value.parse::<f32>().is_err())
         .map(|(id, path)| (id.to_owned(), path.to_owned()))
         .collect()
+}
+
+/// Where a file that comes with the plugin may be: in the resources of its bundle, or next to it.
+#[cfg_attr(test, expect(dead_code, reason = "tests aren't a plugin"))]
+pub fn beside_plugin(name: &str) -> Vec<PathBuf> {
+    let folder = plugin_path().and_then(|path| Some(path.parent()?.to_owned()));
+    folder.map_or(Vec::new(), |folder| {
+        vec![folder.join("../Resources").join(name), folder.join(name)]
+    })
+}
+
+#[cfg(windows)]
+fn plugin_path() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::LibraryLoader::{
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        GetModuleFileNameW, GetModuleHandleExW,
+    };
+    let flags =
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    let mut module = std::ptr::null_mut();
+    let mut path = [0u16; 1_024];
+    // SAFETY: the address is in this very module, which stays loaded while it runs, and the
+    // buffer is as long as it says.
+    let length = unsafe {
+        if GetModuleHandleExW(flags, plugin_path as *const () as *const u16, &mut module) == 0 {
+            return None;
+        }
+        GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) as usize
+    };
+    (0 < length && length < path.len())
+        .then(|| std::ffi::OsString::from_wide(&path[..length]).into())
+}
+
+#[cfg(not(windows))]
+fn plugin_path() -> Option<PathBuf> {
+    None
 }
 
 #[cfg(test)]

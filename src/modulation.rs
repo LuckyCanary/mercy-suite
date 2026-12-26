@@ -918,18 +918,16 @@ mod tests {
         params.set_copies(0, read_copies("c0 dr_ -\nc7 dr_ -\n"));
         assign(&params, "lfo2>c7_dr_dr", -0.25);
         assign(&params, "m8>rv_mx", 0.1);
-        params.assign(2, Assignment::new(Source::Pitch, first("eq_md"), 3.0));
+        params.assign(0, Assignment::new(Source::Pitch, first("eq_md"), 3.0));
         let saved = params.serialize_fields();
         let other = with(&[]);
         assign(&other, "env>dr_dr", 1.0);
         other.deserialize_fields(&saved);
-        for layer in 0..3 {
-            assert_eq!(params.assignments(layer), other.assignments(layer));
-        }
-        assert_eq!(other.assignments(2)[0].amount, 1.0, "as far as a knob goes");
+        assert_eq!(params.assignments(0), other.assignments(0));
+        assert_eq!(other.assignments(0)[2].amount, 1.0, "as far as a knob goes");
         assert_eq!(other.copies(0)[1].number(), 7);
         other.deserialize_fields(&BTreeMap::new());
-        assert!((0..3).all(|layer| other.assignments(layer).is_empty()));
+        assert!(other.assignments(0).is_empty());
 
         let text =
             "env>dr_dr 0.5\nzz>dr_dr 1\nenv>dr_tn NaN\nnonsense\nenv>zz_zz 1\nenv>c9_dr_dr 1\n";

@@ -136,55 +136,6 @@ impl Chain {
         self.inside[layer] = None;
     }
 
-    /// The effects of one kind in the layer, in playing order.
-    fn all_of(params: &EightfoldParams, layer: usize, stage: Stage) -> Vec<Link> {
-        let mut links = Self::shown(params, layer);
-        links.retain(|link| link.stage() == stage);
-        links
-    }
-
-    /// The one that is selected, or else the first.
-    pub fn next_of(&self, params: &EightfoldParams, layer: usize, stage: Stage) -> Option<Link> {
-        let links = Self::all_of(params, layer, stage);
-        let is_selected = |link: &&Link| self.is_selected(layer, link);
-        links.iter().find(is_selected).or(links.first()).cloned()
-    }
-
-    fn is_selected(&self, layer: usize, link: &Link) -> bool {
-        matches!(&self.selected[layer], Some(Selected::Link(selected)) if selected == link)
-    }
-
-    pub fn shows(&self, layer: usize, stage: Stage) -> bool {
-        matches!(&self.selected[layer], Some(Selected::Link(link)) if link.stage() == stage)
-    }
-
-    pub fn shows_limiter(&self, layer: usize) -> bool {
-        self.selected[layer] == Some(Selected::Limiter)
-    }
-
-    pub fn go_to_limiter(&mut self, layer: usize) {
-        self.selected[layer] = Some(Selected::Limiter);
-    }
-
-    /// Selects an effect wherever it is in the layer. If it shows already, `goes_on` to the next of
-    /// its kind. One that is missing is added where it is by default.
-    pub fn go_to(&mut self, hand: Hand, layer: usize, stage: Stage, goes_on: bool) {
-        let params = hand.params;
-        let links = Self::all_of(params, layer, stage);
-        if links.is_empty() {
-            let rank = |stage: Stage| Stage::ALL.iter().position(|other| *other == stage);
-            let shown = level(params, layer, &Self::shown(params, layer), None);
-            let behind = shown.iter().position(|link| rank(link.stage()) > rank(stage));
-            let to = behind.unwrap_or(shown.len());
-            self.inside[layer] = None;
-            self.act(hand, layer, &shown, Action::Add(stage, to));
-            return;
-        }
-        let place = links.iter().position(|link| self.is_selected(layer, link));
-        let next = place.map_or(0, |place| (place + usize::from(goes_on)) % links.len());
-        self.select(params, layer, links[next].clone());
-    }
-
     /// Shows an effect wherever it is in the layer.
     pub fn select(&mut self, params: &EightfoldParams, layer: usize, link: Link) {
         // Those on the path of a split show with the whole layer.
@@ -415,9 +366,9 @@ impl Chain {
         hand.notes.mark(rect, "Tiles");
         ui.painter().rect_filled(rect, theme::CORNER, theme::CARD);
         let mut head = pos2(rect.left() + 14.0, rect.top() + HEAD_HEIGHT / 2.0 + 2.0);
-        let mut title = format!("Layer {}", layer + 1);
+        let mut title = "Chain".to_owned();
         if let Some(holder) = inside {
-            let text = format!("Back to layer {}", layer + 1);
+            let text = "Back to the chain".to_owned();
             let size = vec2(chip_width(ui, &text), 20.0);
             let button = Rect::from_min_size(pos2(rect.left() + PADDING, head.y - 10.0), size);
             let response = text_button(ui, button, Id::unique("leave subchain"), &text);
@@ -449,13 +400,11 @@ impl Chain {
             ("These run beside the chain, up to the next Return.", theme::TEXT_WEAK)
         } else if inside.is_some() {
             ("These only work on the sound that comes from the first.", theme::TEXT_WEAK)
-        } else if hand.params.layers[layer].mix.on.value() {
+        } else {
             (
                 "Click an effect to turn its knobs, drag it to move it, double-click it for its subchain.",
                 theme::TEXT_WEAK,
             )
-        } else {
-            ("This layer is switched off. Click its light above to hear it.", theme::WARNING)
         };
         ui.painter().text(
             pos2(title.right() + 14.0, head.y),
@@ -762,10 +711,7 @@ impl Chain {
                 let limiter = grid.tile(order.len());
                 draw_cable(ui, &grid, order.len());
                 let response = ui.interact(limiter, Id::unique("limiter tile"), Sense::click());
-                hand.explain(
-                    &response,
-                    "The limiter comes after all layers, so it can't be moved.",
-                );
+                hand.explain(&response, "The limiter always comes last, so it can't be moved.");
                 if response.clicked() {
                     *action = Some(Action::Select(Selected::Limiter));
                 }
@@ -1644,7 +1590,6 @@ fn draw_detail(
         Link::First(Stage::Autotune) => keys::draw(&panel, aside, &settings.autotune),
         Link::First(Stage::Delay) => echoes::draw(&panel, aside, &settings.delay),
         Link::First(Stage::Gate) => gate(&settings.gate),
-        Link::First(Stage::Sequencer) => steps::sequencer(&panel, aside, &settings.sequencer),
         Link::First(_) => {}
         Link::Copy(knobs) => match &**knobs {
             EffectParams::Eq(own) => curve::draw(&panel, aside, own, &bars.spectrum),
@@ -1653,7 +1598,6 @@ fn draw_detail(
             EffectParams::Autotune(own) => keys::draw(&panel, aside, own),
             EffectParams::Delay(own) => echoes::draw(&panel, aside, own),
             EffectParams::Gate(own) => gate(own),
-            EffectParams::Sequencer(own) => steps::sequencer(&panel, aside, own),
             _ => {}
         },
     }

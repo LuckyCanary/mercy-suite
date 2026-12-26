@@ -44,6 +44,7 @@ pub struct Voice {
 }
 
 impl Voice {
+    #[cfg(test)]
     pub const OUT: Self = Self { semitones: 0.0, level: 0.0, pan: 0.0 };
 
     /// The level on either side. The loudness stays even from side to side.

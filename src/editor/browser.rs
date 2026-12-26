@@ -19,7 +19,7 @@ use crate::files::FileSlot;
 use crate::library::{self, Library, Targets, are_set, clean_name, default_effect};
 use crate::params::{EightfoldParams, LayerParams, Link, stage_name};
 use crate::pedal::{FAVOURITES, Press};
-use crate::presets::Bank;
+use crate::presets::{self, Bank};
 
 const BANKS_WIDTH: f32 = 150.0;
 const BAR_HEIGHT: f32 = 26.0;
@@ -204,7 +204,7 @@ impl Browser {
         top_left: Pos2,
     ) -> Option<Request> {
         let area = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
-        let mut request = self.draw_bar(ui, library, layer, notes, area);
+        let mut request = self.draw_bar(ui, library, notes, area);
         let current = params.sound_name(layer);
         self.draw_shelves(ui, notes, area.min + vec2(0.0, BAR_HEIGHT + GAP));
 
@@ -305,7 +305,6 @@ impl Browser {
         &mut self,
         ui: &mut Ui,
         library: &Library,
-        layer: usize,
         notes: &Notes,
         area: Rect,
     ) -> Option<Request> {
@@ -319,10 +318,7 @@ impl Browser {
         ui.painter().text(
             place(BANKS_WIDTH + GAP, 0.0).left_center(),
             Align2::LEFT_CENTER,
-            format!(
-                "Click a sound to load it into Layer {}, or + to add its effects to those there.",
-                layer + 1
-            ),
+            "Click a sound to load it, or + to add its effects to those there.",
             theme::small(),
             theme::TEXT_WEAK,
         );
@@ -336,7 +332,7 @@ impl Browser {
         let save = ui
             .add_enabled_ui(library.is_free(&name), |ui| ui.put(button, Button::new(label)))
             .inner;
-        notes.point(&save, Kind::Button, "Save", "Keeps the layer as it is now for all projects.");
+        notes.point(&save, Kind::Button, "Save", "Keeps the sound as it is now for all projects.");
         save.clicked().then_some(Request::Save(None, name))
     }
 
@@ -431,10 +427,10 @@ fn draw_sound(
     let button = marks.place.filter(|place| *place < FAVOURITES);
     let hint = match button {
         Some(_) => {
-            "Loads this sound into the layer shown. For a pedal of its own, right-click it, \
+            "Loads this sound. For a pedal of its own, right-click it, \
                     then choose Param > Learn in Reaper."
         }
-        None => "Loads this sound into the layer shown.",
+        None => "Loads this sound.",
     };
     notes.point(&response, Kind::Button, "", hint);
     let name = match marks.place {
@@ -449,7 +445,7 @@ fn draw_sound(
         request = Some(Request::Load(index));
     }
     let response = ui.interact(add, Id::unique(("add sound", index)), Sense::click());
-    let hint = "Adds the effects of this sound to those already in the layer.";
+    let hint = "Adds the effects of this sound to those already there.";
     notes.point(&response, Kind::Button, "Add sound", hint);
     let color = if response.hovered() { theme::ACCENT } else { theme::TEXT_WEAK };
     ui.painter().text(add.center(), Align2::CENTER_CENTER, "+", theme::heading(), color);
@@ -528,8 +524,18 @@ impl EffectMenus<'_> {
         };
         ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
             entry(ui, "Default knobs", default_effect(self.layer, link), false);
+            let mut last = "";
             for (sound, targets) in self.library.for_effect(self.layer, link) {
-                entry(ui, &sound.name, targets, self.library.is_saved(stage, sound));
+                let own = self.library.is_saved(stage, sound);
+                let heading = if own { "Yours" } else { presets::heading(stage, &sound.name) };
+                if heading != last && !heading.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(heading).font(theme::small()).color(theme::TEXT_WEAK),
+                    );
+                }
+                last = heading;
+                entry(ui, &sound.name, targets, own);
             }
         });
 

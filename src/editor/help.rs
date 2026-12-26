@@ -127,11 +127,6 @@ const MORE: &[(&str, &str, &str)] = &[
         "Short is a thicker guitar. From 20 ms on you start to hear separate players.",
     ),
     (
-        "Synth Voice",
-        "Release",
-        "Short stops the synth with your string. Long lets it ring on into the next note.",
-    ),
-    (
         "Tremolo",
         "Release",
         "Short gives a quick duck and long full level. All the way up it swells for the whole beat.",
@@ -141,19 +136,6 @@ const MORE: &[(&str, &str, &str)] = &[
         "Swell",
         "Attack",
         "Short takes only the pick away, like a bow. Long makes pads out of single notes.",
-    ),
-    ("Synth Voice", "Attack", "Short is plucked, long is bowed or blown."),
-    (
-        "Synth Voice",
-        "Body",
-        "Some notes come out fuller than others, as on the real instrument, and vibrato shimmers. \
-         Violin goes with the saw. None is the bare synthesizer.",
-    ),
-    (
-        "Synth Voice",
-        "Dynamics",
-        "At 0 only the loudness follows you. Turned up, soft notes are dark and hard ones bright, \
-         even behind a compressor. Set gain by playing first, so that hard is where it should be.",
     ),
     (
         "Compressor",
@@ -203,39 +185,6 @@ const MORE: &[(&str, &str, &str)] = &[
         "Off sounds more like the machines of the seventies. On also needs more processor.",
     ),
     (
-        "Ring Mod",
-        "Follow note",
-        "Without it each note clashes with the tone in another way. Play single notes; over a chord the last note stays.",
-    ),
-    (
-        "Ring Mod",
-        "Interval",
-        "Whole octaves sound clean, a fifth is a hollow bell, and a semitone off is harsh on every note alike.",
-    ),
-    (
-        "Ring Mod",
-        "Feedback",
-        "Shift Up by half a hertz to two, with this at 70% and Mix at 50%, is the endlessly rising flanger.",
-    ),
-    (
-        "Layer ranges",
-        "1 lowest",
-        "Give this the same value as the highest of another layer, and the two together sound like the original.",
-    ),
-    (
-        "Layer ranges",
-        "1 highest",
-        "For a bass, keep layer 1 clean below 200 Hz and drive layer 2 above it. The lows stay firm however hard the highs are driven.",
-    ),
-    ("Layer ranges", "2 lowest", "The counterpart of the first layer's highest."),
-    ("Layer ranges", "2 highest", "Set it when a third layer takes over the highs."),
-    (
-        "Layer ranges",
-        "3 lowest",
-        "Only the highs into a long reverb make a shimmer that never gets muddy.",
-    ),
-    ("Layer ranges", "3 highest", "Usually left open, so nothing is missing at the top."),
-    (
         "Compressor",
         "HPF freq",
         "Around 100 Hz keeps palm mutes from ducking the chords. Higher, it reacts to pick attack more than to body.",
@@ -249,11 +198,6 @@ const MORE: &[(&str, &str, &str)] = &[
         "Tremolo",
         "Starts",
         "With Each note, patterns and waves begin when you pick, in time with you instead of the song. Pump then dips just once for each note or hit.",
-    ),
-    (
-        "Sequencer",
-        "Steps",
-        "Three, five or seven run against the beat and come around differently each bar.",
     ),
     (
         "Amp",
@@ -362,6 +306,11 @@ const MORE: &[(&str, &str, &str)] = &[
         "Drive",
         "Type",
         "Overdrive and Screamer keep your picking, Distortion and Hard clip flatten it, the fuzzes bury it, Octave and Folder change the note itself. Warm, Tape and Tube keep all the lows and only thicken the sound.",
+    ),
+    (
+        "Trim",
+        "Sound level",
+        "If one sound is louder than the next, turn it down here and save it. Input changes how it reacts, this only how loud it is.",
     ),
     (
         "Trim",
@@ -517,7 +466,11 @@ const MORE: &[(&str, &str, &str)] = &[
     ),
     ("", "Shortest", "Raise it when an effect chatters on and off."),
     ("", "Fade", "0 cuts back at once. Longer lets knobs glide home."),
-    ("", "Layer", "A whole layer can come in with a hard pick, or step back while you play fast."),
+    (
+        "",
+        "Sound",
+        "The whole sound can come in with a hard pick, or step back while you play fast.",
+    ),
     ("", "Ratio", "At 1:1 nothing happens. The higher, the less of your dynamics is left."),
     (
         "",
@@ -768,7 +721,7 @@ pub fn more(title: &str, label: &str) -> &'static str {
 }
 
 pub const TRIM: Help = Help {
-    about: "The level going into and coming out of the whole plugin. All layers share it.",
+    about: "The level going into and coming out of the whole plugin.",
     controls: &[
         (
             "Follow my tempo",
@@ -782,22 +735,11 @@ pub const TRIM: Help = Help {
             "Input",
             "Turns the guitar up or down before every effect. It changes how hard drives and dynamics react.",
         ),
+        ("Sound level", "How loud this sound is. The built-in ones are set to be equally loud."),
         (
             "Output",
             "The level after everything else. Above 0 dB the sound can pass the limiter's ceiling.",
         ),
-    ],
-};
-
-pub const RANGES: Help = Help {
-    about: "Splits the guitar or bass between layers by frequency. Where two layers meet nothing is lost.",
-    controls: &[
-        ("1 lowest", "Layer 1 hears only what is above this. All the way down it hears all lows."),
-        ("1 highest", "Layer 1 hears only what is below this. All the way up it hears all highs."),
-        ("2 lowest", "Layer 2 hears only what is above this. All the way down it hears all lows."),
-        ("2 highest", "Layer 2 hears only what is below this. All the way up it hears all highs."),
-        ("3 lowest", "Layer 3 hears only what is above this. All the way down it hears all lows."),
-        ("3 highest", "Layer 3 hears only what is below this. All the way up it hears all highs."),
     ],
 };
 
@@ -821,7 +763,7 @@ pub const LOOP_WAITS: &str =
 pub const LOOP_LEVEL: &str = "How loud the loop is beside what you play now.";
 
 pub const LIMITER: Help = Help {
-    about: "Keeps peaks under a ceiling, last in the chain and shared by all layers.",
+    about: "Keeps peaks under a ceiling, last in the chain.",
     controls: &[
         ("True peak", "Also catches peaks between samples, which can clip once converted."),
         ("Gain", "Pushes the sound into the limiter. More gain is louder and denser."),
@@ -903,18 +845,16 @@ pub const TRIGGER: Help = Help {
         ("Length", "How long it stays on, in the song's tempo."),
         ("Starts", "At once, or in time with the song while it plays."),
         ("Shortest", "How long it stays on or off at least, against nervous switching."),
-        ("Fade", "How long it takes to let go of knobs and layers. Effects switch off on the way."),
         (
-            "Layer",
-            "Plays: this layer is only heard while the trigger is on. Rests: only while it is off.",
+            "Fade",
+            "How long it takes to let go of knobs and the sound. Effects switch off on the way.",
+        ),
+        (
+            "Sound",
+            "Plays: you are only heard while the trigger is on. Rests: only while it is off.",
         ),
     ],
 };
-
-pub const LEVEL: &str = "How loud the layer is beside the others.";
-pub const PAN: &str = "Where the layer sits between left and right.";
-pub const MUTE: &str = "Mute: silences the layer without switching it off.";
-pub const SOLO: &str = "Solo: only layers with this on are heard.";
 
 pub fn of(stage: Stage) -> &'static Help {
     match stage {
@@ -1056,15 +996,6 @@ pub fn of(stage: Stage) -> &'static Help {
                 ("Level", "How loud the effect is."),
             ],
         },
-        Stage::Crusher => &Help {
-            about: "Digital grit from fewer bits and a lower sample rate.",
-            controls: &[
-                ("Bits", "Fewer bits are coarser and noisier."),
-                ("Downsample", "Holds each sample longer, for metallic, old-sampler tones."),
-                ("Follow", "Shrinks the steps with your playing, so quiet notes aren't swallowed."),
-                ("Tone", "Rounds off the harsh top."),
-            ],
-        },
         Stage::Amp => &Help {
             about: "A tube amp's preamp, tone stack and power stage. Put a cabinet after it.",
             controls: &[
@@ -1168,41 +1099,6 @@ pub fn of(stage: Stage) -> &'static Help {
                 ),
             ],
         },
-        Stage::Sequencer => &Help {
-            about: "Steps a held note through a pattern in time with the song. Play single notes.",
-            controls: &[
-                (
-                    "Pattern",
-                    "The notes it steps through, from the one you play. Drag the bars to draw your own.",
-                ),
-                ("Steps", "How many of the drawn steps play before it starts again."),
-                ("Rate", "The length of each step."),
-                ("Glide", "How much of each step slides to the next note."),
-            ],
-        },
-        Stage::SynthVoice => &Help {
-            about: "A synthesizer that plays the note you play. Single notes only.",
-            controls: &[
-                (
-                    "Wave",
-                    "The raw tone: saw for strings and brass, square for clarinet, sine for flute.",
-                ),
-                ("Body", "The instrument the tone resonates in, which stays put as notes change."),
-                ("Dynamics", "How much brighter and breathier it gets when you play harder."),
-                ("Octave", "Plays octaves above or below your note."),
-                ("Sub", "Adds a square wave an octave below."),
-                ("Detune", "Adds a second, slightly sharp voice for a thicker sound."),
-                ("Glide", "How long it slides from note to note."),
-                ("Vibrato", "How far the pitch wavers once a note has settled."),
-                ("Vib Rate", "How fast the vibrato is."),
-                ("Scoop", "How far below the note each new one starts, as singers and brass do."),
-                ("Breath", "Adds breath or bow noise along with the tone."),
-                ("Chiff", "A burst of noise at the start of each note, like a bow or flute."),
-                ("Attack", "How slowly each note comes in."),
-                ("Decay", "How long a note takes to fade. Held follows your string."),
-                ("Release", "How slowly a note ends once yours has."),
-            ],
-        },
         Stage::Swell => &Help {
             about: "Fades every note in, like a volume pedal.",
             controls: &[
@@ -1225,22 +1121,6 @@ pub fn of(stage: Stage) -> &'static Help {
                 ("Formant", "Moves the vowels: up sounds small, down sounds big. The notes stay."),
                 ("32 bands", "Splits the sound twice as finely, for clearer vowels."),
                 ("Gate", "Shuts out breathing and room noise quieter than this."),
-            ],
-        },
-        Stage::RingMod => &Help {
-            about: "Bells and robots from a tone multiplied with the guitar, or a shift in hertz.",
-            controls: &[
-                ("Mode", "Ring multiplies by a tone. Shift moves all frequencies up or down."),
-                ("Follow note", "The tone follows the note you play, so every note rings in tune."),
-                ("Interval", "How far the tone is above or below the note you play."),
-                (
-                    "Feedback",
-                    "Sends the result through again. With a slow shift it rises without end.",
-                ),
-                (
-                    "Frequency",
-                    "The tone, or how far to shift. A few hertz half mixed in make an endless phaser.",
-                ),
             ],
         },
         Stage::Modulator => &Help {
@@ -1292,15 +1172,6 @@ pub fn of(stage: Stage) -> &'static Help {
                     "Shape",
                     "From a smooth wave to hard on and off. Pump comes back later and quicker.",
                 ),
-            ],
-        },
-        Stage::Glitch => &Help {
-            about: "Stutters, reverses or stops the sound while Hold is on.",
-            controls: &[
-                ("Hold", "Plays the glitch for as long as it is on. Made to be automated."),
-                ("Mode", "Repeat the last slice, play it backwards, or stop like a tape."),
-                ("Slice", "How long the repeated piece is."),
-                ("Stop time", "How long the tape takes to stop."),
             ],
         },
         Stage::Delay => &Help {

@@ -118,6 +118,8 @@ pub struct TimingControl {
     picks: Shared<Picks>,
     /// How loud the click is, or zero for none.
     pub click: AtomicF32,
+    /// How late the interface brings the guitar, as far as that was measured.
+    pub delay_ms: AtomicF32,
 }
 
 impl TimingControl {

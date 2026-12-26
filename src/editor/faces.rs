@@ -65,18 +65,13 @@ faces! {
     Sustainer sustainer,
     Wah wah,
     Drive drive,
-    Crusher crusher,
     Amp amp,
     Cabinet cabinet,
     Pitch pitch,
-    Sequencer sequencer,
-    SynthVoice synth_voice,
     Swell swell,
     Vocoder vocoder,
-    RingMod ring_mod,
     Modulator modulator,
     Tremolo tremolo,
-    Glitch glitch,
     Delay delay,
     Reverb reverb,
     Width width,
@@ -92,23 +87,9 @@ pub fn trim(params: &EightfoldParams) -> Face<'_> {
         .chip("Follow my tempo", &params.tempo.follow)
         .centred_knob("Input gain", &p.gain)
         .centred_knob("Input", &p.input)
+        .knob("Sound level", &params.layers[0].mix.level)
         .knob("Output", &p.output);
     Face { aside: 3, ..face }
-}
-
-/// The names of each layer's lowest and highest frequency.
-const RANGE_NAMES: [[&str; 2]; crate::dsp::LAYERS] =
-    [["1 lowest", "1 highest"], ["2 lowest", "2 highest"], ["3 lowest", "3 highest"]];
-
-pub fn ranges(p: &EightfoldParams) -> Face<'_> {
-    let mut face = Face { aside: 5, ..Face::default() };
-    for (layer, [lowest, highest]) in p.layers.iter().zip(RANGE_NAMES) {
-        face = face.knob(lowest, &layer.mix.lowest).knob(highest, &layer.mix.highest);
-        if !layer.mix.on.value() {
-            face.idle.extend([lowest, highest]);
-        }
-    }
-    face
 }
 
 pub fn limiter(p: &LimiterParams) -> Face<'_> {
@@ -176,7 +157,7 @@ pub fn trigger(p: &TriggerParams) -> Face<'_> {
         };
         face.knob("Starts", &p.start).knob("Shortest", &p.shortest)
     };
-    Face { aside: 3, ..face.knob("Fade", &p.fade).knob("Layer", &p.layer) }
+    Face { aside: 3, ..face.knob("Fade", &p.fade).knob("Sound", &p.layer) }
 }
 
 fn gate(p: &GateParams) -> Face<'_> {
@@ -288,15 +269,6 @@ fn drive(p: &DriveParams) -> Face<'_> {
         .knob("Mix", &p.mix)
 }
 
-fn crusher(p: &CrusherParams) -> Face<'_> {
-    Face::default()
-        .knob("Bits", &p.bits)
-        .knob("Downsample", &p.downsample)
-        .knob("Follow", &p.follow)
-        .knob("Tone", &p.tone)
-        .knob("Mix", &p.mix)
-}
-
 fn amp(p: &AmpParams) -> Face<'_> {
     let face = Face::default()
         .knob("Type", &p.kind)
@@ -383,37 +355,6 @@ fn pitch(p: &PitchParams) -> Face<'_> {
         .knob("Mix", &p.mix)
 }
 
-fn sequencer(p: &SequencerParams) -> Face<'_> {
-    // The number of steps stays in its place, or the bars would move while they are drawn.
-    let idle = if p.pattern.value() == StepPattern::Drawn { vec![] } else { vec!["Steps"] };
-    Face { aside: 6, idle, ..Face::default() }
-        .knob("Pattern", &p.pattern)
-        .knob("Steps", &p.count)
-        .knob("Rate", &p.division)
-        .knob("Glide", &p.glide)
-        .knob("Mix", &p.mix)
-}
-
-fn synth_voice(p: &SynthVoiceParams) -> Face<'_> {
-    Face::default()
-        .knob("Wave", &p.wave)
-        .knob("Body", &p.body)
-        .knob("Dynamics", &p.dynamics)
-        .centred_knob("Octave", &p.octave)
-        .knob("Sub", &p.sub)
-        .knob("Detune", &p.detune)
-        .knob("Glide", &p.glide)
-        .knob("Vibrato", &p.vibrato)
-        .knob("Vib Rate", &p.vibrato_rate)
-        .knob("Scoop", &p.scoop)
-        .knob("Breath", &p.breath)
-        .knob("Chiff", &p.chiff)
-        .knob("Attack", &p.attack)
-        .knob("Decay", &p.decay)
-        .knob("Release", &p.release)
-        .knob("Mix", &p.mix)
-}
-
 fn swell(p: &SwellParams) -> Face<'_> {
     Face::default().knob("Threshold", &p.threshold).knob("Attack", &p.attack)
 }
@@ -427,16 +368,6 @@ fn vocoder(p: &VocoderParams) -> Face<'_> {
         .knob("Hiss", &p.hiss)
         .knob("Gate", &p.gate)
         .knob("Mix", &p.mix)
-}
-
-fn ring_mod(p: &RingModParams) -> Face<'_> {
-    let face = Face::default().chip("Follow note", &p.follow).knob("Mode", &p.mode);
-    let face = if p.follow.value() {
-        face.centred_knob("Interval", &p.interval)
-    } else {
-        face.knob("Frequency", &p.frequency)
-    };
-    face.knob("Feedback", &p.feedback).knob("Mix", &p.mix)
 }
 
 fn modulator(p: &ModulatorParams) -> Face<'_> {
@@ -487,14 +418,6 @@ fn tremolo(p: &TremoloParams) -> Face<'_> {
         TremoloType::Pump => face.knob("Release", &p.release).knob("Shape", &p.shape),
         _ => face.knob("Shape", &p.shape),
     }
-}
-
-fn glitch(p: &GlitchParams) -> Face<'_> {
-    Face::default()
-        .chip("Hold", &p.hold)
-        .knob("Mode", &p.mode)
-        .knob("Slice", &p.division)
-        .knob("Stop time", &p.stop)
 }
 
 fn delay(p: &DelayParams) -> Face<'_> {

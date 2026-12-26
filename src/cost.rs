@@ -18,7 +18,6 @@ pub fn of_stage(stage: Stage) -> f32 {
         Stage::Acoustic => 4.0,
         Stage::Drive => 3.0,
         Stage::Pitch | Stage::Vocoder | Stage::Reverb => 2.2,
-        Stage::Sequencer | Stage::SynthVoice => 1.8,
         Stage::Sustainer | Stage::Autotune => 1.3,
         // From 0.4 for a phaser to 1.4 for a driven rotary speaker.
         Stage::Modulator => 0.8,
@@ -27,11 +26,8 @@ pub fn of_stage(stage: Stage) -> f32 {
         Stage::Eq
         | Stage::Compressor
         | Stage::Wah
-        | Stage::Crusher
         | Stage::Swell
-        | Stage::RingMod
         | Stage::Tremolo
-        | Stage::Glitch
         | Stage::Width
         | Stage::Split
         | Stage::Return => 0.2,
@@ -52,9 +48,6 @@ pub fn of(link: &Link, layer: &LayerParams) -> f32 {
 pub fn playing(params: &EightfoldParams) -> Vec<(usize, Link, f32)> {
     let mut all = Vec::new();
     for (index, layer) in params.layers.iter().enumerate() {
-        if !layer.mix.on.value() {
-            continue;
-        }
         let links = params.links(index).into_iter();
         let on = links.filter(|link| {
             let subchain = params.subchain_with(index, link);

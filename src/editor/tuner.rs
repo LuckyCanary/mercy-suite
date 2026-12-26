@@ -236,6 +236,17 @@ impl TunerPage {
         (self.is_open, self.shows_timing) = (is_open, false);
     }
 
+    /// The name and the strings that a tab is written for, by their place in [`tunings`].
+    pub fn instrument(&self) -> (usize, &'static str, &'static [i32]) {
+        let index = self.tuning.max(1);
+        (index - 1, TUNINGS[index].name, TUNINGS[index].strings)
+    }
+
+    pub fn choose_instrument(&mut self, index: usize) {
+        self.tuning = (index + 1).min(TUNINGS.len() - 1);
+        self.remember();
+    }
+
     /// The button in the corner that leads to the timing, or back.
     pub fn draw_turn(&mut self, ui: &Ui, notes: &Notes, page: Rect) {
         let place = Rect::from_min_size(page.right_top() + vec2(-102.0, 12.0), vec2(90.0, 26.0));
@@ -251,12 +262,9 @@ impl TunerPage {
         }
     }
 
-    /// The open strings that are tuned to, from the lowest up.
+    #[cfg(test)]
     pub fn strings(&self) -> &'static [i32] {
-        match TUNINGS[self.tuning].strings {
-            [] => TUNINGS[1].strings,
-            strings => strings,
-        }
+        self.instrument().2
     }
 
     /// The string nearest to the pitch, or the note without strings.

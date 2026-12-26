@@ -14,6 +14,7 @@ use crate::dsp::triggers::{Sight, TRIGGERS};
 use crate::dsp::{LAYERS, Reduction, Stage, gain_to_db};
 use crate::guard::MOST_LOAD;
 use crate::params::{EffectParams, EightfoldParams, Link};
+use crate::takes::tabber::TabControl;
 
 /// Quieter than this (-60 dB) the sidechain is silent, and it counts as such after this many
 /// seconds.
@@ -40,7 +41,6 @@ pub struct Meters {
     sidechain: AtomicF32,
     /// The gate and the compressor of each layer.
     layers: [[AtomicF32; 2]; LAYERS],
-    layer_peaks: [AtomicF32; LAYERS],
     gates_heard: [AtomicF32; LAYERS],
     /// The latest note in hertz, or zero for none.
     pub(super) pitch: AtomicF32,
@@ -56,6 +56,7 @@ pub struct Meters {
     pub strained: AtomicBool,
     pub scope: Scope,
     pub timing: TimingControl,
+    pub tab: TabControl,
     /// Whether a layer is about to get a new sound.
     changing: [AtomicBool; LAYERS],
     /// The share of the time there is that the audio thread needs, on average and at most.
@@ -250,9 +251,6 @@ impl Meters {
         for (meter, most) in self.gates_heard.iter().zip(&levels.layers) {
             meter.fetch_max(most.gate_heard, Ordering::Relaxed);
         }
-        for (meter, peak) in self.layer_peaks.iter().zip(levels.layer_peaks) {
-            meter.fetch_max(peak, Ordering::Relaxed);
-        }
         if let Some(sights) = &levels.triggers {
             self.show_triggers(sights);
         }
@@ -265,8 +263,6 @@ impl Meters {
 /// The bars as currently drawn.
 pub struct Bars {
     output_db: [f32; 2],
-    /// How loud each layer is in the mix.
-    layers_db: [f32; LAYERS],
     /// What the first gate of each layer listens to.
     gates_db: [f32; LAYERS],
     /// The same of copies, by where they are in memory.
@@ -288,7 +284,6 @@ impl Default for Bars {
     fn default() -> Self {
         Self {
             output_db: [FLOOR_DB; 2],
-            layers_db: [FLOOR_DB; LAYERS],
             gates_db: [GATE_FLOOR_DB; LAYERS],
             copied_gates_db: Vec::new(),
             limiter_db: 0.0,
@@ -307,8 +302,7 @@ impl Bars {
     pub fn update(&mut self, meters: &Meters, params: &EightfoldParams, seconds: f32) {
         let fall = FALL_DB_PER_SECOND * seconds;
         let take = |meter: &AtomicF32| meter.swap(0.0, Ordering::Relaxed);
-        let peaks = self.layers_db.iter_mut().zip(&meters.layer_peaks);
-        for (bar, meter) in self.output_db.iter_mut().zip(&meters.output).chain(peaks) {
+        for (bar, meter) in self.output_db.iter_mut().zip(&meters.output) {
             *bar = gain_to_db(take(meter)).max(*bar - fall).max(FLOOR_DB);
         }
         for (bar, [gate, compressor]) in self.layers.iter_mut().zip(&meters.layers) {
@@ -341,16 +335,6 @@ impl Bars {
         self.load = meters.load.load(Ordering::Relaxed);
         self.worst_load =
             take(&meters.worst_load).max(self.worst_load - seconds / WORST_SECONDS).max(0.0);
-    }
-
-    /// A line that is as long as the layer is loud.
-    pub fn draw_layer(&self, ui: &Ui, rect: Rect, layer: usize) {
-        let share = (1.0 - self.layers_db[layer] / FLOOR_DB).clamp(0.0, 1.0);
-        ui.painter().rect_filled(
-            rect.with_max_x(rect.left() + share * rect.width()),
-            1.0,
-            theme::ACCENT,
-        );
     }
 
     /// Whether there was sound on the sidechain lately. Someone talking takes a breath.

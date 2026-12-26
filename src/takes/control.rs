@@ -48,7 +48,7 @@ impl Kept {
         if let Some(Grid { tempo, beat, count, unit }) = self.grid {
             text += &format!("grid {tempo} {beat} {count} {unit}\n");
         }
-        for Note { from, to, pitch, shift, drift, vibrato } in &self.notes {
+        for Note { from, to, pitch, shift, drift, vibrato, .. } in &self.notes {
             text += &format!("note {from} {to} {pitch} {shift} {drift} {vibrato}\n");
         }
         text
@@ -81,7 +81,7 @@ fn read_note(text: &str) -> Option<Note> {
     let (from, to) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
     let mut number = || words.next()?.parse().ok().filter(|number: &f32| number.is_finite());
     let [pitch, shift, drift, vibrato] = [number()?, number()?, number()?, number()?];
-    Some(Note { from, to, pitch, shift, drift, vibrato })
+    Some(Note { shift, drift, vibrato, ..Note::new(from, to, pitch) })
 }
 
 /// What is there to play: the take as recorded, but for the patches.

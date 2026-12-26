@@ -460,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn a_layer_plays_or_rests_with_a_trigger() {
+    fn the_sound_plays_or_rests_with_a_trigger() {
         let input = notes(&[(0.0, 110.0, 0.02), (1.0, 110.0, 0.5)], 1.5);
         for (action, soft, loud) in [(0.0, true, true), (1.0, false, true), (2.0, true, false)] {
             let output = play(&with(&[("ta_lv", -20.0), ("ta_ly", action)]), &input, 512);
@@ -469,10 +469,6 @@ mod tests {
             };
             assert_eq!((heard(12_000..40_000), heard(56_000..68_000)), (soft, loud), "{action}");
         }
-        // The other layers keep their own.
-        let both = with(&[("ta_lv", -20.0), ("ta_ly", 1.0), ("l2_ly_on", 1.0)]);
-        let output = play(&both, &input, 512);
-        assert!(power(&output[12_000..40_000]) > 0.5 * power(&input[12_000..40_000]));
     }
 
     #[test]

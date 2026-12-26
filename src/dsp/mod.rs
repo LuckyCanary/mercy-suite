@@ -4,7 +4,6 @@ mod acoustic;
 mod amp;
 pub mod auto_level;
 mod bands;
-mod body;
 mod cabinet;
 mod capture;
 pub mod catch;
@@ -12,8 +11,6 @@ pub mod chain;
 mod compressor;
 mod convolver;
 pub mod copies;
-mod crossover;
-mod crusher;
 mod delay;
 mod delay_line;
 pub mod double;
@@ -23,8 +20,7 @@ mod ducker;
 mod eq;
 pub mod fft;
 mod gate;
-mod glitch;
-mod handover;
+pub mod handover;
 mod ladder;
 mod layer;
 mod lift;
@@ -40,9 +36,7 @@ pub mod report;
 pub mod resample;
 mod response;
 mod reverb;
-mod ring_mod;
 mod run;
-mod sequencer;
 mod shaper;
 mod slot;
 pub mod smooth;
@@ -52,7 +46,6 @@ pub mod subchain;
 mod sustainer;
 pub mod svf;
 mod swell;
-mod synth_voice;
 pub mod tempo;
 #[cfg(test)]
 mod tests;
@@ -69,7 +62,6 @@ mod wood;
 
 pub use acoustic::{AcousticKind, AcousticSettings};
 pub use amp::{AmpKind, AmpSettings};
-pub use body::BodyKind;
 pub use cabinet::{
     CabinetKind, CabinetSettings, HIGHEST_CUT, LOWEST_CUT, MOST_ALIGN_MS, Mic, MicKind,
 };
@@ -78,13 +70,10 @@ pub use capture::Capture;
 pub use capture::tests as capture_files;
 pub use compressor::{CompressorKind, CompressorSettings, wanted_reduction};
 pub use convolver::Convolver;
-pub use crossover::Range;
-pub use crusher::CrusherSettings;
 pub use delay::{DelayKind, DelaySettings, MAX_DELAY_SECONDS};
 pub use drive::{DriveKind, DriveSettings};
 pub use eq::{Bell, Cut, EqSettings};
 pub use gate::GateSettings;
-pub use glitch::{GlitchMode, GlitchSettings};
 pub use handover::{Handover, Received, Shared};
 pub use layer::{Cycles, LayerSettings, Reduction};
 pub use limiter::LimiterSettings;
@@ -97,13 +86,10 @@ pub use pitch::{
 };
 pub use response::{Audio, convolver};
 pub use reverb::{HIGHEST_CUT_HZ, ReverbKind, ReverbSettings};
-pub use ring_mod::{RingModSettings, RingMode};
-pub use sequencer::{SequencerSettings, Steps};
 pub use split::{ReturnSettings, SplitSettings};
 pub use stages::{EffectSettings, Stage};
 pub use sustainer::{Harmonic, SustainerSettings};
 pub use swell::SwellSettings;
-pub use synth_voice::{SynthVoiceSettings, Wave};
 pub use tremolo::{Restart, STEPS, TremoloKind, TremoloSettings};
 pub use vocoder::VocoderSettings;
 pub use wah::{WahKind, WahMover, WahSettings};
@@ -113,7 +99,7 @@ pub use width::{LONGEST_DOUBLE_MS, WidthKind, WidthSettings};
 pub type Order = [Stage; Stage::ALL.len()];
 
 /// How many chains play side by side. More can be added, but projects may use every one there is.
-pub const LAYERS: usize = 3;
+pub const LAYERS: usize = 1;
 
 /// One stereo sample.
 pub type Frame = [f32; 2];

@@ -2,9 +2,7 @@
 
 mod canvas;
 mod catch;
-mod mix;
-mod shortcuts;
-mod start;
+mod tab_page;
 mod takes;
 mod timing;
 
@@ -21,7 +19,7 @@ use nice_plug::prelude::*;
 use super::*;
 use crate::dsp::modulation::Source;
 use crate::modulation::{Assignment, KnobMoves};
-use crate::params::{CopyParams, EffectParams, stage_name};
+use crate::params::{CopyParams, EffectParams, TremoloType, stage_name};
 use canvas::Canvas;
 
 /// Records what the window asks of the host, and applies it only if told to.
@@ -88,11 +86,9 @@ impl Window {
             needle: Needle::default(),
             tuner: tuner::TunerPage::default(),
             timing: TimingPage::default(),
-            start: Default::default(),
+            tab: TabPage::default(),
             loop_saver: Default::default(),
             loops: false,
-            shows_tracks: false,
-            tracks: MixTable::new(Arc::default(), Box::leak(Box::default())),
             page: Page::default(),
             chain: Chain::default(),
             notes: Notes::default(),
@@ -113,8 +109,6 @@ impl Window {
             time: 0.0,
             canvas: Canvas::default(),
         };
-        // The tests of the first page make it new again.
-        window.editor.params.is_new.store(false, Ordering::Relaxed);
         theme::apply(&window.context);
         window.frame(vec![]);
         window
@@ -156,7 +150,7 @@ impl Window {
 
     /// Where the tiles are.
     fn chain_area(&self) -> Rect {
-        let top = MARGIN + HEADER_HEIGHT + STRIPS_HEIGHT + GAP + 34.0;
+        let top = MARGIN + HEADER_HEIGHT + GAP + 34.0;
         Rect::from_min_size(pos2(MARGIN + 246.0, top), vec2(880.0, 206.0))
     }
 
@@ -172,7 +166,7 @@ impl Window {
     fn entry(&mut self, name: &str) -> Pos2 {
         let texts = self.texts();
         // The last, as some groups are called like one of their effects.
-        let top = MARGIN + HEADER_HEIGHT + STRIPS_HEIGHT;
+        let top = MARGIN + HEADER_HEIGHT;
         let is_listed = |at: &Rect| at.right() < 246.0 && at.top() > top;
         let found = texts.iter().rfind(|(text, at)| text == name && is_listed(at));
         found.unwrap_or_else(|| panic!("no entry {name}")).1.center()
@@ -273,13 +267,12 @@ fn every_text_fits_the_window_and_touches_no_other() {
         window.editor.params.show(0, stage, !(stage as usize).is_multiple_of(4));
         stage
     });
-    let copies = [Stage::SynthVoice, Stage::SynthVoice, Stage::Compressor];
+    let copies = [Stage::Pitch, Stage::Pitch, Stage::Compressor];
     window.editor.params.set_copies(0, copies.map(|stage| copy(stage, Some(stages[2]))).into());
     let loud = crate::dsp::chain::Levels {
         output_peak: [1.5; 2],
         limiter_db: 40.0,
-        layers: [crate::dsp::Reduction { gate_db: 40.0, compressor_db: 40.0, gate_heard: 1.0 };
-            LAYERS],
+        layers: [crate::dsp::Reduction { gate_db: 40.0, compressor_db: 40.0, gate_heard: 1.0 }],
         ..Default::default()
     };
     window.editor.meters.raise(&loud);
@@ -397,7 +390,7 @@ fn choosing_a_preset_sets_what_differs() {
     let mut window = Window::new();
     let menu = window.centre_of("Presets");
     window.click(menu);
-    let preset = window.centre_of("Country Clean");
+    let preset = window.centre_of("Jazz Clean");
     window.click(preset);
     let requests = window.requests();
     let set = |name: &str| {
@@ -407,8 +400,8 @@ fn choosing_a_preset_sets_what_differs() {
             .map(|set| set.2)
     };
     assert_eq!(set("Amp On"), Some(1.0), "{requests:?}");
-    assert_eq!(set("Delay Sync"), Some(0.0));
-    assert_eq!(set("Delay On"), None, "already on by default");
+    assert_eq!(set("Delay On"), Some(0.0));
+    assert_eq!(set("Reverb On"), None, "already on by default");
 }
 
 #[test]
@@ -733,7 +726,7 @@ fn a_subchain_is_blended_by_its_holder_or_by_itself() {
         let requests = window.requests();
         assert!(requests.iter().all(|(_, name, _)| name == mixes), "{requests:?}");
         assert!(!requests.is_empty());
-        let back = window.centre_of("Back to layer 1");
+        let back = window.centre_of("Back to the chain");
         window.click(back);
     }
     let blend = params.members(0, &Link::First(Stage::Eq))[0].within.clone().unwrap().blend;
@@ -895,7 +888,7 @@ fn drawing_on_an_lfo_turns_its_shape_into_a_curve() {
     let steps = |window: &Window| window.editor.params.layers[0].sources.lfo1.steps();
     let sine = steps(&window);
     // On the last bar of the first card, near the top.
-    window.click(pos2(309.0, 168.0 + STRIPS_HEIGHT - LAYERS_HEIGHT));
+    window.click(pos2(309.0, 134.0));
     assert_eq!(shape(&window), "Drawn curve");
     let drawn = steps(&window);
     assert!(drawn[15] > 0.5, "{drawn:?}");
@@ -939,21 +932,22 @@ fn choices_open_as_a_list() {
 #[test]
 fn drawing_on_a_pattern_starts_from_the_one_there_is() {
     let mut window = Window::with_host();
-    window.select(Stage::Sequencer);
-    let steps = |window: &Window| {
-        let steps = window.editor.params.layers[0].sequencer.steps();
-        steps.semitones[..steps.count].to_vec()
-    };
-    assert_eq!(steps(&window), [0, 4, 7, 12]);
+    let params = window.editor.params.clone();
+    let tremolo = &params.layers[0].tremolo;
+    let kind = tremolo.kind.preview_normalized(TremoloType::Pattern);
+    // SAFETY: the parameter is alive and used on one thread.
+    unsafe { tremolo.kind.as_ptr()._internal_set_normalized_value(kind) };
+    window.select(Stage::Tremolo);
+    let before = tremolo.steps();
     // The graph is right of the knobs, one bar after the other.
-    let mix = window.on_card("Mix");
-    let left = pos2(mix.x + 90.0, mix.y - 90.0);
+    let mix = window.on_card("Smooth");
+    let left = pos2(mix.x + 56.0, mix.y - 60.0);
     window.click(left);
-    let drawn = steps(&window);
-    assert_eq!((drawn.len(), &drawn[1..]), (4, &[4, 7, 12][..]), "{drawn:?}");
-    assert_ne!(drawn[0], 0);
+    let drawn = tremolo.steps();
+    assert_eq!(drawn[1..], before[1..], "the others stay");
+    assert_ne!(drawn[0], before[0]);
     window.right_click(left);
-    assert_eq!(steps(&window)[0], 0, "a right click puts it back");
+    assert_eq!(tremolo.steps()[0], 0.0, "a right click puts it back");
 }
 
 #[test]
@@ -1061,7 +1055,6 @@ fn every_control_is_explained() {
     }
     explained(&help::MACROS, faces::macros(&params.macros), "Macros");
     explained(&help::TRIM, faces::trim(&params), "Trim");
-    explained(&help::RANGES, faces::ranges(&params), "Layer ranges");
     explained(&help::LIMITER, faces::limiter(&params.limiter), "Limiter");
     explained(&help::AUTO_LEVEL, faces::auto_level(&params.auto_level), "Auto level");
 }
@@ -1102,7 +1095,7 @@ fn the_manual_is_searched_by_every_word() {
 #[test]
 fn while_clicks_explain_they_change_nothing() {
     let mut window = Window::with_host();
-    window.editor.guide.grant(guide::Wish::Explain);
+    window.editor.guide.explain_controls();
     window.frame(vec![]);
     window.frame(vec![]);
     let knob = window.on_card("Feedback") - vec2(0.0, 35.0);
@@ -1144,56 +1137,6 @@ fn a_tooltip_shows_once_the_pointer_rests() {
 }
 
 #[test]
-fn tutorials_point_at_what_is_there_and_can_be_gone_through() {
-    use super::lessons::LESSONS;
-    for (index, lesson) in LESSONS.iter().enumerate() {
-        let mut window = Window::with_host();
-        window.editor.guide.grant(guide::Wish::Lesson(index));
-        for (number, step) in lesson.steps.iter().enumerate() {
-            window.frame(vec![]);
-            window.frame(vec![]);
-            let what = format!("{}, {}", lesson.name, step.title);
-            window.centre_of(&format!("{}: {} of {}", lesson.name, number + 1, lesson.steps.len()));
-            // What is pointed at first is there from the start, or in the list of effects.
-            if let Some((kind, name)) = step.spot
-                && (number == 0 || matches!(kind, Kind::Entry | Kind::Area | Kind::Tab))
-            {
-                let targets = window.editor.notes.targets.borrow();
-                let found = targets.iter().any(|target| target.kind == kind && target.name == name);
-                assert!(found, "{what}: no {name}");
-            }
-            let last = number + 1 == lesson.steps.len();
-            let next = window.centre_of(if last { "Finish" } else { "Next" });
-            window.click(next);
-        }
-        window.frame(vec![]);
-        assert_eq!(window.editor.guide.settings.done, [lesson.name]);
-    }
-}
-
-#[test]
-fn a_tutorial_goes_on_once_its_step_is_done() {
-    let mut window = Window::with_host();
-    let lesson = super::lessons::LESSONS.iter().position(|own| own.name == "Build an amp sound");
-    window.editor.guide.grant(guide::Wish::Lesson(lesson.unwrap()));
-    window.frame(vec![]);
-    window.frame(vec![]);
-    window.centre_of("Add an amp");
-    for (name, next) in [("Amp", "Add a cabinet"), ("Cabinet", "Move the microphone")] {
-        let entry = window.entry(name);
-        window.click(entry);
-        window.frame(vec![]);
-        window.frame(vec![]);
-        window.centre_of(next);
-    }
-    let end = window.centre_of("End");
-    window.click(end);
-    window.frame(vec![]);
-    assert!(!window.texts().iter().any(|(text, _)| text == "Move the microphone"));
-    assert_eq!(window.chain(), ["Delay", "Amp", "Cabinet", "Reverb", "Limiter"]);
-}
-
-#[test]
 fn every_effect_is_in_one_group_with_all_its_settings() {
     let layer = &EightfoldParams::default().layers[0];
     let mut stages: Vec<Stage> =
@@ -1209,14 +1152,10 @@ fn every_effect_is_in_one_group_with_all_its_settings() {
             Stage::Delay => 1,
             // And what only Pattern and Pump use.
             Stage::Tremolo => 5 + 16,
-            // The steps, which are drawn.
-            Stage::Sequencer => 16,
             // What the other types use.
             Stage::Modulator => 10,
             // What only the envelope or only Manual uses, and the wave on top of those.
             Stage::Wah => 7,
-            // The interval, while it doesn't follow the note.
-            Stage::RingMod => 1,
             // The notes left out, which are clicked on the keys.
             Stage::Autotune => 1,
             // The levels and the tone of the octaves.
@@ -1311,33 +1250,6 @@ fn playing_sets_the_input_gain_once_it_is_accepted() {
     window.click(start);
     window.editor.editor_closed();
     assert!(!window.editor.meters.is_listening());
-}
-
-#[test]
-fn clicking_a_layer_shows_its_effects_and_only_its_light_switches_it() {
-    let mut window = Window::new();
-    let name = window.centre_of("Layer 2");
-    window.click(name);
-    assert_eq!(window.editor.layer, 1);
-    assert!(window.requests().is_empty(), "showing a layer changes no setting");
-    window.select(Stage::Gate);
-    let gate = window.on_card("Gate");
-    window.click(gate);
-    assert_eq!(window.requests()[1], ("set", "Layer 2 Gate On".to_owned(), 1.0));
-    window.click(pos2(name.x - 40.0, name.y));
-    assert_eq!(window.requests()[1], ("set", "Layer 2 On".to_owned(), 1.0));
-}
-
-#[test]
-fn a_preset_fills_the_layer_shown_and_leaves_the_others_alone() {
-    let mut window = Window::new();
-    window.editor.layer = 1;
-    let index = window.editor.library.find("Country Clean").unwrap();
-    let host = GuiContext::new(window.host.clone());
-    window.editor.handle(Some(Request::Load(index)), &host);
-    let requests = window.requests();
-    assert!(requests.iter().all(|(_, name, _)| name.starts_with("Layer 2 ")), "{requests:?}");
-    assert!(requests.contains(&("set", "Layer 2 On".to_owned(), 1.0)));
 }
 
 #[test]
@@ -1502,21 +1414,21 @@ fn an_effects_menu_sets_only_that_effect() {
 fn a_stack_is_named_after_its_sounds() {
     let mut window = Window::new();
     let host = GuiContext::new(window.host.clone());
-    for name in ["Country Clean", "Shimmer Hall", "Shimmer Hall"] {
+    for name in ["Jazz Clean", "Shimmer Hall", "Shimmer Hall"] {
         let index = window.editor.library.find(name).unwrap();
         window.editor.handle(Some(Request::Add(index)), &host);
     }
-    assert_eq!(window.editor.params.sound_name(0), "Country Clean + Shimmer Hall");
+    assert_eq!(window.editor.params.sound_name(0), "Jazz Clean + Shimmer Hall");
 }
 
 #[test]
 fn the_names_of_the_sounds_are_saved_with_the_project() {
     let window = Window::new();
-    window.editor.params.set_sound_name(0, "Country Clean".to_owned());
+    window.editor.params.set_sound_name(0, "Jazz Clean".to_owned());
     let saved = window.editor.params.serialize_fields();
     let params = EightfoldParams::default();
     params.deserialize_fields(&saved);
-    assert_eq!(params.sound_name(0), "Country Clean");
+    assert_eq!(params.sound_name(0), "Jazz Clean");
     params.deserialize_fields(&Default::default());
     assert_eq!(params.sound_name(0), "");
 }
@@ -1589,7 +1501,7 @@ fn dragging_a_point_of_the_eq_moves_its_frequency_and_level() {
 }
 
 #[test]
-fn switches_can_be_moved_and_what_all_layers_share_cannot() {
+fn switches_can_be_moved_and_the_levels_cannot() {
     let mut window = Window::new();
     let has = |window: &mut Window| window.texts().iter().any(|(text, _)| text == "Move with");
     for (name, up, stage) in [
@@ -1616,9 +1528,6 @@ fn switches_can_be_moved_and_what_all_layers_share_cannot() {
         window.frame(vec![]);
         assert!(!has(&mut window), "a click elsewhere closes it");
     }
-    let level = window.centre_of("Pan C");
-    window.right_click(level);
-    assert!(!has(&mut window));
 }
 
 #[test]
@@ -1626,8 +1535,7 @@ fn too_much_load_is_only_warned_of() {
     let mut window = Window::with_host();
     let params = window.editor.params.clone();
     // SAFETY: the parameters are alive and used on one thread.
-    unsafe { params.layers[1].switch(Stage::Amp).as_ptr()._internal_set_normalized_value(1.0) };
-    unsafe { params.layers[1].mix.on.as_ptr()._internal_set_normalized_value(1.0) };
+    unsafe { params.layers[0].switch(Stage::Amp).as_ptr()._internal_set_normalized_value(1.0) };
     window.frame(vec![]);
     let strain = |window: &mut Window, is_strained: bool| {
         window.editor.meters.strained.store(is_strained, Ordering::Relaxed);
@@ -1641,13 +1549,13 @@ fn too_much_load_is_only_warned_of() {
     for page in Page::ALL {
         window.show(page);
         let text = warning(&mut window).unwrap_or_else(|| panic!("{}", page.name()));
-        assert!(text.contains("Heaviest: Amp (layer 2), Reverb (layer 1)"), "{text}");
+        assert!(text.contains("Heaviest: Amp, Reverb"), "{text}");
     }
     window.requests();
     let show = window.centre_of("Show me");
     window.click(show);
     window.frame(vec![]);
-    assert!(window.editor.layer == 1 && window.editor.chain.shows(1, Stage::Amp));
+    window.on_card("Presence");
     let hide = window.centre_of("Hide");
     window.click(hide);
     assert_eq!(warning(&mut window), None);
@@ -1839,7 +1747,7 @@ fn many_assignments_stay_inside_the_window() {
     let sound = "c0 dr_ -\nc1 dr_ -\n";
     window.editor.params.set_copies(0, crate::params::read_copies(sound));
     for source in crate::dsp::modulation::Source::ALL {
-        for id in ["sv_vr", "dr_dr"] {
+        for id in ["tr_rt", "dr_dr"] {
             for copy in [None, Some(1), Some(9)] {
                 let target = crate::modulation::Target { copy, id: id.to_owned() };
                 let assignment = crate::modulation::Assignment::new(source, target, -1.0);
@@ -1951,13 +1859,12 @@ fn draw_pages() {
         window.editor.meters.measure_load(0.012, 0.1);
         window.editor.meters.raise(&crate::dsp::chain::Levels {
             output_peak: [0.5, 0.4],
-            layer_peaks: [0.4, 0.02, 0.0],
             limiter_db: 3.0,
             layers: [crate::dsp::Reduction {
                 gate_db: 12.0,
                 compressor_db: 5.0,
                 gate_heard: 0.0015,
-            }; LAYERS],
+            }],
             ..Default::default()
         });
         let output = window.frame(vec![]);
@@ -2011,9 +1918,9 @@ fn draw_pages() {
         window.click(tile);
         save(&mut window, &format!("chain-{}", stage_name(stage)));
     }
-    let voice = window.entry("Synth Voice");
-    window.click(voice);
-    save(&mut window, "chain-voice");
+    let vocoder = window.entry("Vocoder");
+    window.click(vocoder);
+    save(&mut window, "chain-vocoder");
     let reverb = window.tile("Reverb");
     window.click(reverb);
     window.click(reverb);
@@ -2022,7 +1929,7 @@ fn draw_pages() {
         window.click(entry);
     }
     save(&mut window, "subchain");
-    let back = window.centre_of("Back to layer 1");
+    let back = window.centre_of("Back to the chain");
     window.click(back);
     save(&mut window, "chain-with-subchain");
     for name in ["Split", "Drive", "Split", "Modulation", "Return"] {
@@ -2039,7 +1946,7 @@ fn draw_pages() {
         window.click(entry);
     }
     save(&mut window, "path");
-    let back = window.centre_of("Back to layer 1");
+    let back = window.centre_of("Back to the chain");
     window.click(back);
     save(&mut window, "chain-path");
     let (delay, lane) = (window.tile("Delay"), window.on_card("Tremolo"));
@@ -2096,8 +2003,9 @@ fn draw_pages() {
     }
     window.select(Stage::Eq);
     let map = params.layers[0].param_map();
-    let preset = crate::presets::EFFECT_PRESETS.iter().find(|(_, name, _)| *name == "Fit the Mix");
-    for (id, value) in preset.unwrap().2.iter().chain(&[("eq_on", 1.0)]) {
+    let preset =
+        crate::presets::EFFECT_PRESETS.iter().find(|(_, _, name, _)| *name == "Fit the Mix");
+    for (id, value) in preset.unwrap().3.iter().chain(&[("eq_on", 1.0)]) {
         let (_, param, _) = map.iter().find(|(own, ..)| own == id).unwrap();
         // SAFETY: the parameters are alive and used on one thread.
         unsafe { param._internal_set_normalized_value(param.preview_normalized(*value)) };
@@ -2127,11 +2035,11 @@ fn draw_pages() {
     window.frame(vec![]);
     save(&mut window, "choices");
     window.click(pos2(5.0, 5.0));
-    let drive = moves(&window, &Link::First(Stage::Crusher), "cr_bt").target;
+    let drive = moves(&window, &Link::First(Stage::Compressor), "cp_th").target;
     params.assign(0, Assignment::new(Source::Envelope, drive.clone(), 0.4));
     params.assign(0, Assignment::new(Source::Lfo1, drive, -0.1));
-    window.select(Stage::Crusher);
-    let knob = window.on_card("Bits") - vec2(0.0, 35.0);
+    window.select(Stage::Compressor);
+    let knob = window.on_card("Threshold") - vec2(0.0, 35.0);
     window.right_click(knob);
     save(&mut window, "menu");
     window.click(pos2(5.0, 5.0));
@@ -2155,20 +2063,22 @@ fn draw_pages() {
         unsafe { param._internal_set_normalized_value(value) };
     }
     save(&mut window, "gate");
-    window.select(Stage::Crusher);
+    window.select(Stage::Compressor);
     window.editor.browser.is_open = true;
     for index in [3, 9, 1] {
         let name = window.editor.library.sounds[index].name.clone();
         window.editor.browser.favourites.toggle(&name);
     }
     save(&mut window, "browser");
-    window.editor.guide.grant(guide::Wish::Lesson(2));
+    window.editor.browser.is_open = false;
+    let presets = window.on_card("Presets");
+    window.click(presets);
     window.frame(vec![]);
+    save(&mut window, "effect-presets");
+    window.click(pos2(5.0, 5.0));
+    window.editor.guide.explain_controls();
     window.frame(vec![]);
-    save(&mut window, "lesson");
-    window.editor.guide.grant(guide::Wish::Explain);
-    window.frame(vec![]);
-    let knob = window.on_card("Bits") - vec2(0.0, 35.0);
+    let knob = window.on_card("Threshold") - vec2(0.0, 35.0);
     window.click(knob);
     window.frame(vec![]);
     save(&mut window, "explain");
@@ -2177,7 +2087,7 @@ fn draw_pages() {
     window.editor.guide.search = "tape wobble".to_owned();
     save(&mut window, "help-search");
     window.editor.guide.search.clear();
-    window.editor.guide.topic = manual::Topic::Tutorials;
+    window.editor.guide.topic = manual::Topic::Start;
     save(&mut window, "help");
 }
 
@@ -2381,8 +2291,8 @@ fn a_speaker_file_is_chosen_from_the_list() {
 #[test]
 fn connecting_a_source_takes_clicks_and_drags_on_knobs() {
     let mut window = Window::with_host();
-    window.select(Stage::Crusher);
-    let knob = window.on_card("Bits") - vec2(0.0, 35.0);
+    window.select(Stage::Compressor);
+    let knob = window.on_card("Threshold") - vec2(0.0, 35.0);
     window.show(Page::Motion);
     let buttons: Vec<Rect> = window
         .texts()
@@ -2397,29 +2307,29 @@ fn connecting_a_source_takes_clicks_and_drags_on_knobs() {
     assert_eq!(window.editor.page, Page::Chain);
     assert_eq!(window.editor.notes.connecting.get(), Some(Source::Lfo1));
     let params = window.editor.params.clone();
-    let set = params.layers[0].crusher.bits.value();
-    let link = Link::First(Stage::Crusher);
+    let set = params.layers[0].compressor.threshold.value();
+    let link = Link::First(Stage::Compressor);
     let pull = |window: &Window, id: &str| moves(window, &link, id).pull(Source::Lfo1);
 
     window.click(knob);
-    assert_eq!(pull(&window, "cr_bt"), Some(0.5));
+    assert_eq!(pull(&window, "cp_th"), Some(0.5));
     window.drag(knob, knob + vec2(0.0, 30.0));
-    let less = pull(&window, "cr_bt").unwrap();
+    let less = pull(&window, "cp_th").unwrap();
     assert!(less < 0.5, "dragged down to {less}");
     window.click(knob);
-    assert_eq!(pull(&window, "cr_bt"), None);
-    let on = params.layers[0].crusher.on.value();
-    let name = window.on_card("Crusher");
+    assert_eq!(pull(&window, "cp_th"), None);
+    let on = params.layers[0].compressor.on.value();
+    let name = window.on_card("Compressor");
     window.click(name);
-    assert_eq!(pull(&window, "cr_on"), Some(0.5));
-    assert_eq!(params.layers[0].crusher.on.value(), on, "the switch itself stays");
-    assert_eq!(params.layers[0].crusher.bits.value(), set, "the knob itself stays");
+    assert_eq!(pull(&window, "cp_on"), Some(0.5));
+    assert_eq!(params.layers[0].compressor.on.value(), on, "the switch itself stays");
+    assert_eq!(params.layers[0].compressor.threshold.value(), set, "the knob itself stays");
 
     let done = window.centre_of("Done");
     window.click(done);
     assert_eq!(window.editor.notes.connecting.get(), None);
     window.click(name);
-    assert_ne!(params.layers[0].crusher.on.value(), on);
+    assert_ne!(params.layers[0].compressor.on.value(), on);
 }
 
 #[test]

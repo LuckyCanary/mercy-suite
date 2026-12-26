@@ -1,6 +1,6 @@
 MERCY SUITE - a full effects chain in one plugin
 Gate, EQ, compressor, wah, drive (overdrive, distortion, fuzz),
-bitcrusher, amp and cabinet, pitch shifter and harmonizer, swell, vocoder,
+amp and cabinet, pitch shifter and harmonizer, swell, vocoder,
 chorus, flanger, phaser, rotary speaker, tremolo/auto-pan, delay, reverb, stereo width and
 limiter, with input and output trim.
 Needs 64-bit Windows and a DAW that loads VST3 plugins, such as Reaper.
@@ -18,14 +18,6 @@ If it refuses to load, right-click the downloaded zip > Properties > Unblock,
 then unzip and copy again.
 
 USE
-- On a new track the plugin opens with three steps: set the gain by playing, tune,
-  and click a sound. It remembers your gain from the last track. "Skip" goes
-  straight to the chain, and "Never show this" does so on every new track.
-- The strip below the layers leads to the core settings from anywhere: Gain, Gate, EQ,
-  Comp, Drive, Amp, Cab, Mod, Delay, Reverb, Limiter and Tracks. A light there switches
-  the effect without leaving the page. A plus means the effect isn't in the chain yet,
-  and a click adds it where it usually goes. Click again to go on to the next one of the
-  same kind. Tracks shows the levels of all tracks, as Mercy Mix does.
 - The line at the bottom explains whatever the mouse rests on.
 - The Chain tab shows the effects in use, in the order the sound runs through
   them. Click one in the list on the left to add it behind the selected one,
@@ -43,7 +35,7 @@ USE
   click Lock before you record, so that a take doesn't change halfway.
 - A light on a tab means something on it is in use. Delay and Reverb start
   switched on.
-- Click "Help" at the top for tutorials, a manual to search, and "Explain a
+- Click "Help" at the top for a manual to search, and "Explain a
   control", which tells you about anything you click. Nothing in it interrupts
   the sound.
 - Click "Tuner" at the top to open the tuner, and again to stop it. It knows the strings
@@ -92,7 +84,7 @@ USE
 - Split and Return: a Split sends the sound two ways. One goes on along the
   chain, the other down a path of its own: double-click the Split, or click
   "Other path", to put effects there. A Return further along adds both up
-  again; without one that happens at the end of the layer. For more paths,
+  again; without one that happens at the end of the chain. For more paths,
   add more Splits. A Return brings back every path before it, or with "Last
   only" just the latest, so that others can go on to a later Return. Cables
   below the tiles show each path with its effects, which work like tiles;
@@ -136,9 +128,6 @@ USE
   chords too, but delays the sound by 85 ms, which the DAW makes up for;
   "Fast" beside it brings that down to 21 ms for playing live. Leave both
   off for single notes and bass lines, which then play at once.
-- Sequencer: steps a held note through a pattern in time
-  with the song, such as an arpeggio, octaves or a trill. Rate is the
-  length of each step, Glide slides between them. Single notes only.
 - Modulation: chorus, flanger, phaser and rotary speaker in one; add it
   again to use two at once. Vintage chorus is dark and warm, Ensemble wide
   like old string machines. Tape flanger sweeps right through zero, like
@@ -149,10 +138,6 @@ USE
   (chorale) and fast (tremolo), Brake stops both, and Ramp sets how long
   that takes. Drive makes its amplifier growl, and Distance and Spread
   move the microphones.
-- Glitch: while Hold is on, Stutter repeats the last Slice
-  (in time with the song), Reverse plays it backwards, and Tape stop winds
-  the sound down to a halt over Stop time, spinning back up when you let
-  go. Map Hold to a footswitch or automate it.
 - Swell: fades every note in, like rolling up a volume pedal after each
   pick, and shuts out noise between notes. Attack is how long the fade
   takes. Raise Threshold if string or pick noise still gets through or
@@ -171,10 +156,6 @@ USE
   feedback at Harmonic (octave, octave + fifth, two octaves) over Bloom
   time. Freeze captures what you are playing and holds it as a pad while
   you play over it; map it to a footswitch in your DAW for live use.
-- Ring Mod: Ring multiplies the guitar by a tone at
-  Frequency for bell and robot sounds; Shift up/down moves every frequency
-  by that many hertz. A shift of a few hertz half mixed in gives an
-  endlessly rising (or falling) phaser.
 - Amp: a tube amp's preamp, tone knobs and power stage, before
   the Cabinet; use the two together. Type picks Clean, Crunch, High gain or
   Bass. Gain drives the preamp, Master the power stage, which gives way
@@ -196,14 +177,6 @@ USE
   two loaded, Blend mixes them, Level 2 sets the second against the first
   and Align 2 shifts it in time. Projects and presets remember where the
   files are, so keep them there; a missing one shows in orange.
-- Synth Voice: an oscillator that plays the note you play, as loud as you
-  play it. Single notes only; chords leave it silent. Wave picks the tone
-  (saw for strings and brass, square for clarinet, pulse for reeds, sine
-  for flute), Octave shifts it, Sub adds a square an octave below, Detune
-  thickens it, Glide slides between notes, Vibrato comes in after each
-  note settles, Breath adds bow or breath noise, and Attack/Release shape
-  each note. Body lets it resonate like a violin, and Dynamics makes it
-  brighter when you play harder. A compressor in front makes it sustain.
 - Vocoder: makes the guitar talk with a voice sent to the plugin's
   sidechain. In Reaper: set the guitar track to 4 channels (Route button),
   then add a send from the voice track to the guitar track's channels 3/4.
@@ -219,28 +192,35 @@ USE
 - Output Trim above 0 dB can push the sound past the limiter's ceiling.
 - If the knobs seem stuck, the plugin is bypassed in the DAW: Reaper stops
   running a bypassed plugin.
-- Tuning presets (Half Step Down to A Standard, under Bass & Tunings) shift
+- The Pitch effect's Tune Down presets (1 to 7 semitones) shift
   the whole guitar down, chords included. They delay the sound by 85 ms,
   which Reaper makes up for on playback but which you feel when
   monitoring live. A single string can't be retuned in software, so for
-  drop tunings tune your low E to D yourself, then use Whole Step Down for
-  drop C, Drop B (from Drop D), or B Standard for drop A.
-- "Presets" at the top opens every sound: search, or pick a bank on the
-  left. Point at one to read what it is for, and click it to load it into
-  the layer you have selected. The arrows
+  drop tunings tune your low E to D yourself, then use Tune Down 2 from the
+  Pitch presets for drop C, 3 for drop B, or 5 for drop A.
+- "Presets" at the top opens every sound: search, or pick a group on the
+  left. Point at one to read what it is for, and click it to load it. The arrows
   beside the name go through the sounds listed. A * means you have changed
   something since.
-- A layer you switch off lets its echoes and reverb ring out while the next
-  one plays. M silences it at once.
 - "Catch" at the bottom saves the last two minutes you played, even though
   nothing was recording. It is always listening and leaves out long pauses. You get
   your guitar without effects and a second file with them, with the project's tempo in
   their names, in Music\Mercy Suite\Jams. "Rec" at the top has a button for the plain
   guitar only, and the last jam with its tab and files. Then it starts over, so nothing is saved twice. For a
   pedal, right-click it.
-  For a minute "Tab" then writes the single notes of the jam as tab, for the tuning
-  you chose in the tuner. "Show file" opens the folder, to drag the jam into Reaper or
-  the tab into Guitar Pro. Its rhythm only fits if you played to the project's tempo.
+  For a minute "Make tab" then shows the jam as tab, and "Show
+  file" opens the folder. Its rhythm only fits if you played to the project's tempo.
+- "Tab" at the top records a riff as tab. Choose your tuning, click Record, wait for
+  four clicks and play to them, notes or chords, then click Stop. The tab shows up on the
+  page, and "Open in Guitar Pro" takes it there. If your DAW plays, its song leads
+  instead of the clicks. Set zero on the Timing page makes the rhythm more exact.
+  Red notes are doubtful: "Next of ... doubtful" goes through them. Click a note and type its fret
+  (or turn the wheel on it), use the arrow keys for another note or string, Delete to
+  remove it, or click an empty place on a string to add one. "Hear it" plays the recording
+  from the chosen note, and so does a click above the strings from there.
+- "Keep as test clip" on that page cuts the recording at pauses and saves the clips you
+  want, without effects and each with its tab, in Music\Mercy Suite\Test Clips. They show how
+  well notes are found, so the tab should be what you played, mistakes included.
 - After you record a take in your DAW, the line at the bottom tells you if something was
   wrong with it, and when: the input clipped, was too quiet or noisy, or a
   string slipped out of tune. It says nothing when all is well. Click it to hide it.
@@ -265,13 +245,10 @@ USE
 - To stack sounds, click the + beside one: it brings its own effects and
   leaves the others you already have alone.
 - The small arrow on each effect's title has presets for that effect only,
-  such as Light, Medium and Heavy, so you can build a sound one effect at a
-  time. The list stays open while you try them.
+  sorted by what they are for, so you can build a sound one effect at a time. The list stays open while you try them.
 - To save your own, type a name at the top right of the Presets page, or at
   the bottom of an effect's list. They are kept in %APPDATA%\Mercy Suite\Presets
   and appear in every project.
-- The sounds in Instruments and Synths play single notes
-  through the synth voice.
 
 MERCY NOTES
 The same file holds a second plugin, "Mercy Notes", which fixes single notes of
@@ -293,20 +270,20 @@ a recorded part: vocals, leads or bass, one note at a time, no chords.
   keep those files. If you move or cut the recording in the song, record the
   take again: it stays where it was.
 
-MERCY MIX
-A third plugin in the same file, for the levels between tracks.
-1. Put "Mercy Mix" last on every track without Mercy Suite, such as the
-   drums, and one on the master. Tracks with Mercy Suite are in the list already.
-2. Open any of them: it shows all tracks. Check their roles, which come from
-   the names of the tracks.
-3. Play the song through its loud parts, then click "Balance". It sets every
-   level by role and leaves about 6 dB of headroom. Fine-tune by dragging the
-   levels, and "Undo balance" goes back and forth.
-- The line at the bottom says which track takes the most room, or which two
-  share the lows.
-- Leave Reaper's faders at 0 dB at first, as it doesn't see them.
-- Tracks missing? Reaper may run plugins in separate processes: right-click the
-  plugin in the FX browser > Run as > Same process as REAPER.
+IN REAPER
+Buttons in Reaper's toolbar do what Reaper itself is better at:
+- Drum Beats puts beats and song sections on a drum track.
+- Jam sets up a project with drums, bass and guitar, ready to record.
+- Sound loads any sound onto the selected track, and adds some of Reaper's own
+  effects set up for guitar: bit crusher, glitch, ring modulator, synthesizer
+  and arpeggio. Choose one again to take it off.
+- Balance sets the faders by role and loudness.
+- Tab turns the selected recordings into tab, chords too, and opens it in the
+  program you have for MusicXML files, such as Guitar Pro. Any sound file you
+  drag into the project works; a guitar by itself works best. Choose your
+  tuning in its menu first. Play to the project's tempo, or switch on "Not
+  played in time" for something recorded without a click. "Add as MIDI" puts
+  the notes under the track instead. The tabs are in Music\Mercy Suite\Tabs.
 
 UNINSTALL
 Delete the "Mercy Suite.vst3" folder again.

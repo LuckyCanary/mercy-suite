@@ -10,19 +10,16 @@ mod files;
 mod guide;
 mod help;
 mod keys;
-mod lessons;
 mod level;
 mod looper;
 mod manual;
 mod meters;
-pub mod mix;
 mod modulation;
-mod ranges;
-mod shortcuts;
 mod spectrum;
 mod squeeze;
-mod start;
 mod steps;
+mod tab_page;
+mod tab_sheet;
 pub mod takes;
 #[cfg(test)]
 mod tests;
@@ -40,44 +37,37 @@ use std::sync::atomic::Ordering;
 use egui::{self, Align2, Color32, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use nice_plug::context::gui::GuiContext;
 use nice_plug::editor::dpi::LogicalSize;
-use nice_plug::prelude::TrackInfo;
 use nice_plug_egui::{
     EguiEditor, EguiEditorState, EguiNiceSettings, Frame, NiceEguiApp, RepaintNotifier, baseview,
     create_egui_editor,
 };
 
 use crate::cost;
+use crate::dsp::Stage;
 use crate::dsp::catch::News;
 use crate::dsp::modulation::Source;
 use crate::dsp::triggers::OnLayer;
-use crate::dsp::{LAYERS, Stage};
 use crate::library::{self, Library, Sound};
-use crate::mix::Tracks;
 use crate::modulation::source_name;
 use crate::params::{EightfoldParams, LayerParams, Link};
 use crate::pedal::Press;
 use crate::takes::jam::Meter;
 use browser::{Browser, EffectMenus, Request};
 use cards::{CARD_HEIGHT, Card};
-use chain::{Chain, color_of};
+use chain::Chain;
 use compare::Compare;
-use controls::{Control, Hand, Kind, Notes, Origin, Panel, arrow, cut_text, text_button};
+use controls::{Hand, Kind, Notes, Panel, arrow, cut_text, text_button};
 use files::Picker;
 use guide::Guide;
 use meters::Bars;
 pub use meters::Meters;
-use mix::MixTable;
-use start::Wish;
+use tab_page::TabPage;
 use timing::TimingPage;
 use tuner::{Needle, TunerPage};
 
 const MARGIN: f32 = 12.0;
 const GAP: f32 = 10.0;
 const HEADER_HEIGHT: f32 = 40.0;
-/// The strip with every layer's place in the mix, below the header.
-const LAYERS_HEIGHT: f32 = 34.0;
-/// With the shortcuts below it.
-const STRIPS_HEIGHT: f32 = LAYERS_HEIGHT + GAP / 2.0 + shortcuts::HEIGHT;
 /// Explains what the pointer rests on, below the page.
 const FOOTER_HEIGHT: f32 = 24.0;
 const ROW_WIDTH: f32 = 1120.0;
@@ -92,7 +82,7 @@ const TAB_SPACE: f32 = 16.0;
 
 pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(
     2.0 * MARGIN + ROW_WIDTH,
-    MARGIN + HEADER_HEIGHT + STRIPS_HEIGHT + GAP + PAGE_HEIGHT + GAP + FOOTER_HEIGHT,
+    MARGIN + HEADER_HEIGHT + GAP + PAGE_HEIGHT + GAP + FOOTER_HEIGHT,
 );
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -108,8 +98,6 @@ enum Page {
 #[derive(Clone, Copy)]
 enum Item {
     Trim,
-    /// The frequencies each layer hears.
-    Ranges,
     Limiter,
     AutoLevel,
     /// The first or second LFO.
@@ -129,7 +117,7 @@ impl Item {
             Item::Envelope => Some(Source::Envelope),
             Item::Note => Some(Source::Note),
             Item::Trigger(index) => Some(Source::ALL[Source::Trigger1 as usize + index]),
-            Item::Trim | Item::Ranges | Item::Limiter | Item::AutoLevel | Item::Macros => None,
+            Item::Trim | Item::Limiter | Item::AutoLevel | Item::Macros => None,
         }
     }
 }
@@ -156,9 +144,9 @@ impl Page {
 
     fn hint(self) -> &'static str {
         match self {
-            Page::Chain => "The effects of the layer, in the order they play.",
+            Page::Chain => "The effects, in the order they play.",
             Page::Levels => {
-                "Sets the gain for your guitar, what each layer hears of it, and the limiter at the end."
+                "Sets the gain for your guitar, how loud the sound is, and the limiter at the end."
             }
             Page::Motion => "What moves knobs for you: waves, your playing and macros.",
             Page::Triggers => "Switch effects by how and what you play.",
@@ -167,11 +155,11 @@ impl Page {
 
     /// The page's cards, row by row.
     fn rows(self) -> &'static [&'static [Item]] {
-        use Item::{AutoLevel, Envelope, Lfo, Limiter, Macros, Note, Ranges, Trigger, Trim};
+        use Item::{AutoLevel, Envelope, Lfo, Limiter, Macros, Note, Trigger, Trim};
         match self {
             // It has tiles of its own.
             Page::Chain => &[],
-            Page::Levels => &[&[Trim], &[Ranges], &[AutoLevel, Limiter]],
+            Page::Levels => &[&[Trim], &[AutoLevel, Limiter]],
             // What they move goes below them.
             Page::Motion => &[&[Lfo(0), Lfo(1), Envelope, Note], &[Macros]],
             Page::Triggers => &[&[Trigger(0)], &[Trigger(1)], &[Trigger(2)]],
@@ -185,20 +173,18 @@ enum Group {
     Dynamics,
     Drive,
     Modulation,
-    Rhythm,
     Space,
-    Synth,
+    Character,
     Routing,
 }
 
 impl Group {
-    const ALL: [Group; 7] = [
+    const ALL: [Group; 6] = [
         Group::Dynamics,
         Group::Drive,
         Group::Modulation,
-        Group::Rhythm,
         Group::Space,
-        Group::Synth,
+        Group::Character,
         Group::Routing,
     ];
 
@@ -207,9 +193,8 @@ impl Group {
             Group::Dynamics => "Dynamics",
             Group::Drive => "Drive",
             Group::Modulation => "Modulation",
-            Group::Rhythm => "Rhythm",
             Group::Space => "Space",
-            Group::Synth => "Synth",
+            Group::Character => "Character",
             Group::Routing => "Routing",
         }
     }
@@ -219,9 +204,8 @@ impl Group {
             Group::Dynamics => Color32::from_rgb(0x4f, 0xc8, 0xcc),
             Group::Drive => Color32::from_rgb(0xf5, 0x9e, 0x4c),
             Group::Modulation => Color32::from_rgb(0xb0, 0x8c, 0xf5),
-            Group::Rhythm => Color32::from_rgb(0xec, 0xcb, 0x55),
             Group::Space => Color32::from_rgb(0x69, 0xa8, 0xf8),
-            Group::Synth => Color32::from_rgb(0x73, 0xd1, 0x7e),
+            Group::Character => Color32::from_rgb(0x73, 0xd1, 0x7e),
             Group::Routing => Color32::from_rgb(0xf0, 0x84, 0x9c),
         }
     }
@@ -230,11 +214,10 @@ impl Group {
         use Stage::*;
         match self {
             Group::Dynamics => &[Gate, Eq, Compressor, Sustainer],
-            Group::Drive => &[Drive, Amp, Crusher, Cabinet],
-            Group::Modulation => &[Wah, RingMod, Modulator, Tremolo],
-            Group::Rhythm => &[Sequencer, Glitch],
+            Group::Drive => &[Drive, Amp, Cabinet],
+            Group::Modulation => &[Wah, Modulator, Tremolo],
             Group::Space => &[Delay, Reverb, Width],
-            Group::Synth => &[Acoustic, Pitch, Autotune, Swell, SynthVoice, Vocoder],
+            Group::Character => &[Acoustic, Pitch, Autotune, Swell, Vocoder],
             Group::Routing => &[Split, Return],
         }
     }
@@ -247,13 +230,10 @@ pub struct EightfoldEditor {
     needle: Needle,
     tuner: TunerPage,
     timing: TimingPage,
-    start: start::StartPage,
+    tab: TabPage,
     loop_saver: looper::Saver,
     /// Whether the looper is in place of a page.
     loops: bool,
-    /// Whether the mix between tracks is.
-    shows_tracks: bool,
-    tracks: MixTable,
     page: Page,
     chain: Chain,
     notes: Notes,
@@ -278,7 +258,6 @@ pub fn create(
     state: Arc<EguiEditorState>,
     repaint: RepaintNotifier,
 ) -> Option<EguiEditor<EightfoldEditor>> {
-    let track = params.track.clone();
     let editor = EightfoldEditor {
         params,
         meters,
@@ -286,11 +265,9 @@ pub fn create(
         needle: Needle::default(),
         tuner: TunerPage::default(),
         timing: TimingPage::default(),
-        start: start::StartPage::default(),
+        tab: TabPage::default(),
         loop_saver: looper::Saver::default(),
         loops: false,
-        shows_tracks: false,
-        tracks: MixTable::new(track, Tracks::shared()),
         page: Page::default(),
         chain: Chain::default(),
         notes: Notes::default(),
@@ -323,7 +300,7 @@ impl NiceEguiApp for EightfoldEditor {
         self.guide.load();
         self.tuner.load();
         self.timing.load();
-        self.start.load();
+        self.tab.load();
         self.browser.load();
         Ok(())
     }
@@ -340,15 +317,12 @@ impl NiceEguiApp for EightfoldEditor {
         }
     }
 
-    fn track_info_changed(&mut self, info: TrackInfo) {
-        self.params.track.tell_name(info.name());
-    }
-
     fn editor_closed(&mut self) {
         self.meters.listen(false);
         self.meters.watch(None);
         self.meters.compare(None);
         self.meters.silence(false);
+        self.meters.tab.hush();
         self.host = None;
     }
 }
@@ -382,8 +356,12 @@ impl EightfoldEditor {
         // The browser and the guide cover the page, and a note is hard to miss while they do.
         self.tuner.is_open &= !self.browser.is_open && !self.guide.is_open;
         self.loops &= !self.browser.is_open && !self.guide.is_open && !self.tuner.is_open;
-        self.shows_tracks &= !self.browser.is_open && !self.guide.is_open;
-        self.shows_tracks &= !self.tuner.is_open && !self.loops;
+        self.tab.is_open &= !self.browser.is_open && !self.guide.is_open;
+        self.tab.is_open &= !self.tuner.is_open && !self.loops;
+        if !self.tab.is_open {
+            self.meters.tab.hush();
+        }
+        self.meters.timing.delay_ms.store(self.timing.delay_ms.unwrap_or(0.0), Ordering::Relaxed);
         self.meters.silence(self.tuner.is_muting());
         let is_timing = self.tuner.is_open && self.tuner.shows_timing;
         self.meters.timing.want(is_timing);
@@ -416,13 +394,10 @@ impl EightfoldEditor {
         ui.painter().rect_filled(window, 0.0, theme::BACKGROUND);
         self.draw_header(ui, host, window.min + Vec2::splat(MARGIN));
 
-        let strip = window.min + vec2(MARGIN, MARGIN + HEADER_HEIGHT);
-        self.draw_layers(ui, host, strip);
-
-        let top_left = strip + vec2(0.0, STRIPS_HEIGHT + GAP);
+        let top_left = window.min + vec2(MARGIN, MARGIN + HEADER_HEIGHT + GAP);
         let request = if self.guide.is_open {
-            if let Some(wish) = manual::draw(ui, &mut self.guide, top_left) {
-                self.guide.grant(wish);
+            if manual::draw(ui, &mut self.guide, top_left) {
+                self.guide.explain_controls();
             }
             None
         } else if self.browser.is_open {
@@ -471,32 +446,22 @@ impl EightfoldEditor {
                 self.draw_catch(ui, host, catch);
             }
             None
-        } else if self.shows_tracks {
-            self.draw_tracks(ui, host, Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT)));
-            None
-        } else if self.is_starting() {
+        } else if self.tab.is_open {
             let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
-            let hand = Hand { host, params: &self.params, notes: &self.notes, for_copy: false };
-            let wish = self.start.draw(ui, hand, &self.meters, page);
-            self.grant(wish)
+            let tuning = self.tuner.instrument();
+            let wish = self.tab.draw(ui, &self.notes, &self.meters, tuning, page);
+            if let Some(tab_page::Wish::Tuning(index)) = wish {
+                self.tuner.choose_instrument(index);
+            }
+            None
         } else {
             self.draw_page(ui, host, top_left)
         };
-        let is_starting = self.is_starting();
-        let hand = Hand { host, params: &self.params, notes: &self.notes, for_copy: false };
-        self.start.follow_gain(ui, hand, is_starting);
-        if self.notes.edited.get() && !is_starting && !covered {
-            self.params.is_new.store(false, Ordering::Relaxed);
-        }
         if let Some(hint) = self.guide.hint() {
             self.notes.hint.set(hint);
         }
-        self.draw_shortcuts(ui, host, strip + vec2(0.0, LAYERS_HEIGHT + GAP / 2.0));
         self.draw_footer(ui, host, top_left + vec2(0.0, PAGE_HEIGHT + GAP / 2.0));
-        // It looks at the whole window, and may turn to another page.
-        let mut guide = std::mem::take(&mut self.guide);
-        guide.draw(self, ui);
-        self.guide = guide;
+        self.guide.draw(&self.notes, ui);
         self.handle(request, host);
         self.meters.compare(self.compare.playing(self.layer));
     }
@@ -504,32 +469,7 @@ impl EightfoldEditor {
     /// Whether something shows in place of the page.
     fn is_covered(&self) -> bool {
         let is_open = self.browser.is_open || self.guide.is_open || self.tuner.is_open;
-        is_open || self.loops || self.shows_tracks
-    }
-
-    /// Whether the first page shows in place of the chain.
-    fn is_starting(&self) -> bool {
-        self.start.is_wanted
-            && self.page == Page::Chain
-            && self.params.is_new.load(Ordering::Relaxed)
-    }
-
-    fn grant(&mut self, wish: Option<Wish>) -> Option<Request> {
-        match wish? {
-            Wish::Tune => {
-                if !self.meters.is_tuning() {
-                    self.meters.toggle_tuner();
-                }
-                self.tuner.show(true);
-                return None;
-            }
-            Wish::Never => self.start.never_again(),
-            Wish::Skip | Wish::Sound(_) => {}
-        }
-        self.meters.listen(false);
-        self.params.is_new.store(false, Ordering::Relaxed);
-        let Some(Wish::Sound(name)) = wish else { return None };
-        self.library.find(name).map(Request::Load)
+        is_open || self.loops || self.tab.is_open
     }
 
     /// Shows a page in place of anything else.
@@ -538,7 +478,7 @@ impl EightfoldEditor {
         self.browser.is_open = false;
         self.tuner.is_open = false;
         self.loops = false;
-        self.shows_tracks = false;
+        self.tab.is_open = false;
         self.picker.close();
         self.chain.leave_subchain(self.layer);
     }
@@ -603,9 +543,6 @@ impl EightfoldEditor {
                 if matches!(item, Item::AutoLevel) {
                     level::draw_found(ui, card.aside(rect), &params.auto_level);
                 }
-                if matches!(item, Item::Ranges) {
-                    ranges::draw(ui, card.aside(rect), params);
-                }
                 if let Item::Trigger(index) = item {
                     let trigger = self.shown().triggers.all()[*index];
                     let sight = self.meters.trigger(*index);
@@ -649,7 +586,6 @@ impl EightfoldEditor {
                     Item::AutoLevel => {
                         ("Auto level", &help::AUTO_LEVEL, faces::auto_level(&params.auto_level))
                     }
-                    Item::Ranges => ("Layer ranges", &help::RANGES, faces::ranges(params)),
                     _ => ("Trim", &help::TRIM, faces::trim(params)),
                 };
                 Card {
@@ -739,14 +675,17 @@ impl EightfoldEditor {
         std::thread::spawn(move || control.ask());
     }
 
-    fn write_tab(&self, jam: &std::path::Path, meter: Option<Meter>) {
-        let (control, jam) = (self.params.catch.clone(), jam.to_owned());
-        let strings = self.tuner.strings();
-        std::thread::spawn(move || control.write_tab(&jam, meter, strings));
+    /// Makes the tab of a jam, on the page for tabs.
+    fn write_tab(&mut self, jam: &std::path::Path, meter: Option<Meter>) {
+        self.go_to(self.page);
+        self.guide.is_open = false;
+        self.tab.is_open = true;
+        let (meters, jam) = (self.meters.clone(), jam.to_owned());
+        std::thread::spawn(move || meters.tab.open_jam(&jam, meter));
     }
 
     /// Saves what was just played, with all there is to choose about it in sight.
-    fn draw_catch(&self, ui: &Ui, host: &GuiContext, rect: Rect) {
+    fn draw_catch(&mut self, ui: &Ui, host: &GuiContext, rect: Rect) {
         let control = &self.params.catch;
         let painter = ui.painter();
         painter.rect_filled(rect, theme::CORNER, theme::CARD);
@@ -798,9 +737,10 @@ impl EightfoldEditor {
         cut_text(ui, pos2(left + x, rect.top() + 13.0), room, &title, theme::TEXT_WEAK);
         if let (Some(file), Some(jam)) = (file, &last) {
             let response =
-                text_button(ui, place(x, 120.0), egui::Id::unique("jam tab"), "Write tab");
-            let hint = "Writes its single notes as tab for the tuning chosen in the tuner.";
-            self.notes.point(&response, Kind::Button, "Write tab", hint);
+                text_button(ui, place(x, 120.0), egui::Id::unique("jam tab"), "Make tab");
+            let hint =
+                "Shows its single notes as tab. The rhythm only fits if you played to the tempo.";
+            self.notes.point(&response, Kind::Button, "Make tab", hint);
             if response.clicked() {
                 self.write_tab(file, jam.jam.flatten());
             }
@@ -820,7 +760,7 @@ impl EightfoldEditor {
     }
 
     /// Says what became of a catch, with buttons for what comes next.
-    fn draw_catch_news(&self, ui: &Ui, rect: Rect, news: News) {
+    fn draw_catch_news(&mut self, ui: &Ui, rect: Rect, news: News) {
         let mut right = rect.right();
         let mut button = |name: &'static str, hint: &'static str| {
             let place =
@@ -835,9 +775,10 @@ impl EightfoldEditor {
             if button("Show file", hint) {
                 crate::files::reveal(file);
             }
-            let hint = "Writes its single notes as tab for the tuning chosen in the tuner.";
+            let hint =
+                "Shows its single notes as tab. The rhythm only fits if you played to the tempo.";
             if let Some(meter) = news.jam
-                && button("Tab", hint)
+                && button("Make tab", hint)
             {
                 self.write_tab(file, meter);
             }
@@ -875,10 +816,7 @@ impl EightfoldEditor {
                 .find(|(other, _)| other == link)
                 .map_or(String::new(), |(_, name)| name)
         };
-        let heaviest = playing
-            .iter()
-            .take(2)
-            .map(|(layer, link, _)| format!("{} (layer {})", name(*layer, link), layer + 1));
+        let heaviest = playing.iter().take(2).map(|(layer, link, _)| name(*layer, link));
         let heaviest = heaviest.collect::<Vec<_>>().join(", ");
         let text =
             format!("Close to what this computer can do, so it may crackle. Heaviest: {heaviest}");
@@ -1008,76 +946,9 @@ impl EightfoldEditor {
     }
 
     /// Clicking a layer shows its effects on the pages below.
-    fn draw_layers(&mut self, ui: &Ui, host: &GuiContext, top_left: egui::Pos2) {
-        let hand = Hand { host, params: &self.params, notes: &self.notes, for_copy: false };
-        let width = (ROW_WIDTH - (LAYERS - 1) as f32 * GAP) / LAYERS as f32;
-        self.notes.mark(Rect::from_min_size(top_left, vec2(ROW_WIDTH, LAYERS_HEIGHT)), "Layers");
-        for (index, layer) in self.params.layers.iter().enumerate() {
-            let left = top_left.x + index as f32 * (width + GAP);
-            let strip = Rect::from_min_size(pos2(left, top_left.y), vec2(width, LAYERS_HEIGHT));
-            let response = ui.interact(strip, egui::Id::unique(("layer", index)), Sense::click());
-            hand.explain(
-                &response,
-                "Layers are whole chains side by side. Click one to see its effects, its light to \
-                 hear it. The line below shows how loud it is.",
-            );
-            if response.clicked() {
-                self.layer = index;
-                self.picker.close();
-            }
-            let selected = self.layer == index;
-            let body = if selected { theme::RAISED } else { theme::CARD };
-            ui.painter().rect_filled(strip, theme::CORNER, body);
-            if selected {
-                let outline = Stroke::new(1.0, theme::ACCENT);
-                ui.painter().rect_stroke(strip, theme::CORNER, outline, StrokeKind::Inside);
-            }
-
-            let line = Rect::from_min_max(
-                pos2(strip.left() + 10.0, strip.bottom() - 4.0),
-                pos2(strip.right() - 10.0, strip.bottom() - 2.0),
-            );
-            self.bars.draw_layer(ui, line, index);
-
-            let mix = &layer.mix;
-            let on = mix.on.value();
-            let at = |from: f32, width: f32, height: f32| {
-                let top = strip.center().y - height / 2.0;
-                Rect::from_min_size(pos2(strip.left() + from, top), vec2(width, height))
-            };
-            let panel = Panel { ui, hand, color: theme::ACCENT, on };
-            let light = panel.light(at(6.0, 20.0, 24.0), (&mix.on).into(), None);
-            hand.explain(&light, "Switches the whole layer on or off.");
-            ui.painter().text(
-                pos2(strip.left() + 32.0, strip.center().y),
-                Align2::LEFT_CENTER,
-                format!("Layer {}", index + 1),
-                theme::heading(),
-                if selected || response.hovered() { theme::TEXT } else { theme::TEXT_WEAK },
-            );
-            let minimum = Origin::Minimum;
-            let mute = Control { label: "M", setting: (&mix.mute).into(), origin: minimum };
-            let solo = Control { label: "S", setting: (&mix.solo).into(), origin: minimum };
-            let level = Control { label: "Level", setting: (&mix.level).into(), origin: minimum };
-            let pan = Control { label: "Pan", setting: (&mix.pan).into(), origin: Origin::Centre };
-            panel.chip(at(98.0, 22.0, 20.0), mute, help::MUTE, None);
-            panel.chip(at(124.0, 22.0, 20.0), solo, help::SOLO, None);
-            panel.slider(level.setting.id(), at(156.0, 112.0, 22.0), level, help::LEVEL);
-            panel.slider(pan.setting.id(), at(274.0, 86.0, 22.0), pan, help::PAN);
-        }
-    }
-
     fn draw_header(&mut self, ui: &mut Ui, host: &GuiContext, top_left: egui::Pos2) {
         let header = Rect::from_min_size(top_left, vec2(ROW_WIDTH, HEADER_HEIGHT));
-        ui.painter().text(
-            header.left_center(),
-            Align2::LEFT_CENTER,
-            "Mercy Suite",
-            theme::title(),
-            theme::TEXT,
-        );
-
-        let mut left = header.left() + 118.0;
+        let mut left = header.left();
         for (index, page) in Page::ALL.into_iter().enumerate() {
             let name = page.name().to_owned();
             let name = ui.painter().layout_no_wrap(name, theme::heading(), theme::TEXT);
@@ -1092,7 +963,7 @@ impl EightfoldEditor {
                 self.guide.is_open = false;
                 self.tuner.is_open = false;
                 self.loops = false;
-                self.shows_tracks = false;
+                self.tab.is_open = false;
                 self.picker.close();
             }
             let covered = self.is_covered();
@@ -1116,13 +987,7 @@ impl EightfoldEditor {
             );
             // So that it can't be forgotten behind another tab.
             let in_use = match page {
-                Page::Levels => {
-                    let mut mixes = self.params.layers.iter().map(|layer| &layer.mix);
-                    let is_ranged = |mix: &crate::params::MixParams| {
-                        mix.on.value() && mix.range() != crate::dsp::Range::default()
-                    };
-                    self.params.limiter.on.value() || mixes.any(is_ranged)
-                }
+                Page::Levels => self.params.limiter.on.value(),
                 Page::Motion => !self.params.assignments(self.layer).is_empty(),
                 Page::Triggers => {
                     let mut own = self.params.assignments(self.layer).into_iter();
@@ -1139,7 +1004,7 @@ impl EightfoldEditor {
 
         let button = Rect::from_min_size(pos2(left + 6.0, header.top() + 8.0), vec2(48.0, 22.0));
         let response = guide::draw_button(ui, button, self.guide.is_open);
-        let hint = "Tutorials, a manual to search, and an explanation of anything you click.";
+        let hint = "A manual to search, and an explanation of anything you click.";
         self.notes.point(&response, Kind::Button, "Help", hint);
         if response.clicked() {
             self.guide.is_open = !self.guide.is_open;
@@ -1157,6 +1022,17 @@ impl EightfoldEditor {
             self.guide.is_open = false;
             self.tuner.is_open = false;
             self.picker.close();
+        }
+
+        let button = Rect::from_min_size(button.right_top() + vec2(6.0, 0.0), button.size());
+        let response = tab_page::draw_button(ui, button, self.tab.is_open);
+        let hint = "Records what you play and writes the tab for it, which Guitar Pro opens.";
+        self.notes.point(&response, Kind::Button, "Tab", hint);
+        if response.clicked() {
+            let is_open = !self.tab.is_open;
+            self.go_to(self.page);
+            self.guide.is_open = false;
+            self.tab.is_open = is_open;
         }
 
         let tuner = Rect::from_min_size(
@@ -1222,7 +1098,7 @@ impl EightfoldEditor {
         };
         let button = egui::Button::selectable(self.browser.is_open, label).truncate();
         let response = ui.put(place(614.0, 166.0), button.frame_when_inactive(true));
-        let hint = "The sound of this layer. Click to choose another or save your own.";
+        let hint = "The sound. Click to choose another or save your own.";
         self.notes.point(&response, Kind::Button, "Presets", hint);
         if response.clicked() {
             self.browser.is_open = !self.browser.is_open;

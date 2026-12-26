@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
@@ -17,21 +17,18 @@ use crate::dsp::report::ReportControl;
 use crate::dsp::resample::resample_loop;
 use crate::dsp::subchain::Amount;
 use crate::dsp::{
-    AcousticKind, AcousticSettings, AmpKind, AmpSettings, AutotuneSettings, Bell, BodyKind,
-    CabinetKind, CabinetSettings, Capture, ChorusKind, ChorusSettings, CompressorKind,
-    CompressorSettings, Convolver, CrusherSettings, Cut, Cycles, DelayKind, DelaySettings,
-    DriveKind, DriveSettings, EffectSettings, EqSettings, FlangerKind, FlangerSettings,
-    GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic,
-    LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS,
-    MOST_ALIGN_MS, Mic, MicKind, ModulatorSettings, OctaveSettings, Order, PhaserKind,
-    PhaserSettings, PitchKind, PitchSettings, Range, Restart, ReturnSettings, ReverbKind,
-    ReverbSettings, RingModSettings, RingMode, RotarySettings, RotarySpeed, STEPS, Scale,
-    SequencerSettings, Shifting, SplitSettings, Stage, Steps, SustainerSettings, SwellSettings,
-    SynthVoiceSettings, TremoloKind, TremoloSettings, VocoderSettings, Voice, WahKind, WahMover,
-    WahSettings, Wave, WidthKind, WidthSettings, convolver, on_heap,
+    AcousticKind, AcousticSettings, AmpKind, AmpSettings, AutotuneSettings, Bell, CabinetKind,
+    CabinetSettings, Capture, ChorusKind, ChorusSettings, CompressorKind, CompressorSettings,
+    Convolver, Cut, Cycles, DelayKind, DelaySettings, DriveKind, DriveSettings, EffectSettings,
+    EqSettings, FlangerKind, FlangerSettings, GateSettings, HIGHEST_CUT, HIGHEST_CUT_HZ, Handover,
+    Harmonic, LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT, LayerSettings, LimiterSettings,
+    MAX_DELAY_SECONDS, MOST_ALIGN_MS, Mic, MicKind, ModulatorSettings, OctaveSettings, Order,
+    PhaserKind, PhaserSettings, PitchKind, PitchSettings, Restart, ReturnSettings, ReverbKind,
+    ReverbSettings, RotarySettings, RotarySpeed, STEPS, Scale, Shifting, SplitSettings, Stage,
+    SustainerSettings, SwellSettings, TremoloKind, TremoloSettings, VocoderSettings, Voice,
+    WahKind, WahMover, WahSettings, WidthKind, WidthSettings, convolver, on_heap,
 };
 use crate::files::{self, FileSlot};
-use crate::mix::Track;
 use crate::modulation::{
     Assignment, KnobMoves, LfoLength, MacroParams, MovedEffect, SourceParams, Target, copy_number,
     read_assignments, write_assignments,
@@ -46,13 +43,9 @@ pub struct EightfoldParams {
     pub bypass: BoolParam,
     pub trim: TrimParams,
     pub auto_level: AutoLevelParams,
-    /// Its place in Mercy Mix.
-    pub track: Arc<Track>,
     pub catch: Arc<CatchControl>,
     /// What was wrong with the last take.
     pub report: ReportControl,
-    /// Whether nobody did anything with it yet. Projects from before this was kept aren't new.
-    pub is_new: AtomicBool,
     pub limiter: LimiterParams,
     pub looper: LooperParams,
     pub tempo: TempoParams,
@@ -236,7 +229,6 @@ type MovedParams = (Option<u32>, Arc<EffectParams>);
 /// core has time for if they are heavy, and light ones stay useful up to here. All of them take
 /// under 200 MB at 48 kHz, even if every one is the effect that needs the most.
 const MOST_IN_LAYER: usize = 32;
-const MOST_COPIES: usize = 64;
 /// The most captures loaded at once. Half of these keep a core busy.
 const MOST_CAPTURES: usize = 8;
 
@@ -284,12 +276,8 @@ impl Copies {
     /// The copies of a layer without those beyond the limits. Saved projects and sounds may have
     /// more, which stay in the chain, silent, so that nothing gets lost.
     fn playing(&self, layer: usize) -> Vec<CopyParams> {
-        let count =
-            |copies: &Vec<CopyParams>, room: usize| copies.len().min(MOST_IN_LAYER).min(room);
-        let room = self.layers[..layer]
-            .iter()
-            .fold(MOST_COPIES, |room, copies| room - count(copies, room));
-        let mut playing = self.layers[layer][..count(&self.layers[layer], room)].to_vec();
+        let mut playing =
+            self.layers[layer].iter().take(MOST_IN_LAYER).cloned().collect::<Vec<_>>();
         // Nothing goes into the subchain of one that doesn't play.
         let there: Vec<Link> = playing.iter().map(|copy| Link::Copy(copy.knobs.clone())).collect();
         playing.retain(|copy| {
@@ -485,7 +473,6 @@ impl EightfoldParams {
     pub fn has_room(&self, layer: usize, more: usize) -> bool {
         let all = self.all_copies();
         all.layers[layer].len() + more <= MOST_IN_LAYER
-            && all.layers.iter().map(Vec::len).sum::<usize>() + more <= MOST_COPIES
     }
 
     /// What is in the subchain of an effect.
@@ -868,8 +855,6 @@ fn files_key(layer: usize) -> String {
 
 /// Where the file of the loop is.
 const AUTO_LEVEL_KEY: &str = "auto_level";
-const TRACK_KEY: &str = "track";
-const NEW_KEY: &str = "new";
 const LOOP_KEY: &str = "loop_file";
 pub const LOOP_FILE: &str = "lp_f1";
 
@@ -879,16 +864,16 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 92] = [
-    "la_d", "lb_d", "ps_qk", "cb_mt", "cb_di", "cb_m2", "cb_p2", "am_br", "tr_s", "sq_s", "sq_n",
-    "cp_ky", "cp_hf", "tr_st", "ly_lo", "ly_hi", "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl",
-    "vc_fm", "ps_p1", "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy",
-    "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr",
-    "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2",
-    "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr",
-    "dr_lo", "dr_qb", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps",
-    "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd",
-    "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
+const LATER: [&str; 83] = [
+    "la_d", "lb_d", "ps_qk", "cb_mt", "cb_di", "cb_m2", "cb_p2", "am_br", "tr_s", "cp_ky", "cp_hf",
+    "tr_st", "vc_fb", "vc_cl", "vc_fm", "ps_p1", "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am",
+    "cp_ar", "ch_ty", "ch_sy", "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs",
+    "ch_bk", "ch_rp", "ch_dr", "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn",
+    "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy",
+    "wh_dv", "wh_wv", "wh_dr", "dr_lo", "dr_qb", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re",
+    "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2",
+    "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_",
+    "ac_",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -961,8 +946,6 @@ unsafe impl Params for EightfoldParams {
             .chain([
                 (LOOP_KEY.to_owned(), files::write([&*self.looper.file])),
                 (AUTO_LEVEL_KEY.to_owned(), self.auto_level.save()),
-                (TRACK_KEY.to_owned(), self.track.save()),
-                (NEW_KEY.to_owned(), self.is_new.load(Ordering::Relaxed).to_string()),
             ])
             .collect()
     }
@@ -993,9 +976,6 @@ unsafe impl Params for EightfoldParams {
         }
         all.publish(&self.layers);
         drop(all);
-        let is_new = saved.get(NEW_KEY).is_some_and(|new| new == "true");
-        self.is_new.store(is_new, Ordering::Relaxed);
-        self.track.restore(saved.get(TRACK_KEY).map_or("", String::as_str));
         self.auto_level.restore(saved.get(AUTO_LEVEL_KEY).map_or("", String::as_str));
         self.looper.forget_cleared();
         // The host's undo comes through here too. It must not take away a loop that is there, which
@@ -1026,30 +1006,20 @@ pub struct LayerParams {
     pub wah: WahParams,
     #[nested(group = "Drive")]
     pub drive: DriveParams,
-    #[nested(group = "Crusher")]
-    pub crusher: CrusherParams,
     #[nested(group = "Amp")]
     pub amp: AmpParams,
     #[nested(group = "Cabinet")]
     pub cabinet: CabinetParams,
     #[nested(group = "Pitch")]
     pub pitch: PitchParams,
-    #[nested(group = "Sequencer")]
-    pub sequencer: SequencerParams,
-    #[nested(group = "Synth Voice")]
-    pub synth_voice: SynthVoiceParams,
     #[nested(group = "Swell")]
     pub swell: SwellParams,
     #[nested(group = "Vocoder")]
     pub vocoder: VocoderParams,
-    #[nested(group = "Ring Mod")]
-    pub ring_mod: RingModParams,
     #[nested(group = "Modulation")]
     pub modulator: ModulatorParams,
     #[nested(group = "Tremolo")]
     pub tremolo: TremoloParams,
-    #[nested(group = "Glitch")]
-    pub glitch: GlitchParams,
     #[nested(group = "Delay")]
     pub delay: DelayParams,
     #[nested(group = "Reverb")]
@@ -1078,27 +1048,9 @@ pub struct LayerParams {
 /// How a layer sits beside the others.
 #[derive(Params)]
 pub struct MixParams {
-    #[id = "ly_on"]
-    pub on: BoolParam,
+    /// How loud the sound is, which evens it out with the others.
     #[id = "ly_lv"]
     pub level: FloatParam,
-    #[id = "ly_pn"]
-    pub pan: FloatParam,
-    #[id = "ly_mt"]
-    pub mute: BoolParam,
-    #[id = "ly_so"]
-    pub solo: BoolParam,
-    #[id = "ly_lo"]
-    pub lowest: FloatParam,
-    #[id = "ly_hi"]
-    pub highest: FloatParam,
-}
-
-impl MixParams {
-    pub fn range(&self) -> Range {
-        let edge = |knob: &FloatParam, off: f32| Some(knob.value()).filter(|hz| !is_off(*hz, off));
-        Range { lowest: edge(&self.lowest, LOWEST_HZ), highest: edge(&self.highest, HIGHEST_HZ) }
-    }
 }
 
 /// The id of each effect's place in the order, and the effect's name, in the default order.
@@ -1109,18 +1061,13 @@ const PLACES: [(&str, &str); Stage::ALL.len()] = [
     ("su_pl", "Sustainer"),
     ("wh_pl", "Wah"),
     ("dr_pl", "Drive"),
-    ("cr_pl", "Crusher"),
     ("am_pl", "Amp"),
     ("cb_pl", "Cabinet"),
     ("ps_pl", "Pitch"),
-    ("sq_pl", "Sequencer"),
-    ("sv_pl", "Synth Voice"),
     ("sw_pl", "Swell"),
     ("vc_pl", "Vocoder"),
-    ("rm_pl", "Ring Mod"),
     ("ch_pl", "Modulation"),
     ("tr_pl", "Tremolo"),
-    ("gl_pl", "Glitch"),
     ("dl_pl", "Delay"),
     ("rv_pl", "Reverb"),
     ("wd_pl", "Width"),
@@ -1382,22 +1329,6 @@ pub struct DriveParams {
 }
 
 #[derive(Params)]
-pub struct CrusherParams {
-    #[id = "cr_on"]
-    pub on: BoolParam,
-    #[id = "cr_bt"]
-    pub bits: FloatParam,
-    #[id = "cr_ds"]
-    pub downsample: FloatParam,
-    #[id = "cr_mx"]
-    pub mix: FloatParam,
-    #[id = "cr_fo"]
-    pub follow: FloatParam,
-    #[id = "cr_tn"]
-    pub tone: FloatParam,
-}
-
-#[derive(Params)]
 pub struct AmpParams {
     #[id = "am_on"]
     pub on: BoolParam,
@@ -1539,73 +1470,10 @@ pub struct PitchParams {
     pub tone: FloatParam,
 }
 
-/// One step of a pattern the user draws. Its id ends in its number, from 1.
-#[derive(Params)]
-pub struct SequencerStep {
-    #[id = "sq_s"]
-    pub value: FloatParam,
-}
-
 #[derive(Params)]
 pub struct TremoloStep {
     #[id = "tr_s"]
     pub value: FloatParam,
-}
-
-#[derive(Params)]
-pub struct SequencerParams {
-    #[id = "sq_on"]
-    pub on: BoolParam,
-    #[id = "sq_pt"]
-    pub pattern: EnumParam<StepPattern>,
-    #[nested(array)]
-    pub drawn: [SequencerStep; STEPS],
-    #[id = "sq_n"]
-    pub count: IntParam,
-    #[id = "sq_dv"]
-    pub division: EnumParam<Division>,
-    #[id = "sq_gl"]
-    pub glide: FloatParam,
-    #[id = "sq_mx"]
-    pub mix: FloatParam,
-}
-
-#[derive(Params)]
-pub struct SynthVoiceParams {
-    #[id = "sv_on"]
-    pub on: BoolParam,
-    #[id = "sv_wv"]
-    pub wave: EnumParam<WaveShape>,
-    #[id = "sv_oc"]
-    pub octave: FloatParam,
-    #[id = "sv_sb"]
-    pub sub: FloatParam,
-    #[id = "sv_dt"]
-    pub detune: FloatParam,
-    #[id = "sv_gl"]
-    pub glide: FloatParam,
-    #[id = "sv_vb"]
-    pub vibrato: FloatParam,
-    #[id = "sv_vr"]
-    pub vibrato_rate: FloatParam,
-    #[id = "sv_sc"]
-    pub scoop: FloatParam,
-    #[id = "sv_br"]
-    pub breath: FloatParam,
-    #[id = "sv_ch"]
-    pub chiff: FloatParam,
-    #[id = "sv_at"]
-    pub attack: FloatParam,
-    #[id = "sv_dc"]
-    pub decay: FloatParam,
-    #[id = "sv_re"]
-    pub release: FloatParam,
-    #[id = "sv_mx"]
-    pub mix: FloatParam,
-    #[id = "sv_bd"]
-    pub body: EnumParam<BodyType>,
-    #[id = "sv_dy"]
-    pub dynamics: FloatParam,
 }
 
 #[derive(Params)]
@@ -1635,24 +1503,6 @@ pub struct VocoderParams {
     #[id = "vc_gt"]
     pub gate: FloatParam,
     #[id = "vc_mx"]
-    pub mix: FloatParam,
-}
-
-#[derive(Params)]
-pub struct RingModParams {
-    #[id = "rm_on"]
-    pub on: BoolParam,
-    #[id = "rm_md"]
-    pub mode: EnumParam<RingModeParam>,
-    #[id = "rm_nt"]
-    pub follow: BoolParam,
-    #[id = "rm_iv"]
-    pub interval: FloatParam,
-    #[id = "rm_fb"]
-    pub feedback: FloatParam,
-    #[id = "rm_fq"]
-    pub frequency: FloatParam,
-    #[id = "rm_mx"]
     pub mix: FloatParam,
 }
 
@@ -1727,20 +1577,6 @@ pub struct TremoloParams {
     pub smooth: FloatParam,
     #[id = "tr_re"]
     pub release: FloatParam,
-}
-
-#[derive(Params)]
-pub struct GlitchParams {
-    #[id = "gl_on"]
-    pub on: BoolParam,
-    #[id = "gl_md"]
-    pub mode: EnumParam<GlitchModeParam>,
-    #[id = "gl_hd"]
-    pub hold: BoolParam,
-    #[id = "gl_dv"]
-    pub division: EnumParam<Division>,
-    #[id = "gl_st"]
-    pub stop: FloatParam,
 }
 
 #[derive(Params)]
@@ -2268,49 +2104,6 @@ impl FeedbackHarmonic {
     }
 }
 
-#[derive(Enum, Clone, Copy, PartialEq)]
-pub enum RingModeParam {
-    #[id = "ring"]
-    Ring,
-    #[id = "up"]
-    #[name = "Shift up"]
-    ShiftUp,
-    #[id = "down"]
-    #[name = "Shift down"]
-    ShiftDown,
-}
-
-impl RingModeParam {
-    fn mode(self) -> RingMode {
-        match self {
-            Self::Ring => RingMode::Ring,
-            Self::ShiftUp => RingMode::ShiftUp,
-            Self::ShiftDown => RingMode::ShiftDown,
-        }
-    }
-}
-
-#[derive(Enum, Clone, Copy, PartialEq)]
-pub enum GlitchModeParam {
-    #[id = "stt"]
-    Stutter,
-    #[id = "rev"]
-    Reverse,
-    #[id = "tps"]
-    #[name = "Tape stop"]
-    TapeStop,
-}
-
-impl GlitchModeParam {
-    fn mode(self) -> GlitchMode {
-        match self {
-            Self::Stutter => GlitchMode::Stutter,
-            Self::Reverse => GlitchMode::Reverse,
-            Self::TapeStop => GlitchMode::TapeStop,
-        }
-    }
-}
-
 /// The key the harmony voices keep to, counted in semitones from C.
 #[derive(Enum, Clone, Copy, PartialEq)]
 pub enum KeyNote {
@@ -2520,35 +2313,6 @@ impl CabinetType {
 }
 
 #[derive(Enum, Clone, Copy, PartialEq)]
-pub enum WaveShape {
-    #[id = "saw"]
-    Saw,
-    #[id = "sqr"]
-    Square,
-    #[id = "pls"]
-    Pulse,
-    #[id = "sin"]
-    Sine,
-    #[id = "tin"]
-    Tine,
-    #[id = "bel"]
-    Bell,
-}
-
-impl WaveShape {
-    fn wave(self) -> Wave {
-        match self {
-            Self::Saw => Wave::Saw,
-            Self::Square => Wave::Square,
-            Self::Pulse => Wave::Pulse,
-            Self::Sine => Wave::Sine,
-            Self::Tine => Wave::Tine,
-            Self::Bell => Wave::Bell,
-        }
-    }
-}
-
-#[derive(Enum, Clone, Copy, PartialEq)]
 pub enum PitchType {
     #[id = "sh"]
     Shift,
@@ -2670,83 +2434,6 @@ impl WidthType {
             Self::Double => WidthKind::Double,
             Self::Spread => WidthKind::Spread,
         }
-    }
-}
-
-#[derive(Enum, Clone, Copy, PartialEq)]
-pub enum BodyType {
-    #[id = "non"]
-    None,
-    #[id = "vln"]
-    Violin,
-}
-
-impl BodyType {
-    fn kind(self) -> BodyKind {
-        match self {
-            Self::None => BodyKind::None,
-            Self::Violin => BodyKind::Violin,
-        }
-    }
-}
-
-/// The sequencer's patterns, in semitones from the played note.
-#[derive(Enum, Clone, Copy, PartialEq)]
-pub enum StepPattern {
-    #[id = "oct"]
-    #[name = "Octaves"]
-    Octaves,
-    #[id = "maj"]
-    #[name = "Major Arp"]
-    MajorArpeggio,
-    #[id = "min"]
-    #[name = "Minor Arp"]
-    MinorArpeggio,
-    #[id = "mjr"]
-    #[name = "Major Up Down"]
-    MajorUpDown,
-    #[id = "mnr"]
-    #[name = "Minor Up Down"]
-    MinorUpDown,
-    #[id = "pow"]
-    #[name = "Power"]
-    Power,
-    #[id = "sus"]
-    #[name = "Sus"]
-    Suspended,
-    #[id = "pen"]
-    #[name = "Pentatonic"]
-    Pentatonic,
-    #[id = "scl"]
-    #[name = "Scale"]
-    Scale,
-    #[id = "trl"]
-    #[name = "Trill"]
-    Trill,
-    #[id = "dwn"]
-    #[name = "Octave Down"]
-    OctaveDown,
-    #[id = "drw"]
-    Drawn,
-}
-
-impl StepPattern {
-    /// None for the one that is drawn.
-    fn steps(self) -> Option<&'static [i8]> {
-        Some(match self {
-            Self::Octaves => &[0, 12],
-            Self::MajorArpeggio => &[0, 4, 7, 12],
-            Self::MinorArpeggio => &[0, 3, 7, 12],
-            Self::MajorUpDown => &[0, 4, 7, 12, 7, 4],
-            Self::MinorUpDown => &[0, 3, 7, 12, 7, 3],
-            Self::Power => &[0, 7, 12, 7],
-            Self::Suspended => &[0, 5, 7, 12],
-            Self::Pentatonic => &[0, 3, 5, 7, 10, 12, 10, 7, 5, 3],
-            Self::Scale => &[0, 2, 4, 5, 7, 9, 11, 12, 11, 9, 7, 5, 4, 2],
-            Self::Trill => &[0, 2],
-            Self::OctaveDown => &[0, -12],
-            Self::Drawn => return None,
-        })
     }
 }
 
@@ -2944,12 +2631,8 @@ macro_rules! effects {
             pub fn settings(&self, tempo: f32) -> LayerSettings {
                 let Self { mix, sources, triggers, .. } = self;
                 LayerSettings {
-                    on: mix.on.value(),
+                    on: true,
                     level_db: mix.level.value(),
-                    range: mix.range(),
-                    pan: mix.pan.value(),
-                    mute: mix.mute.value(),
-                    solo: mix.solo.value(),
                     order: self.order(),
                     sources: sources.settings(triggers),
                     presence: 1.0,
@@ -3047,18 +2730,13 @@ effects! {
     Sustainer sustainer: SustainerParams,
     Wah wah: WahParams,
     Drive drive: DriveParams,
-    Crusher crusher: CrusherParams,
     Amp amp: AmpParams,
     Cabinet cabinet: CabinetParams,
     Pitch pitch: PitchParams,
-    Sequencer sequencer: SequencerParams,
-    SynthVoice synth_voice: SynthVoiceParams,
     Swell swell: SwellParams,
     Vocoder vocoder: VocoderParams,
-    RingMod ring_mod: RingModParams,
     Modulator modulator: ModulatorParams,
     Tremolo tremolo: TremoloParams,
-    Glitch glitch: GlitchParams,
     Delay delay: DelayParams,
     Reverb reverb: ReverbParams,
     Width width: WidthParams,
@@ -3095,15 +2773,10 @@ impl Default for EightfoldParams {
             pedal: PedalParams::default(),
             looper: LooperParams::new(),
             auto_level: AutoLevelParams::new(),
-            track: Arc::default(),
             catch: Arc::default(),
             report: ReportControl::default(),
-            is_new: AtomicBool::new(true),
             macros: MacroParams::default(),
-            layers: Arc::from(on_heap(|index| match index {
-                0 => LayerParams::new("", true),
-                _ => LayerParams::new(&format!("Layer {} ", index + 1), false),
-            })),
+            layers: Arc::from(on_heap(|_| LayerParams::new(""))),
             sounds: Mutex::default(),
             copies: Mutex::default(),
             shown: Default::default(),
@@ -3116,11 +2789,7 @@ impl Default for EightfoldParams {
 
 impl LayerParams {
     /// The prefix tells the layers' settings apart in the host's lists.
-    fn new(prefix: &str, on: bool) -> Self {
-        // The first layer's settings go by the effects alone, as before there were others.
-        let layer = |name: &str| {
-            if prefix.is_empty() { format!("Layer 1 {name}") } else { format!("{prefix}{name}") }
-        };
+    fn new(prefix: &str) -> Self {
         Self {
             gate: GateParams::new(prefix),
             eq: EqParams::new(prefix),
@@ -3128,18 +2797,13 @@ impl LayerParams {
             sustainer: SustainerParams::new(prefix),
             wah: WahParams::new(prefix),
             drive: DriveParams::new(prefix),
-            crusher: CrusherParams::new(prefix),
             amp: AmpParams::new(prefix),
             cabinet: CabinetParams::new(prefix),
             pitch: PitchParams::new(prefix),
-            sequencer: SequencerParams::new(prefix),
-            synth_voice: SynthVoiceParams::new(prefix),
             swell: SwellParams::new(prefix),
             vocoder: VocoderParams::new(prefix),
-            ring_mod: RingModParams::new(prefix),
             modulator: ModulatorParams::new(prefix),
             tremolo: TremoloParams::new(prefix),
-            glitch: GlitchParams::new(prefix),
             delay: DelayParams::new(prefix),
             reverb: ReverbParams::new(prefix),
             width: WidthParams::new(prefix),
@@ -3148,15 +2812,7 @@ impl LayerParams {
             autotune: AutotuneParams::new(prefix),
             acoustic: AcousticParams::new(prefix),
             places: PlaceParams::new(prefix),
-            mix: MixParams {
-                on: BoolParam::new(layer("On"), on),
-                level: decibels(&layer("Level"), 0.0, -40.0, 12.0),
-                pan: panning(&layer("Pan")),
-                mute: BoolParam::new(layer("Mute"), false),
-                solo: BoolParam::new(layer("Solo"), false),
-                lowest: cut(&layer("Lowest"), LOWEST_HZ, HIGHEST_HZ, LOWEST_HZ),
-                highest: cut(&layer("Highest"), LOWEST_HZ, HIGHEST_HZ, HIGHEST_HZ),
-            },
+            mix: MixParams { level: decibels("Sound Level", 0.0, -40.0, 12.0) },
             sources: SourceParams::new(prefix),
             triggers: TriggersParams::new(prefix),
         }
@@ -3458,42 +3114,6 @@ impl EffectKnobs for DriveParams {
     }
 }
 
-impl EffectKnobs for CrusherParams {
-    type Settings = CrusherSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Crusher"), false),
-            bits: FloatParam::new(
-                name("Crusher Bits"),
-                8.0,
-                FloatRange::Linear { min: 1.0, max: 16.0 },
-            )
-            .with_value_to_string(formatters::v2s_f32_rounded(1)),
-            downsample: FloatParam::new(name("Crusher Downsample"), 1.0, skewed(1.0, 32.0, 0.4))
-                .with_unit("x")
-                .with_value_to_string(formatters::v2s_f32_rounded(1)),
-            mix: percent(&name("Crusher Mix"), 1.0),
-            follow: percent(&name("Crusher Follow"), 0.0),
-            tone: hertz(&name("Crusher Tone"), 20_000.0, 500.0, 20_000.0),
-        }
-    }
-
-    fn settings(&self, _tempo: f32) -> (bool, CrusherSettings) {
-        (
-            self.on.value(),
-            CrusherSettings {
-                bits: self.bits.value(),
-                downsample: self.downsample.value(),
-                follow: self.follow.value(),
-                tone_hz: self.tone.value(),
-                mix: self.mix.value(),
-            },
-        )
-    }
-}
-
 impl EffectKnobs for AmpParams {
     type Settings = AmpSettings;
 
@@ -3707,19 +3327,6 @@ impl EffectKnobs for PitchParams {
     }
 }
 
-impl SequencerParams {
-    /// The pattern it plays, built in or drawn.
-    pub fn steps(&self) -> Steps {
-        self.pattern.value().steps().map_or_else(
-            || Steps {
-                semitones: self.drawn.each_ref().map(|step| step.value.value() as i8),
-                count: self.count.value() as usize,
-            },
-            Steps::new,
-        )
-    }
-}
-
 impl TremoloParams {
     /// How far each step of the pattern is open, built in or drawn.
     pub fn steps(&self) -> [f32; STEPS] {
@@ -3728,140 +3335,6 @@ impl TremoloParams {
             Some(steps) => f32::from(steps >> (STEPS - 1 - step) & 1),
             None => self.drawn[step].value.value(),
         })
-    }
-}
-
-impl EffectKnobs for SequencerParams {
-    type Settings = SequencerSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Sequencer"), false),
-            pattern: EnumParam::new(name("Sequencer Pattern"), StepPattern::MajorArpeggio),
-            drawn: std::array::from_fn(|step| SequencerStep {
-                value: semitones(&name(&format!("Sequencer Step {}", step + 1)), 0.0),
-            }),
-            count: IntParam::new(
-                name("Sequencer Steps"),
-                8,
-                IntRange::Linear { min: 1, max: STEPS as i32 },
-            ),
-            division: EnumParam::new(name("Sequencer Division"), Division::Sixteenth),
-            glide: percent(&name("Sequencer Glide"), 0.0),
-            mix: percent(&name("Sequencer Mix"), 1.0),
-        }
-    }
-
-    fn settings(&self, tempo: f32) -> (bool, SequencerSettings) {
-        (
-            self.on.value(),
-            SequencerSettings {
-                rate_hz: 1.0 / self.division.value().seconds(tempo),
-                steps: self.steps(),
-                glide: self.glide.value(),
-                mix: self.mix.value(),
-            },
-        )
-    }
-
-    fn cycle(&self, tempo: f32) -> Option<f64> {
-        Some(self.steps().count as f64 * beats(&self.division, tempo))
-    }
-}
-
-impl EffectKnobs for SynthVoiceParams {
-    type Settings = SynthVoiceSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Synth Voice"), false),
-            wave: EnumParam::new(name("Synth Voice Wave"), WaveShape::Saw),
-            octave: FloatParam::new(
-                name("Synth Voice Octave"),
-                0.0,
-                FloatRange::Linear { min: -2.0, max: 2.0 },
-            )
-            .with_step_size(1.0)
-            .with_value_to_string(formatters::v2s_f32_rounded(0)),
-            sub: percent(&name("Synth Voice Sub"), 0.0),
-            detune: FloatParam::new(
-                name("Synth Voice Detune"),
-                0.0,
-                FloatRange::Linear { min: 0.0, max: 50.0 },
-            )
-            .with_unit(" ct")
-            .with_value_to_string(formatters::v2s_f32_rounded(0)),
-            glide: milliseconds(&name("Synth Voice Glide"), 15.0, 1.0, 500.0),
-            vibrato: FloatParam::new(
-                name("Synth Voice Vibrato"),
-                0.0,
-                FloatRange::Linear { min: 0.0, max: 60.0 },
-            )
-            .with_unit(" ct")
-            .with_value_to_string(formatters::v2s_f32_rounded(0)),
-            // The 5 to 7 a second that string and brass players use.
-            vibrato_rate: rate(&name("Synth Voice Vibrato Rate"), 5.5, 3.0, 9.0),
-            scoop: FloatParam::new(
-                name("Synth Voice Scoop"),
-                0.0,
-                FloatRange::Linear { min: 0.0, max: 200.0 },
-            )
-            .with_unit(" ct")
-            .with_value_to_string(formatters::v2s_f32_rounded(0)),
-            breath: percent(&name("Synth Voice Breath"), 0.0),
-            chiff: percent(&name("Synth Voice Chiff"), 0.0),
-            attack: milliseconds(&name("Synth Voice Attack"), 5.0, 1.0, 1_000.0),
-            decay: FloatParam::new(
-                name("Synth Voice Decay"),
-                DECAY_HELD,
-                logarithmic(0.1, DECAY_HELD),
-            )
-            .with_value_to_string(std::sync::Arc::new(|seconds| match seconds {
-                held if held >= DECAY_HELD => "Held".to_owned(),
-                seconds => format!("{seconds:.1} s"),
-            }))
-            // A number stops short of Held, so that what shows as "12.0 s" reads back as it.
-            .with_string_to_value(std::sync::Arc::new(|text| match text.trim() {
-                held if held.eq_ignore_ascii_case("held") => Some(DECAY_HELD),
-                text => {
-                    let seconds: f32 = text.trim_end_matches('s').trim_end().parse().ok()?;
-                    Some(seconds.min(DECAY_HELD - 0.01))
-                }
-            })),
-            release: milliseconds(&name("Synth Voice Release"), 120.0, 10.0, 2_000.0),
-            mix: percent(&name("Synth Voice Mix"), 1.0),
-            body: EnumParam::new(name("Synth Voice Body"), BodyType::None),
-            dynamics: percent(&name("Synth Voice Dynamics"), 0.0),
-        }
-    }
-
-    fn settings(&self, _tempo: f32) -> (bool, SynthVoiceSettings) {
-        (
-            self.on.value(),
-            SynthVoiceSettings {
-                wave: self.wave.value().wave(),
-                octave: self.octave.value(),
-                sub: self.sub.value(),
-                detune_cents: self.detune.value(),
-                glide_ms: self.glide.value(),
-                vibrato_cents: self.vibrato.value(),
-                vibrato_hz: self.vibrato_rate.value(),
-                scoop_cents: self.scoop.value(),
-                breath: self.breath.value(),
-                chiff: self.chiff.value(),
-                attack_ms: self.attack.value(),
-                decay_seconds: match self.decay.value() {
-                    held if held >= DECAY_HELD => f32::INFINITY,
-                    seconds => seconds,
-                },
-                release_ms: self.release.value(),
-                body: self.body.value().kind(),
-                dynamics: self.dynamics.value(),
-                mix: self.mix.value(),
-            },
-        )
     }
 }
 
@@ -3918,36 +3391,6 @@ impl EffectKnobs for VocoderParams {
                 formant: self.formant.value(),
                 hiss: self.hiss.value(),
                 gate_db: self.gate.value(),
-                mix: self.mix.value(),
-            },
-        )
-    }
-}
-
-impl EffectKnobs for RingModParams {
-    type Settings = RingModSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Ring Mod"), false),
-            mode: EnumParam::new(name("Ring Mod Mode"), RingModeParam::Ring),
-            frequency: hertz(&name("Ring Mod Frequency"), 220.0, 1.0, 3_000.0),
-            follow: BoolParam::new(name("Ring Mod Follow"), false),
-            interval: semitones(&name("Ring Mod Interval"), 12.0),
-            feedback: percent_between(&name("Ring Mod Feedback"), 0.0, 0.0, 0.95),
-            mix: percent(&name("Ring Mod Mix"), 1.0),
-        }
-    }
-
-    fn settings(&self, _tempo: f32) -> (bool, RingModSettings) {
-        (
-            self.on.value(),
-            RingModSettings {
-                mode: self.mode.value().mode(),
-                interval: self.follow.value().then(|| self.interval.value()),
-                feedback: self.feedback.value(),
-                hz: self.frequency.value(),
                 mix: self.mix.value(),
             },
         )
@@ -4099,33 +3542,6 @@ impl EffectKnobs for TremoloParams {
     fn cycle(&self, tempo: f32) -> Option<f64> {
         let steps = if self.kind.value() == TremoloType::Pattern { STEPS } else { 1 };
         self.sync.value().then(|| steps as f64 * beats(&self.division, tempo))
-    }
-}
-
-impl EffectKnobs for GlitchParams {
-    type Settings = GlitchSettings;
-
-    fn new(prefix: &str) -> Self {
-        let name = |name: &str| format!("{prefix}{name}");
-        Self {
-            on: switch(&name("Glitch"), false),
-            mode: EnumParam::new(name("Glitch Mode"), GlitchModeParam::Stutter),
-            hold: BoolParam::new(name("Glitch Hold"), false),
-            division: EnumParam::new(name("Glitch Slice"), Division::Sixteenth),
-            stop: milliseconds(&name("Glitch Stop Time"), 600.0, 50.0, 2_000.0),
-        }
-    }
-
-    fn settings(&self, tempo: f32) -> (bool, GlitchSettings) {
-        (
-            self.on.value(),
-            GlitchSettings {
-                mode: self.mode.value().mode(),
-                hold: self.hold.value(),
-                slice_seconds: self.division.value().seconds(tempo),
-                stop_seconds: self.stop.value() / 1000.0,
-            },
-        )
     }
 }
 
@@ -4373,9 +3789,6 @@ impl EffectKnobs for WidthParams {
     }
 }
 
-/// The synth voice's longest decay, which holds each note as long as the guitar's.
-const DECAY_HELD: f32 = 12.0;
-
 fn switch(effect: &str, on: bool) -> BoolParam {
     BoolParam::new(format!("{effect} On"), on)
 }
@@ -4516,8 +3929,6 @@ mod tests {
         assert_eq!(saved.len(), EightfoldParams::default().param_map().len());
         assert!(matches!(saved["dl_pl"], ParamValue::I32(0)), "a saved place stays");
         assert!(matches!(saved["eq_pl"], ParamValue::I32(1)));
-        assert!(matches!(saved["ly_on"], ParamValue::Bool(true)));
-        assert!(matches!(saved["l2_ly_on"], ParamValue::Bool(false)));
     }
 
     #[test]
@@ -4534,16 +3945,10 @@ mod tests {
     }
 
     #[test]
-    fn layers_add_settings_only_behind_the_old_ones() {
+    fn every_setting_has_a_name_and_an_id_of_its_own() {
         let params = EightfoldParams::default();
         let map = params.param_map();
         let ids: Vec<&str> = map.iter().map(|(id, ..)| id.as_str()).collect();
-        let at = |id: &str| ids.iter().position(|found| *found == id).expect(id);
-        assert_eq!(at("lm_on"), at("wd_mn") + 1, "the limiter still follows the width");
-        assert_eq!(at("gt_pl"), at("lm_tp") + 1);
-        assert_eq!(at("ly_on"), at("wd_pl") + 1);
-        assert_eq!(at("am_ms"), at("am_tr") + 1);
-        assert!(at("am_pr") > at("l3_wd_pl") && at("sp_on") > at("l3_wd_pl"));
         // SAFETY: `params` is still alive.
         let names: BTreeSet<_> = map.iter().map(|(_, param, _)| unsafe { param.name() }).collect();
         assert_eq!(names.len(), ids.len(), "every setting has its own name");
@@ -4634,15 +4039,14 @@ mod tests {
             copy(Stage::Drive, None, 0.8),
             copy(Stage::Wah, Some(Stage::Width), 0.6),
         ];
-        params.set_copies(1, copies);
+        params.set_copies(0, copies);
         let saved = params.serialize_fields();
         let other = EightfoldParams::default();
         other.set_copies(0, vec![copy(Stage::Eq, None, 0.5)]);
         other.deserialize_fields(&saved);
-        assert!(other.copies(0).is_empty());
-        let restored = other.copies(1);
+        let restored = other.copies(0);
         assert_eq!(restored.len(), 3);
-        for (a, b) in params.copies(1).iter().zip(&restored) {
+        for (a, b) in params.copies(0).iter().zip(&restored) {
             assert!(a.after == b.after && a.knobs.stage() == b.knobs.stage());
             let maps = [a, b].map(|copy| copy.knobs.params().param_map());
             for ((id, a, _), (_, b, _)) in maps[0].iter().zip(&maps[1]) {
@@ -4654,7 +4058,7 @@ mod tests {
         }
 
         other.deserialize_fields(&BTreeMap::new());
-        assert!(other.copies(1).is_empty(), "projects from before there were copies have none");
+        assert!(other.copies(0).is_empty(), "projects from before there were copies have none");
     }
 
     fn folder(name: &str) -> Folder {
@@ -4767,7 +4171,7 @@ mod tests {
         std::fs::write(&path, crate::dsp::capture_files::wavenet(44_100, "")).unwrap();
         let path = path.to_str().unwrap();
         let params = EightfoldParams::default();
-        params.layers[1].amp.capture.file.choose(path);
+        params.layers[0].amp.capture.file.choose(path);
         let copy = read_copies("c0 am_ -\nc0_am_on 1\n");
         copy[0].knobs.files()[0].choose(path);
         params.set_copies(0, copy);
@@ -4775,7 +4179,7 @@ mod tests {
         other.deserialize_fields(&params.serialize_fields());
         let mut chain = Chain::new(48_000.0);
         other.attach(chain.publisher(48_000.0));
-        assert!(other.layers[1].amp.capture.file.is_ready());
+        assert!(other.layers[0].amp.capture.file.is_ready());
         let before = chain.latency();
         for _ in 0..2 {
             chain.process(&other.settings(120.0), &mut [0.0; 64], &mut [0.0; 64], None);
@@ -4783,7 +4187,7 @@ mod tests {
         assert!(chain.latency() > before, "the copy's capture was made at another rate");
         std::fs::write(path, "{}").unwrap();
         other.deserialize_fields(&params.serialize_fields());
-        let file = &other.layers[1].amp.capture.file;
+        let file = &other.layers[0].amp.capture.file;
         file.renew(48_000.0);
         file.load();
         assert_eq!(file.status(), Status::Failed("not a capture, or a damaged one".to_owned()));
@@ -4925,18 +4329,15 @@ mod tests {
         params.set_copies(0, many(MOST_IN_LAYER - 1));
         assert!(params.has_room(0, 1));
         params.set_copies(0, many(MOST_IN_LAYER));
-        assert!(!params.has_room(0, 1) && params.has_room(1, 1));
+        assert!(!params.has_room(0, 1));
         assert_eq!(left_out(&params, 0), 0);
         params.set_copies(0, many(MOST_IN_LAYER + 3));
-        params.set_copies(1, many(20));
-        params.set_copies(2, many(20));
-        assert_eq!([0, 1, 2].map(|layer| left_out(&params, layer)), [3, 0, 8]);
-        assert!(!params.has_room(1, 1), "all layers together");
+        assert_eq!(left_out(&params, 0), 3);
 
         let other = EightfoldParams::default();
         other.deserialize_fields(&params.serialize_fields());
         assert_eq!(other.serialize_fields(), params.serialize_fields());
-        assert_eq!([0, 1, 2].map(|layer| left_out(&other, layer)), [3, 0, 8]);
+        assert_eq!(left_out(&other, 0), 3);
 
         // One that is left out can't be heard until there is room, whatever moves it.
         let params = EightfoldParams::default();
@@ -5059,20 +4460,6 @@ mod tests {
 
     /// Hosts read back what a parameter shows when a value is typed or pasted in.
     #[test]
-    fn only_a_plugin_nobody_touched_is_new() {
-        let params = EightfoldParams::default();
-        let loaded = EightfoldParams::default();
-        loaded.deserialize_fields(&params.serialize_fields());
-        assert!(loaded.is_new.load(Ordering::Relaxed), "some hosts load what they just saved");
-        params.is_new.store(false, Ordering::Relaxed);
-        loaded.deserialize_fields(&params.serialize_fields());
-        assert!(!loaded.is_new.load(Ordering::Relaxed));
-        let loaded = EightfoldParams::default();
-        loaded.deserialize_fields(&BTreeMap::new());
-        assert!(!loaded.is_new.load(Ordering::Relaxed), "a project from an older version");
-    }
-
-    #[test]
     fn projects_keep_the_gains_that_were_found() {
         let params = EightfoldParams::default();
         params.auto_level.found.input_db.store(12.5, Ordering::Relaxed);
@@ -5085,20 +4472,6 @@ mod tests {
             loaded.auto_level.restore(damaged);
             let gain = loaded.auto_level.found.input_db.load(Ordering::Relaxed);
             assert!(gain.abs() <= 48.0, "{damaged}: {gain}");
-        }
-    }
-
-    #[test]
-    fn synth_voice_decay_reads_what_it_shows() {
-        let params = EightfoldParams::default();
-        let decay = params.layers[0].synth_voice.decay.as_ptr();
-        for step in 0..=1000 {
-            // SAFETY: `params` is alive and nothing else uses it.
-            unsafe {
-                let shown = decay.normalized_value_to_string(step as f32 / 1000.0, true);
-                let read = decay.string_to_normalized_value(&shown).expect(&shown);
-                assert_eq!(decay.normalized_value_to_string(read, true), shown);
-            }
         }
     }
 }

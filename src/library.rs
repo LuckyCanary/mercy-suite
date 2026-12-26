@@ -21,9 +21,6 @@ use crate::presets::{Bank, EFFECT_PRESETS, PRESETS, Preset};
 
 const EXTENSION: &str = "preset";
 const LONGEST_NAME: usize = 60;
-/// Where a layer is heard beside the others, which is no part of its sound.
-const MIX_IDS: [&str; 6] = ["ly_on", "ly_pn", "ly_mt", "ly_so", "ly_lo", "ly_hi"];
-
 /// What belongs to the instrument that is plugged in and not to any sound.
 const INSTRUMENT_ID: &str = "tm_gn";
 
@@ -113,16 +110,12 @@ impl Sound {
         slots.into_iter().map(|slot| (slot.clone(), path(&slot))).collect()
     }
 
-    /// Everything the sound sets: one layer's effects, level and switch, but not where or whether
-    /// it is heard beside the others. What the layers share is only set while no other layer is on.
+    /// Everything the sound sets.
     pub fn targets(&self, params: &EightfoldParams, layer: usize) -> Targets {
-        let mut others = params.layers.iter().enumerate().filter(|(index, _)| *index != layer);
-        let alone = others.all(|(_, other)| !other.mix.on.value());
-        let mut knobs: Vec<_> = sound_params(params, layer, alone)
+        let knobs = sound_params(params, layer)
             .into_iter()
             .map(|(id, param)| (param, self.target(&id, param)))
             .collect();
-        knobs.push((params.layers[layer].mix.on.as_ptr(), 1.0));
         Targets { knobs, files: self.file_targets(params.layers[layer].files()) }
     }
 
@@ -284,7 +277,7 @@ impl Sound {
         let level = &layer.mix.level;
         // Sounds bring their loudness down to that of the others. Both at once would be too much.
         let lower = self.target("ly_lv", level.as_ptr()).min(level.unmodulated_normalized_value());
-        let knobs = vec![(layer.mix.on.as_ptr(), 1.0), (level.as_ptr(), lower)];
+        let knobs = vec![(level.as_ptr(), lower)];
         let mut targets = Targets { knobs, files: Vec::new() };
         for stage in self.effects(layer) {
             if !matches!(self.joining(params, index, stage), Joining::First) {
@@ -347,7 +340,7 @@ fn write_sound(params: &EightfoldParams, layer: usize, link: Option<&Link>) -> S
     let shown = &params.layers[layer];
     let (settings, files) = match link {
         Some(link) => (link.knobs(shown), link.files(shown)),
-        None => (sound_params(params, layer, true), shown.files()),
+        None => (sound_params(params, layer), shown.files()),
     };
     let mut text = String::new();
     for (id, param) in settings {
@@ -372,15 +365,13 @@ fn write_sound(params: &EightfoldParams, layer: usize, link: Option<&Link>) -> S
 }
 
 /// What a whole sound is made of, by the ids of the first layer.
-fn sound_params(params: &EightfoldParams, layer: usize, shared: bool) -> Vec<(String, ParamPtr)> {
+fn sound_params(params: &EightfoldParams, layer: usize) -> Vec<(String, ParamPtr)> {
     let mut map = params.layers[layer].param_map();
-    if shared {
-        map.extend(params.trim.param_map());
-        map.extend(params.limiter.param_map());
-        map.extend(params.macros.param_map());
-    }
+    map.extend(params.trim.param_map());
+    map.extend(params.limiter.param_map());
+    map.extend(params.macros.param_map());
     map.into_iter()
-        .filter(|(id, ..)| !MIX_IDS.contains(&id.as_str()) && id != INSTRUMENT_ID)
+        .filter(|(id, ..)| id != INSTRUMENT_ID)
         .map(|(id, param, _)| (id, param))
         .collect()
 }
@@ -432,7 +423,7 @@ impl Library {
     pub fn open(folder: Option<PathBuf>) -> Self {
         let built_in = EFFECT_PRESETS
             .iter()
-            .map(|(stage, name, values)| {
+            .map(|(stage, _, name, values)| {
                 let values = values.iter().map(|(id, value)| ((*id).to_owned(), *value)).collect();
                 (
                     *stage,
@@ -767,20 +758,20 @@ pub(crate) mod tests {
         other.set_chain(0, moving.copies(), moving.assignments());
         assert!(moving.is_set(&other, 0));
 
-        // Added to a layer that has a copy with the same number.
+        // Added to a chain that has a copy with the same number.
         let other = EightfoldParams::default();
-        other.set_copies(1, read_copies("c3 eq_ -\n"));
-        set(&moving.added_sources(&other, 1).knobs);
-        moving.add_chain(&other, 1);
+        other.set_copies(0, read_copies("c3 eq_ -\n"));
+        set(&moving.added_sources(&other, 0).knobs);
+        moving.add_chain(&other, 0);
         let lfo = |layer: usize| other.layers[layer].sources.lfo1.rate.as_ptr();
         // SAFETY: `other` is still alive.
-        assert!(same(unsafe { lfo(1).unmodulated_normalized_value() }, 0.9));
-        let target = other.assignments(1).into_iter().find_map(|it| it.target.copy).unwrap();
-        let copies = other.copies(1);
+        assert!(same(unsafe { lfo(0).unmodulated_normalized_value() }, 0.9));
+        let target = other.assignments(0).into_iter().find_map(|it| it.target.copy).unwrap();
+        let copies = other.copies(0);
         let copy = copies.iter().find(|copy| copy.number() == target).unwrap();
         assert_eq!((copies.len(), copy.stage()), (2, Stage::Drive));
-        set(&[(lfo(1), 0.2)]);
-        assert!(moving.added_sources(&other, 1).knobs.is_empty(), "it already moves something");
+        set(&[(lfo(0), 0.2)]);
+        assert!(moving.added_sources(&other, 0).knobs.is_empty(), "it already moves something");
     }
 
     #[test]
