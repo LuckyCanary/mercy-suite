@@ -9,7 +9,7 @@ param(
   [string]$Plugin = "$env:CommonProgramFiles\VST3\Mercy Suite.vst3",
   [string]$Folder = "$PSScriptRoot\..\..\target\reaper-test",
   [string]$Reaper = "$env:ProgramFiles\REAPER (x64)\reaper.exe",
-  [int]$Seconds = 300,
+  [int]$Seconds = 600,
   [switch]$Show
 )
 $ErrorActionPreference = 'Stop'

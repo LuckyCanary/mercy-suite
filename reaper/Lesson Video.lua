@@ -50,8 +50,10 @@ end
 -- Puts the video on a track of its own, in time with what was recorded here: `seconds` of it are
 -- from before that. It stays silent, as the project has the guitar itself.
 local function add_video(seconds, path)
-  local source = path and reaper.PCM_Source_CreateFromFile(path)
-  if not source then
+  -- Reaper makes a source of any path, also of one where nothing is or that it can't read.
+  local source = path and reaper.file_exists(path) and reaper.PCM_Source_CreateFromFile(path)
+  if not source or reaper.GetMediaSourceLength(source) <= 0 then
+    if source then reaper.PCM_Source_Destroy(source) end
     trouble = "the video can't be opened."
     return
   end

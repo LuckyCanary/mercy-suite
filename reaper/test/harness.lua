@@ -5,7 +5,7 @@
 -- doesn't take out of there with t.message() is a failure.
 
 local RUN = test_run
-local FILES = { "Balance Tracks", "Jam", "Drum Beats", "Choose Sound", "Make Tab", "Play Along", "Master" }
+local FILES = { "Balance Tracks", "Jam", "Drum Beats", "Choose Sound", "Make Tab", "Play Along", "Master", "New Lesson", "Tab on Video", "Guitar Focus", "Lesson Video" }
 local RATE = 44100
 
 local log = io.open(RUN.folder .. "log.txt", "wb")
@@ -151,15 +151,19 @@ function t.guitar(name, seconds, notes)
   return t.sound(name, seconds, function(time) return sound[math.floor(time * RATE + 0.5) + 1] or 0 end)
 end
 
--- Renders the project to a file, without a tail.
-function t.render(name)
+-- Renders the project to a file, without a tail: all of it as sound, or with another format and other
+-- bounds.
+function t.render(name, format, bounds, ending)
   local function set(key, value) reaper.GetSetProjectInfo(0, key, value, true) end
-  for key, value in pairs{ RENDER_SETTINGS = 0, RENDER_BOUNDSFLAG = 1, RENDER_SRATE = RATE, RENDER_CHANNELS = 2, RENDER_TAILFLAG = 0, RENDER_ADDTOPROJ = 0 } do set(key, value) end
-  reaper.GetSetProjectInfo_String(0, "RENDER_FORMAT", "ZXZhdyAAAQ==", true) -- WAV, 32-bit floating point
+  for key, value in pairs{ RENDER_SETTINGS = 0, RENDER_BOUNDSFLAG = bounds or 1, RENDER_SRATE = RATE, RENDER_CHANNELS = 2, RENDER_TAILFLAG = 0, RENDER_ADDTOPROJ = 0 } do set(key, value) end
+  reaper.GetSetProjectInfo_String(0, "RENDER_FORMAT", format or "ZXZhdyAAAQ==", true) -- WAV, 32-bit floating point
   reaper.GetSetProjectInfo_String(0, "RENDER_FILE", RUN.folder .. "renders", true)
   reaper.GetSetProjectInfo_String(0, "RENDER_PATTERN", name, true)
+  local path = RUN.folder .. "renders/" .. name .. (ending or ".wav")
+  -- Reaper would ask before it writes over a file.
+  os.remove(path)
   reaper.Main_OnCommand(42230, 0)
-  return RUN.folder .. "renders/" .. name .. ".wav"
+  return path
 end
 
 -- The two sides of such a file.
@@ -306,7 +310,8 @@ end
 
 local blank = RUN.folder .. "blank.rpp"
 local file = io.open(blank, "wb")
-file:write('<REAPER_PROJECT 0.1 "7.0/win64" 0\n  TEMPO 120 4 4\n  SAMPLERATE 44100 1 0\n>\n')
+-- Without VIDEO_CONFIG, as in every project that Reaper makes, a render has no picture.
+file:write('<REAPER_PROJECT 0.1 "7.0/win64" 0\n  TEMPO 120 4 4\n  SAMPLERATE 44100 1 0\n  VIDEO_CONFIG 0 0 65792\n>\n')
 file:close()
 
 local function empty_project()

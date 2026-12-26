@@ -52,6 +52,10 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
   parameter is set, hence the short waits.
 - Reaper's synthesizer stands in for the drum kit, so the kit itself isn't tested, nor are the windows
   of Drum Beats and Play Along. Without an input, a track records its own output (`I_RECMODE` 1).
+- `test\Lesson Material.lua` makes the Guitar Pro file and the video for the lesson scripts, and reads
+  the picture of a render through a video processor (`look`). The test is Mercy Studio for
+  `Lesson Video.lua`; the program itself, OBS and the menus' file dialogs aren't tested.
+- `New Lesson.lua` and `Tab on Video.lua` need a plugin that has `read_tab`.
 
 ## Play Along
 
