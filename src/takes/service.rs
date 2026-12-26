@@ -63,9 +63,15 @@ pub unsafe extern "system" fn make_tab(
 ) {
     // SAFETY: the caller passes a C string.
     let command = unsafe { CStr::from_ptr(command) }.to_string_lossy();
-    let Ok(request) = std::fs::read_to_string(command.trim().trim_matches('"')) else { return };
-    let reply = std::panic::catch_unwind(|| make(&request))
-        .unwrap_or_else(|_| Err("Something went wrong while listening.".to_owned()))
+    answer(&command, "Something went wrong while listening.", make);
+}
+
+/// Does what the request in the file at `path` asks for, and writes the reply to where it says.
+/// `trouble` is the reply if the work panics.
+pub fn answer(path: &str, trouble: &str, work: fn(&str) -> Result<String, String>) {
+    let Ok(request) = std::fs::read_to_string(path.trim().trim_matches('"')) else { return };
+    let reply = std::panic::catch_unwind(|| work(&request))
+        .unwrap_or_else(|_| Err(trouble.to_owned()))
         .unwrap_or_else(|error| format!("error {error}\n"));
     let path = request.lines().find_map(|line| line.strip_prefix("reply="));
     let Some(path) = path.map(|path| Path::new(path.trim())) else { return };

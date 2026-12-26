@@ -3,6 +3,7 @@ mod dsp;
 mod editor;
 mod files;
 mod guard;
+mod guitar_pro;
 mod library;
 mod modulation;
 mod params;

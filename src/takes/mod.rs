@@ -18,6 +18,7 @@ mod tests;
 
 pub use control::{LONGEST_SECONDS, Stage, TakeControl, View};
 pub use plugin::{EDITS, MercyNotes, TakeParams};
+pub use service::answer;
 pub use tab::Grid;
 
 use crate::dsp::{Frame, sung_pitch};
