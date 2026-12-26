@@ -72,6 +72,14 @@ function M.free_path(folder, name, ending)
   return path
 end
 
+-- Has the plugin do something in a process of its own, with a file that says what. False if it
+-- isn't there.
+function M.run(what, request)
+  if not exists(PLUGIN) then return false end
+  reaper.ExecProcess(string.format('rundll32.exe "%s",%s %s', PLUGIN, what, request), -1)
+  return true
+end
+
 -- Starts listening to an item, or the part of it in the options, and returns what to look for, or nothing and why.
 function M.start(item, options, tag)
   local folder = reaper.GetResourcePath() .. [[\Data\]]
@@ -95,7 +103,7 @@ function M.start(item, options, tag)
   local file = io.open(job.request, "wb")
   file:write(table.concat(lines, "\n"), "\n")
   file:close()
-  reaper.ExecProcess(string.format('rundll32.exe "%s",make_tab %s', PLUGIN, job.request), -1)
+  M.run("make_tab", job.request)
   job.since = reaper.time_precise()
   return job
 end

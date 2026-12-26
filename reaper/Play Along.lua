@@ -9,6 +9,7 @@
 
 local HERE = debug.getinfo(1, "S").source:match("^@(.*[\\/])")
 local tabs = dofile(HERE .. "Play Along Library.lua")
+local files = dofile(HERE .. "Play Along Songs.lua")
 local listen = dofile(HERE .. "Mercy Listen.lua")
 local tracks = dofile(HERE .. "Mercy Tracks.lua")
 
@@ -27,15 +28,23 @@ local TUNINGS = {
 local function kept(name, default) local value = reaper.GetExtState(EXT, name) return value ~= "" and value or default end
 local function keep(name, value) reaper.SetExtState(EXT, name, tostring(value), true) end
 local function pitch_name(pitch) return NOTES[pitch % 12] end
-local function tuning_name(strings)
-  local names = {}
-  for i, pitch in ipairs(strings) do names[i] = pitch_name(pitch) end
-  local name = TUNINGS[table.concat(strings, " ")]
-  return (name and name .. "  " or "") .. table.concat(names, " "), name == "Standard"
+-- How to tune, from the strings as they sound with the capo, and whether that is nothing special.
+local function tuning_name(strings, capo)
+  local open, names = {}, {}
+  for i, pitch in ipairs(strings) do open[i], names[i] = pitch - capo, pitch_name(pitch - capo) end
+  local name = TUNINGS[table.concat(open, " ")]
+  local with = capo > 0 and ", capo " .. capo or ""
+  return (name and name .. "  " or "") .. table.concat(names, " ") .. with, name == "Standard" and capo == 0
 end
 
-local folder = test.data or kept("folder", "")
-local songs = tabs.songs(folder) or {}
+-- Folders and files with tabs, kept with a character between them that paths can't have.
+local places = {}
+if test.places then places = test.places
+else
+  local default = kept("folder", "")
+  for place in kept("places", default):gmatch("[^|]+") do places[#places + 1] = place end
+end
+local songs = files.look(places)
 local screen, message = "pick", nil
 -- What is picked: a song, its part, and the bars.
 local pick = { search = "", speed = tonumber(kept("speed", "100")) }
@@ -45,7 +54,7 @@ local session
 -- Picking ----------------------------------------------------------------------------------
 
 local function choose_part(part)
-  pick.part, pick.tab = part, tabs.load(part.path)
+  pick.part, pick.tab = part, tabs.load(part)
   message = not pick.tab and "This part can't be read." or nil
   if not pick.tab then return end
   local first = 1
@@ -54,8 +63,13 @@ local function choose_part(part)
 end
 
 local function choose_song(song)
-  pick.song = song
-  choose_part(song.parts[1])
+  pick.song, pick.part, pick.tab, message = song, nil, nil, "Opening..."
+  files.open(song, function(_, problem)
+    -- Another one may have been chosen meanwhile.
+    if pick.song ~= song then return end
+    message = problem
+    if not problem then choose_part(song.parts[1]) end
+  end)
 end
 
 local function found_songs()
@@ -68,14 +82,66 @@ local function found_songs()
   return found
 end
 
-local function choose_folder()
-  local ok, path = reaper.GetUserFileNameForRead(folder .. "/manifest.json", "The list of the tabs (manifest.json)", "json")
-  if not ok then return end
-  local new = path:match("^(.*)[\\/]")
-  local list = tabs.songs(new)
-  if not list then message = "There are no tabs in this folder." return end
-  folder, songs, pick.song, pick.part, pick.tab, message = new, list, nil, nil, nil, nil
-  keep("folder", folder)
+local function look_again()
+  if not test.places then keep("places", table.concat(places, "|")) end
+  songs = files.look(places)
+  message = nil
+  local before = pick.song
+  pick.song = nil
+  for _, song in ipairs(songs) do
+    if song == before or before and not song.path and not before.path and song.name == before.name then pick.song = song end
+  end
+  if not pick.song then pick.part, pick.tab = nil, nil end
+end
+
+-- Adds files and folders to the list, and opens the song if it is a single one.
+local function add_places(paths)
+  local known, added, wrong = {}, nil, nil
+  for _, place in ipairs(places) do known[place:gsub("/", "\\"):lower()] = true end
+  for _, path in ipairs(paths) do
+    path = path:gsub("[\\/]+$", "")
+    if not files.is_tab(path) and not files.is_folder(path) then wrong = path
+    else
+      if not known[path:gsub("/", "\\"):lower()] then places[#places + 1] = path end
+      added = path
+    end
+  end
+  if added then look_again() end
+  if #paths == 1 and added and files.is_tab(added) then
+    pick.search = ""
+    for _, song in ipairs(songs) do
+      if song.path and song.path:gsub("/", "\\"):lower() == added:gsub("/", "\\"):lower() then choose_song(song) end
+    end
+  end
+  if wrong then message = "Not a Guitar Pro file: " .. wrong:match("([^\\/]*)$") end
+end
+
+-- Reaper can only ask for a file, so a folder is named by any file in it.
+local function add_tabs()
+  local items = { "Open a Guitar Pro file...", "Add a folder: choose any file in it..." }
+  if #places > 0 then items[#items + 1] = ">Take out of the list" end
+  for i, place in ipairs(places) do items[#items + 1] = (i == #places and "<" or "") .. place:gsub("[|#!<>&]", " ") end
+  gfx.x, gfx.y = gfx.mouse_x, gfx.mouse_y
+  local choice = gfx.showmenu(table.concat(items, "|"))
+  if choice > 2 then
+    table.remove(places, choice - 2)
+    look_again()
+  elseif choice > 0 then
+    local ok, path = reaper.GetUserFileNameForRead("", choice == 1 and "Open a Guitar Pro file" or "Any file in the folder", "")
+    if ok then add_places{ choice == 1 and path or path:match("^(.*)[\\/]") } end
+  end
+end
+
+local function take_dropped()
+  local paths, index = {}, 0
+  while true do
+    local more, path = gfx.getdropfile(index)
+    if not more or more == 0 then break end
+    paths[#paths + 1], index = path, index + 1
+  end
+  if index == 0 then return end
+  gfx.getdropfile(-1)
+  add_places(paths)
 end
 
 -- Setting up -------------------------------------------------------------------------------
@@ -147,7 +213,7 @@ end
 
 -- Another part's notes, on the track that already has this part if there is one. Returns whether
 -- there is a new track.
-local function add_backing(section, part, own, origin, index)
+local function add_backing(section, part, own, origin, index, volume)
   local track, new = backing_track(part.target), false
   if not track then
     new = true
@@ -155,17 +221,21 @@ local function add_backing(section, part, own, origin, index)
     track = reaper.GetTrack(0, index)
     reaper.GetSetMediaTrackInfo_String(track, "P_NAME", own and part.name .. " (your part)" or part.name, true)
     reaper.GetSetMediaTrackInfo_String(track, "P_EXT:play_along_backing", part.target, true)
-    reaper.SetMediaTrackInfo_Value(track, "D_VOL", 0.2)
+    reaper.SetMediaTrackInfo_Value(track, "D_VOL", volume)
     reaper.SetMediaTrackInfo_Value(track, "B_MUTE", own and 1 or 0)
     reaper.TrackFX_AddByName(track, "ReaSynth", false, -1)
   end
   local item = reaper.CreateNewMIDIItemInProj(track, origin, origin + section.length)
   local take = reaper.GetActiveTake(item)
-  for _, note in ipairs(section.notes) do
-    local from = reaper.MIDI_GetPPQPosFromProjTime(take, origin + note.from)
-    local to = reaper.MIDI_GetPPQPosFromProjTime(take, origin + note.to)
-    reaper.MIDI_InsertNote(take, false, false, from, math.max(to - 5, from + 10), 0, note.pitch, 80, true)
+  local function add(notes, strength)
+    for _, note in ipairs(notes) do
+      local from = reaper.MIDI_GetPPQPosFromProjTime(take, origin + math.max(0, note.from))
+      local to = reaper.MIDI_GetPPQPosFromProjTime(take, origin + note.to)
+      if note.to > 0 then reaper.MIDI_InsertNote(take, false, false, from, math.max(to - 5, from + 10), 0, note.pitch, strength, true) end
+    end
   end
+  add(section.notes, 80)
+  add(section.graces, 60)
   reaper.MIDI_Sort(take)
   return new
 end
@@ -224,13 +294,15 @@ local function set_up()
   start_session{ track = track, start = start, section = section, song = pick.song.name, part = pick.part.name, target = pick.part.target }
   store_session()
   local index = math.floor(reaper.GetMediaTrackInfo_Value(track, "IP_TRACKNUMBER"))
+  -- All of them together are about as loud as three.
+  local volume = 0.2 * math.min(1, math.sqrt(3 / #pick.song.parts))
   for _, part in ipairs(pick.song.parts) do
     local own = part == pick.part
-    local tab = own and pick.tab or tabs.load(part.path)
+    local tab = own and pick.tab or tabs.load(part)
     if tab and #tab.bars >= pick.first then
       local backing = tabs.section(tab, pick.first, math.min(pick.last, #tab.bars), section.speed)
       if #backing.notes > 0 then
-        if add_backing(backing, part, own, session.origin, index) then index = index + 1 end
+        if add_backing(backing, part, own, session.origin, index, volume) then index = index + 1 end
       end
     end
   end
@@ -247,13 +319,25 @@ local function set_up()
   screen = "play"
 end
 
--- What was set up in this project before, if anything.
-local function find_session()
+-- What was set up in this project before, if anything. A song that has to be read first is found once
+-- that is done.
+local find_session
+function find_session()
   for i = reaper.CountTracks(0) - 1, 0, -1 do
     local track = reaper.GetTrack(0, i)
     local _, text = reaper.GetSetMediaTrackInfo_String(track, SETUP, "", false)
     local start, first, last, speed, target, song, part = text:match("^([^\t]+)\t(%d+)\t(%d+)\t(%d+)\t([^\t]+)\t([^\t]*)\t([^\t]*)$")
-    local tab = start and tabs.load(folder .. "/" .. target)
+    local set_up_song, set_up_part
+    if start then set_up_song, set_up_part = files.find(target) end
+    if set_up_song and not set_up_song.parts then
+      session = nil
+      files.open(set_up_song, function(_, problem)
+        if not problem and not session and select(2, files.find(target)) and find_session() then screen = "play" end
+      end)
+      if session or not set_up_song.parts then return session ~= nil end
+      set_up_part = select(2, files.find(target))
+    end
+    local tab = set_up_part and tabs.load(set_up_part)
     if tab and tonumber(last) <= #tab.bars then
       start_session{
         track = track, start = tonumber(start), song = song, part = part, target = target,
@@ -271,25 +355,22 @@ end
 -- The same song and part again: other bars or another speed, after everything else, so that what
 -- is recorded stays as it is. The whole part stays within reach.
 local function practice(first, last, speed)
-  for _, song in ipairs(songs) do
-    for _, part in ipairs(song.parts) do
-      if part.target == session.target then
-        local whole = session.whole
-        if not whole and (first ~= session.section.first or last ~= session.section.last) then whole = session end
-        local before = session
-        pick.song, pick.part, pick.tab = song, part, tabs.load(part.path)
-        if not pick.tab then return false end
-        pick.first, pick.last, pick.speed = first, last, speed
-        reaper.SetOnlyTrackSelected(session.track)
-        set_up()
-        if session == before then return false end
-        if whole and whole.track == session.track then session.whole = whole end
-        return true
-      end
-    end
+  local song, part = files.find(session.target)
+  local tab = part and tabs.load(part)
+  if not tab then
+    message = "This song isn't in the list any more."
+    return false
   end
-  message = "This song isn't in the folder of the tabs any more."
-  return false
+  local whole = session.whole
+  if not whole and (first ~= session.section.first or last ~= session.section.last) then whole = session end
+  local before = session
+  pick.song, pick.part, pick.tab = song, part, tab
+  pick.first, pick.last, pick.speed = first, last, speed
+  reaper.SetOnlyTrackSelected(session.track)
+  set_up()
+  if session == before then return false end
+  if whole and whole.track == session.track then session.whole = whole end
+  return true
 end
 
 local playing_until
@@ -581,13 +662,14 @@ local function button(id, label, x, y, w, h, tint, off)
 end
 
 -- What the tab shows: each mark has a time, an end, a string, a label and a colour.
-local function marks_of(notes)
+local function marks_of(notes, graces)
   local marks = {}
   for i, note in ipairs(notes) do
     local sign
     for _, pair in ipairs(SIGNS) do if note.marks[pair[1]] then sign = pair[2] break end end
-    marks[i] = { from = note.from, to = note.to, string = note.string, label = tostring(note.fret), sign = sign, colour = WHITE }
+    marks[i] = { from = note.from, to = note.to, string = note.string, label = note.marks.dead and "x" or tostring(note.fret), sign = sign, colour = WHITE }
   end
+  for _, note in ipairs(graces) do marks[#marks + 1] = { from = note.from, to = note.to, string = note.string, label = tostring(note.fret), colour = GREY, small = true } end
   return marks
 end
 
@@ -628,10 +710,11 @@ local function draw_tab(section, marks, x, y, w, h, left, per_second, now, judge
   for _, mark in ipairs(marks) do
     if mark.from >= left - 0.05 and mark.from <= right then
       local on = now and now >= mark.from and now < math.max(mark.to, mark.from + 0.1)
-      font(size, true)
+      font(mark.small and size * 0.6 or size, true)
       local width, height = gfx.measurestr(mark.label)
-      local at, line = to_x(mark.from) + 5 * scale, top + (mark.string - 1) * gap
-      if at + width < x + w then
+      -- Small ones stand right before the note they lead to.
+      local at, line = (mark.small and to_x(mark.to) - width or to_x(mark.from)) + 5 * scale, top + (mark.string - 1) * gap
+      if at + width < x + w and (at >= x or not mark.small) then
         colour(on and TEAL or PAPER) gfx.rect(at - 1, line - gap * 0.45, width + 2, gap * 0.9)
         colour(mark.colour)
         gfx.x, gfx.y = at, line - height / 2
@@ -668,8 +751,8 @@ local function tab_width(section, w, h)
   return math.min(math.max(digit * 1.2 / space, w / (3 * bar)), w / (1.3 * bar))
 end
 
-local function draw_tuning(strings, x, y, w, h)
-  local name, standard = tuning_name(strings)
+local function draw_tuning(tab, x, y, w, h)
+  local name, standard = tuning_name(tab.strings, tab.capo)
   font(h * 0.75, true)
   colour(standard and GREY or AMBER)
   text("Tuning: " .. name, x, y, w, h, 6)
@@ -701,32 +784,38 @@ local function draw_pick(w, h, pad)
     text(song.name, pad + 8 * s, y, list_w - 16 * s, row, 4)
     if area(song, pad, y, list_w, row) then choose_song(song) end
   end
-  if button("folder", "Folder of the tabs", pad, h - pad - bh, 150 * s, bh) then choose_folder() end
+  if button("add", "Add tabs", pad, h - pad - bh, 110 * s, bh) then add_tabs() end
   font(14 * s) colour(GREY)
-  text(#found .. " songs", pad + 160 * s, h - pad - bh, list_w - 160 * s, bh, 4)
+  text(#found .. " songs.  You can drop files and folders here, too.", pad + 120 * s, h - pad - bh, list_w - 120 * s, bh, 4)
 
   local x = pad * 2 + list_w
   local right = w - x - pad
   if not pick.song then
     font(18 * s) colour(GREY)
-    text(#songs == 0 and "There are no tabs in " .. folder or "Pick a song to play along to.", x, pad, right, h - pad * 2)
+    text(#songs == 0 and "Add your Guitar Pro files, or a folder of them." or "Pick a song to play along to.", x, pad, right, h - pad * 2)
     draw_message(x, h - pad - bh, right, bh)
     return
   end
   local y = pad
-  font(14 * s) colour(GREY) text("Guitar part", x, y, right, 18 * s, 4)
+  if not pick.song.parts then
+    font(18 * s) colour(WHITE) text(pick.song.name, x, y, right, 26 * s, 4)
+    font(16 * s) colour(AMBER) text(message or "Opening...", x, y + 32 * s, right, h - y - 32 * s, 0)
+    return
+  end
+  font(14 * s) colour(GREY) text("Your part. The others play quietly beside you.", x, y, right, 18 * s, 4)
   y = y + 20 * s
-  local at = x
+  -- Songs with many parts get smaller buttons.
+  local at, part_h = x, #pick.song.parts > 8 and 22 * s or bh
   for _, part in ipairs(pick.song.parts) do
     font(16 * s)
     local width = math.min(right, gfx.measurestr(part.name) + 24 * s)
-    if at + width > x + right then at, y = x, y + bh + 5 * s end
-    if button(part, part.name, at, y, width, bh, part == pick.part and TEAL) then choose_part(part) end
-    at = at + width + 5 * s
+    if at + width > x + right then at, y = x, y + part_h + 4 * s end
+    if button(part, part.name, at, y, width, part_h, part == pick.part and TEAL) then choose_part(part) end
+    at = at + width + 4 * s
   end
-  y = y + bh + pad
+  y = y + part_h + pad
   if pick.tab then
-    draw_tuning(pick.tab.strings, x - 8 * s, y, right, 26 * s)
+    draw_tuning(pick.tab, x - 8 * s, y, right, 26 * s)
     y = y + 26 * s + pad
     font(14 * s) colour(GREY)
     text(string.format("Bars %d to %d.  Click a bar, or drag over some.", pick.first, pick.last), x, y, right, 18 * s, 4)
@@ -749,10 +838,10 @@ local function draw_pick(w, h, pad)
     if not down then pick.anchor = nil end
     -- How the picked bars start.
     local tab_y, tab_h = h - pad * 3 - bh * 2 - 130 * s, 130 * s
-    local key = table.concat({ pick.part.path, pick.first, pick.last }, " ")
+    local key = table.concat({ pick.part.target, pick.first, pick.last }, " ")
     if not preview or preview.key ~= key then
       local section = tabs.section(pick.tab, pick.first, pick.last, 1)
-      preview = { key = key, section = section, marks = marks_of(section.notes) }
+      preview = { key = key, section = section, marks = marks_of(section.notes, section.graces) }
     end
     draw_tab(preview.section, preview.marks, x, tab_y, right, tab_h, -0.05, tab_width(preview.section, right, tab_h))
   end
@@ -769,13 +858,13 @@ end
 local function draw_title(w, pad)
   font(18 * scale, true) colour(WHITE)
   text(session.song .. "  -  " .. session.part, pad, pad, w * 0.6, 26 * scale, 4)
-  draw_tuning(session.section.strings, w * 0.6, pad, w * 0.4 - pad, 26 * scale)
+  draw_tuning(session.section, w * 0.6, pad, w * 0.4 - pad, 26 * scale)
 end
 
 local function draw_play(w, h, pad)
   local s, section = scale, session.section
   draw_title(w, pad)
-  session.marks = session.marks or marks_of(section.notes)
+  session.marks = session.marks or marks_of(section.notes, section.graces)
   local bh, on = 40 * s, reaper.GetPlayState() & 1 == 1
   local now = (on and reaper.GetPlayPosition() or reaper.GetCursorPosition()) - session.origin
   if now < -section.lead - 0.1 or now > section.length + 0.1 then now = -section.lead end
@@ -1054,6 +1143,8 @@ local function loop()
   if clicked == "down" then pressed_on = nil end
   down = held
   wheel, gfx.mouse_wheel = gfx.mouse_wheel // 40, 0
+  files.keep_reading()
+  take_dropped()
   local project = reaper.EnumProjects(-1)
   if project ~= project_seen or session and not reaper.ValidatePtr2(0, session.track, "MediaTrack*") then
     -- Setting up may have opened this project.
@@ -1105,7 +1196,7 @@ end
 
 if play_along_test then
   play_along_test.api = {
-    songs = songs, pick = pick, choose_song = choose_song, choose_part = choose_part, set_up = set_up, record = record,
+    songs = songs, list = function() return songs end, add_places = add_places, pick = pick, choose_song = choose_song, choose_part = choose_part, set_up = set_up, record = record,
     hear = hear, review = review, show_bar = function(i) bar_shown = i play_bar(passes[result_shown]) end, practice_worst = practice_worst, back_to_whole = back_to_whole, answer_bar = answer_bar, next_pass = next_pass, play_bar = function() play_bar(passes[chosen[bar_shown]]) end, keep_clips = keep_clips, tabs = tabs,
     show = function(name, bar) screen, bar_shown = name, bar or bar_shown end,
     state = function() return { screen = screen, session = session, passes = passes, chosen = chosen, message = message, left_out = left_out, best = best, history = history, shown = result_shown, jobs = #jobs + #queue } end,
