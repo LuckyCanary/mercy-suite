@@ -11,6 +11,7 @@ local tabs = dofile(HERE .. "Play Along Library.lua")
 local list = dofile(HERE .. "Play Along Songs.lua")
 local listen = dofile(HERE .. "Mercy Listen.lua")
 local places = dofile(HERE .. "Tab on Video Places.lua")
+local focus = dofile(HERE .. "Guitar Focus Drawing.lua")
 local drawing = dofile(HERE .. "Tab on Video Drawing.lua")
 local test = tab_on_video_test
 
@@ -279,15 +280,19 @@ local function save()
   local path = reaper.GetMediaSourceFileName(reaper.GetMediaItemTake_Source(reaper.GetActiveTake(video)))
   local folder, name = path:match("^(.*[\\/])(.-)%.?[^%.\\/]*$")
   folder = test and test.folder or folder
-  local target = listen.free_path(folder, name .. " with tab", ".mp4")
   local before, texts = {}, {}
   for _, key in ipairs(SETTINGS) do before[key] = reaper.GetSetProjectInfo(0, key, 0, false) end
   for _, key in ipairs(TEXTS) do texts[key] = select(2, reaper.GetSetProjectInfo_String(0, key, "", false)) end
   local from, to = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
   local own = { RENDER_SETTINGS = 0, RENDER_BOUNDSFLAG = to - from > 0.2 and 2 or 1, RENDER_SRATE = 48000, RENDER_CHANNELS = 2, RENDER_TAILFLAG = 0, RENDER_ADDTOPROJ = 0, RENDER_NORMALIZE = 0 }
   for key, value in pairs(own) do reaper.GetSetProjectInfo(0, key, value, true) end
-  local width, height = size_of(path)
+  -- The next video starts with this one's focus.
+  focus.remember()
+  local width, height = select(2, reaper.GetProjExtState(0, "MercyLesson", "size")):match("(%d+)x(%d+)")
+  if width then width, height, name = tonumber(width), tonumber(height), reaper.GetProjectName(0):gsub("%.[rR][pP][pP]$", "")
+  else width, height = size_of(path) end
   if not width then width, height = 1920, 1080 end
+  local target = listen.free_path(folder, name .. " with tab", ".mp4")
   local rate = reaper.TimeMap_curFrameRate(0)
   if rate < 50 then rate = 60 end
   local file = { RENDER_FILE = folder:gsub("[\\/]$", ""), RENDER_PATTERN = target:match("([^\\/]*)%.mp4$"), RENDER_FORMAT = mp4(width, height, rate), RENDER_FORMAT2 = "" }

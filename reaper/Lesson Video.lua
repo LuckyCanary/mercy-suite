@@ -4,6 +4,7 @@
 -- this script answers in reaper.txt. It ends when the program is closed.
 
 local EXT = "MercyLessonVideo"
+local HERE = debug.getinfo(1, "S").source:match("^@(.*[\\/])")
 local test = lesson_video_test or {}
 local folder = test.folder or (os.getenv("APPDATA") .. "\\Mercy Suite\\Studio")
 local RECORD, STOP_AND_SAVE, VIDEO = 1013, 40667, "Video"
@@ -76,6 +77,8 @@ local function add_video(seconds, path)
   reaper.SetMediaItemTakeInfo_Value(take, "D_STARTOFFS", cut)
   reaper.SetMediaItemPosition(item, place + cut, false)
   reaper.SetMediaItemLength(item, math.max(0.1, reaper.GetMediaSourceLength(source) - cut), false)
+  -- New Lesson.lua wants the guitar large.
+  if select(2, reaper.GetProjExtState(0, "MercyLesson", "focus")) == "1" then dofile(HERE .. "Guitar Focus Drawing.lua").add_to(item) end
   reaper.Undo_EndBlock("Lesson Video: add the video", -1)
   reaper.UpdateArrange()
 end

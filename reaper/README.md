@@ -11,6 +11,7 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
 | `Play Along.lua` | Play along to a tab, with a score for practice, and keep recordings with a tab that matches them |
 | `Tab on Video.lua` | Puts the tab of a Guitar Pro file over a guitar video, in time with the playing |
 | `Guitar Focus.lua` | Zooms a video in on the guitar and blurs what is around it |
+| `New Lesson.lua` | A project for a short lesson from a section of a Guitar Pro file, ready to record |
 | `Lesson Video.lua` | Opens Mercy Studio, and records in Reaper along with its video |
 | `Balance Tracks.lua` | Sets Reaper's faders by role and loudness |
 | `Master.lua` | Finishes the mix with Reaper's own effects on the master, at a chosen loudness |
@@ -118,3 +119,17 @@ Select the video's item and run it. "Show the area" makes the sharp area bright 
 "Middle", "Lean", "Length" and "Thickness" are set. "Zoom in on it" goes up to where the area fills the
 picture. All of them can be automated, for a guitar that moves. Tabs from `Tab on Video.lua` are drawn
 over it and stay sharp.
+
+## New Lesson
+
+1. Choose a Guitar Pro file. Its sections are the lessons; a name that comes again and again, such as
+   "Arpeggios" in every key, becomes the second line of the title. Chords and other words over the tab
+   are shown in the video. Sections and words are read from .gp and .gpx files only.
+2. It makes `Lessons\<name>\<name>.rpp` in Reaper's project folder, with two bars of click before the
+   first note. A lesson that is there already is opened again.
+3. "Lesson Video" records it. The video gets the zoom of the last one: set it once with "Guitar
+   Focus", and "Save as MP4" in "Tab on Video" keeps it for the next.
+
+- The size of the video and the zoom are in the project's `MercyLesson` settings, as scripts can't read
+  the project's video size.
+- For tests, set `new_lesson_test = {}` before running it; `new_lesson_test.api` then has its functions.

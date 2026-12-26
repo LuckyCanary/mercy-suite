@@ -34,6 +34,9 @@ fn write(song: &Song, stamp: &str) -> String {
     for bar in &song.bars {
         line(format_args!("bar\t{:.5}\t{}\t{}", bar.at, bar.count, bar.unit));
     }
+    for section in &song.sections {
+        line(format_args!("section\t{:.5}\t{}", section.at, one_line(&section.text)));
+    }
     for track in &song.tracks {
         let strings: Vec<String> = track.strings.iter().map(i32::to_string).collect();
         line(format_args!(
@@ -56,6 +59,9 @@ fn write(song: &Song, stamp: &str) -> String {
                 note.pitch,
                 marks(note)
             ));
+        }
+        for text in &track.texts {
+            line(format_args!("text\t{:.5}\t{}", text.at, one_line(&text.text)));
         }
     }
     out
@@ -104,6 +110,7 @@ mod tests {
                 capo: 2,
                 strings: vec![40, 45, 50, 55, 59, 64],
                 notes: vec![note.clone(), Note { marks, ..note }],
+                ..Track::default()
             }],
             ..Song::default()
         };

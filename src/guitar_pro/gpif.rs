@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 
 use super::xml::{Node, Xml, plain};
-use super::{GRACE, Kind, MOST_NOTES, MOST_STRINGS, MOST_TRACKS, Mark, Note, Song, Track, Writer};
+use super::{
+    GRACE, Kind, MOST_NOTES, MOST_STRINGS, MOST_TRACKS, Mark, Note, Song, Track, Words, Writer,
+};
 
 /// Voices can be named again and again, so a small file could be endless.
 const MOST_BEATS: usize = 4_000_000;
@@ -47,6 +49,13 @@ pub fn parse(bytes: &[u8]) -> Result<Song, String> {
         let time = time.and_then(|(count, unit)| Some((count.parse().ok()?, unit.parse().ok()?)));
         let (count, unit) = time.unwrap_or((0, 0));
         song.add_bar(count, unit)?;
+        if let (Some(section), Some(bar)) = (bar.get("Section"), song.bars.last()) {
+            let names = [section.text_of("Letter"), section.text_of("Text")].map(plain);
+            let text = names.join(" ").trim().to_owned();
+            if !text.is_empty() {
+                song.sections.push(Words { at: bar.at, text });
+            }
+        }
     }
     add_tempos(&mut song, root);
     let mut writers = tracks(root)?;
@@ -145,7 +154,7 @@ fn track(node: Node, staff: Node, number: usize) -> Writer {
     }
     let kind = if drums { Kind::Drums } else { Kind::of(program, &strings) };
     let capo = capo.unwrap_or(0).clamp(0, 24);
-    Writer::new(Track { name, kind, program, capo, strings, notes: Vec::new() })
+    Writer::new(Track { name, kind, program, capo, strings, ..Track::default() })
 }
 
 #[derive(Clone, Copy)]
@@ -180,6 +189,10 @@ fn add_voice(
                 writer.waiting.push((length.min(GRACE), notes));
             }
             continue;
+        }
+        let text = plain(beat.text_of("FreeText")).trim().to_owned();
+        if !text.is_empty() {
+            writer.track.texts.push(Words { at: place.at, text });
         }
         writer.place_graces(place.voice, place.at)?;
         for node in notes {

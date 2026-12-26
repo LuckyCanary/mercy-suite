@@ -9,7 +9,7 @@ local listen = dofile(HERE .. "Mercy Listen.lua")
 local M = {}
 
 -- Part of the stamp of what was read. Another number has everything read again.
-local VERSION = 1
+local VERSION = 2
 local ENDINGS = { gp = true, gpx = true, gp3 = true, gp4 = true, gp5 = true }
 local DEEPEST, MOST = 6, 20000
 local DATA = reaper.GetResourcePath() .. [[\Data\Mercy Play Along\]]

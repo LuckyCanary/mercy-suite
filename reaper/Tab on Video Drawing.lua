@@ -97,8 +97,8 @@ q_now = quarter_at(now);
 high = floor(project_h * size); wide = project_w;
 top = floor((project_h - high) * place);
 strings = $strings;
-gap = high / (strings + 2);
-first_line = top + gap * 1.6;
+gap = high / (strings + $room);
+first_line = top + gap * ($room - 0.4);
 grey(0.04, shade); gfx_fillrect(0, top, wide, high);
 
 left = words > 0.5 ? gap * 1.9 : gap * 0.8;
@@ -131,14 +131,25 @@ loop(bars + 1,
   bar_q[i] >= from - 0.001 && bar_q[i] <= till + 0.001 ? (
     x = bar_q[i] >= till - 0.001 && style < 0.5 ? right : x_of(bar_q[i]) - pad;
     grey(1, 0.6); gfx_fillrect(x, first_line, max(1, floor(gap * 0.06)), gap * (strings - 1));
-    words > 0.5 && i < bars && x < right - gap ? (sprintf(#n, "%d", bar_n[i]); gfx_a = 0.6; gfx_str_draw(#n, x + gap * 0.15, first_line - gap * 1.1));
+    words > 0.5 && i < bars && x < right - gap ? (sprintf(#n, "%d", bar_n[i]); gfx_a = 0.6; gfx_str_draw(#n, x + gap * 0.15, top + gap * 0.1));
   );
   i += 1);
 words > 0.5 ? (
 $tuning
 );
 
-// The bar that is played, and the line that moves through it.
+// What is written over the tab, such as chords. The one that is played stands out.
+function written(q, next, text) local(lit, w, h) (
+  q >= from - 0.001 && q < till - 0.001 ? (
+    lit = q_now >= q - 0.001 && q_now < next - 0.001;
+    gfx_setfont(gap * 0.8, "Arial", 'B'); gfx_str_measure(text, w, h);
+    lit ? (color(hue, 0.45); gfx_a = 1;) : grey(1, 0.75);
+    gfx_str_draw(text, x_of(q) - min(w * 0.5, gap * 0.45), first_line - gap * 1.4);
+  );
+);
+$words
+
+// The line that moves through the bar.
 x = x_of(q_now);
 now >= 0 && x >= left && x <= right ? (
   color(hue, 0.35); gfx_a = 0.9;
@@ -184,8 +195,16 @@ function M.card(part, section, title)
       }
     end
   end
+  card.words = {}
+  for _, text in ipairs(part.texts) do
+    local quarter = text.at - start
+    if quarter >= 0 and quarter < card.quarters then card.words[#card.words + 1] = { quarter = quarter, text = text.words } end
+  end
   return card
 end
+
+-- Text that can stand in the code.
+local function clean(text) return (text:gsub('[%c\\"]', " ")) end
 
 -- `look` can have `style`, `size`, `place`, `shade`, `per_page` and `hue`.
 function M.code(card, look)
@@ -195,13 +214,39 @@ function M.code(card, look)
     local row = #card.strings - i
     tuning[#tuning + 1] = string.format('  grey(1, 0.6); gfx_str_draw("%s", gap * 0.6, first_line + %d * gap - gap * 0.36);', NAMES[card.strings[i] % 12 + 1], row)
   end
+  local words = {}
+  for i, one in ipairs(card.words or {}) do
+    local next = card.words[i + 1]
+    words[i] = string.format('written(%.4f, %.4f, "%s");', one.quarter, next and next.quarter or card.quarters, clean(one.text))
+  end
   local values = {
-    title = card.title:gsub("[%c\\]", " "), data = lines_of(card), length = string.format("%.4f", card.length),
+    words = table.concat(words, "\n"), room = #words > 0 and 3 or 2,
+    title = clean(card.title), data = lines_of(card), length = string.format("%.4f", card.length),
     quarters = string.format("%.4f", card.quarters), strings = tostring(#card.strings), tuning = table.concat(tuning, "\n"),
     style = look.style or 0, size = look.size or 0.3, place = look.place or 1, shade = look.shade or 0.65,
     per_page = look.per_page or 2, hue = look.hue or 0.12,
   }
   return (CODE:gsub("%$([%a_]+)", function(name) return values[name] and tostring(values[name]) end))
+end
+
+-- Two lines of text at the top, over what is below.
+function M.title_code(large, small)
+  return string.format([==[
+//@param1:size 'Size' 0.09 0.02 0.3 0.1 0.005
+//@param2:place 'Place, from the top' 0.055 0 1 0.5 0.005
+under = input_track(0);
+gfx_mode = 0; gfx_a = 1;
+under >= 0 ? gfx_blit(under, 1) : (gfx_set(0, 0, 0, 1); gfx_fillrect(0, 0, project_w, project_h););
+px = size * min(project_w, project_h); y = place * project_h;
+// Fades in, so that it doesn't jump.
+seen = min(max(time * 3, 0), 1);
+function line(text, px, y, light) local(w, h) (
+  gfx_setfont(px, "Arial", 'B'); gfx_str_measure(text, w, h);
+  gfx_set(0, 0, 0, 0.7 * seen); gfx_str_draw(text, (project_w - w) * 0.5 + px * 0.05, y + px * 0.05);
+  gfx_set(light, light, light, seen); gfx_str_draw(text, (project_w - w) * 0.5, y);
+);
+line("%s", px, y, 1); line("%s", px * 0.52, y + px * 1.12, 0.85);
+]==], clean(large), clean(small))
 end
 
 return M

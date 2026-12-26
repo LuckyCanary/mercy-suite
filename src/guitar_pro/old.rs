@@ -199,7 +199,7 @@ impl Reader<'_> {
             kind = Kind::Drums;
             strings.clear();
         }
-        Ok(Track { name, kind, program, capo, strings, notes: Vec::new() })
+        Ok(Track { name, kind, program, capo, strings, ..Track::default() })
     }
 
     fn bar(&mut self, song: &mut Song, writer: &mut Writer, bar: usize) -> Done {

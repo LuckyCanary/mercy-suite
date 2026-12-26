@@ -31,6 +31,8 @@ pub struct Song {
     /// The first one is at 0.
     pub tempos: Vec<Tempo>,
     pub bars: Vec<Bar>,
+    /// Names of parts of the song, from the bars where they start. Not read from versions 3 to 5.
+    pub sections: Vec<Words>,
     pub tracks: Vec<Track>,
 }
 
@@ -67,6 +69,13 @@ pub enum Kind {
     Other,
 }
 
+/// Something written over the tab, at a place in quarters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Words {
+    pub at: f64,
+    pub text: String,
+}
+
 #[derive(Debug, Default)]
 pub struct Track {
     pub name: String,
@@ -78,6 +87,8 @@ pub struct Track {
     pub strings: Vec<i32>,
     /// By start, and from the lowest string.
     pub notes: Vec<Note>,
+    /// Such as chord names. Not read from versions 3 to 5.
+    pub texts: Vec<Words>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

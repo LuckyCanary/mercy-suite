@@ -157,6 +157,22 @@ fn old_file(version: &str) -> Vec<u8> {
     file.0
 }
 
+#[test]
+fn words_over_the_tab_keep_their_places() {
+    let score = score()
+        .replacen(
+            "<MasterBar><Time>3/4</Time>",
+            "<MasterBar><Time>3/4</Time><Section><Letter><![CDATA[]]></Letter>\
+             <Text><![CDATA[C Major]]></Text></Section>",
+            1,
+        )
+        .replacen("<Beat id=\"2\">", "<Beat id=\"2\"><FreeText><![CDATA[Cmaj7]]></FreeText>", 1);
+    let song = super::gpif::parse(score.as_bytes()).unwrap();
+    assert_eq!(song.sections, [super::Words { at: 4.0, text: "C Major".to_owned() }]);
+    assert_eq!(song.tracks[1].texts, [super::Words { at: 1.0, text: "Cmaj7".to_owned() }]);
+    assert!(song.tracks[0].texts.is_empty());
+}
+
 /// The same song for the newer versions.
 fn score() -> String {
     let note = |id: u32, string: u32, fret: u32, more: &str, properties: &str| {

@@ -77,6 +77,8 @@ function M.parts(text, path)
   for at, count, unit in text:gmatch("\nbar\t([%d%.]+)\t(%d+)\t(%d+)") do
     file.bars[#file.bars + 1] = { at = tonumber(at), length = count * 4 / unit, count = tonumber(count), unit = tonumber(unit) }
   end
+  file.sections = {}
+  for at, words in text:gmatch("\nsection\t([%d%.]+)\t([^\n]*)") do file.sections[#file.sections + 1] = { at = tonumber(at), words = words } end
   local index = 0
   for kind, capo, notes, strings, name, at in text:gmatch("\ntrack\t(%a+)\t%-?%d+\t(%d+)\t(%d+)\t([%d ]*)\t([^\n]*)()") do
     index = index + 1
@@ -96,7 +98,7 @@ function M.parts(text, path)
 end
 
 local function load_from_file(from)
-  local part = { strings = {}, capo = from.capo, tempos = from.file.tempos, bars = {}, notes = {}, graces = {} }
+  local part = { strings = {}, capo = from.capo, tempos = from.file.tempos, bars = {}, notes = {}, graces = {}, sections = from.file.sections, texts = {} }
   for open in from.tuning:gmatch("%d+") do part.strings[#part.strings + 1] = tonumber(open) + from.capo end
   for i, bar in ipairs(from.file.bars) do
     part.bars[i] = { at = bar.at, length = bar.length, count = bar.count, unit = bar.unit, notes = 0 }
@@ -121,17 +123,23 @@ local function load_from_file(from)
       part.notes[#part.notes + 1] = note
     end
   end
+  -- What is written over the tab comes after the notes.
+  local ends = from.file.text:find("\ntrack\t", from.at, true) or #from.file.text
+  for at, words in from.file.text:sub(from.at, ends):gmatch("\ntext\t([%d%.]+)\t([^\n]*)") do
+    part.texts[#part.texts + 1] = { at = tonumber(at), words = words }
+  end
   return #part.notes > 0 and part or nil
 end
 
 -- The one place that knows the files. A part has `strings` from the lowest, as they sound with the
 -- `capo`, `tempos` and `bars` in quarters from the start of the song, `notes` with string 1 as the
--- highest, and `graces`, short notes before others, which aren't compared.
+-- highest, `graces`, short notes before others, which aren't compared, and `sections` and `texts` with
+-- their `words`, which only files have.
 function M.load(from)
   if from.file then return load_from_file(from) end
   local ok, tab = pcall(from_json, read(from.path) or "")
   if not ok or type(tab) ~= "table" or not tab.notes or #tab.notes == 0 then return nil end
-  local part = { strings = {}, capo = 0, tempos = {}, bars = {}, notes = {}, graces = {} }
+  local part = { strings = {}, capo = 0, tempos = {}, bars = {}, notes = {}, graces = {}, sections = {}, texts = {} }
   for i = #tab.tuning, 1, -1 do part.strings[#part.strings + 1] = tab.tuning[i] end
   -- The files count quarters from one.
   for i, tempo in ipairs(tab.tempos) do part.tempos[i] = { at = math.max(0, tempo.quarter - 1), bpm = tempo.bpm } end
