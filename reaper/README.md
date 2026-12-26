@@ -9,6 +9,7 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
 | `Drum Beats.lua` | Beats and song sections as ordinary items, from `Drum Beats Library.lua` |
 | `Make Tab.lua` | Tab or MIDI from the selected recordings |
 | `Play Along.lua` | Play along to a tab, with a score for practice, and keep recordings with a tab that matches them |
+| `Tab on Video.lua` | Puts the tab of a Guitar Pro file over a guitar video, in time with the playing |
 | `Balance Tracks.lua` | Sets Reaper's faders by role and loudness |
 
 - In `reaper-kb.ini` they have the flag 516, so that running one again starts a new instance
@@ -57,3 +58,23 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
 - For tests, set `play_along_test = { data = ..., clips = ..., history = ... }` and `tab_test_plugin` before running
   it; `play_along_test.api` then has its functions. Set the project's `RECORD_PATH` as well, or
   recordings go to Reaper's default folder.
+
+## Tab on Video
+
+1. Drag the video into a project and run the script. Choose the Guitar Pro file, and its part under
+   "Part".
+2. "Find what I play" listens to the video, or to the selected items if there are any, such as the
+   guitar's own recording, and puts the tab wherever it is played, slower and in any order too. For
+   what it doesn't find, select the time in the ruler and choose "Put bars here".
+3. Each piece of tab is an item on the track "Tab on video". Move, cut or delete it. "Look" changes all
+   of them, and the knobs of one are in the video processor on its item, where they can be automated.
+4. "Save as MP4" writes the video beside the original, or only the time selection if there is one.
+
+- `Tab on Video Places.lua` finds the places: it lays two bars at a time over the notes that were
+  heard, at 35% to 130% of the speed, and joins places that go on with each other.
+- `Tab on Video Drawing.lua` writes the video processor's code, with the notes in it as text, so a
+  project needs nothing else to show its tab.
+- Saving uses Windows' encoder (` FMW` in Reaper's settings). An old `FFmpeg.dll` in Reaper's
+  `Plugins` folder is found first by its FFmpeg format and can't write H.264.
+- For tests, set `tab_on_video_test = { folder = ... }` and `tab_test_plugin` before running it;
+  `tab_on_video_test.api` then has its functions, and messages go to `tab_on_video_test.said`.
