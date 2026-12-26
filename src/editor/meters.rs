@@ -13,7 +13,7 @@ use crate::dsp::timing::TimingControl;
 use crate::dsp::triggers::{Sight, TRIGGERS};
 use crate::dsp::{LAYERS, Reduction, Stage, gain_to_db};
 use crate::guard::MOST_LOAD;
-use crate::params::{EffectParams, EightfoldParams, Link};
+use crate::params::{EffectParams, Link, SuiteParams};
 use crate::takes::tabber::TabControl;
 
 /// Quieter than this (-60 dB) the sidechain is silent, and it counts as such after this many
@@ -299,7 +299,7 @@ impl Default for Bars {
 }
 
 impl Bars {
-    pub fn update(&mut self, meters: &Meters, params: &EightfoldParams, seconds: f32) {
+    pub fn update(&mut self, meters: &Meters, params: &SuiteParams, seconds: f32) {
         let fall = FALL_DB_PER_SECOND * seconds;
         let take = |meter: &AtomicF32| meter.swap(0.0, Ordering::Relaxed);
         for (bar, meter) in self.output_db.iter_mut().zip(&meters.output) {
@@ -369,7 +369,7 @@ impl Bars {
 
     /// Whether something that costs this much most likely fits on top of all that plays, going by the
     /// load it causes now.
-    pub fn has_room_for(&self, params: &EightfoldParams, more: f32) -> bool {
+    pub fn has_room_for(&self, params: &SuiteParams, more: f32) -> bool {
         if self.is_strained {
             return false;
         }

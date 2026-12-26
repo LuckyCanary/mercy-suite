@@ -12,7 +12,7 @@ use super::controls::text_button;
 use super::guide::Guide;
 use super::help::{self, Help};
 use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, theme};
-use crate::params::{EightfoldParams, Link, stage_name};
+use crate::params::{Link, SuiteParams, stage_name};
 
 const SIDE_WIDTH: f32 = 190.0;
 const FIELD_HEIGHT: f32 = 26.0;
@@ -243,7 +243,7 @@ pub fn articles() -> &'static [Article] {
             card(Topic::Movement, "Macros", &help::MACROS),
             card(Topic::Movement, "Trigger", &help::TRIGGER),
         ];
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let mut all: Vec<Article> = plain.chain(cards).collect();
         for group in Group::ALL {
             for stage in group.stages() {

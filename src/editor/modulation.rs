@@ -13,7 +13,7 @@ use super::controls::{Hand, Kind, cut_text, draw_cross, text_button};
 use super::{CARD_HEIGHT, ROW_WIDTH, theme};
 use crate::dsp::modulation::{MACROS, Source};
 use crate::modulation::{Assignment, KnobMoves, source_name};
-use crate::params::{EightfoldParams, Link, stage_name};
+use crate::params::{Link, SuiteParams, stage_name};
 
 const LINE_HEIGHT: f32 = 22.0;
 const HEAD_HEIGHT: f32 = 32.0;
@@ -294,7 +294,7 @@ fn draw_amount(
 }
 
 /// As on the effect's card, or in the host's list for one the card doesn't show right now.
-fn knob_name(params: &EightfoldParams, layer: usize, link: &Link, knob: &KnobMoves) -> String {
+fn knob_name(params: &SuiteParams, layer: usize, link: &Link, knob: &KnobMoves) -> String {
     let face = link.face(&params.layers[layer]);
     let mut controls = face.knobs.iter().chain(&face.chips);
     if let Some(control) = controls.find(|control| control.setting.is(knob.param)) {

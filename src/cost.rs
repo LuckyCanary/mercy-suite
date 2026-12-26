@@ -3,7 +3,7 @@
 
 use crate::dsp::Stage;
 use crate::files::Status;
-use crate::params::{EightfoldParams, LayerParams, Link};
+use crate::params::{LayerParams, Link, SuiteParams};
 
 /// Of the plugin without any effects, in percent of a core like all others here.
 pub const EMPTY: f32 = 0.4;
@@ -45,7 +45,7 @@ pub fn of(link: &Link, layer: &LayerParams) -> f32 {
 }
 
 /// Every effect that plays with its layer and the holder of its subchain, the heaviest first.
-pub fn playing(params: &EightfoldParams) -> Vec<(usize, Link, f32)> {
+pub fn playing(params: &SuiteParams) -> Vec<(usize, Link, f32)> {
     let mut all = Vec::new();
     for (index, layer) in params.layers.iter().enumerate() {
         let links = params.links(index).into_iter();
@@ -64,6 +64,6 @@ pub fn playing(params: &EightfoldParams) -> Vec<(usize, Link, f32)> {
     all
 }
 
-pub fn of_all(params: &EightfoldParams) -> f32 {
+pub fn of_all(params: &SuiteParams) -> f32 {
     EMPTY + playing(params).iter().map(|(.., cost)| cost).sum::<f32>()
 }

@@ -5,7 +5,7 @@ chorus, flanger, phaser, rotary speaker, tremolo/auto-pan, delay, reverb, stereo
 limiter, with input and output trim.
 Needs 64-bit Windows and a DAW that loads VST3 plugins, such as Reaper.
 
-INSTALL
+INSTALL THE PLUGIN
 1. Close your DAW.
 2. Copy the whole "Mercy Suite.vst3" folder into
    C:\Program Files\Common Files\VST3
@@ -16,6 +16,22 @@ INSTALL
 The plugin is not signed, so Windows may warn about files from the internet.
 If it refuses to load, right-click the downloaded zip > Properties > Unblock,
 then unzip and copy again.
+
+"Mercy Suite.clap" is the same plugin for DAWs that prefer CLAP. Most need only the
+VST3. The tab features find more notes with the VST3, as its folder holds the guitar network.
+
+INSTALL THE REAPER SCRIPTS (optional)
+1. In Reaper, choose Options > Show REAPER resource path in explorer/finder.
+2. Copy what is in the "Reaper" folder of the download, "Scripts" and "FXChains", into
+   that folder.
+3. In Reaper, open Actions > Show action list > New action > Load ReaScript, and
+   choose the scripts you want: Lesson, Make Tab, Play Along, Jam, Drum Beats, Choose
+   Sound, Balance Tracks and Master. The others are parts of these.
+4. For buttons, right-click a toolbar > Customize toolbar > Add.
+
+INSTALL MERCY STUDIO (optional, for lesson videos with OBS)
+Copy "mercy-studio.exe" to %APPDATA%\Mercy Suite\Studio. Create the folder if it is missing.
+In OBS, switch on Tools > WebSocket Server Settings > Enable WebSocket server.
 
 USE
 - The line at the bottom explains whatever the mouse rests on.
@@ -271,7 +287,7 @@ a recorded part: vocals, leads or bass, one note at a time, no chords.
   take again: it stays where it was.
 
 IN REAPER
-Buttons in Reaper's toolbar do what Reaper itself is better at:
+The Reaper scripts do what Reaper itself is better at:
 - Drum Beats puts beats and song sections on a drum track.
 - Jam sets up a project with drums, bass and guitar, ready to record.
 - Sound loads any sound onto the selected track, and adds some of Reaper's own
@@ -300,4 +316,4 @@ Buttons in Reaper's toolbar do what Reaper itself is better at:
   the notes under the track instead. The tabs are in Music\Mercy Suite\Tabs.
 
 UNINSTALL
-Delete the "Mercy Suite.vst3" folder again.
+Delete the "Mercy Suite.vst3" folder again, and the scripts if you copied them.

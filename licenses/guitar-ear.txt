@@ -1,12 +1,18 @@
 "Mercy Suite guitar.bin" holds the weights of the guitar model "guitar-fl" that Xavier Riley
 publishes under the MIT License at
-https://huggingface.co/xavriley/midi-transcription-models, converted to another format. It is
+https://huggingface.co/xavriley/midi-transcription-models, trained further and converted to another format. It is
 described in X. Riley, D. Edwards, S. Dixon, "High Resolution Guitar Transcription via Domain
 Adaptation", 2024, https://arxiv.org/abs/2402.15258.
 
 The network is the one of Q. Kong, B. Li, X. Song, Y. Wan, Y. Wang, "High-resolution Piano
 Transcription with Pedals by Regressing Onset and Offset Times", 2021, published under the MIT
 License at https://pypi.org/project/piano-transcription-inference.
+
+It was trained further on GuitarSet and on sound rendered from guitar tabs. No tabs and no recordings
+are part of the file. GuitarSet, by Q. Xi, R. Bittner, J. Pauwels, X. Ye and J. P. Bello, 2018, is
+published under the Creative Commons Attribution 4.0 International License
+(https://creativecommons.org/licenses/by/4.0/) at https://zenodo.org/records/3371780. Its recordings
+were changed for the training, among others by playing them through amplifiers.
 
 The MIT License
 

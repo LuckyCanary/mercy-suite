@@ -18,7 +18,7 @@ use super::{modulation, theme};
 use crate::dsp::modulation::Source;
 use crate::library::Targets;
 use crate::modulation::KnobMoves;
-use crate::params::{EDITS, EightfoldParams};
+use crate::params::{EDITS, SuiteParams};
 use crate::pedal::Press;
 
 pub const KNOB_SIZE: Vec2 = vec2(68.0, 96.0);
@@ -220,7 +220,7 @@ impl Notes {
 #[derive(Clone, Copy)]
 pub struct Hand<'a> {
     pub host: &'a GuiContext,
-    pub params: &'a EightfoldParams,
+    pub params: &'a SuiteParams,
     pub notes: &'a Notes,
     pub for_copy: bool,
 }

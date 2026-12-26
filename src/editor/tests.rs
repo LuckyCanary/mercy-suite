@@ -71,7 +71,7 @@ impl GuiContextInner for FakeHost {
 
 struct Window {
     context: Context,
-    editor: EightfoldEditor,
+    editor: SuiteEditor,
     host: Arc<FakeHost>,
     time: f64,
     canvas: Canvas,
@@ -79,7 +79,7 @@ struct Window {
 
 impl Window {
     fn new() -> Self {
-        let editor = EightfoldEditor {
+        let editor = SuiteEditor {
             params: Arc::default(),
             meters: Arc::default(),
             bars: Bars::default(),
@@ -576,7 +576,7 @@ fn an_effect_has_a_chain_of_its_own() {
     }
     assert_eq!(window.chain(), ["Delay", "Drive", "EQ"]);
     let holder = Link::First(Stage::Delay);
-    let stages = |params: &EightfoldParams, holder: &Link| -> Vec<Stage> {
+    let stages = |params: &SuiteParams, holder: &Link| -> Vec<Stage> {
         params.members(0, holder).iter().map(CopyParams::stage).collect()
     };
     assert_eq!(stages(&params, &holder), [Stage::Drive, Stage::Eq]);
@@ -995,7 +995,7 @@ fn the_arrows_below_a_choice_step_through_it() {
 /// Typing what a knob shows must lead back to about the same value.
 #[test]
 fn every_value_shown_can_be_typed() {
-    let params = EightfoldParams::default();
+    let params = SuiteParams::default();
     let map = params.param_map().into_iter();
     for (id, param, _) in map.filter(|(_, param, _)| !matches!(param, ParamPtr::BoolParam(_))) {
         for value in [0.0, 0.3, 0.5, 0.8, 1.0] {
@@ -1014,7 +1014,7 @@ fn every_value_shown_can_be_typed() {
 
 #[test]
 fn every_control_is_explained() {
-    let layer = &EightfoldParams::default().layers[0];
+    let layer = &SuiteParams::default().layers[0];
     let explained = |help: &help::Help, face: faces::Face, name: &str| {
         for control in face.knobs.iter().chain(&face.chips) {
             assert!(!help.control(control.label).is_empty(), "{name}: {}", control.label);
@@ -1031,7 +1031,7 @@ fn every_control_is_explained() {
             explained(help::of(stage), Link::First(stage).face(layer), stage_name(stage));
         }
     }
-    let params = EightfoldParams::default();
+    let params = SuiteParams::default();
     for lfo in [&layer.sources.lfo1, &layer.sources.lfo2] {
         // SAFETY: as above.
         unsafe { lfo.sync.as_ptr()._internal_set_normalized_value(1.0) };
@@ -1138,7 +1138,7 @@ fn a_tooltip_shows_once_the_pointer_rests() {
 
 #[test]
 fn every_effect_is_in_one_group_with_all_its_settings() {
-    let layer = &EightfoldParams::default().layers[0];
+    let layer = &SuiteParams::default().layers[0];
     let mut stages: Vec<Stage> =
         Group::ALL.iter().flat_map(|group| group.stages()).copied().collect();
     assert_eq!(stages.len(), Stage::ALL.len());
@@ -1426,7 +1426,7 @@ fn the_names_of_the_sounds_are_saved_with_the_project() {
     let window = Window::new();
     window.editor.params.set_sound_name(0, "Jazz Clean".to_owned());
     let saved = window.editor.params.serialize_fields();
-    let params = EightfoldParams::default();
+    let params = SuiteParams::default();
     params.deserialize_fields(&saved);
     assert_eq!(params.sound_name(0), "Jazz Clean");
     params.deserialize_fields(&Default::default());
@@ -1716,11 +1716,11 @@ fn a_duplicate_moves_alike_and_takes_its_moves_along_when_removed() {
 
 #[test]
 fn a_knob_shows_how_far_it_moves_and_where_it_is() {
-    let params = EightfoldParams::default();
+    let params = SuiteParams::default();
     let mut chain = crate::dsp::chain::Chain::new(48_000.0);
     params.attach(chain.publisher(48_000.0));
     let link = Link::First(Stage::Delay);
-    let knob = |params: &EightfoldParams| {
+    let knob = |params: &SuiteParams| {
         params.moves(0, &link).into_iter().find(|moves| moves.target.id == "dl_mx").unwrap()
     };
     assert_eq!(knob(&params).now, None);
@@ -2147,7 +2147,7 @@ fn a_loop_is_opened_and_comes_back_with_the_project() {
 
     // The project opened again, by a plugin that already runs or doesn't yet.
     let saved = params.serialize_fields();
-    let again = EightfoldParams::default();
+    let again = SuiteParams::default();
     let mut other = Looper::new(48_000.0);
     other.attach(again.looper.control.clone());
     again.deserialize_fields(&saved);

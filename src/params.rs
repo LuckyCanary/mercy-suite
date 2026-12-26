@@ -39,7 +39,7 @@ use crate::wav;
 
 /// The ids are stored in projects and presets: changing one loses that setting for existing users.
 /// New settings must default to how the plugin sounded without them, so old projects stay the same.
-pub struct EightfoldParams {
+pub struct SuiteParams {
     pub bypass: BoolParam,
     pub trim: TrimParams,
     pub auto_level: AutoLevelParams,
@@ -66,7 +66,7 @@ pub struct EightfoldParams {
     loading: Mutex<Vec<JoinHandle<()>>>,
 }
 
-/// How far [`EightfoldParams::edits`] counts before it starts over.
+/// How far [`SuiteParams::edits`] counts before it starts over.
 pub const EDITS: i32 = 1_000;
 
 /// Any one effect of a layer: the first of its kind, or a copy.
@@ -192,7 +192,7 @@ impl Amount for FloatParam {
     }
 }
 
-/// What a copy has for a number until [`EightfoldParams::set_copies`] gives it one.
+/// What a copy has for a number until [`SuiteParams::set_copies`] gives it one.
 const UNNUMBERED: u32 = u32::MAX;
 
 impl CopyParams {
@@ -417,7 +417,7 @@ impl Copies {
     }
 }
 
-impl EightfoldParams {
+impl SuiteParams {
     pub fn sound_name(&self, layer: usize) -> String {
         self.sounds.lock().unwrap_or_else(|error| error.into_inner())[layer].clone()
     }
@@ -657,7 +657,7 @@ impl EightfoldParams {
     }
 }
 
-impl Drop for EightfoldParams {
+impl Drop for SuiteParams {
     fn drop(&mut self) {
         self.finish_loading();
     }
@@ -877,7 +877,7 @@ const LATER: [&str; 83] = [
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
-unsafe impl Params for EightfoldParams {
+unsafe impl Params for SuiteParams {
     fn param_map(&self) -> Vec<(String, ParamPtr, String)> {
         let group = |name: &str, params: &dyn Params| -> Vec<_> {
             let map = params.param_map().into_iter();
@@ -1038,7 +1038,7 @@ pub struct LayerParams {
     pub places: PlaceParams,
     #[nested(group = "Mix")]
     pub mix: MixParams,
-    /// These must stay the last: see [`EightfoldParams::param_map`].
+    /// These must stay the last: see [`SuiteParams::param_map`].
     #[nested]
     pub sources: SourceParams,
     #[nested]
@@ -1122,7 +1122,7 @@ unsafe impl Params for PlaceParams {
 /// Gives settings that a saved state doesn't know yet their defaults, which sound as if they were
 /// not there. The framework would leave them as they are.
 pub fn add_missing(saved: &mut BTreeMap<String, ParamValue>) {
-    let params = EightfoldParams::default();
+    let params = SuiteParams::default();
     for (id, param, _) in params.param_map() {
         saved.entry(id).or_insert_with(|| {
             // SAFETY: `params` is still alive.
@@ -2510,7 +2510,7 @@ impl Division {
     }
 }
 
-impl EightfoldParams {
+impl SuiteParams {
     pub fn cycles(&self, tempo: f32) -> [Cycles; LAYERS] {
         std::array::from_fn(|index| self.layers[index].cycles(tempo))
     }
@@ -2751,7 +2751,7 @@ fn beats(division: &EnumParam<Division>, tempo: f32) -> f64 {
     f64::from(division.value().seconds(tempo) * tempo / 60.0)
 }
 
-impl Default for EightfoldParams {
+impl Default for SuiteParams {
     fn default() -> Self {
         Self {
             bypass: BoolParam::new("Bypass", false).make_bypass(),
@@ -3903,7 +3903,7 @@ mod tests {
 
     #[test]
     fn places_belong_to_their_effects_and_always_make_a_whole_order() {
-        let params = &EightfoldParams::default().layers[0];
+        let params = &SuiteParams::default().layers[0];
         assert_eq!(params.order(), Stage::ALL);
         let map = params.param_map();
         for stage in Stage::ALL {
@@ -3926,14 +3926,14 @@ mod tests {
     fn states_lacking_settings_get_their_defaults() {
         let mut saved = BTreeMap::from([("dl_pl".to_owned(), ParamValue::I32(0))]);
         add_missing(&mut saved);
-        assert_eq!(saved.len(), EightfoldParams::default().param_map().len());
+        assert_eq!(saved.len(), SuiteParams::default().param_map().len());
         assert!(matches!(saved["dl_pl"], ParamValue::I32(0)), "a saved place stays");
         assert!(matches!(saved["eq_pl"], ParamValue::I32(1)));
     }
 
     #[test]
     fn the_input_gain_adds_to_the_trim() {
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         assert_eq!(params.settings(120.0).input_db, 0.0);
         let trim = &params.trim;
         // SAFETY: `params` is alive and nothing else uses it.
@@ -3946,7 +3946,7 @@ mod tests {
 
     #[test]
     fn every_setting_has_a_name_and_an_id_of_its_own() {
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let map = params.param_map();
         let ids: Vec<&str> = map.iter().map(|(id, ..)| id.as_str()).collect();
         // SAFETY: `params` is still alive.
@@ -3980,7 +3980,7 @@ mod tests {
         };
         let input: Vec<f32> = (0..24_000).map(tone).collect();
         let voice: Vec<f32> = input.iter().rev().copied().collect();
-        let play = |params: &EightfoldParams| {
+        let play = |params: &SuiteParams| {
             let mut chain = Chain::new(RATE);
             params.attach(chain.publisher(RATE));
             // The sides differ, or the width would have nothing to do.
@@ -3998,7 +3998,7 @@ mod tests {
             (left, right, chain.latency())
         };
         let silent = || {
-            let params = EightfoldParams::default();
+            let params = SuiteParams::default();
             for stage in [Stage::Delay, Stage::Reverb] {
                 let switch = params.layers[0].switch(stage).as_ptr();
                 // SAFETY: as in `set`.
@@ -4033,7 +4033,7 @@ mod tests {
 
     #[test]
     fn copies_are_saved_with_the_project() {
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let copies = vec![
             copy(Stage::Drive, Some(Stage::Drive), 0.3),
             copy(Stage::Drive, None, 0.8),
@@ -4041,7 +4041,7 @@ mod tests {
         ];
         params.set_copies(0, copies);
         let saved = params.serialize_fields();
-        let other = EightfoldParams::default();
+        let other = SuiteParams::default();
         other.set_copies(0, vec![copy(Stage::Eq, None, 0.5)]);
         other.deserialize_fields(&saved);
         let restored = other.copies(0);
@@ -4075,7 +4075,7 @@ mod tests {
 
     /// Plays an impulse and returns what comes 2,000 samples after it, where only the test's
     /// speakers sound.
-    fn echo(params: &EightfoldParams, chain: &mut Chain) -> f32 {
+    fn echo(params: &SuiteParams, chain: &mut Chain) -> f32 {
         let (mut left, mut right) = (vec![0.0; 9_600], vec![0.0; 9_600]);
         chain.process(&params.settings(120.0), &mut left, &mut right, None);
         (left, right) = (vec![0.0; 9_600], vec![0.0; 9_600]);
@@ -4092,7 +4092,7 @@ mod tests {
         (samples[50], samples[2_050]) = (1.0, 0.9);
         let path = speaker(&folder, "my 4x12.wav", &samples);
         let project = || {
-            let params = EightfoldParams::default();
+            let params = SuiteParams::default();
             for stage in [Stage::Delay, Stage::Reverb] {
                 let switch = params.layers[0].switch(stage).as_ptr();
                 // SAFETY: as in `set`.
@@ -4100,12 +4100,12 @@ mod tests {
             }
             params
         };
-        let switch_on = |params: &EightfoldParams| {
+        let switch_on = |params: &SuiteParams| {
             let switch = params.layers[0].cabinet.on.as_ptr();
             // SAFETY: as in `set`.
             unsafe { switch._internal_set_normalized_value(1.0) };
         };
-        let start = |params: &EightfoldParams| {
+        let start = |params: &SuiteParams| {
             let chain = Chain::new(48_000.0);
             params.attach(chain.publisher(48_000.0));
             chain
@@ -4170,12 +4170,12 @@ mod tests {
         let path = folder.0.join("my amp.nam");
         std::fs::write(&path, crate::dsp::capture_files::wavenet(44_100, "")).unwrap();
         let path = path.to_str().unwrap();
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         params.layers[0].amp.capture.file.choose(path);
         let copy = read_copies("c0 am_ -\nc0_am_on 1\n");
         copy[0].knobs.files()[0].choose(path);
         params.set_copies(0, copy);
-        let other = EightfoldParams::default();
+        let other = SuiteParams::default();
         other.deserialize_fields(&params.serialize_fields());
         let mut chain = Chain::new(48_000.0);
         other.attach(chain.publisher(48_000.0));
@@ -4195,7 +4195,7 @@ mod tests {
 
     /// A layer whose amp and cabinet, the first and a copy of each, all play files, and the paths
     /// of a capture and two speakers.
-    fn with_files(folder: &Folder) -> (EightfoldParams, [String; 3]) {
+    fn with_files(folder: &Folder) -> (SuiteParams, [String; 3]) {
         let capture = folder.0.join("amp.nam");
         std::fs::write(&capture, crate::dsp::capture_files::wavenet(48_000, "")).unwrap();
         let paths = [
@@ -4203,7 +4203,7 @@ mod tests {
             speaker(folder, "one.wav", &[0.2, 0.9, -0.3, 0.1]),
             speaker(folder, "two.wav", &[0.0, 0.5, 0.4, -0.2, 0.1]),
         ];
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let layer = &params.layers[0];
         for stage in [Stage::Delay, Stage::Reverb] {
             // SAFETY: as in `set`.
@@ -4224,7 +4224,7 @@ mod tests {
     }
 
     /// Plays from the start, a tenth of a second at a time, with something done before each.
-    fn play_files(params: &EightfoldParams, mut before: impl FnMut(usize)) -> Vec<f32> {
+    fn play_files(params: &SuiteParams, mut before: impl FnMut(usize)) -> Vec<f32> {
         let mut chain = Chain::new(48_000.0);
         params.attach(chain.publisher(48_000.0));
         let note = |i: usize| 0.2 * (i as f32 * 0.0144).sin();
@@ -4319,10 +4319,10 @@ mod tests {
     /// Projects may come with more copies than play. Those wait in silence, and none gets lost.
     #[test]
     fn copies_beyond_the_limits_are_kept_but_silent() {
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let many =
             |count: usize| (0..count).map(|_| copy(Stage::Width, None, 0.5)).collect::<Vec<_>>();
-        let left_out = |params: &EightfoldParams, layer: usize| {
+        let left_out = |params: &SuiteParams, layer: usize| {
             let copies = params.copies(layer).into_iter().map(|copy| Link::Copy(copy.knobs));
             copies.map(|link| params.is_left_out(layer, &link)).filter(|out| *out).count()
         };
@@ -4334,13 +4334,13 @@ mod tests {
         params.set_copies(0, many(MOST_IN_LAYER + 3));
         assert_eq!(left_out(&params, 0), 3);
 
-        let other = EightfoldParams::default();
+        let other = SuiteParams::default();
         other.deserialize_fields(&params.serialize_fields());
         assert_eq!(other.serialize_fields(), params.serialize_fields());
         assert_eq!(left_out(&other, 0), 3);
 
         // One that is left out can't be heard until there is room, whatever moves it.
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let mut copies = many(MOST_IN_LAYER);
         copies.iter().for_each(|copy| {
             // SAFETY: as in `set`.
@@ -4351,7 +4351,7 @@ mod tests {
         let link = Link::Copy(params.copies(0)[MOST_IN_LAYER].knobs.clone());
         let target = params.moves(0, &link).remove(1).target;
         params.assign(0, Assignment::new(Source::Lfo1, target, 0.5));
-        let dry = play_files(&EightfoldParams::default(), |_| {});
+        let dry = play_files(&SuiteParams::default(), |_| {});
         assert!(play_files(&params, |_| {}) == dry);
         params.remove(0, &Link::Copy(params.copies(0)[0].knobs.clone()));
         assert!(!params.is_left_out(0, &link));
@@ -4364,7 +4364,7 @@ mod tests {
         let path = folder.0.join("amp.nam");
         std::fs::write(&path, crate::dsp::capture_files::wire(48_000, "")).unwrap();
         let path = path.to_str().unwrap();
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let copies = (0..MOST_CAPTURES).map(|_| copy(Stage::Amp, None, 0.5)).collect::<Vec<_>>();
         copies.iter().for_each(|copy| copy.knobs.files()[0].choose(path));
         params.set_copies(0, copies);
@@ -4382,7 +4382,7 @@ mod tests {
         let Status::Failed(why) = first.status() else { panic!("{:?}", first.status()) };
         assert!(why.contains("only 8"), "{why}");
         assert_eq!(first.path(), path);
-        let other = EightfoldParams::default();
+        let other = SuiteParams::default();
         other.deserialize_fields(&params.serialize_fields());
         assert_eq!(other.serialize_fields(), params.serialize_fields());
 
@@ -4404,7 +4404,7 @@ mod tests {
     fn subchains_are_saved_and_undone_with_their_holders() {
         // The holder may come after what it holds, and all in a subchain share its blend.
         let text = "c0 dr_ in dl_ 1\nc1 dr_ in c2 0.25\nc2 eq_ rv_\nc3 ch_ in c2 0.25\n";
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         params.set_copies(0, read_copies(text));
         let expected = [
             Some((Stage::Delay, None, 1.0)),
@@ -4424,14 +4424,14 @@ mod tests {
         let after = params.copies(0);
         assert!(before.iter().zip(&after).all(|(a, b)| Arc::ptr_eq(&a.knobs, &b.knobs)));
         assert_eq!(holders(&after), expected);
-        let other = EightfoldParams::default();
+        let other = SuiteParams::default();
         other.deserialize_fields(&saved);
         assert_eq!(write_copies(&other.copies(0)), text);
     }
 
     #[test]
     fn a_subchain_goes_with_its_holder_and_is_only_one_deep() {
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         params.set_copies(0, read_copies("c0 eq_ -\nc1 dr_ in c0 1\nc2 eq_ in dl_ 1\n"));
         for id in ["m1>c1_dr_dr", "m1>c2_eq_hc", "m1>dl_mx"] {
             params.assign(0, Assignment::read(id, 0.5).unwrap());
@@ -4461,10 +4461,10 @@ mod tests {
     /// Hosts read back what a parameter shows when a value is typed or pasted in.
     #[test]
     fn projects_keep_the_gains_that_were_found() {
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         params.auto_level.found.input_db.store(12.5, Ordering::Relaxed);
         params.auto_level.found.output_db.store(-3.25, Ordering::Relaxed);
-        let loaded = EightfoldParams::default();
+        let loaded = SuiteParams::default();
         loaded.deserialize_fields(&params.serialize_fields());
         assert_eq!(loaded.auto_level.save(), "12.5 -3.25");
         assert_eq!(loaded.auto_level.input_db(), 0.0, "it is switched off");

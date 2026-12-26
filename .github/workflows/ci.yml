@@ -4,57 +4,131 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   # Raise on purpose, so a new compiler's lints don't fail an unrelated change.
   RUSTUP_TOOLCHAIN: "1.100.1"
   CARGO_TERM_COLOR: always
+  # The release that has the weights of the guitar network, and their checksum.
+  GUITAR_NETWORK: guitar-network-1
+  GUITAR_NETWORK_SHA256: 6c33ec6e144f86cc2bfad9e621606bdd4d04de948d5918f6527562e2ce50288a
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  # One job: a second one would compile the dependencies again, and private repositories pay
-  # double for every Windows minute.
-  check:
+  lint:
     runs-on: windows-2025
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 30
     steps:
-      - name: Keep the repository's line endings
-        run: git config --global core.autocrlf false
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install Rust
-        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+      - uses: ./.github/actions/rust
+        with:
+          components: rustfmt,clippy
 
       - name: Format
-        run: cargo fmt --check
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          cache-on-failure: true
+        run: |
+          cargo fmt --check
+          cargo fmt --manifest-path studio/Cargo.toml --check
 
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
 
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust
+
       - name: Test
         run: cargo test --locked
 
-      - name: Check Mercy Studio
+      - name: Pack the sounds for Reaper
         run: |
-          cargo fmt --manifest-path studio/Cargo.toml --check
-          cargo clippy --manifest-path studio/Cargo.toml --locked --all-targets --target-dir target/studio -- -D warnings
-          cargo test --manifest-path studio/Cargo.toml --locked --target-dir target/studio
+          mkdir -p target/sounds target/chains
+          MERCY_SOUNDS="$(cygpath -m "$PWD/target/sounds")" cargo test --locked export_sounds -- --ignored
+          python reaper/make_sounds.py target/sounds target/chains
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sounds
+          path: target/chains
+          if-no-files-found: error
+          retention-days: 7
+
+  studio:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust
+        with:
+          components: clippy
+          folder: studio
+
+      - name: Check and build Mercy Studio
+        working-directory: studio
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio
+          path: studio/target/release/mercy-studio.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  plugin:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin
+          path: target/release/mercy_suite.dll
+          if-no-files-found: error
+          retention-days: 7
+
+  validate:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/rust
 
       # A debug build: the allocation check is compiled out of release builds.
       - name: Build with the allocation check
@@ -63,8 +137,8 @@ jobs:
       - name: Bundle as VST3 and CLAP
         run: |
           mkdir -p "target/bundle/Mercy Suite.vst3/Contents/x86_64-win"
-          cp target/debug/eightfold.dll "target/bundle/Mercy Suite.vst3/Contents/x86_64-win/Mercy Suite.vst3"
-          cp target/debug/eightfold.dll "target/bundle/Mercy Suite.clap"
+          cp target/debug/mercy_suite.dll "target/bundle/Mercy Suite.vst3/Contents/x86_64-win/Mercy Suite.vst3"
+          cp target/debug/mercy_suite.dll "target/bundle/Mercy Suite.clap"
 
       - name: Download the validators
         id: validators
@@ -92,8 +166,8 @@ jobs:
         if: ${{ !cancelled() && steps.validators.outcome == 'success' }}
         timeout-minutes: 15
         shell: pwsh
-        # nice-plug announces latency changes at the wrong moment in CLAP (#40). Which tests run into
-        # that varies, so it is told by its message, and anything else fails the check.
+        # nice-plug announces latency changes at the wrong moment in CLAP. Which tests run into that
+        # varies, so it is told by its message, and anything else fails the check.
         run: |
           $known = "clap_host_latency::changed`nMust only be called within 'clap_plugin::activate'"
           $report = & "$env:RUNNER_TEMP/clap-validator/clap-validator.exe" validate --only-failed `
@@ -105,8 +179,74 @@ jobs:
             $status = $result.status
             $isKnown = $status.code -eq "failed" -and "$($status.details)".Trim() -ceq $known
             if (-not $isKnown -and $status.code -ne "warning") { $faults++ }
-            "$($status.code)$(if ($isKnown) { ' (#40)' }): $($result.test | ConvertTo-Json -Compress)"
+            "$($status.code)$(if ($isKnown) { ' (known)' }): $($result.test | ConvertTo-Json -Compress)"
             if (-not $isKnown) { $status.details }
           }
           if ($faults) { throw "$faults tests failed" }
           exit 0
+
+  # Everything to install, in one folder.
+  package:
+    needs: [lint, test, studio, plugin, validate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: parts
+
+      - name: Put it together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GUITAR_NETWORK" --repo "$GITHUB_REPOSITORY" --pattern guitar.bin
+          echo "$GUITAR_NETWORK_SHA256  guitar.bin" | sha256sum --check
+          out="dist/Mercy Suite"
+          vst3="$out/Mercy Suite.vst3/Contents"
+          mkdir -p "$vst3/x86_64-win" "$vst3/Resources" "$out/Reaper/Scripts" "$out/Reaper/FXChains"
+          cp parts/plugin/mercy_suite.dll "$vst3/x86_64-win/Mercy Suite.vst3"
+          cp parts/plugin/mercy_suite.dll "$out/Mercy Suite.clap"
+          cp guitar.bin "$vst3/Resources/Mercy Suite guitar.bin"
+          cp parts/studio/mercy-studio.exe "$out/"
+          cp reaper/*.lua "$out/Reaper/Scripts/"
+          cp -r parts/sounds/* "$out/Reaper/FXChains/"
+          cp -r INSTALL.txt licenses "$out/"
+          cp LICENSE "$out/LICENSE.txt"
+          python3 .github/scripts/licenses.py Cargo.toml studio/Cargo.toml > "$out/licenses/libraries.txt"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Mercy-Suite-Windows
+          path: dist
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: package
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Mercy-Suite-Windows
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../Mercy-Suite-Windows.zip "Mercy Suite")
+          sha256sum Mercy-Suite-Windows.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" Mercy-Suite-Windows.zip SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "Mercy Suite ${GITHUB_REF_NAME#v}"

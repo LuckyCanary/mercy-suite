@@ -1,8 +1,10 @@
 [package]
-name = "eightfold"
+name = "mercy-suite"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
+license = "GPL-3.0-only"
+repository = "https://github.com/LuckyCanary/mercy-suite"
 publish = false
 
 [lib]
@@ -32,7 +34,7 @@ check-allocs = ["nice-plug/assert_process_allocs"]
 
 # The tests push minutes of sound through the effects, and unoptimised, building the parameters
 # overflows a host's 1 MB stack, so a `check-allocs` build wouldn't load. Tests inherit this.
-[profile.dev.package.eightfold]
+[profile.dev.package.mercy-suite]
 opt-level = 2
 
 # So do the captures, sample by sample.

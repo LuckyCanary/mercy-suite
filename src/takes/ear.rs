@@ -447,7 +447,7 @@ mod tests {
     #[test]
     #[ignore = "writes files"]
     fn ear_report() {
-        let path = std::env::var("EIGHTFOLD_AUDIO").expect("a WAV file");
+        let path = std::env::var("MERCY_AUDIO").expect("a WAV file");
         let sound = crate::wav::read(&std::fs::read(path).unwrap()).unwrap();
         let mono: Vec<f32> = sound.frames.iter().map(|x| 0.5 * (x[0] + x[1])).collect();
         let started = std::time::Instant::now();
@@ -456,22 +456,21 @@ mod tests {
         let rows = heard.iter().flat_map(|x| {
             std::iter::once(x.seconds).chain(x.starts).chain(x.sounds).flat_map(f32::to_le_bytes)
         });
-        std::fs::write(std::env::var("EIGHTFOLD_HEARD").unwrap(), rows.collect::<Vec<u8>>())
-            .unwrap();
+        std::fs::write(std::env::var("MERCY_HEARD").unwrap(), rows.collect::<Vec<u8>>()).unwrap();
     }
 
     /// Of the notes that were played, how many it finds within 50 ms, how many of those it finds
-    /// were played, and how many get the string and fret of the tab. `EIGHTFOLD_TABS` is a folder
+    /// were played, and how many get the string and fret of the tab. `MERCY_TABS` is a folder
     /// of WAV files with a text beside each: the strings, then a line for each note with its
-    /// seconds, pitch, string and fret. `EIGHTFOLD_PART` such as `0/4` takes every fourth.
-    /// `EIGHTFOLD_NEAR` is a fret to play them around.
+    /// seconds, pitch, string and fret. `MERCY_PART` such as `0/4` takes every fourth.
+    /// `MERCY_NEAR` is a fret to play them around.
     #[test]
     #[ignore = "reads files"]
     fn tab_accuracy() {
-        let folder = std::env::var("EIGHTFOLD_TABS").expect("a folder");
-        let part = std::env::var("EIGHTFOLD_PART").unwrap_or("0/1".to_owned());
+        let folder = std::env::var("MERCY_TABS").expect("a folder");
+        let part = std::env::var("MERCY_PART").unwrap_or("0/1".to_owned());
         let (part, parts) = part.split_once('/').unwrap();
-        let near = std::env::var("EIGHTFOLD_NEAR").ok().map(|fret| fret.parse().unwrap());
+        let near = std::env::var("MERCY_NEAR").ok().map(|fret| fret.parse().unwrap());
         let mut texts: Vec<_> = std::fs::read_dir(folder)
             .unwrap()
             .map(|entry| entry.unwrap().path())
@@ -525,7 +524,7 @@ mod tests {
             let found =
                 if guitar.is_some() { guitar::find_notes(&heard) } else { notes_in(&heard) };
             let found = loud_ones(&mono, sound.sample_rate, found);
-            if let Ok(folder) = std::env::var("EIGHTFOLD_FOUND") {
+            if let Ok(folder) = std::env::var("MERCY_FOUND") {
                 let each = found.iter().map(|note| {
                     let start = note.from as f64 * f64::from(STEP) - LATE;
                     let end = note.to as f64 * f64::from(STEP);

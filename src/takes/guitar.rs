@@ -494,7 +494,7 @@ impl Network {
     /// so it isn't kept.
     pub fn installed() -> Option<Self> {
         #[cfg(test)]
-        let paths = std::env::var_os("EIGHTFOLD_GUITAR").map(std::path::PathBuf::from);
+        let paths = std::env::var_os("MERCY_GUITAR").map(std::path::PathBuf::from);
         #[cfg(not(test))]
         let paths = crate::files::beside_plugin("Mercy Suite guitar.bin");
         paths.into_iter().find_map(|path| Self::load(&path).ok())
@@ -800,7 +800,7 @@ mod tests {
     }
 
     fn network() -> Network {
-        let path = std::env::var("EIGHTFOLD_GUITAR").expect("EIGHTFOLD_GUITAR is the weights");
+        let path = std::env::var("MERCY_GUITAR").expect("MERCY_GUITAR is the weights");
         Network::load(Path::new(&path)).unwrap()
     }
 
@@ -814,7 +814,7 @@ mod tests {
     #[ignore = "needs the weights, and a folder of sounds with what the reference hears in them"]
     fn hears_as_the_reference() {
         let network = network();
-        let folder = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO is the folder");
+        let folder = std::env::var("MERCY_AUDIO").expect("MERCY_AUDIO is the folder");
         for entry in std::fs::read_dir(folder).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|extension| extension != "sound") {
@@ -854,15 +854,15 @@ mod tests {
         }
     }
 
-    /// Tells how long it takes. With a folder in EIGHTFOLD_OUT, keeps the chances and notes there.
+    /// Tells how long it takes. With a folder in MERCY_OUT, keeps the chances and notes there.
     #[test]
     #[ignore = "prints numbers, and needs the weights"]
     fn guitar_report() {
         let started = Instant::now();
         let network = network();
         println!("weights read in {:.2} s", started.elapsed().as_secs_f32());
-        let folder = std::env::var("EIGHTFOLD_OUT").map(PathBuf::from);
-        let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+        let folder = std::env::var("MERCY_OUT").map(PathBuf::from);
+        let paths = std::env::var("MERCY_AUDIO").expect("MERCY_AUDIO lists WAV files");
         for path in paths.split(';').map(Path::new) {
             let audio = crate::wav::read(&std::fs::read(path).unwrap()).unwrap();
             let sound: Vec<f32> = audio.frames.iter().map(|x| 0.5 * (x[0] + x[1])).collect();

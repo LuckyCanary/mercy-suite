@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn a_saved_recording_never_replaces_another() {
-        let folder = std::env::temp_dir().join(format!("eightfold loops {}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("mercy-suite loops {}", std::process::id()));
         let first = save_new(&folder, "Loop", "wav", b"one").unwrap();
         let second = save_new(&folder, "Loop", "wav", b"two").unwrap();
         assert_ne!(first, second);

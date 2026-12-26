@@ -17,7 +17,7 @@ use super::{GAP, PAGE_HEIGHT, ROW_WIDTH, theme};
 use crate::dsp::Stage;
 use crate::files::FileSlot;
 use crate::library::{self, Library, Targets, are_set, clean_name, default_effect};
-use crate::params::{EightfoldParams, LayerParams, Link, stage_name};
+use crate::params::{LayerParams, Link, SuiteParams, stage_name};
 use crate::pedal::{FAVOURITES, Press};
 use crate::presets::{self, Bank};
 
@@ -196,7 +196,7 @@ impl Browser {
         &mut self,
         ui: &mut Ui,
         library: &Library,
-        params: &EightfoldParams,
+        params: &SuiteParams,
         layer: usize,
         bars: &Bars,
         notes: &Notes,

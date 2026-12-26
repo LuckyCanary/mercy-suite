@@ -8,7 +8,7 @@ use super::chain::{Chain, Levels, Settings};
 use super::svf::{BUTTERWORTH_Q, Coefficients, Svf};
 use super::*;
 use crate::modulation::{Assignment, Target};
-use crate::params::{CopyParams, EffectParams, EightfoldParams, Link, Subchain};
+use crate::params::{CopyParams, EffectParams, Link, Subchain, SuiteParams};
 use crate::presets::report::read_wav;
 
 const RATE: f32 = 48_000.0;
@@ -17,7 +17,7 @@ const LOWEST_SUNG: f32 = 65.0;
 
 /// The plugin's defaults with every effect off.
 fn all_off() -> Settings {
-    let mut settings = EightfoldParams::default().settings(120.0);
+    let mut settings = SuiteParams::default().settings(120.0);
     settings.layers[0].delay.0 = false;
     settings.layers[0].reverb.0 = false;
     settings
@@ -102,7 +102,7 @@ fn assert_near(actual: f32, expected: f32, tolerance: f32, what: &str) {
 #[test]
 fn off_and_bypassed_only_delay_the_sound() {
     let input = noise(1, 10_000);
-    let mut bypassed = EightfoldParams::default().settings(120.0);
+    let mut bypassed = SuiteParams::default().settings(120.0);
     bypassed.bypass = true;
     for settings in [all_off(), bypassed] {
         let output = run(&settings, input.clone());
@@ -1854,10 +1854,10 @@ fn changing_the_bands_does_not_click() {
     assert!(jump < 0.05, "jumps by {jump}");
 }
 
-/// How clearly the vocoder says what the voice takes in `EIGHTFOLD_VOICE` say, over the guitar
-/// takes in `EIGHTFOLD_AUDIO`: how closely the level of each part of the spectrum follows that of the
+/// How clearly the vocoder says what the voice takes in `MERCY_VOICE` say, over the guitar
+/// takes in `MERCY_AUDIO`: how closely the level of each part of the spectrum follows that of the
 /// voice while it talks (1 is exactly), and how much duller than the voice it is.
-/// `EIGHTFOLD_RENDER` names a folder for the results.
+/// `MERCY_RENDER` names a folder for the results.
 #[test]
 #[ignore]
 fn vocoder_report() {
@@ -1870,8 +1870,8 @@ fn vocoder_report() {
         };
         paths.split(';').map(read).collect()
     };
-    let (guitars, voices) = (takes("EIGHTFOLD_AUDIO"), takes("EIGHTFOLD_VOICE"));
-    let renders = std::env::var_os("EIGHTFOLD_RENDER").map(std::path::PathBuf::from);
+    let (guitars, voices) = (takes("MERCY_AUDIO"), takes("MERCY_VOICE"));
+    let renders = std::env::var_os("MERCY_RENDER").map(std::path::PathBuf::from);
     let levels = |sound: &[f32], hz: f32| -> Vec<f32> {
         let band = Coefficients::band_pass(RATE, hz, 2.0);
         let mut filters = [Svf::default(); 2];
@@ -3033,7 +3033,7 @@ fn switching_effects_does_not_click() {
 fn nothing_blows_up() {
     const ROUNDS: u32 = 300;
     for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let map = params.param_map();
         let mut chain = Chain::new(rate);
         let mut random = noise(rate as u32, ROUNDS as usize * (map.len() + 10))
@@ -3124,7 +3124,7 @@ fn drives_follow_dying_notes_behind_a_wah() {
 
 /// Every effect on, at settings that make each one work.
 fn everything_on() -> Settings {
-    let mut s = EightfoldParams::default().settings(120.0);
+    let mut s = SuiteParams::default().settings(120.0);
     s.layers[0].gate.0 = true;
     s.layers[0].acoustic.0 = true;
     s.layers[0].acoustic.1.kind = AcousticKind::Twelve;
@@ -3155,7 +3155,7 @@ fn everything_on() -> Settings {
 /// Two recorded speakers, given as responses, in place of the built-in cabinet.
 fn recorded(responses: [Option<&[Frame]>; 2]) -> CabinetSettings {
     let (_, settings) =
-        EightfoldParams::default().settings(120.0).layers.into_iter().next().unwrap().cabinet;
+        SuiteParams::default().settings(120.0).layers.into_iter().next().unwrap().cabinet;
     for (to, response) in settings.responses.iter().zip(responses) {
         to.send(response.map(|response| Box::new(Convolver::new(response))));
     }
@@ -3353,7 +3353,7 @@ fn inputs_too_small_to_be_sound_are_silence() {
 
 /// Whether long tails get slower to work out as they fade: the load while a note plays, in the
 /// thirtieth second of silence after it, and then with input too small to be sound. Run it like
-/// `cpu_cost`, with `EIGHTFOLD_CAPTURES` as for `capture_cost`. The plugin's wrapper has the
+/// `cpu_cost`, with `MERCY_CAPTURES` as for `capture_cost`. The plugin's wrapper has the
 /// processor round results that are too small to zero, so this does the same.
 #[test]
 #[ignore]
@@ -3370,7 +3370,7 @@ fn tail_cost() {
     let mut cases = vec![
         ("nothing".to_owned(), all_off()),
         ("speakers".to_owned(), all_off()),
-        ("delay".to_owned(), EightfoldParams::default().settings(120.0)),
+        ("delay".to_owned(), SuiteParams::default().settings(120.0)),
     ];
     cases[1].1.layers[0].cabinet = (true, recorded([Some(&response), Some(&response)]));
     cases[2].1.layers[0].delay.0 = true;
@@ -3378,7 +3378,7 @@ fn tail_cost() {
     for kind in REVERBS {
         cases.push((format!("{kind:?}"), with_reverb(ReverbSettings { kind, ..REVERB })));
     }
-    for path in std::env::var("EIGHTFOLD_CAPTURES").unwrap_or_default().split_terminator(';') {
+    for path in std::env::var("MERCY_CAPTURES").unwrap_or_default().split_terminator(';') {
         let mut settings = all_off();
         settings.layers[0].amp = (true, captured(&std::fs::read(path).unwrap(), RATE));
         cases.push((path.to_owned(), settings));
@@ -3411,7 +3411,7 @@ fn tail_cost() {
 fn copy_cost() {
     let mut input = plucks(4.0);
     input.iter_mut().for_each(|x| *x += 1e-4);
-    let percent = |params: &EightfoldParams, chain: &mut Chain, right: f32| {
+    let percent = |params: &SuiteParams, chain: &mut Chain, right: f32| {
         let (mut left, mut right) =
             (input.clone(), input.iter().map(|x| right * x).collect::<Vec<_>>());
         let start = std::time::Instant::now();
@@ -3421,7 +3421,7 @@ fn copy_cost() {
         100.0 * start.elapsed().as_secs_f64() * f64::from(RATE) / input.len() as f64
     };
     let empty = || {
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         for stage in [Stage::Delay, Stage::Reverb] {
             // SAFETY: the parameters are alive and used on one thread.
             unsafe { params.layers[0].switch(stage).as_ptr()._internal_set_normalized_value(0.0) };
@@ -3529,7 +3529,7 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 #[test]
 fn processing_never_allocates() {
     // Building parameters allocates their names, which happens once, outside processing.
-    let params = EightfoldParams::default();
+    let params = SuiteParams::default();
     let mut bypassed = all_off();
     bypassed.bypass = true;
     let mut reordered = everything_on();
@@ -3679,7 +3679,7 @@ fn tracker_hears_the_note_under_a_loud_second_harmonic() {
 #[test]
 #[ignore]
 fn tracker_report() {
-    let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+    let paths = std::env::var("MERCY_AUDIO").expect("MERCY_AUDIO lists WAV files");
     for path in paths.split(';') {
         let take = read_wav(path);
         let mut tracker = pitch::tracker::Tracker::new(RATE);
@@ -3720,17 +3720,17 @@ fn tracker_report() {
     }
 }
 
-/// What autotune does to recorded voices, at the 44.1 kHz of the takes in `EIGHTFOLD_AUDIO`:
+/// What autotune does to recorded voices, at the 44.1 kHz of the takes in `MERCY_AUDIO`:
 /// how often its tracker misses or mistakes the note and how late it is, then how far from a note
 /// the result is, how often it jumps to another for under 60 ms, and how rough it gets.
-/// `EIGHTFOLD_RENDER` names a folder for the results.
+/// `MERCY_RENDER` names a folder for the results.
 #[test]
 #[ignore]
 fn voice_report() {
     use super::slot::Effect;
     const SUNG_RATE: f32 = 44_100.0;
     const STEP: f32 = SUNG_RATE / 200.0;
-    let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+    let paths = std::env::var("MERCY_AUDIO").expect("MERCY_AUDIO lists WAV files");
     let note = |period: f32| 69.0 + 12.0 * (SUNG_RATE / period / 440.0).log2();
     let median = |mut values: Vec<f32>| -> f32 {
         values.sort_by(f32::total_cmp);
@@ -3823,7 +3823,7 @@ fn voice_report() {
                 200.0 * short / notes.len() as f32,
                 rough(&tuned)
             );
-            if let Ok(folder) = std::env::var("EIGHTFOLD_RENDER") {
+            if let Ok(folder) = std::env::var("MERCY_RENDER") {
                 let take = path.rsplit(['/', '\\']).next().unwrap().trim_end_matches(".wav");
                 let wav = crate::wav::tests::mono(SUNG_RATE as u32, &output);
                 std::fs::write(format!("{folder}/{take} {name}.wav"), wav).unwrap();
@@ -4164,7 +4164,7 @@ fn auto_level_evens_out_sounds_and_holds_still_when_locked() {
 #[test]
 #[ignore]
 fn drive_report() {
-    let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+    let paths = std::env::var("MERCY_AUDIO").expect("MERCY_AUDIO lists WAV files");
     let takes: Vec<Vec<f32>> = paths.split(';').map(read_wav).collect();
     let through = |sound: &[f32], filters: &[Coefficients]| {
         let mut sound = sound.to_vec();
@@ -4283,7 +4283,7 @@ fn acoustic(kind: AcousticKind, change: impl Fn(&mut AcousticSettings)) -> Setti
 #[test]
 #[ignore]
 fn acoustic_report() {
-    let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+    let paths = std::env::var("MERCY_AUDIO").expect("MERCY_AUDIO lists WAV files");
     let takes: Vec<Vec<f32>> = paths.split(';').map(read_wav).collect();
     let through = |sound: &[f32], filter: Coefficients| -> Vec<f32> {
         let mut state = Svf::default();
@@ -4640,12 +4640,12 @@ fn changing_captures_while_playing_neither_clicks_nor_allocates() {
     assert!(sharpest < 0.01 * loudest, "bends by {sharpest}, {loudest} high");
 }
 
-/// What captures cost. Run it like `cpu_cost`, with `EIGHTFOLD_CAPTURES` listing files,
+/// What captures cost. Run it like `cpu_cost`, with `MERCY_CAPTURES` listing files,
 /// `;`-separated.
 #[test]
 #[ignore]
 fn capture_cost() {
-    let files = std::env::var("EIGHTFOLD_CAPTURES").expect("EIGHTFOLD_CAPTURES lists captures");
+    let files = std::env::var("MERCY_CAPTURES").expect("MERCY_CAPTURES lists captures");
     for (path, rate) in files.split(';').flat_map(|path| [(path, 48_000.0), (path, 44_100.0)]) {
         let file = std::fs::read(path).unwrap();
         let start = std::time::Instant::now();
@@ -5282,7 +5282,7 @@ fn clipping_effects_sound_the_same_in_mono_and_stereo() {
 }
 
 /// How clean and how late the shifters are, on chords made up of their partials and on the takes in
-/// `EIGHTFOLD_AUDIO`, which are held against the same takes slowed down.
+/// `MERCY_AUDIO`, which are held against the same takes slowed down.
 #[test]
 #[ignore = "prints numbers"]
 fn pitch_report() {
@@ -5341,7 +5341,7 @@ fn pitch_report() {
         let most = power[100..220].iter().fold(-200.0f32, |a, b| a.max(*b));
         power.iter().position(|x| *x > most - 6.0).unwrap_or(0) as f32 - 100.0
     };
-    let takes = std::env::var("EIGHTFOLD_AUDIO").unwrap_or_default();
+    let takes = std::env::var("MERCY_AUDIO").unwrap_or_default();
     let show = |name: &str, play: &dyn Fn(Vec<f32>, f32) -> Vec<f32>| {
         print!("{name:<18}");
         for semitones in [-2.0f32, -5.0, 4.0] {
@@ -5411,7 +5411,7 @@ fn pitch_report() {
             let frames: Vec<Frame> = output.iter().map(|x| [*x; 2]).collect();
             let stem = std::path::Path::new(path).file_stem().unwrap().to_str().unwrap();
             println!("  | {stem}");
-            if let Ok(folder) = std::env::var("EIGHTFOLD_RENDER") {
+            if let Ok(folder) = std::env::var("MERCY_RENDER") {
                 let file = format!("{folder}/{stem} {name}.wav");
                 std::fs::write(file, crate::wav::write(48_000, &frames)).unwrap();
             }

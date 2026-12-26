@@ -481,11 +481,11 @@ fn compare(song: &Song, track: &Track, old: &serde_json::Value) -> (usize, usize
     (same, held, other)
 }
 
-/// `EIGHTFOLD_CONVERTED` names a folder with a `manifest.json` of tabs that were converted before.
+/// `MERCY_CONVERTED` names a folder with a `manifest.json` of tabs that were converted before.
 #[test]
 #[ignore = "prints numbers"]
 fn converted_report() {
-    let folder = std::env::var("EIGHTFOLD_CONVERTED").expect("EIGHTFOLD_CONVERTED is a folder");
+    let folder = std::env::var("MERCY_CONVERTED").expect("MERCY_CONVERTED is a folder");
     let json = |path: String| -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     };
@@ -530,11 +530,11 @@ fn converted_report() {
     }
 }
 
-/// `EIGHTFOLD_TABS` names a folder with Guitar Pro files.
+/// `MERCY_TABS` names a folder with Guitar Pro files.
 #[test]
 #[ignore = "prints numbers"]
 fn files_report() {
-    let folder = std::env::var("EIGHTFOLD_TABS").expect("EIGHTFOLD_TABS is a folder");
+    let folder = std::env::var("MERCY_TABS").expect("MERCY_TABS is a folder");
     let mut formats = std::collections::BTreeMap::<String, [usize; 6]>::new();
     let mut slowest = (0.0, String::new());
     let mut songs = std::collections::BTreeMap::<String, Vec<(String, Song)>>::new();

@@ -22,8 +22,8 @@ use super::{
 use crate::cost;
 use crate::dsp::{LAYERS, Stage};
 use crate::params::{
-    CompressorParams, CopyParams, EffectParams, EightfoldParams, GateParams, LayerParams, Link,
-    RestartBy, Subchain, TremoloParams, TremoloType, stage_name,
+    CompressorParams, CopyParams, EffectParams, GateParams, LayerParams, Link, RestartBy, Subchain,
+    SuiteParams, TremoloParams, TremoloType, stage_name,
 };
 
 const LIST_WIDTH: f32 = 236.0;
@@ -115,7 +115,7 @@ enum Action {
 impl Chain {
     /// Every effect found switched on belongs to the chain until it is removed, also once it is
     /// switched off.
-    pub fn track(&mut self, params: &EightfoldParams, now: f64) {
+    pub fn track(&mut self, params: &SuiteParams, now: f64) {
         self.now = now;
         for (index, layer) in params.layers.iter().enumerate() {
             let leaving = &mut self.leaving[index];
@@ -137,7 +137,7 @@ impl Chain {
     }
 
     /// Shows an effect wherever it is in the layer.
-    pub fn select(&mut self, params: &EightfoldParams, layer: usize, link: Link) {
+    pub fn select(&mut self, params: &SuiteParams, layer: usize, link: Link) {
         // Those on the path of a split show with the whole layer.
         let holder = params.subchain_with(layer, &link).map(|subchain| subchain.holder);
         self.inside[layer] = holder.filter(|holder| holder.stage() != Stage::Split);
@@ -146,7 +146,7 @@ impl Chain {
     }
 
     /// Takes the first effects out of the chain that a new sound for the layer doesn't use.
-    pub fn keep_only(&mut self, params: &EightfoldParams, layer: usize, used: &[Stage]) {
+    pub fn keep_only(&mut self, params: &SuiteParams, layer: usize, used: &[Stage]) {
         self.leaving[layer].clear();
         for stage in Stage::ALL.into_iter().filter(|stage| !used.contains(stage)) {
             params.show(layer, stage, false);
@@ -155,7 +155,7 @@ impl Chain {
     }
 
     /// The effects in use, in playing order, each with its subchain behind it.
-    fn shown(params: &EightfoldParams, layer: usize) -> Vec<Link> {
+    fn shown(params: &SuiteParams, layer: usize) -> Vec<Link> {
         let mut links = params.links(layer);
         links.retain(|link| match link {
             Link::First(stage) => {
@@ -927,7 +927,7 @@ struct Shown<'a> {
 }
 
 /// The effects beside each other: those of the layer itself, or a holder and its subchain.
-fn level(params: &EightfoldParams, layer: usize, all: &[Link], inside: Option<&Link>) -> Vec<Link> {
+fn level(params: &SuiteParams, layer: usize, all: &[Link], inside: Option<&Link>) -> Vec<Link> {
     let is_here = |link: &&Link| {
         let subchain = params.subchain_with(layer, link);
         match inside {
@@ -1081,7 +1081,7 @@ pub fn color_of(stage: Stage) -> Color32 {
 }
 
 /// Every effect of a layer by the name it has in the chain.
-pub fn all_names(params: &EightfoldParams, layer: usize) -> Vec<(Link, String)> {
+pub fn all_names(params: &SuiteParams, layer: usize) -> Vec<(Link, String)> {
     let shown = Chain::shown(params, layer);
     let names = names(&shown);
     let name = |link: &Link| match shown.iter().position(|other| other == link) {

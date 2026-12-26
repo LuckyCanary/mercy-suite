@@ -263,11 +263,11 @@ mod tests {
         assert!(tempos(&mut finder, &held, 120.0).iter().all(Option::is_none));
     }
 
-    /// The tempo at every other second of the takes in `EIGHTFOLD_AUDIO`.
+    /// The tempo at every other second of the takes in `MERCY_AUDIO`.
     #[test]
     #[ignore = "prints numbers"]
     fn tempo_report() {
-        let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+        let paths = std::env::var("MERCY_AUDIO").expect("MERCY_AUDIO lists WAV files");
         for path in paths.split(';') {
             let take = crate::presets::report::read_wav(path);
             for hint in [90.0, 120.0, 150.0] {

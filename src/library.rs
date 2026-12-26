@@ -14,8 +14,7 @@ use crate::dsp::Stage;
 use crate::files::{self, FileSlot};
 use crate::modulation::{Assignment, Target, source_prefix, write_assignments};
 use crate::params::{
-    CopyParams, EightfoldParams, LayerParams, Link, read_copies, stage_name, stage_prefix,
-    write_copies,
+    CopyParams, LayerParams, Link, SuiteParams, read_copies, stage_name, stage_prefix, write_copies,
 };
 use crate::presets::{Bank, EFFECT_PRESETS, PRESETS, Preset};
 
@@ -38,7 +37,7 @@ impl Targets {
         self.files.iter().any(|(slot, path)| slot.path() != *path)
     }
 
-    /// Only chooses them: [`EightfoldParams::load_files`] loads them.
+    /// Only chooses them: [`SuiteParams::load_files`] loads them.
     pub fn choose_files(&self) {
         for (slot, path) in &self.files {
             slot.choose(path);
@@ -85,7 +84,7 @@ impl From<&Preset> for Sound {
 
 impl Sound {
     /// What a layer plays now, under the name it goes by.
-    pub fn of_layer(params: &EightfoldParams, layer: usize) -> Self {
+    pub fn of_layer(params: &SuiteParams, layer: usize) -> Self {
         Self::parse(params.sound_name(layer), &write_sound(params, layer, None))
     }
 
@@ -111,7 +110,7 @@ impl Sound {
     }
 
     /// Everything the sound sets.
-    pub fn targets(&self, params: &EightfoldParams, layer: usize) -> Targets {
+    pub fn targets(&self, params: &SuiteParams, layer: usize) -> Targets {
         let knobs = sound_params(params, layer)
             .into_iter()
             .map(|(id, param)| (param, self.target(&id, param)))
@@ -152,7 +151,7 @@ impl Sound {
     }
 
     /// Whether a layer still is as the sound left it.
-    pub fn is_set(&self, params: &EightfoldParams, layer: usize) -> bool {
+    pub fn is_set(&self, params: &SuiteParams, layer: usize) -> bool {
         let (own, there) = (self.assignments(), params.assignments(layer));
         are_set(&self.targets(params, layer))
             && write_copies(&params.copies(layer)) == self.copies
@@ -160,7 +159,7 @@ impl Sound {
             && own.iter().all(|assignment| there.contains(assignment))
     }
 
-    fn joining(&self, params: &EightfoldParams, layer: usize, stage: Stage) -> Joining {
+    fn joining(&self, params: &SuiteParams, layer: usize, stage: Stage) -> Joining {
         let own = &params.layers[layer];
         let first = Link::First(stage);
         // A guitar goes through one amp and one cabinet, and through two of them it only gets dull.
@@ -176,7 +175,7 @@ impl Sound {
 
     /// Adds the copies and assignments to those a layer has, and copies for effects whose first
     /// already plays something else. The copies get new numbers, and their assignments follow.
-    pub fn add_chain(&self, params: &EightfoldParams, layer: usize) {
+    pub fn add_chain(&self, params: &SuiteParams, layer: usize) {
         let mut copies = params.copies(layer);
         let there = copies.len();
         let own = self.copies();
@@ -234,7 +233,7 @@ impl Sound {
 
     /// The settings of the sources the sound uses, except for those already moving something.
     /// Belongs before [`add_chain`](Self::add_chain).
-    pub fn added_sources(&self, params: &EightfoldParams, layer: usize) -> Targets {
+    pub fn added_sources(&self, params: &SuiteParams, layer: usize) -> Targets {
         let there = params.assignments(layer);
         let own = self.assignments();
         let added: Vec<&str> = own
@@ -272,7 +271,7 @@ impl Sound {
 
     /// What changes in a layer when the effects the sound switches on are added to those it already
     /// plays. Belongs before [`add_chain`](Self::add_chain), which adds the rest.
-    pub fn added_targets(&self, params: &EightfoldParams, index: usize) -> Targets {
+    pub fn added_targets(&self, params: &SuiteParams, index: usize) -> Targets {
         let layer = &params.layers[index];
         let level = &layer.mix.level;
         // Sounds bring their loudness down to that of the others. Both at once would be too much.
@@ -336,7 +335,7 @@ impl Sound {
 }
 
 /// A layer's whole sound, or one of its effects, as [`Sound::read`] takes it.
-fn write_sound(params: &EightfoldParams, layer: usize, link: Option<&Link>) -> String {
+fn write_sound(params: &SuiteParams, layer: usize, link: Option<&Link>) -> String {
     let shown = &params.layers[layer];
     let (settings, files) = match link {
         Some(link) => (link.knobs(shown), link.files(shown)),
@@ -365,7 +364,7 @@ fn write_sound(params: &EightfoldParams, layer: usize, link: Option<&Link>) -> S
 }
 
 /// What a whole sound is made of, by the ids of the first layer.
-fn sound_params(params: &EightfoldParams, layer: usize) -> Vec<(String, ParamPtr)> {
+fn sound_params(params: &SuiteParams, layer: usize) -> Vec<(String, ParamPtr)> {
     let mut map = params.layers[layer].param_map();
     map.extend(params.trim.param_map());
     map.extend(params.limiter.param_map());
@@ -521,7 +520,7 @@ impl Library {
     /// Saves a layer's whole sound, or one of its effects, over any of the same name.
     pub fn save(
         &mut self,
-        params: &EightfoldParams,
+        params: &SuiteParams,
         layer: usize,
         link: Option<&Link>,
         name: &str,
@@ -588,7 +587,7 @@ pub(crate) mod tests {
     impl Folder {
         pub fn new(name: &str) -> Self {
             let path =
-                std::env::temp_dir().join(format!("eightfold-{name}-{}", std::process::id()));
+                std::env::temp_dir().join(format!("mercy-suite-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             Self(path)
         }
@@ -616,7 +615,7 @@ pub(crate) mod tests {
         let folder = Folder::new("whole");
         let mut library = Library::open(Some(folder.0.clone()));
         for index in 0..library.sounds.len() {
-            let params = EightfoldParams::default();
+            let params = SuiteParams::default();
             set(&library.sounds[index].targets(&params, 0).knobs);
             let name = format!("Copy {index}");
             library.save(&params, 0, None, &name).unwrap();
@@ -631,7 +630,7 @@ pub(crate) mod tests {
     fn sounds_neither_change_nor_keep_the_input_gain() {
         let folder = Folder::new("gain");
         let mut library = Library::open(Some(folder.0.clone()));
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let gain = &params.trim.gain;
         set(&[(gain.as_ptr(), gain.preview_normalized(30.0))]);
         library.save(&params, 0, None, "Mine").unwrap();
@@ -648,7 +647,7 @@ pub(crate) mod tests {
     fn a_saved_effect_changes_only_that_effect() {
         let folder = Folder::new("effect");
         let mut library = Library::open(Some(folder.0.clone()));
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let layer = &params.layers[0];
         set(&[(layer.drive.drive.as_ptr(), 0.9), (layer.delay.mix.as_ptr(), 0.8)]);
         library.save(&params, 0, Some(&Link::First(Stage::Drive)), "Hot").unwrap();
@@ -657,7 +656,7 @@ pub(crate) mod tests {
         assert!(!library.replaces(Some(Stage::Delay), "hot") && !library.replaces(None, "hot"));
 
         let library = Library::open(Some(folder.0.clone()));
-        let other = EightfoldParams::default();
+        let other = SuiteParams::default();
         let (hot, targets) = &library.for_effect(&other.layers[0], &Link::First(Stage::Drive))[0];
         assert!(hot.name == "Hot" && library.is_saved(Stage::Drive, hot));
         set(&targets.knobs);
@@ -669,7 +668,7 @@ pub(crate) mod tests {
     #[test]
     fn adding_a_sound_brings_its_effects_and_leaves_the_rest() {
         let library = Library::open(None);
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let layer = &params.layers[0];
         set(&[(layer.gate.on.as_ptr(), 1.0), (layer.gate.threshold.as_ptr(), 0.3)]);
         let added = library
@@ -685,7 +684,7 @@ pub(crate) mod tests {
     #[test]
     fn every_effect_has_presets_made_for_it() {
         let library = Library::open(None);
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         for stage in Stage::ALL {
             let found = library.for_effect(&params.layers[0], &Link::First(stage));
             assert!(found.len() >= 3, "{}: {}", stage_name(stage), found.len());
@@ -713,7 +712,7 @@ pub(crate) mod tests {
         let text = "dr_on 1\nfuture_id 3\nnonsense\ndr_dr NaN\ndr_tn 1e9\n";
         std::fs::write(folder.0.join("Odd.preset"), text).unwrap();
         let library = Library::open(Some(folder.0.clone()));
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         set(&sound(&library, "Odd").targets(&params, 0).knobs);
         assert!(params.layers[0].drive.on.value());
         assert!(params.settings(120.0).layers[0].drive.1.tone_hz <= 12_000.0);
@@ -723,13 +722,13 @@ pub(crate) mod tests {
     fn a_saved_sound_keeps_its_copies() {
         let folder = Folder::new("copies");
         let mut library = Library::open(Some(folder.0.clone()));
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         params.set_copies(0, read_copies("c0 dr_ am_\nc0_dr_on 1\nc0_dr_dr 31\nc1 dr_ -\n"));
         library.save(&params, 0, None, "Two drives").unwrap();
 
         let library = Library::open(Some(folder.0.clone()));
         let two = sound(&library, "Two drives");
-        let other = EightfoldParams::default();
+        let other = SuiteParams::default();
         set(&two.targets(&other, 0).knobs);
         assert!(!two.is_set(&other, 0), "the copies are still missing");
         other.set_copies(0, two.copies());
@@ -742,7 +741,7 @@ pub(crate) mod tests {
     fn a_saved_sound_keeps_its_assignments_and_takes_them_along() {
         let folder = Folder::new("moves");
         let mut library = Library::open(Some(folder.0.clone()));
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         params.set_copies(0, read_copies("c3 dr_ -\n"));
         set(&[(params.layers[0].sources.lfo1.rate.as_ptr(), 0.9)]);
         for (id, amount) in [("lfo1>c3_dr_dr", 0.3), ("m1>dl_mx", -0.4)] {
@@ -752,14 +751,14 @@ pub(crate) mod tests {
 
         let library = Library::open(Some(folder.0.clone()));
         let moving = sound(&library, "Moving");
-        let other = EightfoldParams::default();
+        let other = SuiteParams::default();
         set(&moving.targets(&other, 0).knobs);
         assert!(!moving.is_set(&other, 0), "nothing moves yet");
         other.set_chain(0, moving.copies(), moving.assignments());
         assert!(moving.is_set(&other, 0));
 
         // Added to a chain that has a copy with the same number.
-        let other = EightfoldParams::default();
+        let other = SuiteParams::default();
         other.set_copies(0, read_copies("c3 eq_ -\n"));
         set(&moving.added_sources(&other, 0).knobs);
         moving.add_chain(&other, 0);
@@ -798,7 +797,7 @@ pub(crate) mod tests {
             files: BTreeMap::new(),
             copies: copies.to_owned(),
         };
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let stack = |sound: &Sound| {
             let sources = sound.added_sources(&params, 0);
             let targets = sound.added_targets(&params, 0);
@@ -860,7 +859,7 @@ pub(crate) mod tests {
     fn a_saved_sound_keeps_its_files_where_older_versions_skip_them() {
         let folder = Folder::new("files");
         let mut library = Library::open(Some(folder.0.clone()));
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let paths = [r"D:\My speakers\dr_ 4x12.wav", "/home/me/2.wav"];
         for (slot, path) in params.layers[0].files_of(Stage::Cabinet).iter().zip(paths) {
             slot.choose(path);
@@ -871,7 +870,7 @@ pub(crate) mod tests {
         library.save(&params, 0, Some(&Link::First(Stage::Cabinet)), "Speakers").unwrap();
 
         let library = Library::open(Some(folder.0.clone()));
-        let other = EightfoldParams::default();
+        let other = SuiteParams::default();
         let mine = sound(&library, "Mine");
         assert!(!are_set(&mine.targets(&other, 0)));
         mine.targets(&other, 0).choose_files();

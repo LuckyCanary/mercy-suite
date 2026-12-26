@@ -570,7 +570,7 @@ mod tests {
     use super::*;
     use crate::dsp::chain::Chain;
     use crate::dsp::modulation::Sources;
-    use crate::params::{CopyParams, EightfoldParams, Link, read_copies};
+    use crate::params::{CopyParams, Link, SuiteParams, read_copies};
 
     const RATE: f32 = 48_000.0;
 
@@ -597,15 +597,15 @@ mod tests {
     }
 
     /// The defaults with every effect off and these settings.
-    fn with(settings: &[(&str, f32)]) -> EightfoldParams {
-        let params = EightfoldParams::default();
+    fn with(settings: &[(&str, f32)]) -> SuiteParams {
+        let params = SuiteParams::default();
         for (id, value) in [("dl_on", 0.0), ("rv_on", 0.0)].iter().chain(settings) {
             set_id(&params, id, *value);
         }
         params
     }
 
-    fn assign(params: &EightfoldParams, id: &str, amount: f32) {
+    fn assign(params: &SuiteParams, id: &str, amount: f32) {
         params.assign(0, Assignment::read(id, amount).expect(id));
     }
 
@@ -613,7 +613,7 @@ mod tests {
         Target { copy: None, id: id.to_owned() }
     }
 
-    fn moved_value(params: &EightfoldParams, layer: usize, target: &Target) -> Option<f32> {
+    fn moved_value(params: &SuiteParams, layer: usize, target: &Target) -> Option<f32> {
         let copies = params.copies(layer).into_iter();
         let copies = copies.map(|copy| (Some(copy.number()), Link::Copy(copy.knobs)));
         let first = (None, Link::First(target.stage()?));
@@ -621,7 +621,7 @@ mod tests {
         params.moves(layer, &link).into_iter().find(|knob| knob.target == *target)?.now
     }
 
-    fn play_with(params: &EightfoldParams, input: &[f32], buffer: usize) -> Vec<f32> {
+    fn play_with(params: &SuiteParams, input: &[f32], buffer: usize) -> Vec<f32> {
         let mut chain = Chain::new(RATE);
         params.attach(chain.publisher(RATE));
         let (mut left, mut right) = (input.to_vec(), input.to_vec());
@@ -632,7 +632,7 @@ mod tests {
         left
     }
 
-    fn play(params: &EightfoldParams, input: &[f32]) -> Vec<f32> {
+    fn play(params: &SuiteParams, input: &[f32]) -> Vec<f32> {
         play_with(params, input, 512)
     }
 
@@ -641,7 +641,7 @@ mod tests {
     }
 
     /// Where a source is after each block of the input.
-    fn follow(params: &EightfoldParams, source: Source, input: &[f32]) -> Vec<f32> {
+    fn follow(params: &SuiteParams, source: Source, input: &[f32]) -> Vec<f32> {
         let mut sources = Sources::new(RATE);
         sources.run_only(|other| other == source);
         let settings = params.settings(120.0).layers[0].sources.clone();
@@ -805,7 +805,7 @@ mod tests {
         let params = with(&[("eq_on", 1.0), ("eq_hc", 1_000.0), ("mc_3", 1.0)]);
         assign(&params, "lfo1>eq_hc", 0.3);
         assign(&params, "m3>eq_lc", 0.5);
-        let read = |params: &EightfoldParams| -> Vec<(f32, f32)> {
+        let read = |params: &SuiteParams| -> Vec<(f32, f32)> {
             let map = params.param_map();
             // SAFETY: `params` is borrowed for the whole call.
             map.iter()

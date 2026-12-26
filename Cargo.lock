@@ -531,7 +531,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "eightfold"
+name = "mercy-suite"
 version = "0.1.0"
 dependencies = [
  "egui",

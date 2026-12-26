@@ -170,13 +170,13 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
-    /// Writes tabs of the takes in `EIGHTFOLD_AUDIO` into `target/jams`, and prints how it went.
+    /// Writes tabs of the takes in `MERCY_AUDIO` into `target/jams`, and prints how it went.
     #[test]
     #[ignore = "writes files"]
     fn jam_report() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/jams");
         std::fs::create_dir_all(&folder).unwrap();
-        for path in std::env::var("EIGHTFOLD_AUDIO").expect("WAV files").split(';') {
+        for path in std::env::var("MERCY_AUDIO").expect("WAV files").split(';') {
             let jam = folder.join(Path::new(path).file_name().unwrap());
             std::fs::copy(path, &jam).unwrap();
             let started = std::time::Instant::now();

@@ -233,14 +233,14 @@ mod tests {
     use crate::dsp::chain::Chain;
     use crate::dsp::triggers::Triggers;
     use crate::modulation::Assignment;
-    use crate::params::EightfoldParams;
+    use crate::params::SuiteParams;
 
     const RATE: f32 = 48_000.0;
     const BLOCK: usize = 32;
 
     /// The defaults with every effect off and these settings.
-    fn with(settings: &[(&str, f32)]) -> EightfoldParams {
-        let params = EightfoldParams::default();
+    fn with(settings: &[(&str, f32)]) -> SuiteParams {
+        let params = SuiteParams::default();
         let map = params.param_map();
         for (id, plain) in [("dl_on", 0.0), ("rv_on", 0.0)].iter().chain(settings) {
             let (_, param, _) = map.iter().find(|(known, ..)| known == id).expect(id);
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(*fading.last().unwrap(), 0.0);
     }
 
-    fn play(params: &EightfoldParams, input: &[f32], buffer: usize) -> Vec<f32> {
+    fn play(params: &SuiteParams, input: &[f32], buffer: usize) -> Vec<f32> {
         let mut chain = Chain::new(RATE);
         params.attach(chain.publisher(RATE));
         let (mut left, mut right) = (input.to_vec(), input.to_vec());

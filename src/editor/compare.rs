@@ -6,7 +6,7 @@ use super::controls::{Kind, Notes, text_button};
 use super::theme;
 use crate::dsp::{LAYERS, Stage};
 use crate::library::Sound;
-use crate::params::EightfoldParams;
+use crate::params::SuiteParams;
 
 const START: &str = "Keeps this sound as A and lets you change a copy of it, B. You can go back and \
                      forth, at the same loudness.";
@@ -23,7 +23,7 @@ pub struct Version {
 }
 
 impl Version {
-    fn of(params: &EightfoldParams, layer: usize) -> Self {
+    fn of(params: &SuiteParams, layer: usize) -> Self {
         let shown = Stage::ALL.into_iter().filter(|stage| params.is_shown(layer, *stage));
         Self { sound: Sound::of_layer(params, layer), shown: shown.collect() }
     }
@@ -54,7 +54,7 @@ impl Compare {
         ui: &Ui,
         notes: &Notes,
         rect: Rect,
-        params: &EightfoldParams,
+        params: &SuiteParams,
         layer: usize,
         is_matched: bool,
     ) -> Option<Version> {

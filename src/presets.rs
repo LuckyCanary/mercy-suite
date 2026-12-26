@@ -1754,11 +1754,11 @@ mod tests {
 
     use super::*;
     use crate::modulation::Assignment;
-    use crate::params::{EightfoldParams, stage_prefix};
+    use crate::params::{SuiteParams, stage_prefix};
 
     #[test]
     fn presets_only_use_known_settings_within_their_range() {
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let map = params.param_map();
         let whole = PRESETS.iter().map(|preset| (preset.name, preset.values));
         let single = EFFECT_PRESETS.iter().map(|(stage, _, name, values)| {
@@ -1794,8 +1794,8 @@ mod tests {
 /// how close to clipping, how loud between phrases (noise the effects raise), how many clicks
 /// the input didn't have, and the CPU it takes. For tuning presets offline.
 ///
-/// `EIGHTFOLD_AUDIO` lists 16- or 24-bit mono or stereo WAV files, separated by `;`:
-/// `EIGHTFOLD_AUDIO='a.wav;b.wav' cargo test --release preset_report -- --ignored --nocapture`
+/// `MERCY_AUDIO` lists 16- or 24-bit mono or stereo WAV files, separated by `;`:
+/// `MERCY_AUDIO='a.wav;b.wav' cargo test --release preset_report -- --ignored --nocapture`
 #[cfg(test)]
 pub(crate) mod report {
     use std::time::Instant;
@@ -1803,7 +1803,7 @@ pub(crate) mod report {
     use super::*;
     use crate::dsp::chain::Chain;
     use crate::library::Sound;
-    use crate::params::{EightfoldParams, stage_name, stage_prefix};
+    use crate::params::{SuiteParams, stage_name, stage_prefix};
     use crate::wav::tests as wav;
 
     const RATE: f32 = 48_000.0;
@@ -1886,7 +1886,7 @@ pub(crate) mod report {
         Sound::parse(format!("{} {name}", stage_name(*stage)), &text)
     }
 
-    fn set(params: &EightfoldParams, sound: &Sound) {
+    fn set(params: &SuiteParams, sound: &Sound) {
         for (param, target) in sound.targets(params, 0).knobs {
             // SAFETY: `params` is alive and nothing else uses it.
             unsafe {
@@ -1907,7 +1907,7 @@ pub(crate) mod report {
         };
         let sounds: Vec<Sound> =
             PRESETS.iter().map(Sound::from).chain(EFFECT_PRESETS.iter().map(alone)).collect();
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let mut chain = Chain::new(rate);
         params.attach(chain.publisher(rate));
         let control = params.looper.control.clone();
@@ -1979,7 +1979,7 @@ pub(crate) mod report {
                 .iter()
                 .sum::<f32>()
         };
-        let params = EightfoldParams::default();
+        let params = SuiteParams::default();
         let mut chain = Chain::new(RATE);
         params.attach(chain.publisher(RATE));
         let mut output = Vec::new();
@@ -2090,7 +2090,7 @@ pub(crate) mod report {
     #[test]
     fn sounds_tell_how_late_they_play() {
         let latency = |sound: Option<&Sound>| {
-            let params = EightfoldParams::default();
+            let params = SuiteParams::default();
             if let Some(sound) = sound {
                 set(&params, sound);
             }
@@ -2121,7 +2121,7 @@ pub(crate) mod report {
 
         let folder = std::env::var("MERCY_SOUNDS").expect("MERCY_SOUNDS is a folder");
         for (index, preset) in PRESETS.iter().enumerate() {
-            let params = EightfoldParams::default();
+            let params = SuiteParams::default();
             set(&params, &Sound::from(preset));
             params.set_sound_name(0, preset.name.to_owned());
             // SAFETY: `params` outlives the pointers.
@@ -2162,7 +2162,7 @@ pub(crate) mod report {
     #[test]
     #[ignore]
     fn preset_report() {
-        let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+        let paths = std::env::var("MERCY_AUDIO").expect("MERCY_AUDIO lists WAV files");
         let takes: Vec<(String, Vec<f32>)> = paths
             .split(';')
             .map(|path| {
@@ -2203,13 +2203,13 @@ pub(crate) mod report {
             "{:<18} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5}",
             "preset", "loud", "quiet", "hiss", "peak", "over", "clicks", "cpu"
         );
-        let wanted = std::env::var("EIGHTFOLD_PRESETS").unwrap_or_default();
-        let renders = std::env::var_os("EIGHTFOLD_RENDER").map(std::path::PathBuf::from);
+        let wanted = std::env::var("MERCY_PRESETS").unwrap_or_default();
+        let renders = std::env::var_os("MERCY_RENDER").map(std::path::PathBuf::from);
         let listed = |sound: &Sound| wanted.split(';').any(|part| sound.name.contains(part));
         // Every setting of every effect would take far longer than the whole sounds.
         let single = EFFECT_PRESETS.iter().filter(|_| !wanted.is_empty()).map(alone);
         for preset in PRESETS.iter().map(Sound::from).chain(single).filter(listed) {
-            let params = EightfoldParams::default();
+            let params = SuiteParams::default();
             set(&params, &preset);
             let settings = params.settings(120.0);
             let (mut loud, mut quiet, mut peak, mut overs, mut extra, mut seconds, mut busy) =

@@ -81,7 +81,7 @@ faces! {
     Acoustic acoustic,
 }
 
-pub fn trim(params: &EightfoldParams) -> Face<'_> {
+pub fn trim(params: &SuiteParams) -> Face<'_> {
     let p = &params.trim;
     let face = Face::default()
         .chip("Follow my tempo", &params.tempo.follow)

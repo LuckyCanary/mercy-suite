@@ -294,13 +294,13 @@ fn a_missing_file_leaves_the_track_as_it_is_and_says_so() {
     assert!(control.save().contains("note 10 60 57 2 1 1"));
 }
 
-/// Prints the notes of the takes in `EIGHTFOLD_AUDIO`, and renders each into `EIGHTFOLD_RENDER` in
+/// Prints the notes of the takes in `MERCY_AUDIO`, and renders each into `MERCY_RENDER` in
 /// tune and with every other note up two semitones.
 #[test]
 #[ignore = "prints numbers"]
 fn takes_report() {
-    let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
-    let folder = std::env::var("EIGHTFOLD_RENDER").expect("EIGHTFOLD_RENDER names a folder");
+    let paths = std::env::var("MERCY_AUDIO").expect("MERCY_AUDIO lists WAV files");
+    let folder = std::env::var("MERCY_RENDER").expect("MERCY_RENDER names a folder");
     for path in paths.split(';') {
         let file = crate::wav::read(&std::fs::read(path).unwrap()).unwrap();
         let started = std::time::Instant::now();

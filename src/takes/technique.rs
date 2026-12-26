@@ -525,16 +525,16 @@ mod tests {
     }
 
     /// For each technique, how many notes it is written at, how many of those are right, and how
-    /// many it should be written at. `EIGHTFOLD_TABS` is a folder as for `tab_accuracy`, with the
-    /// end of each note and its techniques behind the fret. `EIGHTFOLD_FOUND` may be the folder
-    /// that `tab_accuracy` wrote the notes to, which saves finding them again. `EIGHTFOLD_PART`
+    /// many it should be written at. `MERCY_TABS` is a folder as for `tab_accuracy`, with the
+    /// end of each note and its techniques behind the fret. `MERCY_FOUND` may be the folder
+    /// that `tab_accuracy` wrote the notes to, which saves finding them again. `MERCY_PART`
     /// such as `0/4` takes every fourth.
     #[test]
     #[ignore = "reads files"]
     fn technique_accuracy() {
         const NAMES: [&str; 3] = ["bend", "slide", "vibrato"];
-        let folder = std::env::var("EIGHTFOLD_TABS").expect("a folder");
-        let part = std::env::var("EIGHTFOLD_PART").unwrap_or("0/1".to_owned());
+        let folder = std::env::var("MERCY_TABS").expect("a folder");
+        let part = std::env::var("MERCY_PART").unwrap_or("0/1".to_owned());
         let (part, parts) = part.split_once('/').unwrap();
         let is_text = |path: &std::path::PathBuf| path.extension().is_some_and(|x| x == "txt");
         let files = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
@@ -556,7 +556,7 @@ mod tests {
             let sound = std::fs::read(path.with_extension("wav")).unwrap();
             let sound = crate::wav::read(&sound).unwrap();
             let rate = sound.sample_rate;
-            let marked = if let Ok(folder) = std::env::var("EIGHTFOLD_FOUND") {
+            let marked = if let Ok(folder) = std::env::var("MERCY_FOUND") {
                 let found = Path::new(&folder).join(path.file_name().unwrap());
                 let found = std::fs::read_to_string(found).unwrap();
                 let read = |line: &str| {

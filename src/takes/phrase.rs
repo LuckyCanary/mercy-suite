@@ -554,13 +554,13 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
-    /// Writes the clips of the takes in `EIGHTFOLD_AUDIO` into `target/clips`, with the tab that is
+    /// Writes the clips of the takes in `MERCY_AUDIO` into `target/clips`, with the tab that is
     /// found, and prints how they are cut.
     #[test]
     #[ignore = "writes files"]
     fn clips_report() {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/clips");
-        for path in std::env::var("EIGHTFOLD_AUDIO").expect("WAV files").split(';') {
+        for path in std::env::var("MERCY_AUDIO").expect("WAV files").split(';') {
             let phrase = crate::takes::jam::find_notes(Path::new(path), None).unwrap();
             let sheet = phrase.sheet(&STRINGS);
             let doubts = phrase.notes.iter().filter(|note| note.is_doubtful()).count();

@@ -49,7 +49,7 @@ use crate::dsp::modulation::Source;
 use crate::dsp::triggers::OnLayer;
 use crate::library::{self, Library, Sound};
 use crate::modulation::source_name;
-use crate::params::{EightfoldParams, LayerParams, Link};
+use crate::params::{LayerParams, Link, SuiteParams};
 use crate::pedal::Press;
 use crate::takes::jam::Meter;
 use browser::{Browser, EffectMenus, Request};
@@ -223,8 +223,8 @@ impl Group {
     }
 }
 
-pub struct EightfoldEditor {
-    params: Arc<EightfoldParams>,
+pub struct SuiteEditor {
+    params: Arc<SuiteParams>,
     meters: Arc<Meters>,
     bars: Bars,
     needle: Needle,
@@ -253,12 +253,12 @@ pub struct EightfoldEditor {
 }
 
 pub fn create(
-    params: Arc<EightfoldParams>,
+    params: Arc<SuiteParams>,
     meters: Arc<Meters>,
     state: Arc<EguiEditorState>,
     repaint: RepaintNotifier,
-) -> Option<EguiEditor<EightfoldEditor>> {
-    let editor = EightfoldEditor {
+) -> Option<EguiEditor<SuiteEditor>> {
+    let editor = SuiteEditor {
         params,
         meters,
         bars: Bars::default(),
@@ -284,7 +284,7 @@ pub fn create(
     create_egui_editor(state, repaint, EguiNiceSettings::new().with_tile("Mercy Suite"), editor)
 }
 
-impl NiceEguiApp for EightfoldEditor {
+impl NiceEguiApp for SuiteEditor {
     fn build(
         &mut self,
         context: egui::Context,
@@ -347,7 +347,7 @@ fn return_keyboard_focus() {
 #[cfg(not(windows))]
 fn return_keyboard_focus() {}
 
-impl EightfoldEditor {
+impl SuiteEditor {
     fn draw(&mut self, ui: &mut Ui, host: &GuiContext) {
         let seconds = ui.input(|input| input.stable_dt);
         self.bars.update(&self.meters, &self.params, seconds);

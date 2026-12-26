@@ -494,11 +494,11 @@ mod tests {
         assert_eq!(hear(&singing, None, true), 0.0, "vibrato");
     }
 
-    /// Prints what it says about the takes in `EIGHTFOLD_AUDIO`.
+    /// Prints what it says about the takes in `MERCY_AUDIO`.
     #[test]
     #[ignore = "prints numbers"]
     fn report_report() {
-        let paths = std::env::var("EIGHTFOLD_AUDIO").expect("EIGHTFOLD_AUDIO lists WAV files");
+        let paths = std::env::var("MERCY_AUDIO").expect("MERCY_AUDIO lists WAV files");
         let (takes, mut controls) = (Arc::new(Takes::default()), Vec::new());
         for path in paths.split(';') {
             let file = crate::wav::read(&std::fs::read(path).unwrap()).unwrap();

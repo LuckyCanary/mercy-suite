@@ -28,9 +28,9 @@ use dsp::report::Reporter;
 use dsp::tempo::TempoFinder;
 use dsp::timing::{Clicker, Song, Timer};
 use dsp::tuner::Tuner;
-use editor::{EightfoldEditor, Meters};
+use editor::{Meters, SuiteEditor};
 use guard::Guard;
-use params::EightfoldParams;
+use params::SuiteParams;
 use pedal::{Press, Presses};
 use takes::MercyNotes;
 use takes::tabber::Tabber;
@@ -48,8 +48,8 @@ const SHORT_TAIL_SECONDS: f32 = 1.0;
 const SIDECHAIN_NAMES: PortNames =
     PortNames { aux_inputs: &["Sidechain"], ..PortNames::const_default() };
 
-struct Eightfold {
-    params: Arc<EightfoldParams>,
+struct MercySuite {
+    params: Arc<SuiteParams>,
     meters: Arc<Meters>,
     editor_state: Arc<EguiEditorState>,
     repaint: RepaintNotifier,
@@ -74,9 +74,9 @@ struct Eightfold {
     latency: usize,
 }
 
-impl Default for Eightfold {
+impl Default for MercySuite {
     fn default() -> Self {
-        let params: Arc<EightfoldParams> = Arc::default();
+        let params: Arc<SuiteParams> = Arc::default();
         Self {
             catcher: Catcher::new(48_000.0, &params.catch),
             reporter: Reporter::new(48_000.0),
@@ -115,7 +115,7 @@ enum Task {
     Tab,
 }
 
-impl Plugin for Eightfold {
+impl Plugin for MercySuite {
     const NAME: &'static str = "Mercy Suite";
     const VENDOR: &'static str = "Mercy";
     const URL: &'static str = "";
@@ -144,7 +144,7 @@ impl Plugin for Eightfold {
 
     const SAMPLE_ACCURATE_AUTOMATION: bool = true;
 
-    type Editor = EguiEditor<EightfoldEditor>;
+    type Editor = EguiEditor<SuiteEditor>;
     type SysExMessage = ();
     type BackgroundTask = Task;
 
@@ -386,7 +386,7 @@ fn song_place(transport: &Transport) -> Option<Song> {
     Some(Song { at, bar, beat, beats, tempo })
 }
 
-impl Eightfold {
+impl MercySuite {
     /// What brings the instrument to the level that notes are judged by.
     fn input_gain(&self) -> f32 {
         let trim = &self.params.trim;
@@ -419,7 +419,7 @@ impl Eightfold {
     }
 }
 
-impl ClapPlugin for Eightfold {
+impl ClapPlugin for MercySuite {
     const CLAP_ID: &'static str = "eightfold.multi-effect";
     const CLAP_DESCRIPTION: Option<&'static str> = Some("A full effects chain in one window");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
@@ -439,9 +439,9 @@ impl ClapPlugin for Eightfold {
     ];
 }
 
-impl Vst3Plugin for Eightfold {
+impl Vst3Plugin for MercySuite {
     // Projects find the plugin by this id, so it must never change. It is from when the plugin was
-    // called Eightfold.
+    // called MercySuite.
     const VST3_CLASS_ID: [u8; 16] = *b"EightfoldMultiFx";
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[
         Vst3SubCategory::Fx,
@@ -452,8 +452,8 @@ impl Vst3Plugin for Eightfold {
     ];
 }
 
-nice_export_clap!(Eightfold, MercyNotes);
-nice_export_vst3!(Eightfold, MercyNotes);
+nice_export_clap!(MercySuite, MercyNotes);
+nice_export_vst3!(MercySuite, MercyNotes);
 
 #[cfg(test)]
 mod tests {
@@ -466,7 +466,7 @@ mod tests {
         let thread = std::thread::Builder::new().stack_size(512 * 1024);
         thread
             .spawn(|| {
-                let plugin = Box::new(Eightfold::default());
+                let plugin = Box::new(MercySuite::default());
                 plugin.params().param_map().len()
             })
             .unwrap()

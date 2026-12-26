@@ -101,11 +101,11 @@ mod tests {
     use nice_plug::prelude::Param;
 
     use super::*;
-    use crate::params::EightfoldParams;
+    use crate::params::SuiteParams;
 
     #[test]
     fn echoes_are_drawn_where_the_delay_plays_them() {
-        let all = EightfoldParams::default();
+        let all = SuiteParams::default();
         let params = &all.layers[0].delay;
         let set = |param: &nice_plug::prelude::FloatParam, value: f32| {
             // SAFETY: the parameters are alive and used on one thread.
