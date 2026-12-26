@@ -218,6 +218,8 @@ local function set_up()
     -- Each pass gets a lane of its own.
     reaper.SetMediaTrackInfo_Value(track, "I_FREEMODE", 2)
   end
+  -- Selecting comes first, as it may arm or disarm tracks by itself.
+  reaper.SetOnlyTrackSelected(track)
   reaper.SetMediaTrackInfo_Value(track, "I_RECARM", 1)
   start_session{ track = track, start = start, section = section, song = pick.song.name, part = pick.part.name, target = pick.part.target }
   store_session()
@@ -236,7 +238,6 @@ local function set_up()
   loop_on()
   -- The metronome, which also counts the free bar before each pass.
   reaper.Main_OnCommand(41745, 0)
-  reaper.SetOnlyTrackSelected(track)
   reaper.SetEditCurPos(start, true, false)
   reaper.PreventUIRefresh(-1)
   reaper.TrackList_AdjustWindows(false)
