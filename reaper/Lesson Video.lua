@@ -242,6 +242,8 @@ local function add_video(seconds, path)
   passes = {}
   reaper.Undo_EndBlock("Lesson Video: add the video", -1)
   reaper.UpdateArrange()
+  -- Nobody should lose takes by closing Reaper. Without a name it would ask for one.
+  if lesson_end() and select(2, reaper.EnumProjects(-1)) ~= "" then reaper.Main_SaveProject(0, false) end
 end
 
 -- Shows a take and plays it, or stops it if it is the one that plays.

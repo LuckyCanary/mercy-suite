@@ -116,6 +116,8 @@ return {
     -- Beyond the end, where the last take was left.
     reaper.SetEditCurPos(3, false, false)
 
+    reaper.Main_SaveProjectEx(0, t.folder .. "lesson.rpp", 0)
+
     wish(t, "takes")
     t.near(answer().from, 0, 0.001, "where the lesson starts")
     t.wait_for(function() return answer().takes == "3 3" end, 15, "the third take")
@@ -130,6 +132,7 @@ return {
     t.equal(t.value(track_of("Other takes"), "B_MUTE"), 1, "they are muted")
     wish(t, "video", 0.25, video)
     t.equal(answer().trouble, "")
+    t.equal(reaper.IsProjectDirty(0), 0, "unsaved changes")
     local seen, starts = videos()
     t.equal(seen, "01", "the videos that are seen")
     t.near(starts[1], 0.25, 0.001, "the first take in the video")
