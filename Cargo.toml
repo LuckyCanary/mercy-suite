@@ -41,6 +41,10 @@ opt-level = 2
 [profile.test.package.nam-rs]
 opt-level = 3
 
+# 0.4.2 with fixes marked "Mercy Suite" there. To be dropped once a release has them.
+[patch.crates-io]
+nice-plug = { path = "vendor/nice-plug" }
+
 [profile.release]
 lto = true
 codegen-units = 1

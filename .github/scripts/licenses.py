@@ -21,7 +21,7 @@ for manifest in sys.argv[1:]:
     used = {tuple(line.split()[:2]) for line in tree.splitlines() if line}
     data = json.loads(cargo("metadata", "--locked", "--manifest-path", manifest, "--format-version", "1"))
     for crate in data["packages"]:
-        if crate["source"] and (crate["name"], "v" + crate["version"]) in used:
+        if crate["id"] != data["resolve"]["root"] and (crate["name"], "v" + crate["version"]) in used:
             crates[crate["name"], crate["version"]] = crate
 
 print("Mercy Suite and Mercy Studio contain these libraries. Their licences follow.\n")
