@@ -1,19 +1,16 @@
 # Mercy Suite
 
 A VST3 (and CLAP) multi-effect: input trim, gate, EQ, compressor, sustainer, wah,
-drive, bitcrusher, amp, cabinet, pitch shifter with harmony voices and octaves, pitch sequencer,
-synth voice, swell, vocoder, autotune, acoustic, ring mod, modulation (chorus, flanger, phaser and
+drive, amp, cabinet, pitch shifter with harmony voices and octaves, swell,
+vocoder, autotune, acoustic, modulation (chorus, flanger, phaser and
 rotary speaker), tremolo, delay, reverb, width, limiter and output trim. That is the default order.
 The tremolo also chops patterns and pumps with the beat: before the delay echoes fill the gaps,
 moved behind the reverb the tail ducks too. Everything between the trims except the limiter can be
 moved on the Chain
-page. Three such chains, the layers, can play the same input side by side, each with its own
-effects, order, level and pan. A layer can also hold any number of copies of each effect, anywhere
-in it, which the Chain page adds. The vocoder
+page. The chain can also hold any number of copies of each effect, anywhere in it. The vocoder
 talks with the voice on the sidechain input, which the compressor and the tremolo can react to as well. The pitch shifter's Poly mode delays the whole plugin
-by its 85 ms frame, or by a quarter of it with Fast, and the swell by its 5 ms lookahead, and tells the host; faster layers wait for
-the slowest that is on, muted or not; the bypass path is delayed to match, and the swell, synth
-voice and vocoder listen as late as the sound that reaches them (`run_effects` in `layer.rs`).
+by its 85 ms frame, or by a quarter of it with Fast, and the swell by its 5 ms lookahead, and tells the host; the bypass path is
+delayed to match, and the swell and the vocoder listen as late as the sound that reaches them (`run_effects` in `layer.rs`).
 Copies that delay the sound add to that without a limit. The crate, the repository and the ids
 hosts know the plugin by still have its first name, Eightfold; projects would lose it if the ids
 changed.
@@ -26,12 +23,11 @@ changed.
   without them, so existing projects keep sounding the same.
 
 - Help: every control needs a text in `editor/help.rs`, short and long, which tooltips, the manual
-  (`editor/manual.rs`) and Explain (`editor/guide.rs`) share. Tutorials (`editor/lessons.rs`) find
-  what they point at by its name in the window, so a renamed control needs its lesson changed too.
+  (`editor/manual.rs`) and Explain (`editor/guide.rs`) share.
 
 - Presets: `PRESETS` in `presets.rs` are whole sounds, by the parameter ids of the first layer, and
   `EFFECT_PRESETS` settings of a single effect, which are all that the menu on its card offers:
-  first even steps through its main knob, then the uses people look for by name. Whole sounds are
+  the uses people look for by name, under a heading where there are more than a few (`heading`). Whole sounds are
   few, each for a use of its own, and named and grouped by that use, not by players or songs. What
   users save are text files in `%APPDATA%\Mercy Suite\Presets`, single effects in a folder of the
   effect's name (`library.rs`). They hold only what differs from the defaults, one more reason not
@@ -65,6 +61,10 @@ changed.
     neither its subchain nor that latency counts.
   - A `Group` stays with a holder whose subchain was emptied, so the mix goes back without a click.
 
+- One chain is one layer in the code (`LAYERS` in `params.rs`). What several tracks need, such as
+  balance and doubled parts, is Reaper's, through the scripts in `reaper/`. An effect Reaper already
+  has as good is set up there too (`Reaper Effects.lua`) rather than built here.
+
 - Splits: a split is a holder like any other, but its subchain works beside the effects that follow
   it instead of inside it (`Path` in `dsp/split.rs`, `run_path` and `rejoin` in `layer.rs`). Its
   sound comes back at the next return, or at the end of the layer. `route` finds the return of each
@@ -97,7 +97,7 @@ changed.
   silence or a part of the song. It is a source like the others, at 0 or 1 with a fade when it lets
   go, so it moves switches and knobs through the same assignments (`t1>dr_on 1`, or -1 to switch
   off what is on).
-  - `ta_ly` lets a trigger decide when its layer is heard. That turns down what comes out, while
+  - `ta_ly` lets a trigger decide when the sound is heard. That turns down what comes out, while
     the effects play on. No assignment is needed.
   - Notes count from the Note source's Threshold. Bars have four beats, as for the LFOs, and
     changes wait for the beat only while the host's song plays.
@@ -136,10 +136,6 @@ changed.
   isn't raised. The second compares what comes out with what goes in, so it doesn't depend on how
   hard is played, and undoes a layer level set on purpose too. The gains found are saved with the
   project. Renders and Lock hold them, so a file comes out the same every time.
-
-- The first page (`editor/start.rs`) shows while a plugin is new: until a sound is picked or anything
-  is changed. That is saved, as hosts may load a state right after they made the plugin. The last input
-  gain and whether the page is wanted are in `%APPDATA%\Mercy Suite\start`.
 
 - Pedals (`pedal.rs`): hosts can only teach a pedal what is a parameter, so the looper's buttons and
   the arrows between sounds are parameters too, which act as they go on. A right click on one of
@@ -202,7 +198,7 @@ changed.
 - `cost.rs` has rough costs of the effects, from `copy_cost` and `capture_cost`. With the load
   measured they tell what most likely still fits, and which effects are the heaviest. Update them
   when an effect gets much slower or faster.
-- 32 copies play in a layer and 64 in all, and 8 captures are loaded at once (`params.rs`). What a
+- 32 copies play, and 8 captures are loaded at once (`params.rs`). What a
   project or sound has beyond that stays in it and in sight, but silent.
 - Speaker responses play without latency. The long part of a response is worked on in blocks whose
   work is spread over the time they last (`dsp/convolver.rs`); `speaker_spikes` (run like
@@ -228,9 +224,6 @@ changed.
   goes on from its last; making neighbours agree instead sounds worse, as bands between two notes
   then keep changing sides. There is no octave up, as doubling also doubles how far the bands'
   filters turn it, so wide bands cancel each other and narrow ones come 50 ms late or more.
-- The bodies of the synth voice (`dsp/body.rs`) are fixed resonances tuned by hand. How hard a note
-  is played (Dynamics) is taken from the guitar as played, not from what reaches the voice, because
-  the compressor and sustainer in front of it even that out.
 - Captures run in the `nam-rs` crate, one for each side, but only one while both sides are the same.
   `dsp/capture.rs` measures how loud a capture gets at each gain when it is loaded, so Gain drives
   it without changing the loudness; at the knob's default it plays as it was made. If the project
@@ -239,10 +232,8 @@ changed.
   nothing about. `capture_cost` (run like `cpu_cost`) prints the load and loudness of the captures
   listed in `EIGHTFOLD_CAPTURES`. The example models of
   [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore) are free to try.
-- The trims, the limiter, the macros and the bypass are shared by all layers (`EightfoldParams`), the rest
-  belongs to each (`LayerParams`). The first layer has the ids from before there were others; the
-  others prefix them with `l2_`, `l3_`. A preset fills the layer shown, and sets what is shared only
-  while no other layer is on, so its loudness belongs in `ly_lv` rather than the output trim. The
+- The trims, the limiter, the macros and the bypass are `EightfoldParams`, the chain is `LayerParams`. A
+  preset sets only the chain, so its loudness belongs in `ly_lv` rather than the output trim. The
   input gain (`tm_gn`) belongs to the instrument, so no preset sets or keeps it. Set gain by
   playing (`editor/level.rs`) picks it so that the hardest picking peaks at -12 dB.
 
@@ -275,23 +266,9 @@ changed.
   was while the spare starts from silence. Copies have none, since a new sound takes them away.
   A sound that has them on with other settings changes what still rings.
 
-- Layer ranges (`dsp/crossover.rs`): each layer can hear only part of the input by frequency. The edges
-  are fourth-order crossovers, so layers that meet at the same frequency add up to the original.
-  They turn the phase, so every layer also goes through the allpass of the edges of the others, whole
-  layers included. What notes are found by (triggers, the synth voice, the gate's key) is still the
-  whole guitar. Like the pan, a range belongs to the layer's place in the mix and not to its sound.
-
-- Patterns: the tremolo and the sequencer play built-in patterns or 16 steps drawn as bars
+- Patterns: the tremolo plays built-in patterns or 16 steps drawn as bars
   (`editor/steps.rs`). The steps are parameters, so automation, presets and undo know them. Drawing on
   a built-in pattern copies it into the steps first and changes the pattern to Drawn.
-
-- Mercy Mix (`mix/`, its window in `editor/mix.rs`) is a third plugin in the same file. All plugins on
-  tracks join one list in the process (`Tracks`), so each window can show and set every track. That
-  can't work where a host runs plugins in processes of their own. A level isn't a parameter, since only
-  a plugin's own window can move its parameters, but part of the state. It is measured before that
-  level and set behind everything, so Balance can be clicked again without measuring anew. Balance
-  goes by loudness and role; the peak of the sum is a guess (`sum_peak_db`) that a test holds against
-  real sums. Mercy Notes isn't in the list, as other effects follow it.
 
 - Test: `cargo test`. The tests measure the sound, run the window without a display, and fail if
   processing allocates memory. `cargo test --release -- --ignored --nocapture cpu_cost` prints

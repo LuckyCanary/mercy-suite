@@ -3,7 +3,7 @@
 -- Run it to listen: it plays the song and measures how loud each track is. Run it again, or stop
 -- playback, and the faders move: each track to the level its name suggests, all low enough
 -- together to leave 6 dB of headroom. One undo step brings the old faders back.
--- The rules are those of Mercy Mix (src/mix/mod.rs), but nothing has to be on the tracks.
+-- Nothing has to be on the tracks for it.
 
 local EXT = "BalanceTracks"
 local HEADROOM, MEETING, PAUSE, LEAST = 6, 3, -55, 3

@@ -5,6 +5,7 @@
 
 local HERE = debug.getinfo(1, "S").source:match("^@(.*[\\/])")
 local tracks = dofile(HERE .. "Mercy Tracks.lua")
+local effects = dofile(HERE .. "Reaper Effects.lua")
 
 local track = reaper.GetSelectedTrack(0, 0)
 local actions, menu = {}, {}
@@ -31,6 +32,16 @@ if track then
     end)
   end
   if #sounds == 0 then entry("#The sounds aren't installed", function() end) end
+  menu[#menu + 1] = ">Reaper effects"
+  local extra = effects.entries(track)
+  for i, effect in ipairs(extra) do
+    entry((extra[i + 1] and "" or "<") .. (effect.on and "!" or "") .. effect.name, function()
+      reaper.Undo_BeginBlock()
+      local ok, problem = effect.choose()
+      reaper.Undo_EndBlock("Effect: " .. effect.name, 2)
+      if not ok then reaper.MB(problem, "Sound", 0) end
+    end)
+  end
   menu[#menu + 1] = ""
   local role = tracks.role_of(track)
   if state then

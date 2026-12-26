@@ -184,8 +184,7 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
     (
         Topic::Problems,
         "I hear nothing",
-        "A Vocoder is silent without a voice on the sidechain, and a Synth Voice at 100% Mix is \
-         silent during chords. A closed gate also shuts out quiet playing.",
+        "A Vocoder is silent without a voice on the sidechain. A closed gate also shuts out quiet playing.",
     ),
     (
         Topic::Problems,

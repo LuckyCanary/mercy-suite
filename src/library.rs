@@ -423,7 +423,7 @@ impl Library {
     pub fn open(folder: Option<PathBuf>) -> Self {
         let built_in = EFFECT_PRESETS
             .iter()
-            .map(|(stage, name, values)| {
+            .map(|(stage, _, name, values)| {
                 let values = values.iter().map(|(id, value)| ((*id).to_owned(), *value)).collect();
                 (
                     *stage,

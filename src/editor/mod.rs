@@ -172,20 +172,18 @@ enum Group {
     Dynamics,
     Drive,
     Modulation,
-    Rhythm,
     Space,
-    Synth,
+    Character,
     Routing,
 }
 
 impl Group {
-    const ALL: [Group; 7] = [
+    const ALL: [Group; 6] = [
         Group::Dynamics,
         Group::Drive,
         Group::Modulation,
-        Group::Rhythm,
         Group::Space,
-        Group::Synth,
+        Group::Character,
         Group::Routing,
     ];
 
@@ -194,9 +192,8 @@ impl Group {
             Group::Dynamics => "Dynamics",
             Group::Drive => "Drive",
             Group::Modulation => "Modulation",
-            Group::Rhythm => "Rhythm",
             Group::Space => "Space",
-            Group::Synth => "Synth",
+            Group::Character => "Character",
             Group::Routing => "Routing",
         }
     }
@@ -206,9 +203,8 @@ impl Group {
             Group::Dynamics => Color32::from_rgb(0x4f, 0xc8, 0xcc),
             Group::Drive => Color32::from_rgb(0xf5, 0x9e, 0x4c),
             Group::Modulation => Color32::from_rgb(0xb0, 0x8c, 0xf5),
-            Group::Rhythm => Color32::from_rgb(0xec, 0xcb, 0x55),
             Group::Space => Color32::from_rgb(0x69, 0xa8, 0xf8),
-            Group::Synth => Color32::from_rgb(0x73, 0xd1, 0x7e),
+            Group::Character => Color32::from_rgb(0x73, 0xd1, 0x7e),
             Group::Routing => Color32::from_rgb(0xf0, 0x84, 0x9c),
         }
     }
@@ -217,11 +213,10 @@ impl Group {
         use Stage::*;
         match self {
             Group::Dynamics => &[Gate, Eq, Compressor, Sustainer],
-            Group::Drive => &[Drive, Amp, Crusher, Cabinet],
-            Group::Modulation => &[Wah, RingMod, Modulator, Tremolo],
-            Group::Rhythm => &[Sequencer, Glitch],
+            Group::Drive => &[Drive, Amp, Cabinet],
+            Group::Modulation => &[Wah, Modulator, Tremolo],
             Group::Space => &[Delay, Reverb, Width],
-            Group::Synth => &[Acoustic, Pitch, Autotune, Swell, SynthVoice, Vocoder],
+            Group::Character => &[Acoustic, Pitch, Autotune, Swell, Vocoder],
             Group::Routing => &[Split, Return],
         }
     }

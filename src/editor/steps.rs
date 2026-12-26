@@ -1,13 +1,13 @@
 //! The steps of a pattern as bars to draw.
 
 use egui::{Id, PointerButton, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
-use nice_plug::prelude::{EnumParam, FloatParam, IntParam, Param};
+use nice_plug::prelude::{EnumParam, FloatParam, Param};
 
 use super::controls::{Kind, Panel, Setting};
 use super::theme;
 use crate::dsp::STEPS;
 use crate::modulation::{LfoParams, LfoShape};
-use crate::params::{GatePattern, SequencerParams, StepPattern, TremoloParams};
+use crate::params::{GatePattern, TremoloParams};
 
 const HINT: &str = "Draw the steps with the mouse. A built-in pattern is where you start, and \
                     turns into Drawn. Right-click a bar to put it back.";
@@ -58,29 +58,6 @@ pub fn tremolo(panel: &Panel, rect: Rect, params: &TremoloParams) {
             shown: steps.to_vec(),
             rest: 0.0,
             start: if is_drawn { Vec::new() } else { choose(&params.pattern, GatePattern::Drawn) },
-            hint: HINT,
-        },
-    );
-}
-
-pub fn sequencer(panel: &Panel, rect: Rect, params: &SequencerParams) {
-    let steps = params.steps();
-    let knob = &params.drawn[0].value;
-    let shown = steps.semitones[..steps.count].iter();
-    let mut start = Vec::new();
-    if params.pattern.value() != StepPattern::Drawn {
-        start = choose(&params.pattern, StepPattern::Drawn);
-        let count: &IntParam = &params.count;
-        start.push((count.into(), count.preview_normalized(steps.count as i32)));
-    }
-    draw(
-        panel,
-        rect,
-        Pattern {
-            knobs: params.drawn.each_ref().map(|step| &step.value),
-            shown: shown.map(|step| knob.preview_normalized(f32::from(*step))).collect(),
-            rest: knob.preview_normalized(0.0),
-            start,
             hint: HINT,
         },
     );

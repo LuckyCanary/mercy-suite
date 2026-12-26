@@ -127,11 +127,6 @@ const MORE: &[(&str, &str, &str)] = &[
         "Short is a thicker guitar. From 20 ms on you start to hear separate players.",
     ),
     (
-        "Synth Voice",
-        "Release",
-        "Short stops the synth with your string. Long lets it ring on into the next note.",
-    ),
-    (
         "Tremolo",
         "Release",
         "Short gives a quick duck and long full level. All the way up it swells for the whole beat.",
@@ -141,19 +136,6 @@ const MORE: &[(&str, &str, &str)] = &[
         "Swell",
         "Attack",
         "Short takes only the pick away, like a bow. Long makes pads out of single notes.",
-    ),
-    ("Synth Voice", "Attack", "Short is plucked, long is bowed or blown."),
-    (
-        "Synth Voice",
-        "Body",
-        "Some notes come out fuller than others, as on the real instrument, and vibrato shimmers. \
-         Violin goes with the saw. None is the bare synthesizer.",
-    ),
-    (
-        "Synth Voice",
-        "Dynamics",
-        "At 0 only the loudness follows you. Turned up, soft notes are dark and hard ones bright, \
-         even behind a compressor. Set gain by playing first, so that hard is where it should be.",
     ),
     (
         "Compressor",
@@ -203,21 +185,6 @@ const MORE: &[(&str, &str, &str)] = &[
         "Off sounds more like the machines of the seventies. On also needs more processor.",
     ),
     (
-        "Ring Mod",
-        "Follow note",
-        "Without it each note clashes with the tone in another way. Play single notes; over a chord the last note stays.",
-    ),
-    (
-        "Ring Mod",
-        "Interval",
-        "Whole octaves sound clean, a fifth is a hollow bell, and a semitone off is harsh on every note alike.",
-    ),
-    (
-        "Ring Mod",
-        "Feedback",
-        "Shift Up by half a hertz to two, with this at 70% and Mix at 50%, is the endlessly rising flanger.",
-    ),
-    (
         "Compressor",
         "HPF freq",
         "Around 100 Hz keeps palm mutes from ducking the chords. Higher, it reacts to pick attack more than to body.",
@@ -231,11 +198,6 @@ const MORE: &[(&str, &str, &str)] = &[
         "Tremolo",
         "Starts",
         "With Each note, patterns and waves begin when you pick, in time with you instead of the song. Pump then dips just once for each note or hit.",
-    ),
-    (
-        "Sequencer",
-        "Steps",
-        "Three, five or seven run against the beat and come around differently each bar.",
     ),
     (
         "Amp",
@@ -1034,15 +996,6 @@ pub fn of(stage: Stage) -> &'static Help {
                 ("Level", "How loud the effect is."),
             ],
         },
-        Stage::Crusher => &Help {
-            about: "Digital grit from fewer bits and a lower sample rate.",
-            controls: &[
-                ("Bits", "Fewer bits are coarser and noisier."),
-                ("Downsample", "Holds each sample longer, for metallic, old-sampler tones."),
-                ("Follow", "Shrinks the steps with your playing, so quiet notes aren't swallowed."),
-                ("Tone", "Rounds off the harsh top."),
-            ],
-        },
         Stage::Amp => &Help {
             about: "A tube amp's preamp, tone stack and power stage. Put a cabinet after it.",
             controls: &[
@@ -1146,41 +1099,6 @@ pub fn of(stage: Stage) -> &'static Help {
                 ),
             ],
         },
-        Stage::Sequencer => &Help {
-            about: "Steps a held note through a pattern in time with the song. Play single notes.",
-            controls: &[
-                (
-                    "Pattern",
-                    "The notes it steps through, from the one you play. Drag the bars to draw your own.",
-                ),
-                ("Steps", "How many of the drawn steps play before it starts again."),
-                ("Rate", "The length of each step."),
-                ("Glide", "How much of each step slides to the next note."),
-            ],
-        },
-        Stage::SynthVoice => &Help {
-            about: "A synthesizer that plays the note you play. Single notes only.",
-            controls: &[
-                (
-                    "Wave",
-                    "The raw tone: saw for strings and brass, square for clarinet, sine for flute.",
-                ),
-                ("Body", "The instrument the tone resonates in, which stays put as notes change."),
-                ("Dynamics", "How much brighter and breathier it gets when you play harder."),
-                ("Octave", "Plays octaves above or below your note."),
-                ("Sub", "Adds a square wave an octave below."),
-                ("Detune", "Adds a second, slightly sharp voice for a thicker sound."),
-                ("Glide", "How long it slides from note to note."),
-                ("Vibrato", "How far the pitch wavers once a note has settled."),
-                ("Vib Rate", "How fast the vibrato is."),
-                ("Scoop", "How far below the note each new one starts, as singers and brass do."),
-                ("Breath", "Adds breath or bow noise along with the tone."),
-                ("Chiff", "A burst of noise at the start of each note, like a bow or flute."),
-                ("Attack", "How slowly each note comes in."),
-                ("Decay", "How long a note takes to fade. Held follows your string."),
-                ("Release", "How slowly a note ends once yours has."),
-            ],
-        },
         Stage::Swell => &Help {
             about: "Fades every note in, like a volume pedal.",
             controls: &[
@@ -1203,22 +1121,6 @@ pub fn of(stage: Stage) -> &'static Help {
                 ("Formant", "Moves the vowels: up sounds small, down sounds big. The notes stay."),
                 ("32 bands", "Splits the sound twice as finely, for clearer vowels."),
                 ("Gate", "Shuts out breathing and room noise quieter than this."),
-            ],
-        },
-        Stage::RingMod => &Help {
-            about: "Bells and robots from a tone multiplied with the guitar, or a shift in hertz.",
-            controls: &[
-                ("Mode", "Ring multiplies by a tone. Shift moves all frequencies up or down."),
-                ("Follow note", "The tone follows the note you play, so every note rings in tune."),
-                ("Interval", "How far the tone is above or below the note you play."),
-                (
-                    "Feedback",
-                    "Sends the result through again. With a slow shift it rises without end.",
-                ),
-                (
-                    "Frequency",
-                    "The tone, or how far to shift. A few hertz half mixed in make an endless phaser.",
-                ),
             ],
         },
         Stage::Modulator => &Help {
@@ -1270,15 +1172,6 @@ pub fn of(stage: Stage) -> &'static Help {
                     "Shape",
                     "From a smooth wave to hard on and off. Pump comes back later and quicker.",
                 ),
-            ],
-        },
-        Stage::Glitch => &Help {
-            about: "Stutters, reverses or stops the sound while Hold is on.",
-            controls: &[
-                ("Hold", "Plays the glitch for as long as it is on. Made to be automated."),
-                ("Mode", "Repeat the last slice, play it backwards, or stop like a tape."),
-                ("Slice", "How long the repeated piece is."),
-                ("Stop time", "How long the tape takes to stop."),
             ],
         },
         Stage::Delay => &Help {

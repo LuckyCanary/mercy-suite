@@ -6,20 +6,16 @@ use super::amp::AmpSettings;
 use super::cabinet::CabinetSettings;
 use super::compressor::CompressorSettings;
 use super::copies::{EffectCopy, Key, LayerPlan, Place};
-use super::crusher::CrusherSettings;
 use super::delay::DelaySettings;
 use super::delay_line::{DelayLine, Tap};
 use super::drive::DriveSettings;
 use super::eq::EqSettings;
 use super::gate::GateSettings;
-use super::glitch::GlitchSettings;
 use super::modulation::{MACROS, MovedKnobs, SourceSettings, Sources, Values, layer_presence};
 use super::modulator::ModulatorSettings;
 use super::pitch::{AutotuneSettings, PitchSettings};
 use super::reverb::ReverbSettings;
-use super::ring_mod::RingModSettings;
 use super::run::{EffectId, Move, Node, find_moves};
-use super::sequencer::SequencerSettings;
 use super::slot::{AnySlot, Fader};
 use super::smooth::Smooth;
 use super::split::{ReturnSettings, SplitSettings};
@@ -27,7 +23,6 @@ use super::stages::{CopySlot, EffectSettings, Slots};
 use super::subchain::Group;
 use super::sustainer::SustainerSettings;
 use super::swell::SwellSettings;
-use super::synth_voice::SynthVoiceSettings;
 use super::tremolo::TremoloSettings;
 use super::triggers::{Sight, TRIGGERS};
 use super::vocoder::VocoderSettings;
@@ -51,18 +46,13 @@ pub struct LayerSettings {
     pub sustainer: (bool, SustainerSettings),
     pub wah: (bool, WahSettings),
     pub drive: (bool, DriveSettings),
-    pub crusher: (bool, CrusherSettings),
     pub amp: (bool, AmpSettings),
     pub cabinet: (bool, CabinetSettings),
     pub pitch: (bool, PitchSettings),
-    pub sequencer: (bool, SequencerSettings),
-    pub synth_voice: (bool, SynthVoiceSettings),
     pub swell: (bool, SwellSettings),
     pub vocoder: (bool, VocoderSettings),
-    pub ring_mod: (bool, RingModSettings),
     pub modulator: (bool, ModulatorSettings),
     pub tremolo: (bool, TremoloSettings),
-    pub glitch: (bool, GlitchSettings),
     pub delay: (bool, DelaySettings),
     pub reverb: (bool, ReverbSettings),
     pub width: (bool, WidthSettings),
@@ -342,9 +332,7 @@ impl Layer {
             // The echoes may come from in there.
             let holds = matches!(stage, Stage::Split | Stage::Return)
                 || self.groups.iter().any(|group| group.holder == node.id);
-            // The synth plays by the guitar itself, whatever reaches it.
-            let goes_on = (is_behind && stage != Stage::SynthVoice) || holds;
-            if goes_on && !echoes(stage) {
+            if (is_behind || holds) && !echoes(stage) {
                 continue;
             }
             match node.id {

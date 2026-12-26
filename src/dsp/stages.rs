@@ -3,24 +3,19 @@ use super::acoustic::Acoustic;
 use super::amp::Amp;
 use super::cabinet::Cabinet;
 use super::compressor::Compressor;
-use super::crusher::Crusher;
 use super::delay::Delay;
 use super::drive::Drive;
 use super::eq::Eq as Equalizer;
 use super::gate::Gate;
-use super::glitch::Glitch;
 use super::layer::LayerSettings;
 use super::modulator::Modulator;
 use super::pitch::{Autotune, PitchShifter};
 use super::reverb::Reverb;
-use super::ring_mod::RingMod;
-use super::sequencer::Sequencer;
 use super::slot::{AnySlot, Effect, Slot, mix_of};
 use super::split::{Return, Split};
 use super::subchain::Mix;
 use super::sustainer::Sustainer;
 use super::swell::Swell;
-use super::synth_voice::SynthVoice;
 use super::tremolo::Tremolo;
 use super::vocoder::Vocoder;
 use super::wah::Wah;
@@ -202,18 +197,13 @@ stages! {
     Sustainer sustainer: Sustainer,
     Wah wah: Wah,
     Drive drive: Drive,
-    Crusher crusher: Crusher,
     Amp amp: Amp,
     Cabinet cabinet: Cabinet,
     Pitch pitch: PitchShifter,
-    Sequencer sequencer: Sequencer,
-    SynthVoice synth_voice: SynthVoice,
     Swell swell: Swell,
     Vocoder vocoder: Vocoder,
-    RingMod ring_mod: RingMod,
     Modulator modulator: Modulator,
     Tremolo tremolo: Tremolo,
-    Glitch glitch: Glitch,
     Delay delay: Delay,
     Reverb reverb: Reverb,
     Width width: Width,

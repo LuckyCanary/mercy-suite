@@ -366,9 +366,9 @@ impl Chain {
         hand.notes.mark(rect, "Tiles");
         ui.painter().rect_filled(rect, theme::CORNER, theme::CARD);
         let mut head = pos2(rect.left() + 14.0, rect.top() + HEAD_HEIGHT / 2.0 + 2.0);
-        let mut title = format!("Layer {}", layer + 1);
+        let mut title = "Chain".to_owned();
         if let Some(holder) = inside {
-            let text = format!("Back to layer {}", layer + 1);
+            let text = "Back to the chain".to_owned();
             let size = vec2(chip_width(ui, &text), 20.0);
             let button = Rect::from_min_size(pos2(rect.left() + PADDING, head.y - 10.0), size);
             let response = text_button(ui, button, Id::unique("leave subchain"), &text);
@@ -711,10 +711,7 @@ impl Chain {
                 let limiter = grid.tile(order.len());
                 draw_cable(ui, &grid, order.len());
                 let response = ui.interact(limiter, Id::unique("limiter tile"), Sense::click());
-                hand.explain(
-                    &response,
-                    "The limiter comes after all layers, so it can't be moved.",
-                );
+                hand.explain(&response, "The limiter always comes last, so it can't be moved.");
                 if response.clicked() {
                     *action = Some(Action::Select(Selected::Limiter));
                 }
@@ -1593,7 +1590,6 @@ fn draw_detail(
         Link::First(Stage::Autotune) => keys::draw(&panel, aside, &settings.autotune),
         Link::First(Stage::Delay) => echoes::draw(&panel, aside, &settings.delay),
         Link::First(Stage::Gate) => gate(&settings.gate),
-        Link::First(Stage::Sequencer) => steps::sequencer(&panel, aside, &settings.sequencer),
         Link::First(_) => {}
         Link::Copy(knobs) => match &**knobs {
             EffectParams::Eq(own) => curve::draw(&panel, aside, own, &bars.spectrum),
@@ -1602,7 +1598,6 @@ fn draw_detail(
             EffectParams::Autotune(own) => keys::draw(&panel, aside, own),
             EffectParams::Delay(own) => echoes::draw(&panel, aside, own),
             EffectParams::Gate(own) => gate(own),
-            EffectParams::Sequencer(own) => steps::sequencer(&panel, aside, own),
             _ => {}
         },
     }

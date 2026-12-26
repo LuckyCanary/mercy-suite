@@ -19,7 +19,7 @@ use crate::files::FileSlot;
 use crate::library::{self, Library, Targets, are_set, clean_name, default_effect};
 use crate::params::{EightfoldParams, LayerParams, Link, stage_name};
 use crate::pedal::{FAVOURITES, Press};
-use crate::presets::Bank;
+use crate::presets::{self, Bank};
 
 const BANKS_WIDTH: f32 = 150.0;
 const BAR_HEIGHT: f32 = 26.0;
@@ -524,8 +524,18 @@ impl EffectMenus<'_> {
         };
         ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
             entry(ui, "Default knobs", default_effect(self.layer, link), false);
+            let mut last = "";
             for (sound, targets) in self.library.for_effect(self.layer, link) {
-                entry(ui, &sound.name, targets, self.library.is_saved(stage, sound));
+                let own = self.library.is_saved(stage, sound);
+                let heading = if own { "Yours" } else { presets::heading(stage, &sound.name) };
+                if heading != last && !heading.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(heading).font(theme::small()).color(theme::TEXT_WEAK),
+                    );
+                }
+                last = heading;
+                entry(ui, &sound.name, targets, own);
             }
         });
 
