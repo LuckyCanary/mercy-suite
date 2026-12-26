@@ -30,12 +30,12 @@ fn a_caught_jam_can_become_a_tab_and_is_easy_to_find() {
     window.click(tab);
     assert!(window.editor.tab.is_open);
     let started = std::time::Instant::now();
-    while !window.editor.meters.tab.message().starts_with("Can't read the jam") {
+    while !window.editor.meters.tab.message().starts_with("Can't read the sound") {
         assert!(started.elapsed().as_secs() < 20);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     window.frame(vec![]);
-    assert!(window.texts().iter().any(|(text, _)| text.starts_with("Can't read the jam")));
+    assert!(window.texts().iter().any(|(text, _)| text.starts_with("Can't read the sound")));
 }
 
 #[test]

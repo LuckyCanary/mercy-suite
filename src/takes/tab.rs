@@ -5,13 +5,19 @@ use std::fmt::Write;
 
 use super::{Note, STEP};
 
-/// How a quarter note is divided, which fits sixteenths and triplets of eighths.
-pub(super) const QUARTER: i32 = 12;
-const SIXTEENTH: i32 = 3;
-const TRIPLET: i32 = 4;
-/// Triplets must fit a beat by this much better than sixteenths, in ticks, or sloppy playing would
-/// be full of them.
-const TRIPLET_LEAD: f64 = 0.5;
+/// How a quarter note is divided, which fits every one of `DIVISIONS`.
+pub(super) const QUARTER: i32 = 840;
+const SIXTEENTH: i32 = QUARTER / 4;
+/// What a beat may be divided into, and how unlikely that is before any note is seen.
+const DIVISIONS: [(i32, f64); 6] = [(4, 0.0), (3, 1.0), (6, 1.5), (5, 2.0), (8, 2.0), (7, 4.0)];
+/// A beat mostly goes on as the one before.
+const CHANGE: f64 = 1.0;
+/// How far off notes are played and found, in seconds.
+const SLOPPY: f64 = 0.015;
+/// Where a note is off by more, something else is wrong with it.
+const WORST: f64 = 6.0;
+/// Two notes on one place, of which one would be lost.
+const CLASH: f64 = 6.0;
 /// The finder is sure of a note about this long after its pick, in seconds.
 pub const LATE: f64 = 0.015;
 const HIGHEST_FRET: i32 = 24;
@@ -64,11 +70,20 @@ struct Written {
 const STRUM_STEPS: usize = 12;
 
 fn chords(notes: &[Note]) -> Vec<&[Note]> {
+    /// What starts this close together is a chord in any case. Later notes are part of a strum if
+    /// the others ring on for as long again, as they don't in a fast run.
+    const AT_ONCE: usize = 5;
     let mut chords = Vec::new();
     let mut rest = notes;
     while let Some(first) = rest.first() {
-        let count = rest.iter().take_while(|note| note.from < first.from + STRUM_STEPS).count();
-        let (chord, after) = rest.split_at(count.max(1));
+        let belongs = |at: &usize| {
+            let from = rest[*at].from;
+            let rings = |note: &Note| note.to >= from + STRUM_STEPS;
+            from <= first.from + AT_ONCE
+                || from < first.from + STRUM_STEPS && rest[..*at].iter().all(rings)
+        };
+        let count = 1 + (1..rest.len()).take_while(belongs).count();
+        let (chord, after) = rest.split_at(count);
         chords.push(chord);
         rest = after;
     }
@@ -79,68 +94,113 @@ fn nearest(tick: f64, grid: i32) -> i32 {
     (tick / f64::from(grid)).round() as i32 * grid
 }
 
-/// Puts the notes on the grid: each beat gets sixteenths or triplets, whichever its notes are
-/// closer to. A note that rings until about the next one lasts until there.
+/// How surprising a note is at this place of a beat with so many.
+fn surprise(division: i32, place: i32) -> f64 {
+    let share = match (division, place.rem_euclid(division)) {
+        (4, 0) => 0.4,
+        (4, 2) => 0.3,
+        (4, _) => 0.15,
+        (8, 0) => 0.3,
+        (8, 4) => 0.2,
+        (8, 2 | 6) => 0.1,
+        (8, _) => 0.075,
+        _ => 1.0 / f64::from(division),
+    };
+    -share.ln()
+}
+
+/// Into what each beat is divided, by the ticks of the notes in it: what they are close to, unless
+/// something simpler, or what the beats around it have, is about as close.
+fn divide(beats: &[Vec<f64>], grid: &Grid) -> Vec<i32> {
+    // Where bars don't end with a beat, a tuplet could cross the line.
+    let fits = |division: i32| division % 4 == 0 || grid.bar() % QUARTER == 0;
+    let divisions: Vec<(i32, f64)> =
+        DIVISIONS.into_iter().filter(|(division, _)| fits(*division)).collect();
+    let sloppy = SLOPPY * grid.tempo / 60.0 * f64::from(QUARTER);
+    let cost = |ticks: &[f64], (division, unlikely): (i32, f64)| {
+        let mut cost = if ticks.is_empty() { 0.0 } else { unlikely };
+        let mut last = None;
+        for tick in ticks {
+            let step = QUARTER / division;
+            let place = nearest(*tick, step);
+            let off = (tick - f64::from(place)) / sloppy;
+            cost += (0.5 * off * off).min(WORST) + surprise(division, place / step);
+            cost += if last == Some(place) { CLASH } else { 0.0 };
+            last = Some(place);
+        }
+        cost
+    };
+    let cheapest = |totals: &[f64]| {
+        (0..totals.len()).min_by(|a, b| totals[*a].total_cmp(&totals[*b])).unwrap_or(0)
+    };
+    // The cheapest way through all beats, and for each beat from where it is reached.
+    let mut totals = vec![0.0; divisions.len()];
+    let mut origins: Vec<Vec<usize>> = Vec::new();
+    for ticks in beats {
+        let best = cheapest(&totals);
+        let from = |at: usize| if totals[at] <= totals[best] + CHANGE { at } else { best };
+        let origin: Vec<usize> = (0..totals.len()).map(from).collect();
+        let total = |(at, from): (usize, &usize)| {
+            let change = if *from == at { 0.0 } else { CHANGE };
+            totals[*from] + change + cost(ticks, divisions[at])
+        };
+        totals = origin.iter().enumerate().map(total).collect();
+        origins.push(origin);
+    }
+    let mut at = cheapest(&totals);
+    let mut chosen: Vec<i32> = Vec::new();
+    for origin in origins.iter().rev() {
+        chosen.push(divisions[at].0);
+        at = origin[at];
+    }
+    chosen.reverse();
+    chosen
+}
+
+/// Puts the notes on the grid. A note that rings until about the next one lasts until there.
 fn write_down(notes: &[Note], grid: &Grid) -> Vec<Written> {
+    /// Shortly before a beat, a note belongs to it.
+    const EARLY: f64 = 1.0 / 16.0;
     let chords = chords(notes);
-    let start = |chord: &&[Note]| grid.tick(chord[0].from as f64 * f64::from(STEP) - LATE);
+    let start = |chord: &&[Note]| grid.tick(chord[0].from as f64 * f64::from(STEP) - LATE).max(0.0);
     // What most of its notes last, as one string may ring on.
     let end = |chord: &[Note]| {
         let mut ends: Vec<usize> = chord.iter().map(|note| note.to).collect();
         ends.sort_unstable();
-        grid.tick(ends[ends.len() / 2] as f64 * f64::from(STEP))
+        grid.tick(ends[ends.len() / 2] as f64 * f64::from(STEP)).max(0.0)
     };
-    // Before the first beat of the bar the take starts in, a note may still belong to it.
-    let beat_of = |tick: f64| ((tick + 0.5 * f64::from(SIXTEENTH)) / f64::from(QUARTER)).floor();
-    let grid_of = |beat: f64| {
-        let ticks: Vec<f64> =
-            chords.iter().map(start).filter(|tick| beat_of(*tick) == beat).collect();
-        let error = |grid: i32| {
-            ticks.iter().map(|tick| (tick - f64::from(nearest(*tick, grid))).abs()).sum::<f64>()
-                / ticks.len().max(1) as f64
-        };
-        // One or two notes aren't a triplet yet, unless they stand right on it.
-        // Where bars don't end with a beat, one could cross the line.
-        let is_even = grid.bar() % QUARTER == 0;
-        let is_triplet =
-            is_even && ticks.len() >= 2 && error(TRIPLET) + TRIPLET_LEAD < error(SIXTEENTH);
-        if is_triplet { TRIPLET } else { SIXTEENTH }
+    let beat_of = |tick: f64| (tick / f64::from(QUARTER) + EARLY) as usize;
+    let starts: Vec<f64> = chords.iter().map(start).collect();
+    let mut beats = vec![Vec::new(); starts.last().map_or(0, |last| beat_of(*last) + 1)];
+    for tick in &starts {
+        beats[beat_of(*tick)].push(*tick);
+    }
+    let divisions = divide(&beats, grid);
+    // Where nothing starts, no tuplet is needed for a note to end in.
+    let step = |beat: usize| match beats.get(beat) {
+        Some(ticks) if !ticks.is_empty() => QUARTER / divisions[beat],
+        _ => SIXTEENTH,
     };
     let mut written: Vec<Written> = Vec::new();
-    for chord in &chords {
-        let from = nearest(start(chord), grid_of(beat_of(start(chord)))).max(0);
+    for (chord, tick) in chords.iter().zip(&starts) {
+        let from = nearest(*tick, step(beat_of(*tick)));
+        // Two on one place are a slip of the finger or of the finder.
+        if written.last().is_some_and(|last| last.from >= from) {
+            continue;
+        }
         let mut pitches: Vec<i32> = chord.iter().map(|note| note.target().round() as i32).collect();
         pitches.sort_unstable();
         pitches.dedup();
-        if let Some(last) = written.last_mut() {
-            // Two on one place are a slip of the finger or of the finder.
-            if last.from >= from {
-                continue;
-            }
-            // Short breaks between notes aren't rests.
-            let is_joined = last.to + SIXTEENTH >= from;
-            last.to = if is_joined { from } else { last.to.min(from) };
-        }
         let end = end(chord);
-        let to = nearest(end, grid_of(beat_of(end))).max(from + 1);
-        written.push(Written { from, to, pitches });
+        let to = nearest(end, step((end / f64::from(QUARTER)) as usize));
+        let shortest = from + step((from / QUARTER) as usize);
+        written.push(Written { from, to: to.max(shortest), pitches });
     }
-    // An end off the grid of its beat, or on the start, moves to the next place.
-    let starts: Vec<i32> = written.iter().map(|note| note.from).collect();
-    for note in &mut written {
-        let beat = note.to.div_euclid(QUARTER);
-        let has_triplet = starts.iter().any(|from| {
-            from.div_euclid(QUARTER) == beat && from.rem_euclid(QUARTER) % SIXTEENTH != 0
-        });
-        if !starts.contains(&note.to) {
-            let step = if has_triplet { TRIPLET } else { SIXTEENTH };
-            note.to = nearest(f64::from(note.to), step);
-        }
-        if note.to <= note.from {
-            let is_triplet = note.from.rem_euclid(QUARTER) % SIXTEENTH != 0
-                || has_triplet && note.from.div_euclid(QUARTER) == beat;
-            note.to = note.from + if is_triplet { TRIPLET } else { SIXTEENTH };
-        }
+    for at in 1..written.len() {
+        let next = written[at].from;
+        let last = &mut written[at - 1];
+        // Short breaks between notes aren't rests.
+        last.to = if last.to + SIXTEENTH >= next { next } else { last.to };
     }
     written
 }
@@ -266,6 +326,30 @@ fn find_frets(written: &[Written], strings: &[i32]) -> Vec<Vec<Place>> {
     found
 }
 
+/// Where each note of a take is played.
+#[cfg(test)]
+pub(super) fn places_of(notes: &[Note], strings: &[i32]) -> Vec<Option<(usize, i32)>> {
+    let written: Vec<Written> = chords(notes)
+        .into_iter()
+        .map(|chord| {
+            let mut pitches: Vec<i32> =
+                chord.iter().map(|note| note.pitch.round() as i32).collect();
+            pitches.sort_unstable();
+            pitches.dedup();
+            Written { from: 0, to: 0, pitches }
+        })
+        .collect();
+    let frets = find_frets(&written, strings);
+    let find = |(chord, (written, places)): (&[Note], (Written, Vec<Place>))| {
+        let place = |note: &Note| {
+            let at = written.pitches.iter().position(|pitch| *pitch == note.pitch.round() as i32);
+            at.and_then(|at| places[at])
+        };
+        chord.iter().map(place).collect::<Vec<_>>()
+    };
+    chords(notes).into_iter().zip(written.clone().into_iter().zip(frets)).flat_map(find).collect()
+}
+
 /// A note of a tab, in ticks from the start of the bar it is counted from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SheetNote {
@@ -307,17 +391,19 @@ impl Sheet {
 }
 
 /// The parts of a stretch that can be written as one note each: whole beats together, and what is
-/// left of others by itself.
-fn pieces(from: i32, to: i32) -> Vec<(i32, i32)> {
-    const LENGTHS: [i32; 5] = [48, 36, 24, 12, 0];
+/// left of others by itself, in steps of what the beat is divided into.
+fn pieces(from: i32, to: i32, step: impl Fn(i32) -> i32) -> Vec<(i32, i32)> {
     let mut pieces = Vec::new();
     let mut at = from;
     while at < to {
-        let next_beat = (at.div_euclid(QUARTER) + 1) * QUARTER;
-        let whole = LENGTHS.into_iter().find(|length| at + length <= to).unwrap_or(0);
-        let end = match at.rem_euclid(QUARTER) == 0 && whole > 0 {
-            true => at + whole,
-            false => next_beat.min(to),
+        let whole = ((to - at) / QUARTER).min(4);
+        let end = if at.rem_euclid(QUARTER) == 0 && whole > 0 {
+            at + whole * QUARTER
+        } else {
+            let beat = at.div_euclid(QUARTER);
+            let step = step(beat);
+            let steps = (((beat + 1) * QUARTER).min(to) - at) / step;
+            at + [6, 4, 3, 2].into_iter().find(|count| *count <= steps).unwrap_or(1) * step
         };
         pieces.push((at, end));
         at = end;
@@ -325,19 +411,29 @@ fn pieces(from: i32, to: i32) -> Vec<(i32, i32)> {
     pieces
 }
 
-/// Its type, whether it has a dot, and whether it is part of a triplet.
-fn value(length: i32) -> (&'static str, bool, bool) {
-    match length {
-        48 => ("whole", false, false),
-        36 => ("half", true, false),
-        24 => ("half", false, false),
-        12 => ("quarter", false, false),
-        9 => ("eighth", true, false),
-        8 => ("quarter", false, true),
-        6 => ("eighth", false, false),
-        4 => ("eighth", false, true),
-        _ => ("16th", false, false),
-    }
+/// The step of a beat with notes and rests at these places.
+fn step_of(places: impl Iterator<Item = i32>) -> i32 {
+    let places: Vec<i32> = places.map(|place| place.rem_euclid(QUARTER)).collect();
+    let fits = |step: &i32| places.iter().all(|place| place % step == 0);
+    [8, 3, 6, 5, 7].map(|division| QUARTER / division).into_iter().find(fits).unwrap_or(1)
+}
+
+/// So many notes in the time of so many of this type.
+type Tuplet = (i32, i32, &'static str);
+
+/// The type of a note, whether it has a dot, and the tuplet it is part of.
+fn value(length: i32, step: i32) -> (&'static str, bool, Option<Tuplet>) {
+    const TYPES: [&str; 6] = ["32nd", "16th", "eighth", "quarter", "half", "whole"];
+    let (tuplet, thirty_seconds) = match QUARTER / step {
+        // Whole beats are never in a tuplet.
+        _ if length % QUARTER == 0 => (None, length / (QUARTER / 8)),
+        3 => (Some((3, 2, "eighth")), 4 * length / step),
+        division @ 5..=7 => (Some((division, 4, "16th")), 2 * length / step),
+        _ => (None, length / step),
+    };
+    let has_dot = thirty_seconds % 3 == 0;
+    let plain = if has_dot { thirty_seconds / 3 * 2 } else { thirty_seconds };
+    (TYPES[(plain.max(1).ilog2() as usize).min(5)], has_dot, tuplet)
 }
 
 const NAMES: [(&str, i32); 12] = [
@@ -422,17 +518,21 @@ pub fn music_xml(notes: &[Note], grid: &Grid, strings: &[i32]) -> (String, usize
             }
         }
         parts.extend((at < end).then_some((at, end, None)));
+        let places: Vec<i32> = parts.iter().flat_map(|(from, to, _)| [*from, *to]).collect();
+        let step = |beat: i32| {
+            step_of(places.iter().copied().filter(|place| place.div_euclid(QUARTER) == beat))
+        };
         let pieces: Vec<(i32, i32, Option<usize>)> = parts
             .into_iter()
             .flat_map(|(from, to, note)| {
-                pieces(from, to).into_iter().map(move |(from, to)| (from, to, note))
+                pieces(from, to, step).into_iter().map(move |(from, to)| (from, to, note))
             })
             .collect();
         for (from, to, note) in pieces {
-            let (kind, has_dot, is_triplet) = value(to - from);
-            // Triplets fill their beat, as no note is written across the beats beside them.
-            let opens = is_triplet && from.rem_euclid(QUARTER) == 0;
-            let closes = is_triplet && to.rem_euclid(QUARTER) == 0;
+            let (kind, has_dot, tuplet) = value(to - from, step(from.div_euclid(QUARTER)));
+            // Tuplets fill their beat, as no note is written across the beats beside them.
+            let opens = tuplet.is_some() && from.rem_euclid(QUARTER) == 0;
+            let closes = tuplet.is_some() && to.rem_euclid(QUARTER) == 0;
             let ties = note.map_or((false, false), |index| {
                 (from > written[index].from, to < written[index].to)
             });
@@ -463,10 +563,10 @@ pub fn music_xml(notes: &[Note], grid: &Grid, strings: &[i32]) -> (String, usize
                 if has_dot {
                     put(format_args!("<dot/>"));
                 }
-                if is_triplet {
+                if let Some((count, instead, kind)) = tuplet {
                     put(format_args!(
-                        "<time-modification><actual-notes>3</actual-notes>\
-                         <normal-notes>2</normal-notes><normal-type>eighth</normal-type>\
+                        "<time-modification><actual-notes>{count}</actual-notes>\
+                         <normal-notes>{instead}</normal-notes><normal-type>{kind}</normal-type>\
                          </time-modification>"
                     ));
                 }
@@ -583,15 +683,47 @@ mod tests {
             0.012,
         );
         let expected = [
-            (52, 0, 6),
-            (55, 6, 9),
-            (57, 9, 12),
-            (59, 12, 16),
-            (62, 16, 20),
-            (64, 20, 24),
-            (52, 36, 72),
+            (52, 0, 420),
+            (55, 420, 630),
+            (57, 630, 840),
+            (59, 840, 1120),
+            (62, 1120, 1400),
+            (64, 1400, 1680),
+            (52, 2520, 5040),
         ];
         assert_eq!(ticks(&notes), expected);
+    }
+
+    /// Four beats of each kind, played by a hand that is off by about 10 ms.
+    #[test]
+    fn each_beat_gets_the_tuplet_that_was_played() {
+        let mut seed = 3u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(seed >> 16) / 65_536.0
+        };
+        for tempo in [80.0, 120.0, 150.0] {
+            let grid = Grid::new(tempo, 0.0, 4, 4).unwrap();
+            let kinds = [4, 5, 2, 3, 1, 6, 8, 5, 4, 7];
+            let (mut notes, mut expected) = (Vec::new(), Vec::new());
+            for beat in 0..4 * kinds.len() {
+                let count = kinds[beat / 4];
+                for at in 0..count {
+                    let off = 0.020 * (random() + random() + random() - 1.5);
+                    let start =
+                        |at: i32| (beat as f64 + f64::from(at) / f64::from(count)) * 60.0 / tempo;
+                    let step = |seconds: f64| (seconds / f64::from(STEP)).max(0.0) as usize;
+                    let (from, to) = (step(start(at) + LATE + off), step(start(at + 1) - 0.005));
+                    notes.push(Note::new(from, to, 50.0 + at as f32));
+                    expected.push(beat as i32 * QUARTER + at * (QUARTER / count));
+                }
+            }
+            let found: Vec<i32> = write_down(&notes, &grid).iter().map(|note| note.from).collect();
+            let right = found.iter().filter(|from| expected.contains(from)).count();
+            // At 150, the fastest are 50 ms apart.
+            let least = if tempo < 150.0 { 98 } else { 90 };
+            assert!(right * 100 >= expected.len() * least);
+        }
     }
 
     #[test]
@@ -606,7 +738,7 @@ mod tests {
             let mut at = 0.3 + random();
             let mut notes = Vec::new();
             for _ in 0..200 {
-                let length = 0.12 + 1.2 * random() * random();
+                let length = 0.09 + 1.2 * random() * random();
                 notes.push((40 + (30.0 * random()) as i32, at, at + length));
                 at += length + if random() > 0.7 { random() } else { 0.0 };
             }
@@ -614,7 +746,7 @@ mod tests {
             let (xml, _) = music_xml(&played(&notes, 0.0), &grid, &STANDARD);
             for (number, measure) in xml.split("<measure ").skip(1).enumerate() {
                 let mut total = 0;
-                let mut in_triplet = 0;
+                let mut in_tuplet = 0;
                 for note in measure.split("<note>").skip(1) {
                     let inside = |from: &str| {
                         let start = note.find(from).unwrap() + from.len();
@@ -622,24 +754,30 @@ mod tests {
                     };
                     let length: i32 = inside("<duration>").parse().unwrap();
                     let kind = match inside("<type>") {
-                        "whole" => 48,
-                        "half" => 24,
-                        "quarter" => 12,
-                        "eighth" => 6,
-                        _ => 3,
+                        "whole" => 4 * QUARTER,
+                        "half" => 2 * QUARTER,
+                        "quarter" => QUARTER,
+                        "eighth" => QUARTER / 2,
+                        "16th" => QUARTER / 4,
+                        _ => QUARTER / 8,
                     };
                     let dotted = if note.contains("<dot/>") { kind * 3 / 2 } else { kind };
-                    let is_triplet = note.contains("<time-modification>");
-                    let written = if is_triplet { dotted * 2 / 3 } else { dotted };
+                    let is_tuplet = note.contains("<time-modification>");
+                    let written = if is_tuplet {
+                        let number = |name: &str| inside(name).parse::<i32>().unwrap();
+                        dotted * number("<normal-notes>") / number("<actual-notes>")
+                    } else {
+                        dotted
+                    };
                     assert_eq!(length, written, "{count}/{unit}, bar {number}: {note}");
-                    in_triplet += if is_triplet { length } else { 0 };
+                    in_tuplet += if is_tuplet { length } else { 0 };
                     total += length;
                 }
-                assert_eq!(total, count * 48 / unit, "{count}/{unit}, bar {number}");
+                assert_eq!(total, count * 4 * QUARTER / unit, "{count}/{unit}, bar {number}");
                 assert_eq!(
-                    in_triplet % 12,
+                    in_tuplet % QUARTER,
                     0,
-                    "{count}/{unit}, bar {number} has part of a triplet"
+                    "{count}/{unit}, bar {number} has part of a tuplet"
                 );
                 assert_eq!(
                     measure.matches("<tuplet type=\"start\"").count(),

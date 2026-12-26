@@ -5,6 +5,7 @@ mod control;
 pub mod ear;
 pub mod jam;
 mod plugin;
+mod service;
 mod shift;
 pub mod tab;
 pub mod tabber;

@@ -3,11 +3,13 @@
 //! a semitone over almost nine octaves, that finds chords as well as single notes. Its weights are in
 //! `basic_pitch.bin`, in the order [`Weights`] reads them.
 
+use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
 use super::tab::LATE;
 use super::{Note, STEP};
 use crate::dsp::Frame;
+use crate::dsp::fft::{Complex, Fft};
 use crate::dsp::resample::resample_loop;
 
 /// The rate it was trained at.
@@ -242,7 +244,8 @@ pub fn listen(sound: &[f32], rate: f32) -> Vec<Heard> {
     let sound: Vec<f32> =
         resample_loop(&frames, rate.into(), RATE.into()).iter().map(|x| x[0]).collect();
     let step = WINDOW - 2 * EDGE * HOP;
-    let lead = EDGE * HOP;
+    // With silence before it, so that a note right at the start is heard to start.
+    let lead = 2 * EDGE * HOP;
     let mut padded = vec![0.0; lead];
     padded.extend_from_slice(&sound);
     let starts: Vec<usize> = (0..padded.len()).step_by(step).collect();
@@ -345,9 +348,62 @@ fn strike(heard: &[Heard]) -> Vec<Struck> {
     kept.into_iter().filter_map(|at| notes[at].take()).collect()
 }
 
+/// How much the sound of each step brings that wasn't there 15 ms before, over all pitches a pick
+/// is heard in. It peaks where a string is struck.
+fn attacks(sound: &[f32], step: usize) -> Vec<f32> {
+    const SIZE: usize = 1024;
+    const BINS: std::ops::Range<usize> = 4..140;
+    const BEFORE: usize = 3;
+    let fft = Fft::new(SIZE);
+    let window: Vec<f32> =
+        (0..SIZE).map(|i| 0.5 - 0.5 * (TAU * i as f32 / SIZE as f32).cos()).collect();
+    let mean = (sound.iter().map(|x| x * x).sum::<f32>() / sound.len().max(1) as f32).sqrt();
+    // Loud and quiet partials count by how much they change, down to well below the playing.
+    let least = 0.05 * mean.max(1e-6) * SIZE as f32 / 4.0;
+    let mut last: Vec<Vec<f32>> = Vec::new();
+    let mut data = vec![Complex::ZERO; SIZE];
+    let steps = sound.len() / step;
+    let heard = |at: usize| {
+        for (i, (value, shape)) in data.iter_mut().zip(&window).enumerate() {
+            let sample = (at * step + i).checked_sub(SIZE / 2).and_then(|at| sound.get(at));
+            *value = Complex::new(sample.copied().unwrap_or(0.0) * shape, 0.0);
+        }
+        fft.forward(&mut data);
+        let now: Vec<f32> = BINS.map(|bin| (data[bin].norm() / least).ln_1p()).collect();
+        let more = last.len().checked_sub(BEFORE).map_or(0.0, |before| {
+            let before = &last[before];
+            // Against its neighbours too, or vibrato would be an attack.
+            let rise = |(now, before): (&f32, &[f32])| {
+                (now - before[0].max(before[1]).max(before[2])).max(0.0)
+            };
+            now[1..].iter().zip(before.windows(3)).map(rise).sum::<f32>() / BINS.len() as f32
+        });
+        last.push(now);
+        more
+    };
+    (0..steps).map(heard).collect()
+}
+
+/// Each note moves to the strongest attack this many steps before it, or shortly after. Further
+/// back it may find the note before, and two repeated notes become one.
+const LOOK_BACK: usize = 6;
+const LOOK_AHEAD: usize = 4;
+/// Weaker ones may be anything.
+const LEAST_ATTACK: f32 = 0.08;
+
+fn attack_of(step: usize, attacks: &[f32]) -> usize {
+    let near = step.saturating_sub(LOOK_BACK)..(step + LOOK_AHEAD + 1).min(attacks.len());
+    let strongest = near.max_by(|a, b| attacks[*a].total_cmp(&attacks[*b]));
+    strongest.filter(|at| attacks[*at] >= LEAST_ATTACK).unwrap_or(step)
+}
+
 /// The notes of a recording, chords as notes that start together.
 pub fn find_notes(frames: &[Frame], rate: f32) -> Vec<Note> {
     let sound: Vec<f32> = frames.iter().map(|x| 0.5 * (x[0] + x[1])).collect();
+    notes_in(&sound, rate, &listen(&sound, rate))
+}
+
+fn notes_in(sound: &[f32], rate: f32, heard: &[Heard]) -> Vec<Note> {
     let step = ((rate * STEP) as usize).max(1);
     let power = |part: &[f32]| part.iter().map(|x| x * x).sum::<f32>() / part.len() as f32;
     let levels: Vec<f32> = sound.chunks(2 * step).map(power).collect();
@@ -357,15 +413,16 @@ pub fn find_notes(frames: &[Frame], rate: f32) -> Vec<Note> {
         return Vec::new();
     };
     let floor = loud * 10.0f32.powf(-FLOOR_DB / 10.0);
-    let heard = listen(&sound, rate);
     let seconds = |frame: usize| heard[frame].seconds + EARLY_SECONDS;
     let is_loud = |note: &Struck| {
         let from = (seconds(note.from) / (2.0 * STEP)) as usize;
         levels.iter().skip(from.saturating_sub(1)).take(12).any(|level| *level > floor)
     };
-    let notes = strike(&heard).into_iter().filter(is_loud).map(|note| {
+    let attacks = attacks(sound, step);
+    let notes = strike(heard).into_iter().filter(is_loud).map(|note| {
+        let heard = (seconds(note.from) / STEP).max(0.0) as usize;
         // The grid takes off how late the other finder is.
-        let from = (seconds(note.from) + LATE as f32) / STEP;
+        let from = attack_of(heard, &attacks) as f32 + LATE as f32 / STEP;
         let to = (seconds(note.to) / STEP).max(from + 1.0);
         Note::new(from.max(0.0) as usize, to as usize, (note.key as i32 + LOWEST_KEY) as f32)
     });
@@ -374,6 +431,8 @@ pub fn find_notes(frames: &[Frame], rate: f32) -> Vec<Note> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     /// A plucked string with overtones that die away faster the higher they are.
@@ -427,5 +486,106 @@ mod tests {
         });
         std::fs::write(std::env::var("EIGHTFOLD_HEARD").unwrap(), rows.collect::<Vec<u8>>())
             .unwrap();
+    }
+
+    /// Of the notes that were played, how many it finds within 50 ms, how many of those it finds
+    /// were played, and how many get the string and fret of the tab. `EIGHTFOLD_TABS` is a folder
+    /// of WAV files with a text beside each: the strings, then a line for each note with its
+    /// seconds, pitch, string and fret. `EIGHTFOLD_PART` such as `0/4` takes every fourth.
+    #[test]
+    #[ignore = "reads files"]
+    fn tab_accuracy() {
+        let folder = std::env::var("EIGHTFOLD_TABS").expect("a folder");
+        let part = std::env::var("EIGHTFOLD_PART").unwrap_or("0/1".to_owned());
+        let (part, parts) = part.split_once('/').unwrap();
+        let mut texts: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "txt"))
+            .collect();
+        texts.sort();
+        let texts = texts.iter().skip(part.parse().unwrap()).step_by(parts.parse().unwrap());
+        for path in texts {
+            let text = std::fs::read_to_string(path).unwrap();
+            let mut lines = text.lines();
+            let numbers = |line: &str| -> Vec<f64> {
+                line.split(' ').filter_map(|word| word.parse().ok()).collect()
+            };
+            let strings: Vec<i32> =
+                numbers(lines.next().unwrap()).into_iter().map(|x| x as i32).collect();
+            let played: Vec<Vec<f64>> = lines.map(numbers).filter(|note| note.len() > 3).collect();
+            let wav = std::fs::read(path.with_extension("wav")).unwrap();
+            let sound = crate::wav::read(&wav).unwrap();
+            let mono: Vec<f32> = sound.frames.iter().map(|x| 0.5 * (x[0] + x[1])).collect();
+            // What the network hears doesn't change with the rules, and takes the longest.
+            let kept = path.with_extension("heard");
+            if !kept.exists() {
+                let each = listen(&mono, sound.sample_rate);
+                let numbers = each.iter().flat_map(|heard| {
+                    [&[heard.seconds][..], &heard.starts, &heard.sounds].concat()
+                });
+                let bytes: Vec<u8> = numbers.flat_map(f32::to_le_bytes).collect();
+                std::fs::write(&kept, bytes).unwrap();
+            }
+            let heard: Vec<f32> = std::fs::read(&kept)
+                .unwrap()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|x| f32::from_le_bytes(*x))
+                .collect();
+            let heard: Vec<Heard> = heard
+                .chunks_exact(1 + 2 * KEYS)
+                .map(|x| Heard {
+                    seconds: x[0],
+                    starts: x[1..=KEYS].try_into().unwrap(),
+                    sounds: x[1 + KEYS..].try_into().unwrap(),
+                })
+                .collect();
+            let found = notes_in(&mono, sound.sample_rate, &heard);
+            if let Ok(folder) = std::env::var("EIGHTFOLD_FOUND") {
+                let each = found.iter().map(|note| {
+                    let start = note.from as f64 * f64::from(STEP) - LATE;
+                    format!("{start:.3} {} {:.3}\n", note.pitch, note.to as f64 * f64::from(STEP))
+                });
+                let name = path.file_name().unwrap();
+                std::fs::write(Path::new(&folder).join(name), each.collect::<String>()).unwrap();
+            }
+            let mut used = vec![false; found.len()];
+            let mut hits = 0;
+            for note in &played {
+                let off = |at: &usize| {
+                    let start = found[*at].from as f64 * f64::from(STEP) - LATE;
+                    (start - note[0]).abs()
+                };
+                let is_it = |at: &usize| {
+                    !used[*at] && f64::from(found[*at].pitch) == note[1] && off(at) <= 0.05
+                };
+                let nearest =
+                    (0..found.len()).filter(is_it).min_by(|a, b| off(a).total_cmp(&off(b)));
+                if let Some(at) = nearest {
+                    used[at] = true;
+                    hits += 1;
+                }
+            }
+            // The fingering alone, from the right notes.
+            let step = |seconds: f64| (seconds / f64::from(STEP)) as usize;
+            let exact: Vec<Note> = played
+                .iter()
+                .map(|note| Note::new(step(note[0]), step(note[0]) + 20, note[1] as f32))
+                .collect();
+            let places = crate::takes::tab::places_of(&exact, &strings);
+            let same = played
+                .iter()
+                .zip(&places)
+                .filter(|(note, place)| **place == Some((note[2] as usize, note[3] as i32)));
+            println!(
+                "SCORE {} {hits} {} {} {}",
+                path.file_stem().unwrap().display(),
+                played.len(),
+                found.len(),
+                same.count()
+            );
+        }
     }
 }

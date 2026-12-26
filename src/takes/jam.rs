@@ -65,14 +65,17 @@ fn line_up(notes: &mut [Note], meter: Meter) -> Option<Grid> {
     Some(grid)
 }
 
+/// The notes of a sound file, at least one.
+pub fn hear(path: &Path) -> Result<Vec<Note>, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("Can't read the sound: {error}"))?;
+    let sound = wav::read(&bytes)?;
+    let notes = ear::find_notes(&sound.frames, sound.sample_rate);
+    if notes.is_empty() { Err("No notes in it.".to_owned()) } else { Ok(notes) }
+}
+
 /// The notes of a jam and where they are in the bars.
 pub fn find_notes(jam: &Path, meter: Option<Meter>) -> Result<(Vec<Note>, Grid), String> {
-    let bytes = std::fs::read(jam).map_err(|error| format!("Can't read the jam: {error}"))?;
-    let sound = wav::read(&bytes)?;
-    let mut notes = ear::find_notes(&sound.frames, sound.sample_rate);
-    if notes.is_empty() {
-        return Err("No notes in it.".to_owned());
-    }
+    let mut notes = hear(jam)?;
     let meter = meter.unwrap_or(Meter { tempo: 120.0, count: 4, unit: 4 });
     let grid = line_up(&mut notes, meter).ok_or("This tempo or time can't be written down.")?;
     Ok((notes, grid))
@@ -144,7 +147,7 @@ mod tests {
         assert_eq!(missing, 0);
         // Two bars of quarters.
         assert_eq!(xml.matches("<measure ").count(), 2, "{xml}");
-        assert_eq!(xml.matches("<duration>12</duration>").count(), 8, "{xml}");
+        assert_eq!(xml.matches("<duration>840</duration>").count(), 8, "{xml}");
         assert_eq!(xml.matches("<fret>").count(), 8, "{xml}");
         std::fs::write(&jam, wav::write(rate as u32, &vec![[0.0; 2]; 44_100])).unwrap();
         assert!(find_notes(&jam, None).unwrap_err().contains("No notes"));
