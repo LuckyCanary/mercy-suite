@@ -219,6 +219,19 @@ fn a_note_is_corrected_with_the_keyboard_the_wheel_and_buttons() {
 }
 
 #[test]
+fn a_new_recording_asks_before_it_drops_corrections() {
+    let mut window = open();
+    record(&mut window, 2);
+    let first = note(&mut window, 0);
+    window.click(first);
+    write(&mut window, "3");
+    let again = window.centre_of("Record again");
+    window.click(again);
+    assert!(shows(&mut window, "Drop your corrections?"));
+    assert!(window.editor.meters.tab.phrase().is_some());
+}
+
+#[test]
 fn a_click_on_an_empty_place_adds_a_note_there() {
     let mut window = open();
     record(&mut window, 4);

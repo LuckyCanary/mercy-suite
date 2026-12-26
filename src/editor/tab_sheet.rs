@@ -573,6 +573,10 @@ impl TabSheet {
         }
     }
 
+    pub fn is_corrected(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
     /// Takes over a change. One that goes on with the last is undone with it.
     fn commit(
         &mut self,

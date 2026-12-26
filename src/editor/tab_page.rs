@@ -24,6 +24,8 @@ pub struct TabPage {
     /// Where the tab on the page was written to, so that it is written once only.
     written: Option<(Arc<Phrase>, usize, PathBuf)>,
     pub sheet: TabSheet,
+    /// A click has asked for a new recording, which would drop corrections nobody saved.
+    drops_corrections: bool,
     trouble: String,
     folder: Option<PathBuf>,
 }
@@ -107,7 +109,14 @@ impl TabPage {
         caption(442.0, "3  Play");
         let place = at(442.0, 220.0);
         let has_tab = control.phrase().is_some();
+        let is_saved = |phrase: &Arc<Phrase>| {
+            self.written.as_ref().is_some_and(|(written, ..)| Arc::ptr_eq(written, phrase))
+        };
+        let is_corrected =
+            self.sheet.is_corrected() && control.phrase().is_some_and(|phrase| !is_saved(&phrase));
+        self.drops_corrections &= is_corrected && stage == Stage::Idle;
         let (name, color) = match stage {
+            Stage::Idle if self.drops_corrections => ("Drop your corrections?", theme::WARNING),
             Stage::Playing => ("Stop", theme::WARNING),
             Stage::Finding => ("Finding the notes...", theme::TEXT_WEAK),
             Stage::Idle if has_tab => ("Record again", theme::ACCENT),
@@ -125,6 +134,9 @@ impl TabPage {
             match stage {
                 Stage::Playing => control.stop(),
                 Stage::Finding => {}
+                Stage::Idle if is_corrected && !self.drops_corrections => {
+                    self.drops_corrections = true;
+                }
                 Stage::Idle => {
                     let meters = meters.clone();
                     let meter = Meter { tempo: f64::from(tempo), count: 4, unit: 4 };
