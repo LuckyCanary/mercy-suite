@@ -10,11 +10,10 @@ use super::controls::{Hand, Kind};
 use super::meters::Meters;
 use super::theme;
 use crate::dsp::gain_to_db;
+use crate::dsp::report::TARGET_DB;
+use crate::library;
 use crate::params::AutoLevelParams;
 
-/// Where the loudest picking should peak: hot enough for drives and amps, with room for harder
-/// playing than while listening.
-const TARGET_DB: f32 = -12.0;
 /// Anything quieter is the noise of an instrument nobody plays.
 const QUIETEST_DB: f32 = -70.0;
 
@@ -54,6 +53,7 @@ pub fn draw(ui: &Ui, hand: Hand, rect: Rect, meters: &Meters, gain: &FloatParam)
         && let Some(found) = found
     {
         hand.change(gain.into(), gain.preview_normalized(found));
+        library::keep_instrument_gain(found);
         meters.listen(false);
     }
     if button(ui, hand, right.with_min_x(right.left() + 3.0), "Cancel", true) {

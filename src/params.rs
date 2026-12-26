@@ -29,6 +29,7 @@ use crate::dsp::{
     WahKind, WahMover, WahSettings, WidthKind, WidthSettings, convolver, on_heap,
 };
 use crate::files::{self, FileSlot};
+use crate::library;
 use crate::modulation::{
     Assignment, KnobMoves, LfoLength, MacroParams, MovedEffect, SourceParams, Target, copy_number,
     read_assignments, write_assignments,
@@ -1124,9 +1125,12 @@ unsafe impl Params for PlaceParams {
 pub fn add_missing(saved: &mut BTreeMap<String, ParamValue>) {
     let params = SuiteParams::default();
     for (id, param, _) in params.param_map() {
+        let id_is_gain = id == library::INSTRUMENT_ID;
         saved.entry(id).or_insert_with(|| {
             // SAFETY: `params` is still alive.
             let default = unsafe { param.default_plain_value() };
+            // Projects from before it was there had none, whatever the instrument has now.
+            let default = if id_is_gain { 0.0 } else { default };
             match param {
                 ParamPtr::FloatParam(_) => ParamValue::F32(default),
                 ParamPtr::BoolParam(_) => ParamValue::Bool(default > 0.5),
@@ -2760,7 +2764,7 @@ impl Default for SuiteParams {
                 // Raising this can push the sound past the limiter's ceiling.
                 output: decibels("Output Trim", 0.0, -24.0, 6.0),
                 // Quiet interfaces send peaks as low as -60 dB.
-                gain: decibels("Input Gain", 0.0, -48.0, 48.0),
+                gain: decibels("Input Gain", library::instrument_gain(), -48.0, 48.0),
             },
             limiter: LimiterParams {
                 on: switch("Limiter", false),
