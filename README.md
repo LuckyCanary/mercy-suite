@@ -237,8 +237,11 @@ changed.
   windows that rise slowly and fall quickly (`PhaseVocoder::fast`). `pitch_report` (run like
   `drive_report`) compares shifted takes with the same takes slowed down, which have the right pitch
   without any shifting: Fast is as close as Poly, 21 to 26 dB, where Mono gets 11 to 14 on chords.
-  On steady close low chords Poly is 4 to 15 dB cleaner, and on bass notes moved up too. A shorter frame blurs those completely, and
-  the bands of the octaves, turned by any other ratio, get only 6 to 9 dB on the takes.
+  On steady close low chords Poly is 2 to 40 dB cleaner, and on bass notes moved up too. Both move
+  steady partials as the whole shape a wave has in the spectrum (`dsp/pitch/skirts.rs`), which takes
+  10 to 20 dB off what rings between the harmonics; the rest moves by whole bins. A shorter frame
+  blurs those completely, and the bands of the octaves, turned by any other ratio, get only 6 to 9
+  dB on the takes.
 - Pitch's Octaves (`dsp/pitch/octaves.rs`) use the same bands, turned half and a quarter as
   fast. How wide the low bands are is a trade: at 10 Hz the octaves come 12 to 15 ms after the pick,
   and what isn't an octave of a note is 24 dB below them on an open E chord; at 15 Hz 7 to 10 ms and
@@ -306,7 +309,7 @@ changed.
   `voice_report` (same way, with 44.1 kHz takes of a voice) prints how late and how often wrong the
   tracker is on them, and how far from a note autotune leaves them. `vocoder_report` (same way,
   with the voices in `EIGHTFOLD_VOICE`) prints how closely the vocoder's words follow them. Autotune
-  has the tracker's prompt mode, because a voice moves on within the 45 ms the usual one is late.
+  has the tracker's prompt mode, which asks twice as often, because a voice never stands still.
 - Pull requests and pushes to `main` run `.github/workflows/ci.yml` on Windows: formatting,
   clippy with warnings as errors, the tests, then pluginval (VST3) and clap-validator (CLAP) on a
   `check-allocs` build.

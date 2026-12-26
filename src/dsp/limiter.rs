@@ -72,6 +72,9 @@ pub struct Limiter {
     ceiling: Smooth,
     fader: Fader,
     lines: [DelayLine; 2],
+    /// The gain and the ceiling each delayed frame was measured with. With newer ones the
+    /// reduction would no longer fit it, and moving either would clip.
+    measured: [DelayLine; 2],
     /// The lowest gains of the last `window` frames, rising, each with its frame number.
     lowest: VecDeque<(u64, f32)>,
     frame: u64,
@@ -98,6 +101,7 @@ impl Limiter {
             ceiling: Smooth::new(sample_rate, 20.0),
             fader: Fader::new(sample_rate),
             lines: std::array::from_fn(|_| DelayLine::new(window)),
+            measured: std::array::from_fn(|_| DelayLine::new(window)),
             lowest: VecDeque::with_capacity(window + 1),
             frame: 0,
             envelope: 1.0,
@@ -133,6 +137,9 @@ impl Limiter {
             }
             let gain = self.gain.next();
             let ceiling = self.ceiling.next();
+            for (line, value) in self.measured.iter_mut().zip([gain, ceiling]) {
+                line.push(value);
+            }
             let mut peak = gain * frame[0].abs().max(frame[1].abs());
             if true_peak {
                 let between = self.lines.each_ref().map(|line| self.interpolator.peak(line));
@@ -146,10 +153,10 @@ impl Limiter {
             let amount = self.fader.next();
             lowest_gain = lowest_gain.min(lerp(1.0, reduction, amount));
 
+            let [gain, ceiling] = self.measured.each_ref().map(|line| line.read(self.window - 1));
             for (sample, line) in frame.iter_mut().zip(&self.lines) {
                 let dry = line.read(self.window - 1);
-                // The clamp only catches rounding, and samples still under way when Gain or
-                // Ceiling moves.
+                // The clamp only catches rounding.
                 let limited = (dry * gain * reduction).clamp(-ceiling, ceiling);
                 *sample = lerp(dry, limited, amount);
             }
@@ -201,7 +208,7 @@ impl Limiter {
         self.ceiling.reset();
         self.fader.reset();
         self.true_peak.reset();
-        for line in &mut self.lines {
+        for line in self.lines.iter_mut().chain(&mut self.measured) {
             line.clear();
         }
         self.lowest.clear();

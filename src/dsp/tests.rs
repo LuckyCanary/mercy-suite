@@ -840,6 +840,51 @@ fn low_notes_shift_without_warble() {
     }
 }
 
+/// Shifts notes down a fourth and tells how much of the sound lies between their harmonics.
+fn roughness_db(shifting: Shifting, notes: &[f32]) -> f32 {
+    const SIZE: usize = 1 << 15;
+    let semitones = -5.0f32;
+    let harmonics = || notes.iter().flat_map(|hz| (1..=12).map(move |h| (hz * h as f32, h as f32)));
+    let mut input = vec![0.0; (1.5 * RATE) as usize];
+    for (hz, h) in harmonics() {
+        input.iter_mut().zip(sine(hz, 1.5)).for_each(|(sum, x)| *sum += 0.1 / h * x);
+    }
+    let mut settings = all_off();
+    settings.layers[0].pitch = (true, shifter(shifting, &[(semitones, 1.0)], 1.0));
+    let output = run(&settings, input);
+    let mut data: Vec<fft::Complex> = output[output.len() - SIZE..]
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            fft::Complex::new(x * (TAU * 0.5 * i as f32 / SIZE as f32).sin().powi(4), 0.0)
+        })
+        .collect();
+    fft::Fft::new(SIZE).forward(&mut data);
+    let per_bin = RATE / SIZE as f32;
+    let (mut wanted, mut between) = (0.0, 0.0);
+    for (bin, value) in data[..SIZE / 2].iter().enumerate() {
+        let hz = bin as f32 * per_bin;
+        let shifted = |(note, _)| note * (semitones / 12.0).exp2();
+        let near = harmonics().map(shifted).any(|tone| (tone - hz).abs() < 4.0 * per_bin);
+        *(if near { &mut wanted } else { &mut between }) += value.norm().powi(2);
+    }
+    10.0 * (between / wanted).log10()
+}
+
+/// Cutting each partial off where the next begins would make low notes rough in Fast and close
+/// ones in Poly.
+#[test]
+fn poly_and_fast_shift_low_and_close_notes_cleanly() {
+    for (shifting, notes, limit) in [
+        (Shifting::Fast, &[82.41][..], -36.0),
+        (Shifting::Poly, &[82.41], -55.0),
+        (Shifting::Poly, &[82.41, 123.47, 164.81], -45.0),
+    ] {
+        let rough = roughness_db(shifting, notes);
+        assert!(rough < limit, "{shifting:?} is {rough} dB rough on {notes:?}");
+    }
+}
+
 #[test]
 fn poly_shifts_every_note_of_a_chord() {
     let notes = [110.0, 138.59, 164.81];
@@ -2834,6 +2879,30 @@ fn limiter_never_passes_its_ceiling() {
     }
 }
 
+/// The gain that turns peaks down has to be the one they are played with, or they would clip.
+#[test]
+fn limiter_does_not_clip_while_gain_or_ceiling_moves() {
+    let input: Vec<f32> = sine(500.0, 2.0).iter().map(|x| 0.3 * x).collect();
+    for (gain_db, ceiling_db) in [(24.0, -1.0), (0.0, -30.0)] {
+        let mut chain = Chain::new(RATE);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        for (block, (left, right)) in left.chunks_mut(256).zip(right.chunks_mut(256)).enumerate() {
+            let mut settings = all_off();
+            settings.limiter = (true, LIMITER);
+            if block / 47 % 2 == 1 {
+                settings.limiter.1 = LimiterSettings { gain_db, ceiling_db, ..LIMITER };
+            }
+            chain.process(&settings, left, right, None);
+        }
+        let high = Coefficients::high_pass(RATE, 5_000.0, BUTTERWORTH_Q);
+        let mut filters = [Svf::default(); 4];
+        let hiss = left.iter().map(|x| filters.iter_mut().fold(*x, |x, f| f.process(&high, x)));
+        let loudest = hiss.skip(RATE as usize / 2).fold(0.0f32, |most, x| most.max(x.abs()));
+        let loudest = gain_to_db(loudest / 0.3);
+        assert!(loudest < -45.0, "{loudest} dB of clipping at {gain_db} and {ceiling_db} dB");
+    }
+}
+
 /// The highest point of the wave the samples stand for, looked up sixteen times between each two
 /// with a far longer filter than the limiter has.
 fn true_peak(samples: &[f32]) -> f32 {
@@ -3567,6 +3636,42 @@ fn tuner_reads_the_note_within_a_cent() {
     assert_eq!(tuner.listen(&hiss, &hiss), None, "noise has no note");
     let silence = vec![0.0; RATE as usize / 10];
     assert_eq!(tuner.listen(&silence, &silence), None, "silence has no note");
+}
+
+/// What a tracker hears of a note after so many milliseconds, given its harmonics' levels.
+fn track(hz: f32, harmonics: &[f32], milliseconds: usize) -> Option<f32> {
+    let mut tracker = pitch::tracker::Tracker::new(RATE);
+    for i in 0..milliseconds * RATE as usize / 1_000 {
+        let turns = f64::from(hz) * i as f64 / f64::from(RATE);
+        let harmonics = harmonics.iter().zip(1..);
+        let sum =
+            harmonics.map(|(level, h)| level * ((turns * f64::from(h)).fract() as f32 * TAU).sin());
+        tracker.push(sum.sum());
+    }
+    tracker.period().map(|period| RATE / period)
+}
+
+#[test]
+fn tracker_answers_soon_and_exactly() {
+    for (hz, within) in [(41.2, 45), (82.41, 35), (196.0, 30), (440.0, 25), (1_244.5, 25)] {
+        let heard = track(hz, &[0.2, 0.1, 0.05], within).unwrap_or(1.0);
+        let cents = 1_200.0 * (heard / hz).log2();
+        assert!(cents.abs() < 8.0, "{hz} Hz is {cents} cents off after {within} ms");
+    }
+}
+
+/// Some strings sound their second harmonic ten times louder than the note itself.
+#[test]
+fn tracker_hears_the_note_under_a_loud_second_harmonic() {
+    for hz in [98.0, 196.0, 208.0, 262.0] {
+        for harmonics in [&[0.03, 0.3, 0.02, 0.03][..], &[0.05, 0.3], &[0.1, 0.2, 0.1]] {
+            let heard = track(hz, harmonics, 200).unwrap_or(1.0);
+            assert_near(1_200.0 * (heard / hz).log2(), 0.0, 5.0, "cents");
+        }
+        // A note without anything below its second harmonic is that note.
+        let heard = track(hz, &[0.0, 0.3, 0.0, 0.1], 200).unwrap_or(1.0);
+        assert_near(1_200.0 * (heard / hz).log2(), 1_200.0, 5.0, "cents");
+    }
 }
 
 /// Counts, over real playing, how often the tracker loses a note that is still ringing loudly

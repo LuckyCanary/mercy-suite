@@ -3,6 +3,7 @@ mod divider;
 mod mono;
 mod octaves;
 mod poly;
+mod skirts;
 pub(super) mod tracker;
 mod whole;
 
