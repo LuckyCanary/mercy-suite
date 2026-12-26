@@ -16,6 +16,10 @@ use crate::guard::MOST_LOAD;
 use crate::params::{EffectParams, Link, SuiteParams};
 use crate::takes::tabber::TabControl;
 
+/// While the gain is set by playing: samples in a piece, about 50 ms, and how many as loud have to come.
+/// A picked note is as good as at its loudest for three or four, so it takes two of them.
+const PIECE: usize = 2_400;
+const HARD_PIECES: usize = 6;
 /// Quieter than this (-60 dB) the sidechain is silent, and it counts as such after this many
 /// seconds.
 const SIDECHAIN_FLOOR: f32 = 1e-3;
@@ -63,8 +67,11 @@ pub struct Meters {
     load: AtomicF32,
     worst_load: AtomicF32,
     listening: AtomicBool,
-    /// The loudest sample that came in since the window began to listen for one.
-    loudest: AtomicF32,
+    /// The loudest pieces of what came in since the window began to listen, the loudest first. Only
+    /// the last of them counts, as a bump against the guitar is loud but over at once.
+    loudest: [AtomicF32; HARD_PIECES],
+    /// The peak of the piece that is coming in, and how many samples of it are there.
+    piece: (AtomicF32, AtomicUsize),
     /// The number of the layer whose sources are in sight, from 1, or 0.
     watched: AtomicUsize,
     /// The layer whose sound is compared and which of the two is heard, from 1, or 0.
@@ -219,7 +226,9 @@ impl Meters {
     }
 
     pub(super) fn listen(&self, on: bool) {
-        self.loudest.store(0.0, Ordering::Relaxed);
+        self.loudest.iter().for_each(|peak| peak.store(0.0, Ordering::Relaxed));
+        self.piece.0.store(0.0, Ordering::Relaxed);
+        self.piece.1.store(0, Ordering::Relaxed);
         self.listening.store(on, Ordering::Relaxed);
     }
 
@@ -227,11 +236,27 @@ impl Meters {
     pub fn hear(&self, left: &[f32], right: &[f32]) {
         let samples = left.iter().chain(right).map(|sample| sample.abs());
         let peak = samples.filter(|sample| sample.is_finite()).fold(0.0, f32::max);
-        self.loudest.fetch_max(peak, Ordering::Relaxed);
+        let mut peak = self.piece.0.load(Ordering::Relaxed).max(peak);
+        let count = self.piece.1.load(Ordering::Relaxed) + left.len();
+        if count < PIECE {
+            self.piece.0.store(peak, Ordering::Relaxed);
+            self.piece.1.store(count, Ordering::Relaxed);
+            return;
+        }
+        self.piece.0.store(0.0, Ordering::Relaxed);
+        self.piece.1.store(0, Ordering::Relaxed);
+        for place in &self.loudest {
+            let before = place.load(Ordering::Relaxed);
+            if peak > before {
+                place.store(peak, Ordering::Relaxed);
+                peak = before;
+            }
+        }
     }
 
+    /// How loud hard playing is, or 0 until there was enough of it.
     pub(super) fn loudest(&self) -> f32 {
-        self.loudest.load(Ordering::Relaxed)
+        self.loudest[HARD_PIECES - 1].load(Ordering::Relaxed)
     }
 
     /// Keeps the highest value until the window has shown it.

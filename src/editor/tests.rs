@@ -1213,7 +1213,9 @@ fn playing_sets_the_input_gain_once_it_is_accepted() {
     let play = |window: &Window, loudness: f32| {
         // As the plugin does for every buffer.
         if window.editor.meters.is_listening() {
-            window.editor.meters.hear(&[0.0, -loudness, 0.5 * loudness], &[f32::NAN, 0.0, 0.0]);
+            let mut left = [0.5 * loudness; 2_400];
+            left[7] = -loudness;
+            window.editor.meters.hear(&left, &[f32::NAN; 2_400]);
         }
     };
     play(&window, 1.0);
@@ -1225,8 +1227,9 @@ fn playing_sets_the_input_gain_once_it_is_accepted() {
     assert!(window.requests().is_empty(), "nothing to apply before anything was played");
     assert_eq!(window.centre_of("Play as hard as you ever do"), ask);
 
-    // The loudest counts, however it goes on: -40 dB is 28 dB short of the -12 dB it aims for.
-    for loudness in [0.002, 0.01, 0.005] {
+    // The loudest counts, however it goes on: -40 dB is 28 dB short of the -12 dB it aims for. A bump
+    // against the guitar doesn't, however loud.
+    for loudness in [0.002, 0.01, 0.01, 0.9, 0.7, 0.01, 0.01, 0.005] {
         play(&window, loudness);
     }
     window.centre_of("Loudest -40.0 dB");

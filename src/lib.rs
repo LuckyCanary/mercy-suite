@@ -287,6 +287,7 @@ impl Plugin for MercySuite {
             let recording = transport.pos_seconds().filter(|_| is_recording);
             // The tuner tells better itself, and tuning isn't playing out of tune.
             let is_watched = self.editor_state.is_open() && !self.meters.is_tuning();
+            self.reporter.gain_db = dsp::gain_to_db(self.input_gain());
             if self.reporter.hear(&self.params.report, recording, is_watched, left, right) {
                 context.execute_background(Task::Settle);
             }

@@ -90,13 +90,22 @@ function M.get_state(track)
   return rows and state_in(rows)
 end
 
--- The input and instrument gain found on this computer last, for the next track.
-local function kept(state)
+-- The gain that "Set gain by playing" found for the instrument on this computer.
+local function instrument_gain()
+  local file = io.open(os.getenv("APPDATA") .. "\\Mercy Suite\\gain", "r")
+  local gain = file and tonumber(file:read("a"))
+  if file then file:close() end
+  return gain and string.format("%.4f", gain)
+end
+
+-- The input and instrument gain of a track, or for a new one those found on this computer last.
+-- The gain is the guitar's, not a microphone's.
+local function kept(state, role)
   local values = {}
   for _, id in ipairs(KEPT) do
     values[id] = state and setting(state, id)
     if values[id] then reaper.SetExtState(EXT, id, values[id], true) end
-    values[id] = values[id] or reaper.GetExtState(EXT, id)
+    values[id] = values[id] or id == "tm_gn" and (role == "Voice" and "0" or instrument_gain()) or reaper.GetExtState(EXT, id)
   end
   return values
 end
@@ -130,14 +139,14 @@ function M.sounds()
 end
 
 -- Sets Mercy Suite on a track to a sound and adds it if it's missing. The input stays as it is.
-function M.apply(track, sound)
+function M.apply(track, sound, role)
   local text = read(sound.path)
   local rows = text and find_rows(text)
   local state = rows and state_in(rows)
   if not state then return false, "That FX chain has no Mercy Suite in it." end
   local chunk = chunk_of(track)
   local now, from, to = find_rows(chunk)
-  local values = kept(now and state_in(now))
+  local values = kept(now and state_in(now), role or M.role_of(track))
   if not now then
     if reaper.TrackFX_AddByName(track, "VST3:Mercy Suite", false, -1) < 0 then return false, "Reaper can't find Mercy Suite." end
     chunk = chunk_of(track)
@@ -193,7 +202,7 @@ function M.add_track(role, index)
     reaper.SetMediaTrackInfo_Value(track, "I_CUSTOMCOLOR", reaper.ColorToNative(table.unpack(start.colour)) | 0x1000000)
     local sound = M.sound_named(start.sound)
     local ok, problem = false, "The sounds aren't installed."
-    if sound then ok, problem = M.apply(track, sound) end
+    if sound then ok, problem = M.apply(track, sound, role) end
     if not ok then return track, problem end
   end
   reaper.GetSetMediaTrackInfo_String(track, "P_NAME", role, true)

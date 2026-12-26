@@ -48,6 +48,24 @@ return {
     t.near(reaper.TrackFX_GetParamNormalized(new, 0, gain), before, 0.001, "the new track's input gain")
   end },
 
+  { "gives new guitar tracks the gain that was found by playing", function(t)
+    t.make_sounds({ SOUNDS[1], { "Voice", "Vocal Polish", 0.2 } })
+    local folder = os.getenv("APPDATA") .. "\\Mercy Suite"
+    reaper.RecursiveCreateDirectory(folder, 0)
+    local file = io.open(folder .. "\\gain", "w")
+    file:write("7.25") file:close()
+    local function gain_of(role)
+      choose(t, "Add a " .. role .. " track")
+      t.wait(0.3)
+      local track = reaper.GetSelectedTrack(0, 0)
+      return tonumber((select(2, reaper.TrackFX_GetFormattedParamValue(track, 0, t.param(track, 0, "Input Gain"))):match("-?[%d.]+")))
+    end
+    local guitar, voice = gain_of("guitar"), gain_of("voice")
+    os.remove(folder .. "\\gain")
+    t.near(guitar, 7.25, 0.06, "the guitar's gain")
+    t.near(voice, 0, 0.06, "the voice's gain")
+  end },
+
   { "adds every Reaper effect and takes it off again", function(t)
     local track = t.track("Guitar")
     reaper.SetOnlyTrackSelected(track)

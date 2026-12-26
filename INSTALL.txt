@@ -44,7 +44,8 @@ USE
 - The first of each effect can be automated in your DAW. Further copies of it
   can't yet.
 - The Levels tab has the input gain, the output level and the limiter. "Set
-  gain by playing" there finds the right gain for your guitar.
+  gain by playing" there finds the right gain for your guitar, once for every project
+  you start from then on. After a take, the line at the bottom says if the level was far off.
 - Auto level on the Levels tab does that by itself: it brings your hardest
   picking between Lowest and Highest, keeps soft notes soft, evens out how loud
   the sounds are, and has the limiter catch the rest. Play for a while, then

@@ -21,7 +21,28 @@ use crate::presets::{Bank, EFFECT_PRESETS, PRESETS, Preset};
 const EXTENSION: &str = "preset";
 const LONGEST_NAME: usize = 60;
 /// What belongs to the instrument that is plugged in and not to any sound.
-const INSTRUMENT_ID: &str = "tm_gn";
+pub const INSTRUMENT_ID: &str = "tm_gn";
+
+/// Where the gain found by playing is kept, for plugins and the tracks of Reaper scripts made later.
+fn gain_file() -> Option<PathBuf> {
+    // The tests must not depend on the computer.
+    if cfg!(test) { None } else { Some(default_folder()?.with_file_name("gain")) }
+}
+
+/// The gain of the instrument played on this computer, in dB.
+pub fn instrument_gain() -> f32 {
+    let saved = gain_file().and_then(|file| std::fs::read_to_string(file).ok());
+    let saved = saved.and_then(|text| text.trim().parse().ok());
+    saved.filter(|gain: &f32| gain.abs() <= 48.0).unwrap_or(0.0)
+}
+
+/// Without a place to keep it the gain still works in this project, so errors don't matter.
+pub fn keep_instrument_gain(gain_db: f32) {
+    if let Some(file) = gain_file() {
+        let _ = file.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(file, format!("{gain_db:.2}"));
+    }
+}
 
 /// What a sound sets.
 pub struct Targets {

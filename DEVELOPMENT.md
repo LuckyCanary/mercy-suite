@@ -262,7 +262,8 @@ projects lose the plugin.
   [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore) are free to try.
 - The trims, the limiter, the macros and the bypass are `SuiteParams`, the chain is `LayerParams`. A
   preset sets only the chain, so its loudness belongs in `ly_lv` rather than the output trim. The
-  input gain (`tm_gn`) belongs to the instrument, so no preset sets or keeps it. Set gain by
+  input gain (`tm_gn`) belongs to the instrument, so no preset sets or keeps it. The one found last is in
+  `%APPDATA%\Mercy Suite\gain`, where new plugins and the Reaper scripts take it from. Set gain by
   playing (`editor/level.rs`) picks it so that the hardest picking peaks at -12 dB.
 
 - Modulation (`dsp/modulator/`) was four effects and keeps the parameter ids of the chorus. Its name

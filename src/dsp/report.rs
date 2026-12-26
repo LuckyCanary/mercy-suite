@@ -21,6 +21,11 @@ const FULL_SAMPLES: usize = 3;
 /// Clips closer together than this, in seconds, are one.
 const APART_SECONDS: f64 = 1.0;
 const CLIPS: usize = 3;
+/// Where hard playing should peak once the gains before the effects are added: hot enough for drives
+/// and amps, with room for harder playing.
+pub const TARGET_DB: f32 = -12.0;
+/// Further from it than this, the effects don't sound as they should.
+const FAR_DB: f32 = 9.0;
 /// Hard playing should peak above this as it comes from the interface.
 const QUIET_DB: f32 = -40.0;
 /// Below this nothing was played at all, which needs no report.
@@ -41,6 +46,8 @@ const NEWS_LASTS: Duration = Duration::from_secs(90);
 pub struct Findings {
     clips: usize,
     clipped_at: [f64; CLIPS],
+    /// How far the peaks were from where the effects need them, if that is far.
+    level_db: Option<f32>,
     /// The highest peak, if it is too low.
     quiet_db: Option<f32>,
     /// How far the noise is below the peaks, if that isn't far.
@@ -81,6 +88,11 @@ impl Findings {
         }
         if let Some(db) = self.quiet_db {
             parts.push(format!("peaks at only {db:.0} dB, so turn your interface up"));
+        }
+        if let Some(db) = self.level_db {
+            let way = if db < 0.0 { "quiet" } else { "loud" };
+            let db = db.abs();
+            parts.push(format!("{db:.0} dB too {way} for the effects, see Set gain on Levels"));
         }
         if let Some(db) = self.noise_db {
             parts.push(format!("noise only {db:.0} dB below your playing"));
@@ -159,6 +171,8 @@ impl ReportControl {
 
 /// The audio thread's side.
 pub struct Reporter {
+    /// What is added before the effects, in dB.
+    pub gain_db: f32,
     rate: f32,
     is_recording: bool,
     is_watched: bool,
@@ -181,6 +195,7 @@ pub struct Reporter {
 impl Reporter {
     pub fn new(rate: f32) -> Self {
         Self {
+            gain_db: 0.0,
             rate,
             is_recording: false,
             is_watched: false,
@@ -305,6 +320,9 @@ impl Reporter {
         let mut findings = self.findings;
         findings.off = self.tuning.drift();
         findings.quiet_db = (peak_db < QUIET_DB).then_some(peak_db);
+        let level_db = peak_db + self.gain_db - TARGET_DB;
+        findings.level_db =
+            Some(level_db).filter(|db| db.abs() > FAR_DB && findings.quiet_db.is_none());
         findings.noise_db =
             self.noise_db.map(|noise| peak_db - noise).filter(|below| *below < CLEAN_DB);
         let Some(mut ended) = control.ended.peek() else { return false };
@@ -399,6 +417,25 @@ mod tests {
         assert!(!text.contains("noise"), "{text}");
         let text = report(&play(&RIFF, 0.4, 0.01), 0.0).unwrap();
         assert!(text.contains("noise only"), "{text}");
+    }
+
+    #[test]
+    fn a_level_far_from_what_the_effects_need_is_told() {
+        let sound = play(&RIFF, 0.08, 0.000_02);
+        let with = |gain_db: f32| {
+            let control = ReportControl::default();
+            let mut reporter = Reporter { gain_db, ..Reporter::new(RATE) };
+            for (index, block) in sound.chunks(480).enumerate() {
+                let _ = reporter.hear(&control, Some(index as f64 * 0.01), false, block, block);
+            }
+            if reporter.hear(&control, None, false, &[0.0; 64], &[0.0; 64]) {
+                control.settle();
+            }
+            control.news()
+        };
+        assert!(with(-6.0).unwrap().contains("dB too quiet for the effects"));
+        assert_eq!(with(12.0), None);
+        assert!(with(30.0).unwrap().contains("dB too loud for the effects"));
     }
 
     #[test]
