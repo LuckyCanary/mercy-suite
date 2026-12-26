@@ -18,6 +18,11 @@ local function read_wish()
   return tonumber(number) or 0, word or "", tonumber(seconds) or 0, path
 end
 
+-- To read the tab from, and to look at the result. It is easily closed by accident.
+local function show_video()
+  if reaper.GetToggleCommandState(VIDEO_WINDOW) == 0 then reaper.Main_OnCommand(VIDEO_WINDOW, 0) end
+end
+
 local function is_recording() return reaper.GetPlayState() & 4 ~= 0 end
 
 -- Where the lesson in this project ends, if it was made by New Lesson.lua.
@@ -253,6 +258,7 @@ local function look_at(number)
   if plays and shown_take() == number then return end
   show_take(number)
   set_help(false)
+  show_video()
   local from = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
   reaper.SetEditCurPos(from, true, false)
   reaper.Main_OnCommand(1007, 0)
@@ -271,7 +277,7 @@ local function obey(word, seconds, path)
     start = till and 0 or reaper.GetCursorPosition()
     reaper.SetExtState(EXT, "start", tostring(start), false)
     goes_on = till ~= nil and word == "takes"
-    if till then begin_pass(till) else reaper.Main_OnCommand(RECORD, 0) end
+    if till then show_video() begin_pass(till) else reaper.Main_OnCommand(RECORD, 0) end
   elseif word == "stop" and is_recording() then
     goes_on = false
     reaper.Main_OnCommand(STOP_AND_SAVE, 0)
@@ -290,8 +296,7 @@ if not test.folder then
     return
   end
   reaper.ExecProcess('"' .. program .. '"', -1)
-  -- To read the tab from, and to look at the result.
-  if reaper.GetToggleCommandState(VIDEO_WINDOW) == 0 then reaper.Main_OnCommand(VIDEO_WINDOW, 0) end
+  show_video()
 end
 
 -- Clicked again, the new one takes over.
