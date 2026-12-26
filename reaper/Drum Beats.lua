@@ -45,7 +45,7 @@ for _, beat in ipairs(beats) do by_id[beat.id] = beat end
 
 -- Beats to notes ---------------------------------------------------------------------------
 
-local ALSO = { toms = "descent", descent = "toms", snare = "roll", roll = "snare", light = "tap", tap = "light", ["break"] = "chop", chop = "break", reggae = "tap", metal = "toms", triplet = "shuffle" }
+local ALSO = { toms = "descent", descent = "toms", snare = "roll", roll = "snare", light = "tap", tap = "light", ["break"] = "chop", chop = "break", reggae = "tap", metal = "toms", triplet = "shuffle", quintuplet = "cascade", heartbeat = "cascade" }
 
 -- The fills a beat offers: its own, and a second one.
 local function fill_of(beat, number)
@@ -71,14 +71,16 @@ local function with(rows, more)
   return all
 end
 
-local function is_triplet(beat)
+-- How a beat divides a quarter note: 4, 3 for triplets or 5 for quintuplets.
+local function division(beat)
   local steps = beat.a.K or beat.a.S or beat.a.H
-  return #steps == beat.beats * 3 and beat.beats * 3 ~= beat.beats * 4
+  for _, per in ipairs { 3, 5 } do if #steps == beat.beats * per then return per end end
+  return 4
 end
 
 -- A bar with a hit on every quarter note.
 local function quarters(beat, letter)
-  local per = is_triplet(beat) and 3 or 4
+  local per = division(beat)
   return (letter .. ("."):rep(per - 1)):rep(math.ceil(beat.beats)):sub(1, math.floor(beat.beats * per))
 end
 
@@ -109,7 +111,7 @@ local function bars_of(beat, kind, count)
       -- Half-time on the ride, for beats in four; others keep their pattern on the ride.
       bar.rows = with(without(beat.a, CYMBALS), { D = quarters(beat, "X") })
       if beat.beats == 4 then
-        local per = is_triplet(beat) and 3 or 4
+        local per = division(beat)
         local snare = ("."):rep(2 * per) .. (beat.soft and "x" or "X") .. ("."):rep(2 * per - 1)
         bar.rows = with(without(bar.rows, "SRTMF"), { [beat.soft and "R" or "S"] = snare })
       end
@@ -172,12 +174,12 @@ local function render(beat, kind, count, fill, level)
       and (last_of_eight or kind ~= LOOP and kind ~= "Outro" and n == count or kind == "Outro" and n == count - 1)
     if this.build then
       -- Kick on every beat and a snare that gets denser and louder.
-      local per = is_triplet(beat) and 3 or 4
+      local per = division(beat)
       for i = 0, math.floor(beat.beats * per) - 1 do
         local done = (n - 1 + i / (beat.beats * per)) / count
         local at = start + i * PPQ / per
         if i % per == 0 then hit(at, "K", 96 + 14 * done) end
-        if done >= 0.5 or (per == 3 and i % 3 == 0) or (per == 4 and i % 2 == 0) then hit(at, "S", 42 + 78 * done + random() * 4) end
+        if done >= 0.5 or (per == 4 and i % 2 == 0) or (per ~= 4 and i % per == 0) or (per == 5 and i % 5 == 3) then hit(at, "S", 42 + 78 * done + random() * 4) end
       end
     elseif fills_here then
       local tail = fill_of(beat, fill)

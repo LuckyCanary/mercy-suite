@@ -2,8 +2,8 @@
 --
 -- Rows: K kick, S snare, R side-stick, H/h/O hi-hat closed/half/open, P hi-hat pedal, C/L crash,
 -- D ride, B ride bell, N china, T/M/F high/mid/floor tom.
--- Steps: X accent, x normal, - light, o ghost, m fast even kick, . nothing. A beat has 4 steps (or 8), or 3
--- for triplets; every row says which by its length.
+-- Steps: X accent, x normal, - light, o ghost, m fast even kick, . nothing. A beat has 4 steps (or 8), 3 for
+-- triplets or 5 for quintuplets; every row says which by its length.
 --
 -- add(family, style, name, tempo, verse, chorus, fill, more). The fill is a name from FILLS or a bar
 -- of its own. In `more`: a2/b2 are the variations every fourth bar, alt a second bar the verse
@@ -48,6 +48,9 @@ local FILLS = {
   metal = { S = "xx..xx..", T = "..x.....", F = "..xx..XX", K = "mmmmmmmm" },
   triplet = { S = "xxx...", T = "...x..", M = "....x.", F = ".....X", K = "x..x.." },
   shuffle = { S = "x.xx.X", K = "x..x.." },
+  quintuplet = { S = "Xxxxx.....", T = ".....Xx...", M = ".......xx.", F = ".........X", K = "X....X...." },
+  cascade = { S = "X..x......", T = "..xx......", M = ".....x.x..", F = "......x.XX", K = "X....X...." },
+  heartbeat = { F = ".....-.-xx", K = "x..x......" },
 }
 
 -- The first 30 beats
@@ -198,5 +201,18 @@ add("Odd Time", "Odd Time", "7/4 Rock", 124, { H = "X.x.X.x.X.x.X.x.X.x.X.x.X.x.
 add("Odd Time", "Odd Time", "5/4 Rock", 126, { H = "X.x.X.x.X.x.X.x.X.x.", S = "....X.......X.......", K = "x.....x.x.....x.x..." }, { L = "X...X...X...X...X...", S = "....X.......X...X...", K = "x.....x.x.....x...x." }, "toms", { beats = 5 })
 add("Odd Time", "Odd Time", "3/4 Rock", 120, { H = "X.x.X.x.X.x.", S = "....X...X...", K = "x.x.......x." }, { L = "X...X...X...", S = "....X...X...", K = "x.x...x...x." }, "toms", { beats = 3 })
 add("Odd Time", "Odd Time", "6/4 Groove", 100, { H = "X.x.X.x.X.x.X.x.X.x.X.x.", S = "....X.......X.......X...", K = "x.....x.x.....x.x......." }, { D = "X.x.X.x.X.x.X.x.X.x.X.x.", S = "....X..o....X..o....X..o", K = "x.....x.x..x..x.x.x....." }, "toms", { beats = 6 })
+
+-- Cinematic, in quintuplets: five steps to a beat
+add("Cinematic", "Quintuplet", "Quintuplet Toms 3+2", 120, { F = "X..x.X..x.X..x.X..x.", K = "X.........X.........", M = "..-....-....-....-.." }, { F = "X-oX-x-oX-X-oX-x-oX-", K = "X..x.X..x.X..x.X..x.", S = "..........X.........", L = "X.........X........." }, "quintuplet",
+  { a2 = { F = "X..x.X..x.X..x......", K = "X.........X.........", M = "..-....-....-....xx.", T = "...............Xx..." } })
+add("Cinematic", "Quintuplet", "Quintuplet Toms 2+3", 120, { F = "X.x..X.x..X.x..X.x..", K = "X.........X.........", M = "...-....-....-....-." }, { F = "X-X-oX-X-oX-X-oX-X-o", K = "X.x..X.x..X.x..X.x..", S = "..........X.........", N = "X.........X........." }, "quintuplet",
+  { a2 = { F = "X.x..X.x..X.x..X....", K = "X.........X.........", M = "...-....-....-....xx", T = "................xx.." } })
+add("Cinematic", "Quintuplet", "Quintuplet Half-Time", 120, { H = "X..x.X..x.X..x.X..x.", S = "..........X.........", K = "X..x...........x..x." }, { L = "X....X....X....X....", F = "...x....x....x....x.", S = "..........X.........", K = "X..x.x.......x.X..x." }, "quintuplet",
+  { a2 = { H = "X..x.X..x.X..x.X....", O = "..................x.", S = "..........X......o.o", K = "X..x.....x.....x...." } })
+add("Cinematic", "Quintuplet", "Quintuplet Drive", 120, { D = "X..x.X..x.X..x.X..x.", S = ".....X.........X....", K = "X..x......X..x......" }, { L = "X....X....X....X....", H = "...x....x....x....x.", S = ".....X.........X..o.", K = "X..x...x..X..x...x.." }, "quintuplet",
+  { a2 = { D = "X..x.X..x.X..x.X..x.", S = ".....X..o......X..oo", K = "X..x......X..xx....." } })
+add("Cinematic", "Quintuplet", "Quintuplet Pulse", 120, { H = "x-o-ox-o-ox-o-ox-o-o", K = "x..x................", R = "...............-...." }, { H = "X-x--X-x--X-x--X-x--", K = "x..x......x..x......", F = "...............x..x.", R = "..........x........." }, "heartbeat", { soft = true })
+add("Cinematic", "Quintuplet", "Quintuplet Trailer Hits", 120, { K = "X.........X..x......", F = "X.........X..x......", M = "...............-.-.-" }, { K = "X..x.X....X..x.X.x.x", F = "X..x.X....X..x.X.x.x", N = "X.........X.........", S = "..........X........." }, "quintuplet",
+  { alt = { K = "X..............x..x.", F = "X..............x..x.", M = "..........-.-.-....." } })
 
 return { beats = beats, fills = FILLS }
