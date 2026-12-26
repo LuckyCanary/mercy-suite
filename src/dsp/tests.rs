@@ -2879,6 +2879,30 @@ fn limiter_never_passes_its_ceiling() {
     }
 }
 
+/// The gain that turns peaks down has to be the one they are played with, or they would clip.
+#[test]
+fn limiter_does_not_clip_while_gain_or_ceiling_moves() {
+    let input: Vec<f32> = sine(500.0, 2.0).iter().map(|x| 0.3 * x).collect();
+    for (gain_db, ceiling_db) in [(24.0, -1.0), (0.0, -30.0)] {
+        let mut chain = Chain::new(RATE);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        for (block, (left, right)) in left.chunks_mut(256).zip(right.chunks_mut(256)).enumerate() {
+            let mut settings = all_off();
+            settings.limiter = (true, LIMITER);
+            if block / 47 % 2 == 1 {
+                settings.limiter.1 = LimiterSettings { gain_db, ceiling_db, ..LIMITER };
+            }
+            chain.process(&settings, left, right, None);
+        }
+        let high = Coefficients::high_pass(RATE, 5_000.0, BUTTERWORTH_Q);
+        let mut filters = [Svf::default(); 4];
+        let hiss = left.iter().map(|x| filters.iter_mut().fold(*x, |x, f| f.process(&high, x)));
+        let loudest = hiss.skip(RATE as usize / 2).fold(0.0f32, |most, x| most.max(x.abs()));
+        let loudest = gain_to_db(loudest / 0.3);
+        assert!(loudest < -45.0, "{loudest} dB of clipping at {gain_db} and {ceiling_db} dB");
+    }
+}
+
 /// The highest point of the wave the samples stand for, looked up sixteen times between each two
 /// with a far longer filter than the limiter has.
 fn true_peak(samples: &[f32]) -> f32 {
