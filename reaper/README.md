@@ -131,10 +131,21 @@ over it and stay sharp.
    "Arpeggios" in every key, becomes the second line of the title. Chords and other words over the tab
    are shown in the video. Sections and words are read from .gp and .gpx files only.
 2. It makes `Lessons\<name>\<name>.rpp` in Reaper's project folder, with two bars of click before the
-   first note. A lesson that is there already is opened again.
-3. "Lesson Video" records it. The video gets the zoom of the last one: set it once with "Guitar
-   Focus", and "Save as MP4" in "Tab on Video" keeps it for the next.
+   first note and the last bar counted down in the picture. A lesson that is there already is opened
+   again. The "Guide" plays the tab's notes straight to the speakers, never into the video.
+3. Mercy Studio opens. It records the lesson from the start until it is over, once or take after take.
+   Click a take to watch it without the guide and the click; the one that is left on is the one that
+   is saved. The others wait on the muted track "Other takes", their videos are muted.
+4. "Save take N as a video" writes `<name> lesson.mp4` beside the camera's video: up to the last note,
+   faded out, at -14 LUFS. "Next lesson" goes on with the next section of the tab.
 
+- The zoom of the last video is kept for the next. Set it with "Guitar Focus".
+- Words over the tab that are only a number, such as the degrees of a scale, are left out, as they
+  look like frets.
+- A lesson is saved with each video that is added, and before the next one is opened.
+- The items of a take carry its number and the track they belong to (`P_EXT:mercy_take`, `mercy_home`).
+- Reaper can let go of the files while another program is in front, and renders silence then.
+  `Save Video.lua` brings them back first; anything else that renders has to do the same.
 - The size of the video and the zoom are in the project's `MercyLesson` settings, as scripts can't read
   the project's video size.
 - For tests, set `new_lesson_test = {}` before running it; `new_lesson_test.api` then has its functions.
