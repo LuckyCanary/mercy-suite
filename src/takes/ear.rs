@@ -464,12 +464,14 @@ mod tests {
     /// were played, and how many get the string and fret of the tab. `EIGHTFOLD_TABS` is a folder
     /// of WAV files with a text beside each: the strings, then a line for each note with its
     /// seconds, pitch, string and fret. `EIGHTFOLD_PART` such as `0/4` takes every fourth.
+    /// `EIGHTFOLD_NEAR` is a fret to play them around.
     #[test]
     #[ignore = "reads files"]
     fn tab_accuracy() {
         let folder = std::env::var("EIGHTFOLD_TABS").expect("a folder");
         let part = std::env::var("EIGHTFOLD_PART").unwrap_or("0/1".to_owned());
         let (part, parts) = part.split_once('/').unwrap();
+        let near = std::env::var("EIGHTFOLD_NEAR").ok().map(|fret| fret.parse().unwrap());
         let mut texts: Vec<_> = std::fs::read_dir(folder)
             .unwrap()
             .map(|entry| entry.unwrap().path())
@@ -555,7 +557,7 @@ mod tests {
                 .iter()
                 .map(|note| Note::new(step(note[0]), step(note[0]) + 20, note[1] as f32))
                 .collect();
-            let places = crate::takes::tab::places_of(&exact, &strings);
+            let places = crate::takes::tab::places_of(&exact, &strings, near);
             let same = played
                 .iter()
                 .zip(&places)

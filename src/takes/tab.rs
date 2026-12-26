@@ -3,6 +3,7 @@
 
 use std::fmt::Write;
 
+use super::hand::Grip;
 use super::technique::Technique;
 use super::{Note, STEP};
 
@@ -363,6 +364,10 @@ struct Shape {
 }
 
 impl Shape {
+    fn grip(&self) -> Grip<'_> {
+        Grip { places: &self.places, hand: self.hand }
+    }
+
     fn string(&self) -> usize {
         self.places.iter().flatten().map(|(string, _)| *string).next().unwrap_or(0)
     }
@@ -456,7 +461,15 @@ fn hold(shapes: &mut Vec<Shape>, held: &[Place]) {
 
 /// The strings and frets of each note or chord, so that the hand moves little. What the instrument
 /// or a hand can't play is left out, the highest note first.
-fn find_frets(written: &[Written], strings: &[i32]) -> Vec<Vec<Place>> {
+///
+/// `near` is a fret that the first finger should stay around, or none for wherever such notes are
+/// usually played.
+fn find_frets(
+    written: &[Written],
+    strings: &[i32],
+    near: Option<i32>,
+    tempo: f64,
+) -> Vec<Vec<Place>> {
     let playable: Vec<Vec<Shape>> = written
         .iter()
         .map(|Written { pitches, opens, .. }| {
@@ -500,13 +513,21 @@ fn find_frets(written: &[Written], strings: &[i32]) -> Vec<Vec<Place>> {
         let costs = shapes.iter().map(|shape| {
             let is_open = shape.places.iter().flatten().any(|(_, fret)| *fret == 0);
             let is_impossible = is_open && (bend.is_some() || vibrato);
-            let cost = shape.cost() + if is_impossible { IMPOSSIBLE } else { 0.0 };
+            let hold =
+                near.map_or_else(|| shape.cost(), |near| shape.grip().cost(near, strings.len()));
+            let cost = hold + if is_impossible { IMPOSSIBLE } else { 0.0 };
             let Some(before) = index.checked_sub(1) else { return (cost, 0) };
             let from = playable[before].iter().zip(&ways[before]).enumerate();
             let slides = written[before].technique.slide.is_some();
+            let ticks = f64::from(written[index].from - written[before].from);
+            let seconds = ticks / f64::from(QUARTER) * 60.0 / tempo;
             let costs = from.map(|(at, (last, (cost, _)))| {
                 let breaks = slides && last.string() != shape.string();
-                (cost + last.change(shape) + if breaks { IMPOSSIBLE } else { 0.0 }, at)
+                let change = match near {
+                    Some(_) => last.grip().change(&shape.grip(), seconds),
+                    None => last.change(shape),
+                };
+                (cost + change + if breaks { IMPOSSIBLE } else { 0.0 }, at)
             });
             let best = costs.min_by(|a, b| a.0.total_cmp(&b.0)).expect("chords have shapes");
             (best.0 + cost, best.1)
@@ -529,7 +550,11 @@ fn find_frets(written: &[Written], strings: &[i32]) -> Vec<Vec<Place>> {
 
 /// Where each note of a take is played.
 #[cfg(test)]
-pub(super) fn places_of(notes: &[Note], strings: &[i32]) -> Vec<Option<(usize, i32)>> {
+pub(super) fn places_of(
+    notes: &[Note],
+    strings: &[i32],
+    near: Option<i32>,
+) -> Vec<Option<(usize, i32)>> {
     let written: Vec<Written> = chords(notes)
         .into_iter()
         .map(|chord| {
@@ -538,10 +563,13 @@ pub(super) fn places_of(notes: &[Note], strings: &[i32]) -> Vec<Option<(usize, i
             pitches.sort_unstable();
             pitches.dedup();
             let (notes, opens) = (Vec::new(), vec![None; pitches.len()]);
-            Written { from: 0, to: 0, pitches, notes, opens, technique: Technique::default() }
+            let from =
+                (chord[0].from as f64 * f64::from(super::STEP) * 2.0 * f64::from(QUARTER)) as i32;
+            let technique = Technique::default();
+            Written { from, to: from, pitches, notes, opens, technique }
         })
         .collect();
-    let frets = find_frets(&written, strings);
+    let frets = find_frets(&written, strings, near, 120.0);
     let find = |(chord, (written, places)): (&[Note], (Written, Vec<Place>))| {
         let place = |note: &Note| {
             let at = written.pitches.iter().position(|pitch| *pitch == note.pitch.round() as i32);
@@ -582,7 +610,7 @@ pub struct Sheet {
 impl Sheet {
     pub fn new(notes: &[Note], grid: &Grid, strings: &[i32]) -> Self {
         let (written, steps) = write_down(notes, grid);
-        let frets = find_frets(&written, strings);
+        let frets = find_frets(&written, strings, None, grid.tempo);
         let bar = grid.bar();
         let first = written.first().map_or(0, |note| note.from.div_euclid(bar) * bar);
         let last = written.last().map_or(bar, |note| note.to - first);
@@ -756,8 +784,18 @@ fn find_slides(written: &[Written], frets: &[Vec<Place>]) -> Vec<bool> {
 
 /// The tab, and how many notes the instrument doesn't have.
 pub fn music_xml(notes: &[Note], grid: &Grid, strings: &[i32]) -> (String, usize) {
+    music_xml_near(notes, grid, strings, None)
+}
+
+/// The same, played around a fret if there is one. See [`super::hand`].
+pub fn music_xml_near(
+    notes: &[Note],
+    grid: &Grid,
+    strings: &[i32],
+    near: Option<i32>,
+) -> (String, usize) {
     let (written, _) = write_down(notes, grid);
-    let frets = find_frets(&written, strings);
+    let frets = find_frets(&written, strings, near, grid.tempo);
     let missing = frets.iter().flatten().filter(|place| place.is_none()).count();
     let slides = find_slides(&written, &frets);
     let bar = grid.bar();
@@ -1198,13 +1236,18 @@ mod tests {
 
     /// The places of chords played one after the other.
     fn frets(chords: &[&[i32]]) -> Vec<Vec<Place>> {
+        frets_near(chords, None)
+    }
+
+    fn frets_near(chords: &[&[i32]], near: Option<i32>) -> Vec<Vec<Place>> {
         let written = |(at, pitches): (usize, &&[i32])| {
             let from = at as i32 * QUARTER;
             let (notes, opens) = (Vec::new(), vec![None; pitches.len()]);
             let technique = Technique::default();
             Written { from, to: from + QUARTER, pitches: pitches.to_vec(), notes, opens, technique }
         };
-        find_frets(&chords.iter().enumerate().map(written).collect::<Vec<_>>(), &STANDARD)
+        let written: Vec<_> = chords.iter().enumerate().map(written).collect();
+        find_frets(&written, &STANDARD, near, 120.0)
     }
 
     #[test]
@@ -1223,6 +1266,25 @@ mod tests {
         assert!(reach <= 5, "the hand moves over {reach} frets: {high:?}");
         assert_eq!(frets(&[&[20], &[40]]), [vec![None], vec![Some((0, 0))]]);
         assert!(frets(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_hand_stays_where_it_is_asked_to() {
+        // Two octaves of A major, up and down.
+        let up = [45, 47, 49, 50, 52, 54, 56, 57, 59, 61, 62, 64, 66, 68, 69];
+        let scale: Vec<[i32; 1]> = up.iter().chain(up.iter().rev()).map(|x| [*x]).collect();
+        let notes: Vec<&[i32]> = scale.iter().map(|note| &note[..]).collect();
+        let usual = |near| {
+            let mut found: Vec<i32> =
+                frets_near(&notes, Some(near)).iter().map(|places| places[0].unwrap().1).collect();
+            found.sort_unstable();
+            (found[0], found[found.len() / 2], found[found.len() - 1])
+        };
+        let (lowest, _, highest) = usual(1);
+        assert!(lowest == 0 && highest <= 5, "{lowest} to {highest} in the open position");
+        assert!((3..=8).contains(&usual(5).1) && usual(8).1 > usual(1).1, "{:?}", usual(8));
+        // What was put on a string by hand stays there, and what has no place still has none.
+        assert_eq!(frets_near(&[&[20], &[40]], Some(5)), [vec![None], vec![Some((0, 0))]]);
     }
 
     #[test]

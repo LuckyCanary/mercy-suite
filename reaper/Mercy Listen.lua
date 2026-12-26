@@ -96,6 +96,7 @@ function M.start(item, options, tag)
   -- Reaper counts the beats of the time signature, the tab quarters.
   lines[#lines + 1] = string.format("tempo=%.6f", tempo)
   if options.in_time then lines[#lines + 1] = string.format("beat=%.6f", (reaper.TimeMap2_timeToBeats(0, place)) * 4 / unit) end
+  if options.near then lines[#lines + 1] = "near=" .. options.near end
   local tabs = options.folder or (os.getenv("USERPROFILE") .. [[\Music\Mercy Suite\Tabs\]])
   reaper.RecursiveCreateDirectory(tabs, 0)
   job.tab = options.midi and base .. ".musicxml" or M.free_path(tabs, name_of(item), ".musicxml")

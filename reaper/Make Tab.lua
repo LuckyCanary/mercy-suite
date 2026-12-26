@@ -13,6 +13,10 @@ local TUNINGS = {
   { "Seven strings", "35 40 45 50 55 59 64" }, { "Bass", "28 33 38 43" }, { "Five-string bass", "23 28 33 38 43" },
 }
 
+-- The fret the first finger stays around. The same notes can be played in many places, so without it
+-- the plugin can only guess.
+local AREAS = { { "Automatic", "" }, { "Low, around fret 2", "2" }, { "Around fret 5", "5" }, { "Around fret 8", "8" }, { "Around fret 12", "12" } }
+
 -- Where the notes go as MIDI: a new track under the item's.
 local function add_midi(item, notes, tuning)
   local track = reaper.GetMediaItem_Track(item)
@@ -45,12 +49,13 @@ end
 
 local function kept(name, default) local value = reaper.GetExtState(EXT, name) return value ~= "" and value or default end
 local strings, free = kept("strings", TUNINGS[1][2]), kept("free", "0") == "1"
+local near = kept("near", "")
 local menu, actions = {}, {}
 local function entry(label, action) menu[#menu + 1] = label actions[#actions + 1] = action end
 local function run(midi)
   local jobs, problems = {}, {}
   for i, item in ipairs(items) do
-    local job, problem = listen.start(item, { strings = strings, in_time = not free, midi = midi }, i)
+    local job, problem = listen.start(item, { strings = strings, in_time = not free, midi = midi, near = near ~= "" and near or nil }, i)
     if job then jobs[#jobs + 1] = job else problems[#problems + 1] = problem end
   end
   local function wait()
@@ -87,6 +92,10 @@ entry((free and "!" or "") .. "Not played in time", function() reaper.SetExtStat
 menu[#menu + 1] = ">Tuning"
 for i, tuning in ipairs(TUNINGS) do
   entry((i == #TUNINGS and "<" or "") .. (tuning[2] == strings and "!" or "") .. tuning[1], function() reaper.SetExtState(EXT, "strings", tuning[2], true) end)
+end
+menu[#menu + 1] = ">Where on the neck"
+for i, area in ipairs(AREAS) do
+  entry((i == #AREAS and "<" or "") .. (area[2] == near and "!" or "") .. area[1], function() reaper.SetExtState(EXT, "near", area[2], true) end)
 end
 
 -- A menu needs a window to belong to; this one has no size.

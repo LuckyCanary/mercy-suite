@@ -170,7 +170,8 @@ changed.
   the plugin. Without that file, `takes/ear.rs` does it with a smaller network, which finds fewer notes.
   - `EIGHTFOLD_GUITAR=<file>` gives the tests the weights.
   - `tab.rs` picks a tuplet for each beat by how close its notes are to it, and strings and frets by costs
-    learned from tabs and GuitarSet.
+    learned from tabs and GuitarSet. Told which part of the neck, it goes by what is hard for a hand there
+    (`hand.rs`), which only works with that: `EIGHTFOLD_NEAR=2` has `tab_accuracy` count both.
 - The Tab page (`takes/tabber.rs`, `takes/phrase.rs`, `editor/tab_sheet.rs`) keeps the recording with its
   notes. A correction makes a new `Phrase` in place of the old one, which is all that undo needs, and
   every file is written from it. It also holds all notes on the strings they are shown on

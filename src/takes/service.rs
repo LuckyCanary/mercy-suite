@@ -1,7 +1,8 @@
 //! Makes a tab of a sound file for `reaper/Make Tab.lua`, which runs
 //! `rundll32 "Mercy Suite.vst3",make_tab <request>`. The request is a text file with a line for each
 //! of `sound`, `tab` and `reply` (paths), `strings`, `tempo`, `count` and `unit`, and `beat`, where
-//! in its bar the sound starts in quarters, or no `beat` if it wasn't played in time. The reply is
+//! in its bar the sound starts in quarters, or no `beat` if it wasn't played in time. `near` may be a
+//! fret to play it around. The reply is
 //! `ok` and a line with start, end and pitch for each note, or `error` and why. It appears at once,
 //! when all is done.
 
@@ -41,7 +42,8 @@ fn make(request: &str) -> Result<String, String> {
             (phrase.notes, phrase.grid)
         }
     };
-    let (xml, missing) = tab::music_xml(&notes, &grid, &strings);
+    let near = find("near").and_then(|fret| fret.parse().ok());
+    let (xml, missing) = tab::music_xml_near(&notes, &grid, &strings, near);
     std::fs::write(get("tab")?, xml).map_err(|error| format!("Can't write the tab: {error}"))?;
     let mut reply = format!("ok {} {missing}\n", notes.len());
     for note in &notes {
@@ -123,6 +125,12 @@ mod tests {
         let xml = std::fs::read_to_string(path("out.musicxml")).unwrap();
         assert_eq!(xml.matches("<measure ").count(), 2);
         assert!(make(&request("")).unwrap().starts_with("ok 4 0"));
+        let fret = |near: &str| {
+            make(&request(&format!("beat=1\n{near}\n"))).unwrap();
+            let xml = std::fs::read_to_string(path("out.musicxml")).unwrap();
+            xml.split("<fret>").nth(1).unwrap().split('<').next().unwrap().to_owned()
+        };
+        assert_eq!((fret("near=1"), fret("near=5")), ("0".to_owned(), "5".to_owned()));
         assert!(make("tempo=fast").unwrap_err().contains("tempo"));
         std::fs::remove_dir_all(folder).unwrap();
     }

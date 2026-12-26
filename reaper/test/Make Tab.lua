@@ -84,4 +84,31 @@ return {
     t.pick = 4
     t.run("Make Tab")
   end },
+
+  { "plays it where it was asked for", function(t)
+    local tab, item = nil, recording(t, 0)
+    tab_test = true
+    tab = t.run("Make Tab")
+    local function first_fret(near, tag)
+      local job = t.ok(tab.start(item, { strings = STANDARD, in_time = true, near = near, folder = t.folder .. "tabs/" }, tag))
+      t.wait_for(function() return (tab.result(job)) end, 60, "the plugin")
+      local file = t.ok(io.open(job.tab, "rb"), "no tab at " .. job.tab)
+      local text = file:read("a")
+      file:close()
+      return text:match("<fret>(%d+)")
+    end
+    t.equal(first_fret("2", 1), "0", "the A when it is played low")
+    t.equal(first_fret("5", 2), "5", "the A around the fifth fret")
+    -- The choice is the last part of the menu.
+    tab_test = nil
+    t.keep_state()
+    reaper.SetMediaItemSelected(item, true)
+    t.run("Make Tab")
+    t.has(t.menu, ">Where on the neck|!Automatic|Low, around fret 2")
+    t.pick = 14
+    t.run("Make Tab")
+    t.pick = 0
+    t.run("Make Tab")
+    t.has(t.menu, "!Low, around fret 2")
+  end },
 }

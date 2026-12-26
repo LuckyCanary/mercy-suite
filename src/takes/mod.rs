@@ -4,6 +4,7 @@
 mod control;
 pub mod ear;
 mod guitar;
+mod hand;
 pub mod jam;
 mod matrix;
 pub mod phrase;
