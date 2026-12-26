@@ -5,6 +5,7 @@
 
 use std::sync::OnceLock;
 
+use super::guitar::{self, Network};
 use super::tab::LATE;
 use super::{Note, STEP};
 use crate::dsp::Frame;
@@ -358,10 +359,31 @@ fn sure(note: &Struck) -> f32 {
 /// The notes of a recording, chords as notes that start together.
 pub fn find_notes(frames: &[Frame], rate: f32) -> Vec<Note> {
     let sound: Vec<f32> = frames.iter().map(|x| 0.5 * (x[0] + x[1])).collect();
-    notes_in(&sound, rate, &listen(&sound, rate))
+    match Network::installed() {
+        Some(guitar) => {
+            // The program around the plugin may be playing meanwhile.
+            let threads = std::thread::available_parallelism().map_or(1, |count| count.get() / 3);
+            let heard = guitar.listen(&sound, rate, threads.max(1));
+            loud_ones(&sound, rate, guitar::find_notes(&heard))
+        }
+        None => loud_ones(&sound, rate, notes_in(&listen(&sound, rate))),
+    }
 }
 
-fn notes_in(sound: &[f32], rate: f32, heard: &[Heard]) -> Vec<Note> {
+fn notes_in(heard: &[Heard]) -> Vec<Note> {
+    let seconds = |frame: usize| heard[frame].seconds + EARLY_SECONDS;
+    let notes = strike(heard).into_iter().map(|note| {
+        // The grid takes off how late the other finder is.
+        let from = ((seconds(note.from) + LATE as f32) / STEP).max(0.0);
+        let to = (seconds(note.to) / STEP).max(from + 1.0);
+        let pitch = (note.key as i32 + LOWEST_KEY) as f32;
+        Note { sure: sure(&note), ..Note::new(from as usize, to as usize, pitch) }
+    });
+    notes.collect()
+}
+
+/// Leaves out what is only hum or a hand on the strings.
+fn loud_ones(sound: &[f32], rate: f32, mut notes: Vec<Note>) -> Vec<Note> {
     let power = |part: &[f32]| part.iter().map(|x| x * x).sum::<f32>() / part.len() as f32;
     let levels: Vec<f32> = sound.chunks(((2.0 * rate * STEP) as usize).max(1)).map(power).collect();
     let mut sorted = levels.clone();
@@ -370,19 +392,12 @@ fn notes_in(sound: &[f32], rate: f32, heard: &[Heard]) -> Vec<Note> {
         return Vec::new();
     };
     let floor = loud * 10.0f32.powf(-FLOOR_DB / 10.0);
-    let seconds = |frame: usize| heard[frame].seconds + EARLY_SECONDS;
-    let is_loud = |note: &Struck| {
-        let from = (seconds(note.from) / (2.0 * STEP)) as usize;
+    let late = (LATE as f32 / STEP) as usize;
+    notes.retain(|note| {
+        let from = note.from.saturating_sub(late) / 2;
         levels.iter().skip(from.saturating_sub(1)).take(12).any(|level| *level > floor)
-    };
-    let notes = strike(heard).into_iter().filter(is_loud).map(|note| {
-        // The grid takes off how late the other finder is.
-        let from = ((seconds(note.from) + LATE as f32) / STEP).max(0.0);
-        let to = (seconds(note.to) / STEP).max(from + 1.0);
-        let pitch = (note.key as i32 + LOWEST_KEY) as f32;
-        Note { sure: sure(&note), ..Note::new(from.max(0.0) as usize, to as usize, pitch) }
     });
-    notes.collect()
+    notes
 }
 
 #[cfg(test)]
@@ -474,9 +489,13 @@ mod tests {
             let sound = crate::wav::read(&wav).unwrap();
             let mono: Vec<f32> = sound.frames.iter().map(|x| 0.5 * (x[0] + x[1])).collect();
             // What the network hears doesn't change with the rules, and takes the longest.
-            let kept = path.with_extension("heard");
+            let guitar = Network::installed();
+            let kept = path.with_extension(if guitar.is_some() { "guitar" } else { "heard" });
             if !kept.exists() {
-                let each = listen(&mono, sound.sample_rate);
+                let each = match &guitar {
+                    Some(guitar) => guitar.listen(&mono, sound.sample_rate, 4),
+                    None => listen(&mono, sound.sample_rate),
+                };
                 let numbers = each.iter().flat_map(|heard| {
                     [&[heard.seconds][..], &heard.starts, &heard.sounds].concat()
                 });
@@ -500,7 +519,9 @@ mod tests {
                     sounds: x[1 + KEYS..].try_into().unwrap(),
                 })
                 .collect();
-            let found = notes_in(&mono, sound.sample_rate, &heard);
+            let found =
+                if guitar.is_some() { guitar::find_notes(&heard) } else { notes_in(&heard) };
+            let found = loud_ones(&mono, sound.sample_rate, found);
             if let Ok(folder) = std::env::var("EIGHTFOLD_FOUND") {
                 let each = found.iter().map(|note| {
                     let start = note.from as f64 * f64::from(STEP) - LATE;

@@ -3,7 +3,9 @@
 
 mod control;
 pub mod ear;
+mod guitar;
 pub mod jam;
+mod matrix;
 pub mod phrase;
 mod plugin;
 mod service;
