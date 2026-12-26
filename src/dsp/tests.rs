@@ -3569,6 +3569,42 @@ fn tuner_reads_the_note_within_a_cent() {
     assert_eq!(tuner.listen(&silence, &silence), None, "silence has no note");
 }
 
+/// What a tracker hears of a note after so many milliseconds, given its harmonics' levels.
+fn track(hz: f32, harmonics: &[f32], milliseconds: usize) -> Option<f32> {
+    let mut tracker = pitch::tracker::Tracker::new(RATE);
+    for i in 0..milliseconds * RATE as usize / 1_000 {
+        let turns = f64::from(hz) * i as f64 / f64::from(RATE);
+        let harmonics = harmonics.iter().zip(1..);
+        let sum =
+            harmonics.map(|(level, h)| level * ((turns * f64::from(h)).fract() as f32 * TAU).sin());
+        tracker.push(sum.sum());
+    }
+    tracker.period().map(|period| RATE / period)
+}
+
+#[test]
+fn tracker_answers_soon_and_exactly() {
+    for (hz, within) in [(41.2, 45), (82.41, 35), (196.0, 30), (440.0, 25), (1_244.5, 25)] {
+        let heard = track(hz, &[0.2, 0.1, 0.05], within).unwrap_or(1.0);
+        let cents = 1_200.0 * (heard / hz).log2();
+        assert!(cents.abs() < 8.0, "{hz} Hz is {cents} cents off after {within} ms");
+    }
+}
+
+/// Some strings sound their second harmonic ten times louder than the note itself.
+#[test]
+fn tracker_hears_the_note_under_a_loud_second_harmonic() {
+    for hz in [98.0, 196.0, 208.0, 262.0] {
+        for harmonics in [&[0.03, 0.3, 0.02, 0.03][..], &[0.05, 0.3], &[0.1, 0.2, 0.1]] {
+            let heard = track(hz, harmonics, 200).unwrap_or(1.0);
+            assert_near(1_200.0 * (heard / hz).log2(), 0.0, 5.0, "cents");
+        }
+        // A note without anything below its second harmonic is that note.
+        let heard = track(hz, &[0.0, 0.3, 0.0, 0.1], 200).unwrap_or(1.0);
+        assert_near(1_200.0 * (heard / hz).log2(), 1_200.0, 5.0, "cents");
+    }
+}
+
 /// Counts, over real playing, how often the tracker loses a note that is still ringing loudly
 /// and how often it jumps by an octave between two estimates.
 #[test]

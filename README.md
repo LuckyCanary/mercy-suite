@@ -306,7 +306,7 @@ changed.
   `voice_report` (same way, with 44.1 kHz takes of a voice) prints how late and how often wrong the
   tracker is on them, and how far from a note autotune leaves them. `vocoder_report` (same way,
   with the voices in `EIGHTFOLD_VOICE`) prints how closely the vocoder's words follow them. Autotune
-  has the tracker's prompt mode, because a voice moves on within the 45 ms the usual one is late.
+  has the tracker's prompt mode, which asks twice as often, because a voice never stands still.
 - Pull requests and pushes to `main` run `.github/workflows/ci.yml` on Windows: formatting,
   clippy with warnings as errors, the tests, then pluginval (VST3) and clap-validator (CLAP) on a
   `check-allocs` build.
