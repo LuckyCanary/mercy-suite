@@ -302,6 +302,8 @@ struct Struck {
     from: usize,
     to: usize,
     key: usize,
+    /// How likely it starts there, and on average that it sounds.
+    start: f32,
     likely: f32,
 }
 
@@ -329,7 +331,8 @@ fn strike(heard: &[Heard]) -> Vec<Struck> {
             let likely = heard[frame..to].iter().map(|frame| frame.sounds[key]).sum::<f32>();
             // Its neighbours only sounded along.
             sounds[frame..to].iter_mut().for_each(|sounds| sounds[key - 1..=key + 1].fill(0.0));
-            notes.push(Struck { from: frame, to, key, likely: likely / (to - frame) as f32 });
+            let likely = likely / (to - frame) as f32;
+            notes.push(Struck { from: frame, to, key, start: start(frame), likely });
         }
     }
     let is_overtone = |note: &Struck| {
@@ -344,6 +347,12 @@ fn strike(heard: &[Heard]) -> Vec<Struck> {
     kept.sort_by_key(|at| (notes[*at].from, notes[*at].key));
     let mut notes: Vec<Option<Struck>> = notes.into_iter().map(Some).collect();
     kept.into_iter().filter_map(|at| notes[at].take()).collect()
+}
+
+/// The chance that a note was played, learned from the right and wrong ones in 105 recordings of
+/// GuitarSet and 125 songs. Of the fifth of the notes that are below 0.7, nearly half are wrong.
+fn sure(note: &Struck) -> f32 {
+    1.0 / (1.0 + (7.0 - 8.9 * note.start - 1.7 * note.likely).exp())
 }
 
 /// The notes of a recording, chords as notes that start together.
@@ -370,7 +379,8 @@ fn notes_in(sound: &[f32], rate: f32, heard: &[Heard]) -> Vec<Note> {
         // The grid takes off how late the other finder is.
         let from = ((seconds(note.from) + LATE as f32) / STEP).max(0.0);
         let to = (seconds(note.to) / STEP).max(from + 1.0);
-        Note::new(from.max(0.0) as usize, to as usize, (note.key as i32 + LOWEST_KEY) as f32)
+        let pitch = (note.key as i32 + LOWEST_KEY) as f32;
+        Note { sure: sure(&note), ..Note::new(from.max(0.0) as usize, to as usize, pitch) }
     });
     notes.collect()
 }
@@ -481,7 +491,9 @@ mod tests {
                 .map(|x| f32::from_le_bytes(*x))
                 .collect();
             let heard: Vec<Heard> = heard
-                .chunks_exact(1 + 2 * KEYS)
+                .as_chunks::<{ 1 + 2 * KEYS }>()
+                .0
+                .iter()
                 .map(|x| Heard {
                     seconds: x[0],
                     starts: x[1..=KEYS].try_into().unwrap(),
@@ -492,7 +504,8 @@ mod tests {
             if let Ok(folder) = std::env::var("EIGHTFOLD_FOUND") {
                 let each = found.iter().map(|note| {
                     let start = note.from as f64 * f64::from(STEP) - LATE;
-                    format!("{start:.3} {} {:.3}\n", note.pitch, note.to as f64 * f64::from(STEP))
+                    let end = note.to as f64 * f64::from(STEP);
+                    format!("{start:.3} {} {end:.3} {:.2}\n", note.pitch, note.sure)
                 });
                 let name = path.file_name().unwrap();
                 std::fs::write(Path::new(&folder).join(name), each.collect::<String>()).unwrap();

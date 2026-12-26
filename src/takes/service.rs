@@ -34,9 +34,12 @@ fn make(request: &str) -> Result<String, String> {
     let (notes, grid) = match find("beat").and_then(|beat| beat.parse().ok()) {
         Some(beat) => {
             let grid = Grid::new(meter.tempo, beat, meter.count, meter.unit);
-            (jam::hear(sound)?, grid.ok_or("This tempo or time can't be written down.")?)
+            (jam::hear(sound)?.1, grid.ok_or("This tempo or time can't be written down.")?)
         }
-        None => jam::find_notes(sound, Some(meter))?,
+        None => {
+            let phrase = jam::find_notes(sound, Some(meter))?;
+            (phrase.notes, phrase.grid)
+        }
     };
     let (xml, missing) = tab::music_xml(&notes, &grid, &strings);
     std::fs::write(get("tab")?, xml).map_err(|error| format!("Can't write the tab: {error}"))?;
