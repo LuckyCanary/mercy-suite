@@ -10,6 +10,7 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
 | `Make Tab.lua` | Tab or MIDI from the selected recordings |
 | `Play Along.lua` | Play along to a tab, with a score for practice, and keep recordings with a tab that matches them |
 | `Balance Tracks.lua` | Sets Reaper's faders by role and loudness |
+| `Master.lua` | Finishes the mix with Reaper's own effects on the master, at a chosen loudness |
 
 - In `reaper-kb.ini` they have the flag 516, so that running one again starts a new instance
   without asking. `Drum Beats.lua`, `Play Along.lua` and `Balance Tracks.lua` rely on it.
@@ -22,6 +23,9 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
   request file described in `src/takes/service.rs`. To test it, set `tab_test` before `dofile`, which
   then returns its functions, and `tab_test_plugin` to another build.
 - The drums need MT Power Drum Kit 2 and a track template named `MT Drums` with it.
+- `Master.lua` finds its three effects by their names, "Mercy Master: ...". The limiter's gain is its
+  ceiling minus its threshold, which can also be negative. It measures with Reaper's dry run render, which
+  is offline: MT Power Drum Kit stays silent in it until its window was open for about 16 seconds.
 
 ## Tests
 

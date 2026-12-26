@@ -278,6 +278,10 @@ Buttons in Reaper's toolbar do what Reaper itself is better at:
   effects set up for guitar: bit crusher, glitch, ring modulator, synthesizer
   and arpeggio. Choose one again to take it off.
 - Balance sets the faders by role and loudness.
+- Master finishes the mix: a low cut, a little compression and a limiter on the master
+  track, at the loudness you choose. -14 LUFS suits streaming. It measures the whole
+  song, or the time selection if there is one. If loud peaks are in the way, it says which
+  track to turn down. Run it again after changing the mix.
 - Tab turns the selected recordings into tab, chords too, and opens it in the
   program you have for MusicXML files, such as Guitar Pro. Any sound file you
   drag into the project works; a guitar by itself works best. Choose your

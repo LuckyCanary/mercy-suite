@@ -5,7 +5,7 @@
 -- doesn't take out of there with t.message() is a failure.
 
 local RUN = test_run
-local FILES = { "Balance Tracks", "Jam", "Drum Beats", "Choose Sound", "Make Tab", "Play Along" }
+local FILES = { "Balance Tracks", "Jam", "Drum Beats", "Choose Sound", "Make Tab", "Play Along", "Master" }
 local RATE = 44100
 
 local log = io.open(RUN.folder .. "log.txt", "wb")
