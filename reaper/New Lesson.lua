@@ -139,6 +139,8 @@ local function make(part, lesson, format, tempo, folder)
   local from, to = origin - BEFORE, origin + section.length + AFTER
   add_card(add_track("Title", 0), drawing.title_code(lesson.name, lesson.about or ""), lesson.name, from, to - from)
   local card = drawing.card(part, section, lesson.name)
+  -- A lesson is a piece of its own, wherever it is in the tab.
+  for i, one in ipairs(card.bars) do one.number = i end
   add_card(add_track("Tab on video", 1), drawing.code(card, format.look), lesson.name, origin, section.length)
   local guitar, problem = tracks.add_track("Guitar", 2)
   add_guide(section, origin, 3)
