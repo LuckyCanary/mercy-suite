@@ -165,6 +165,12 @@ changed.
   starts a bar, and the grid goes where most notes are. `jam_report` (run like `drive_report`) writes
   tabs of takes.
 
+- What becomes tab is heard by `takes/guitar.rs`, a network for guitar whose weights, 41 MB, aren't in
+  the repository: they ship as `Mercy Suite guitar.bin` in the bundle's `Contents/Resources`, or next to
+  the plugin. Without that file, `takes/ear.rs` does it with a smaller network, which finds fewer notes.
+  - `EIGHTFOLD_GUITAR=<file>` gives the tests the weights.
+  - `tab.rs` picks a tuplet for each beat by how close its notes are to it, and strings and frets by costs
+    learned from tabs and GuitarSet.
 - The Tab page (`takes/tabber.rs`, `takes/phrase.rs`, `editor/tab_sheet.rs`) keeps the recording with its
   notes. A correction makes a new `Phrase` in place of the old one, which is all that undo needs, and
   every file is written from it. It also holds all notes on the strings they are shown on
@@ -174,7 +180,7 @@ changed.
   - Test clips are written as they were played: a jam's tab moves phrases together, and `Phrase::moves`
     takes that back. `EIGHTFOLD_TABS="...\Music\Mercy Suite\Test Clips" cargo test --release tab_accuracy
     -- --ignored --nocapture` measures the finder with them. That keeps what the network heard in a
-    `.heard` file beside each clip, to be deleted when the network changes.
+    `.guitar` or `.heard` file beside each clip, to be deleted when the network changes.
     `clips_report` (with `EIGHTFOLD_AUDIO`) shows how takes are cut.
 
 - The looper (`dsp/looper.rs`) sits behind the layers and before the limiter. The window sets its
