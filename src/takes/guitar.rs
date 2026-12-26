@@ -621,7 +621,12 @@ impl Network {
     pub fn listen(&self, sound: &[f32], rate: f32, threads: usize) -> Vec<Heard> {
         let frames: Vec<_> = sound.iter().map(|x| [*x; 2]).collect();
         let sound = resample_loop(&frames, rate.into(), RATE.into());
-        self.listen_at_rate(sound.iter().map(|x| x[0]).collect(), threads)
+        // With silence before it, so that a note right at the start is heard to start.
+        let mut led = vec![0.0; LEAD * HOP];
+        led.extend(sound.iter().map(|x| x[0]));
+        let mut heard = self.listen_at_rate(led, threads);
+        heard.iter_mut().for_each(|x| x.seconds -= LEAD as f32 / FRAMES_PER_SECOND);
+        heard
     }
 
     fn listen_at_rate(&self, mut sound: Vec<f32>, threads: usize) -> Vec<Heard> {
@@ -665,6 +670,8 @@ fn beside(windows: &[&[f32]]) -> Vec<f32> {
         .collect()
 }
 
+/// Of silence before a recording, in frames.
+const LEAD: usize = 20;
 /// A start counts from this chance on, and a note goes on while it sounds at least this likely.
 const STARTS: f32 = 0.3;
 const SOUNDS: f32 = 0.1;
@@ -708,10 +715,10 @@ fn notes_of(heard: &[Heard], key: usize) -> Vec<Note> {
         // Its slopes are straight, which tells where between the frames it is highest.
         let (rise, top, fall) = (start(peak - 1), start(peak), start(peak + 1));
         let between = 0.5 * (fall - rise) / (top - rise.min(fall)).max(1e-6);
-        let steps = |frame: f32| frame / FRAMES_PER_SECOND / STEP;
+        let steps = |frame: f32| (heard[0].seconds + frame / FRAMES_PER_SECOND) / STEP;
         // The grid takes off how late the other finder is.
         let from = steps(peak as f32 + between.clamp(-0.5, 0.5)) + LATE as f32 / STEP;
-        let from = from.round() as usize;
+        let from = from.round().max(0.0) as usize;
         let to = (steps(to as f32).round() as usize).max(from + 1);
         let pitch = (key as i32 + LOWEST_KEY) as f32;
         Some(Note { sure: sure(top), ..Note::new(from, to, pitch) })
