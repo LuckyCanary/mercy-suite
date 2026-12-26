@@ -35,7 +35,7 @@ local function start(t)
   write(data .. "/second.json", part(2))
   write(data .. "/manifest.json", '{"items":[{"source_file":"' .. TITLE .. '.gp","track_name":"Lead","target":"lead.json"},'
     .. '{"source_file":"' .. TITLE .. '.gp","track_name":"Second","target":"second.json"}]}')
-  play_along_test = { data = data, clips = t.folder:gsub("/", "\\") .. "clips\\", history = t.folder:gsub("/", "\\") .. "history.txt" }
+  play_along_test = { places = { data }, clips = t.folder:gsub("/", "\\") .. "clips\\", history = t.folder:gsub("/", "\\") .. "history.txt" }
   t.run("Play Along")
   local app = play_along_test.api
   t.equal(#app.songs, 1, "songs")
@@ -73,6 +73,7 @@ return {
     local state = app.state()
     local session = t.ok(state.session, state.message)
     t.equal(state.screen, "play")
+    t.equal(t.value(session.track, "I_RECARM"), 1, "the guitar is armed after setting up")
     t.equal(reaper.GetSetRepeat(-1), 1, "the loop")
     local from, to = reaper.GetSet_LoopTimeRange(false, true, 0, 0, false)
     t.near(from, session.start, 0.001, "the loop's start")

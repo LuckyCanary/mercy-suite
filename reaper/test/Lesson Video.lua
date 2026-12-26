@@ -1,0 +1,111 @@
+-- The test is Mercy Studio here: it writes wish.txt and reads the script's answers.
+local folder, number
+
+local function start(t, name)
+  folder, number = t.folder:gsub("/", "\\") .. name, 0
+  lesson_video_test = { folder = folder }
+  t.run("Lesson Video")
+end
+
+local function answer()
+  local file = io.open(folder .. "\\reaper.txt", "r")
+  if not file then return {} end
+  local seen, state, from, project, trouble = file:read("l", "l", "l", "l", "l")
+  file:close()
+  return { seen = tonumber(seen), state = state, from = tonumber(from), project = project, trouble = trouble }
+end
+
+local function wish(t, word, seconds, path)
+  number = number + 1
+  local file = io.open(folder .. "\\wish.txt", "w")
+  file:write(number, "\n", word, "\n", seconds or 0, "\n", path or "", "\n")
+  file:close()
+  if word == "close" then return end
+  t.wait_for(function() return answer().seen == number end, 3, "an answer to " .. word)
+end
+
+return {
+  { "records when it is asked to, and adds the video in time", function(t)
+    local material = dofile(t.scripts .. "test/Lesson Material.lua")(t)
+    local video = material.video()
+    start(t, "studio")
+    t.wait_for(function() return answer().state == "stopped" end, 3, "the first answer")
+    wish(t, "record")
+    t.has(answer().trouble, "no track is armed")
+    t.equal(reaper.GetPlayState(), 0, "the play state")
+
+    -- What the guitar's track plays is recorded, as there is no input.
+    local guitar, player = t.track("Guitar"), t.track("Player")
+    t.item(player, t.guitar("lesson", 6, material.notes(1, 1, 3.5)))
+    reaper.SetMediaTrackInfo_Value(player, "B_MAINSEND", 0)
+    reaper.CreateTrackSend(player, guitar)
+    reaper.SetMediaTrackInfo_Value(guitar, "I_RECMODE", 1)
+    reaper.SetMediaTrackInfo_Value(guitar, "I_RECARM", 1)
+    reaper.SetEditCurPos(3, false, false)
+    wish(t, "record")
+    t.equal(answer().trouble, "")
+    t.near(answer().from, 3, 0.001, "where it records from")
+    t.wait_for(function() return answer().state == "recording" end, 3, "the recording")
+    t.wait(1.5)
+    wish(t, "stop")
+    t.wait_for(function() return answer().state == "stopped" end, 3, "the end of the recording")
+    t.equal(reaper.CountTrackMediaItems(guitar), 1, "recordings")
+    local item = reaper.GetTrackMediaItem(guitar, 0)
+    t.near(reaper.GetMediaItemInfo_Value(item, "D_POSITION"), 3, 0.05, "the recording's start")
+    t.ok(reaper.GetMediaItemInfo_Value(item, "D_LENGTH") > 1, "the recording is too short")
+
+    reaper.SetProjExtState(0, "MercyLesson", "focus", "1")
+    wish(t, "video", 1.25, video)
+    t.equal(answer().trouble, "")
+    t.equal(reaper.CountTracks(0), 3, "tracks")
+    local track = reaper.GetTrack(0, 2)
+    t.equal(t.name(track), "Video")
+    t.equal(t.value(track, "D_VOL"), 0, "the video's sound")
+    item = reaper.GetTrackMediaItem(track, 0)
+    t.near(reaper.GetMediaItemInfo_Value(item, "D_POSITION"), 1.75, 0.001, "the video's start")
+    t.near(reaper.GetMediaItemInfo_Value(item, "D_LENGTH"), material.LENGTH, 0.1, "the video's length")
+    t.ok(t.run("Guitar Focus Drawing").find(reaper.GetActiveTake(item)), "the video has no zoom")
+    t.equal(reaper.Undo_CanUndo2(0), "Lesson Video: add the video", "the undo step")
+    reaper.Undo_DoUndo2(0)
+    t.equal(reaper.CountTracks(0), 2, "tracks after undo")
+
+    -- What would be before the project's start is cut off.
+    wish(t, "video", 5, video)
+    item = reaper.GetTrackMediaItem(reaper.GetTrack(0, 2), 0)
+    t.near(reaper.GetMediaItemInfo_Value(item, "D_POSITION"), 0, 0.001, "the start of a video that is cut")
+    t.near(reaper.GetMediaItemTakeInfo_Value(reaper.GetActiveTake(item), "D_STARTOFFS"), 2, 0.001, "what is cut off")
+    t.near(reaper.GetMediaItemInfo_Value(item, "D_LENGTH"), material.LENGTH - 2, 0.1, "the length of a video that is cut")
+    local broken = io.open(t.folder .. "broken.mp4", "wb")
+    broken:write("not a video")
+    broken:close()
+    for _, name in ipairs{ "nowhere.mp4", "broken.mp4" } do
+      wish(t, "video", 0, t.folder .. name)
+      t.has(answer().trouble, "can't be opened")
+    end
+    t.equal(reaper.CountTrackMediaItems(reaper.GetTrack(0, 2)), 1, "videos")
+
+    wish(t, "close")
+    t.wait_for(function() return not reaper.file_exists(folder .. "\\reaper.txt") end, 3, "it to end")
+    t.wait(0.8)
+    t.ok(not reaper.file_exists(folder .. "\\reaper.txt"), "it still answers")
+  end },
+
+  { "ignores what was asked before it ran, and makes way for a new one", function(t)
+    start(t, "studio again")
+    t.wait_for(function() return answer().seen == 0 end, 3, "the first answer")
+    reaper.SetMediaTrackInfo_Value(t.track("Guitar"), "I_RECARM", 1)
+    wish(t, "stop")
+    t.run("Lesson Video")
+    t.wait(0.8)
+    t.equal(answer().seen, number)
+    t.equal(reaper.GetPlayState(), 0, "the play state")
+    wish(t, "close")
+    t.wait_for(function() return not reaper.file_exists(folder .. "\\reaper.txt") end, 3, "it to end")
+  end },
+
+  { "says that Mercy Studio is missing", function(t)
+    lesson_video_test = nil
+    t.run("Lesson Video")
+    t.has(t.message(), "Mercy Studio isn't installed")
+  end },
+}
