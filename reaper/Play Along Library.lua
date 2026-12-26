@@ -361,7 +361,6 @@ end
 -- Limits measured with the rendered sound of tabs: notes that were played, against pitches and
 -- times that weren't.
 local THERE, NOT_THERE, STRUCK, NOT_STRUCK = 0.3, -0.5, 1.1, 0.6
-local BIG_CHORD = 4
 -- Below this part of the loudest note, nothing was played.
 local SILENT = 0.01
 
@@ -408,18 +407,6 @@ function M.judge(section, result, look, lead, finish)
     -- Not judged if the recording ended before.
     if note.from + result.shift < finish - 0.1 then note.verdict = verdict_of(note) end
   end
-  -- One note of a big chord is easily drowned by the others.
-  local drowned = {}
-  for _, note in ipairs(notes) do
-    if note.verdict == "missed" then
-      local size, hits = 0, 0
-      for _, other in ipairs(notes) do
-        if math.abs(other.from - note.from) < 0.02 then size, hits = size + 1, hits + (other.verdict == "hit" and 1 or 0) end
-      end
-      if size >= BIG_CHORD and hits * 2 >= size then drowned[#drowned + 1] = note end
-    end
-  end
-  for _, note in ipairs(drowned) do note.verdict = "unsure" end
   for _, note in ipairs(notes) do
     if note.verdict then
       local sum = by_bar[note.bar]
