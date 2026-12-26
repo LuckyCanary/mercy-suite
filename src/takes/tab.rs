@@ -14,11 +14,18 @@ const DIVISIONS: [(i32, f64); 6] = [(4, 0.0), (3, 1.0), (6, 1.5), (5, 2.0), (8, 
 /// The same for two beats together, from the first of a bar on.
 const WIDE_DIVISIONS: [(i32, f64); 3] = [(3, 3.0), (5, 2.5), (7, 6.0)];
 /// A beat mostly goes on as the one before.
-const CHANGE: f64 = 1.0;
+const CHANGE: f64 = 2.0;
 /// How far off notes are played and found, in seconds.
 const SLOPPY: f64 = 0.015;
 /// Where a note is off by more, something else is wrong with it.
 const WORST: f64 = 6.0;
+/// Players run ahead of the click or drag behind it, and come back: by up to this, in seconds and in
+/// quarters, in steps of so many seconds.
+const FURTHEST: (f64, f64) = (0.12, 0.25);
+const DRIFT_STEP: f64 = 0.01;
+/// How unlikely a step more or less is from one beat to the next, and being this far off, in seconds.
+const DRIFT_CHANGE: f64 = 1.0;
+const DRIFT_USUAL: f64 = 0.08;
 /// Two notes on one place, of which one would be lost.
 const CLASH: f64 = 6.0;
 /// The finder is sure of a note about this long after its pick, in seconds.
@@ -187,79 +194,125 @@ fn has_pairs(grid: &Grid) -> bool {
     grid.bar() % (2 * QUARTER) == 0
 }
 
-/// The steps into which each beat is divided, by the ticks of the notes in it: what they are close
-/// to, unless something simpler, or what the beats around it have, is about as close.
-fn divide(beats: &[Vec<f64>], grid: &Grid) -> Vec<i32> {
+/// How a beat was played: the steps into which it is divided, and how late it is, in ticks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Beat {
+    step: i32,
+    late: f64,
+}
+
+/// Which beat a place belongs to. Shortly before a beat, a note belongs to it.
+fn beat_of(tick: f64) -> i32 {
+    const EARLY: f64 = 1.0 / 16.0;
+    (tick / f64::from(QUARTER) + EARLY).floor() as i32
+}
+
+/// The beats of a take, by the ticks of its notes: divided into what the notes are close to, unless
+/// something simpler, or what the beats around have, is about as close. The beats may come early or
+/// late, as long as that changes slowly.
+fn find_beats(starts: &[f64], grid: &Grid) -> Vec<Beat> {
+    /// How many steps of drift there can be from one beat to the next.
+    const JUMP: usize = 5;
+    let Some(last) = starts.last() else { return Vec::new() };
     let divisions = Division::all(grid);
-    let sloppy = SLOPPY * grid.tempo / 60.0 * f64::from(QUARTER);
-    // The cheapest way through all beats, and for each beat from where it is reached.
-    let mut totals: Vec<f64> = divisions
-        .iter()
-        .map(|division| if division.half == Some(0) { f64::INFINITY } else { 0.0 })
-        .collect();
-    let mut origins: Vec<Vec<usize>> = Vec::new();
+    let quarter = f64::from(QUARTER);
+    let in_ticks = |seconds: f64| seconds * grid.tempo / 60.0 * quarter;
+    let sloppy = in_ticks(SLOPPY);
+    let furthest = in_ticks(FURTHEST.0).min(FURTHEST.1 * quarter);
+    let reach = (furthest / in_ticks(DRIFT_STEP)) as i32;
+    let drifts: Vec<f64> =
+        (-reach..=reach).map(|step| f64::from(step) * in_ticks(DRIFT_STEP)).collect();
+    let mut count = (beat_of(last + furthest) + 1).max(1) as usize;
     // A tuplet over two beats may only have notes in the first.
-    let filling = (beats.len() % 2 == 1 && has_pairs(grid)).then(Vec::new);
-    for (beat, ticks) in beats.iter().chain(&filling).enumerate() {
-        let reach = |next: &Division| {
-            if next.half.is_some_and(|half| half != beat % 2) {
-                return (0, f64::INFINITY);
+    count += if has_pairs(grid) { count % 2 } else { 0 };
+    // The first note of a beat if everything is this late.
+    let first_of = |beat: usize, late: f64| match beat {
+        0 => 0,
+        _ => starts.partition_point(|tick| beat_of(tick - late) < beat as i32),
+    };
+    // The cheapest way to each division at each drift, and for each beat from where it comes.
+    let (kinds, all) = (divisions.len(), divisions.len() * drifts.len());
+    let mut totals = vec![0.0; all];
+    let mut origins: Vec<Vec<usize>> = Vec::with_capacity(count);
+    let mut firsts: Vec<usize> = vec![0; drifts.len()];
+    for beat in 0..count {
+        let nexts: Vec<usize> = drifts.iter().map(|late| first_of(beat + 1, *late)).collect();
+        let mut origin = vec![0; all];
+        let mut reached = vec![f64::INFINITY; all];
+        for (drift, late) in drifts.iter().enumerate() {
+            let ticks: Vec<f64> =
+                starts[firsts[drift]..nexts[drift]].iter().map(|tick| tick - late).collect();
+            let off = late / in_ticks(DRIFT_USUAL);
+            for (kind, division) in divisions.iter().enumerate() {
+                if division.half.is_some_and(|half| half != beat % 2) {
+                    continue;
+                }
+                let at = drift * kinds + kind;
+                let mut best = (0, if beat == 0 { 0.0 } else { f64::INFINITY });
+                let near = drift.saturating_sub(JUMP)..(drift + JUMP + 1).min(drifts.len());
+                // No note may be in both beats or in none.
+                for other in near.filter(|other| beat > 0 && firsts[*other] == firsts[drift]) {
+                    let drifted = other.abs_diff(drift) as f64 * DRIFT_CHANGE;
+                    for (last, before) in divisions.iter().enumerate() {
+                        let Some(change) = before.change(*division) else { continue };
+                        let from = other * kinds + last;
+                        let total = totals[from] + change + drifted;
+                        best = if total < best.1 { (from, total) } else { best };
+                    }
+                }
+                origin[at] = best.0;
+                reached[at] = best.1 + 0.5 * off * off + division.cost(&ticks, sloppy);
             }
-            let ways =
-                divisions.iter().zip(&totals).enumerate().filter_map(|(at, (last, total))| {
-                    last.change(*next).map(|change| (at, total + change))
-                });
-            let (from, total) =
-                ways.min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, f64::INFINITY));
-            (from, total + next.cost(ticks, sloppy))
-        };
-        let (from, reached) = divisions.iter().map(reach).unzip();
-        origins.push(from);
+        }
+        origins.push(origin);
         totals = reached;
+        firsts = nexts;
     }
-    let mut at =
-        (0..totals.len()).min_by(|a, b| totals[*a].total_cmp(&totals[*b])).unwrap_or_default();
-    let mut chosen: Vec<i32> = Vec::new();
+    let mut at = (0..all).min_by(|a, b| totals[*a].total_cmp(&totals[*b])).unwrap_or_default();
+    let mut beats: Vec<Beat> = Vec::with_capacity(count);
     for origin in origins.iter().rev() {
-        chosen.push(divisions[at].step);
+        beats.push(Beat { step: divisions[at % kinds].step, late: drifts[at / kinds] });
         at = origin[at];
     }
-    chosen.reverse();
-    chosen.truncate(beats.len());
-    chosen
+    beats.reverse();
+    beats
 }
 
 /// Puts the notes on the grid. A note that rings until about the next one lasts until there. Also
 /// returns the step of the grid in each beat with a note, in ticks.
 fn write_down(notes: &[Note], grid: &Grid) -> (Vec<Written>, Vec<i32>) {
-    /// Shortly before a beat, a note belongs to it.
-    const EARLY: f64 = 1.0 / 16.0;
     let chords = chords(notes);
-    let start = |chord: &&[Note]| grid.tick(chord[0].from as f64 * f64::from(STEP) - LATE).max(0.0);
+    let start = |chord: &&[Note]| grid.tick(chord[0].from as f64 * f64::from(STEP) - LATE);
     // What most of its notes last, as one string may ring on.
     let end = |chord: &[Note]| {
         let mut ends: Vec<usize> = chord.iter().map(|note| note.to).collect();
         ends.sort_unstable();
         grid.tick(ends[ends.len() / 2] as f64 * f64::from(STEP)).max(0.0)
     };
-    let beat_of = |tick: f64| (tick / f64::from(QUARTER) + EARLY) as usize;
     let starts: Vec<f64> = chords.iter().map(start).collect();
-    let mut beats = vec![Vec::new(); starts.last().map_or(0, |last| beat_of(*last) + 1)];
+    let beats = find_beats(&starts, grid);
+    // The beat of each start, and which beats have any.
+    let mut own_beats = Vec::with_capacity(starts.len());
+    let mut has_notes = vec![false; beats.len()];
     for tick in &starts {
-        beats[beat_of(*tick)].push(*tick);
+        let from = own_beats.last().copied().unwrap_or(0);
+        let is_in = |beat: &usize| beat_of(tick - beats[*beat].late) <= *beat as i32;
+        let beat = (from..beats.len()).find(is_in).unwrap_or(beats.len().saturating_sub(1));
+        has_notes[beat] = true;
+        own_beats.push(beat);
     }
-    let steps = divide(&beats, grid);
     // Where nothing starts, no tuplet is needed for a note to end in.
-    let step = |beat: usize| match beats.get(beat) {
-        Some(ticks) if !ticks.is_empty() => steps[beat],
+    let step = |beat: usize| match has_notes.get(beat) {
+        Some(true) => beats[beat].step,
         _ => SIXTEENTH,
     };
     let mut written: Vec<Written> = Vec::new();
     let mut count = 0;
-    for (chord, tick) in chords.iter().zip(&starts) {
+    for ((chord, tick), beat) in chords.iter().zip(&starts).zip(own_beats) {
+        let late = beats[beat].late;
         let first = count;
         count += chord.len();
-        let from = nearest(*tick, step(beat_of(*tick)));
+        let from = nearest(tick - late, step(beat)).max(0);
         // Two on one place are a slip of the finger or of the finder.
         if written.last().is_some_and(|last| last.from >= from) {
             continue;
@@ -272,7 +325,7 @@ fn write_down(notes: &[Note], grid: &Grid) -> (Vec<Written>, Vec<i32>) {
         // Once for each pitch, or for each string that it was put on.
         heads.sort_unstable_by_key(|(pitch, open, at)| (*pitch, open.is_none(), *open, *at));
         heads.dedup_by(|next, last| next.0 == last.0 && (next.1.is_none() || next.1 == last.1));
-        let end = end(chord);
+        let end = (end(chord) - late).max(0.0);
         let to = nearest(end, step((end / f64::from(QUARTER)) as usize));
         let shortest = from + step((from / QUARTER) as usize);
         let technique = match chord {
@@ -983,36 +1036,39 @@ mod tests {
         assert_eq!(ticks(&notes), expected);
     }
 
-    /// Four beats of each kind, played by a hand that is off by about 10 ms.
+    /// Four beats of each kind, played by a hand that is off by about 10 ms. A dozen takes, as
+    /// seven or eight notes in a beat are hard to tell apart at 150, where they are 50 ms apart.
     #[test]
     fn each_beat_gets_the_tuplet_that_was_played() {
-        let mut seed = 3u32;
-        let mut random = || {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            f64::from(seed >> 16) / 65_536.0
-        };
-        for tempo in [80.0, 120.0, 150.0] {
+        for (tempo, least) in [(80.0, 99), (120.0, 99), (150.0, 95)] {
             let grid = Grid::new(tempo, 0.0, 4, 4).unwrap();
             let kinds = [4, 5, 2, 3, 1, 6, 8, 5, 4, 7];
-            let (mut notes, mut expected) = (Vec::new(), Vec::new());
-            for beat in 0..4 * kinds.len() {
-                let count = kinds[beat / 4];
-                for at in 0..count {
-                    let off = 0.020 * (random() + random() + random() - 1.5);
-                    let start =
-                        |at: i32| (beat as f64 + f64::from(at) / f64::from(count)) * 60.0 / tempo;
-                    let step = |seconds: f64| (seconds / f64::from(STEP)).max(0.0) as usize;
-                    let (from, to) = (step(start(at) + LATE + off), step(start(at + 1) - 0.005));
-                    notes.push(Note::new(from, to, 50.0 + at as f32));
-                    expected.push(beat as i32 * QUARTER + at * (QUARTER / count));
+            let (mut right, mut all) = (0, 0);
+            for take in 1..=12 {
+                let mut seed = take * 7_919u32;
+                let mut random = || {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    f64::from(seed >> 16) / 65_536.0
+                };
+                let (mut notes, mut expected) = (Vec::new(), Vec::new());
+                for beat in 0..4 * kinds.len() {
+                    let count = kinds[beat / 4];
+                    for at in 0..count {
+                        let off = 0.020 * (random() + random() + random() - 1.5);
+                        let start = |at: i32| {
+                            (beat as f64 + f64::from(at) / f64::from(count)) * 60.0 / tempo
+                        };
+                        let step = |seconds: f64| (seconds / f64::from(STEP)).max(0.0) as usize;
+                        let from = step(start(at) + LATE + off);
+                        notes.push(Note::new(from, step(start(at + 1) - 0.005), 50.0 + at as f32));
+                        expected.push(beat as i32 * QUARTER + at * (QUARTER / count));
+                    }
                 }
+                let written = write_down(&notes, &grid).0;
+                right += written.iter().filter(|note| expected.contains(&note.from)).count();
+                all += expected.len();
             }
-            let found: Vec<i32> =
-                write_down(&notes, &grid).0.iter().map(|note| note.from).collect();
-            let right = found.iter().filter(|from| expected.contains(from)).count();
-            // At 150, the fastest are 50 ms apart.
-            let least = if tempo < 150.0 { 98 } else { 90 };
-            assert!(right * 100 >= expected.len() * least);
+            assert!(right * 100 >= all * least, "{right} of {all} at {tempo}");
         }
     }
 
@@ -1049,6 +1105,34 @@ mod tests {
             assert_eq!(first_bar.matches("<actual-notes>5<").count(), 10);
             assert_eq!(first_bar.matches("<type>eighth<").count(), 10);
         }
+    }
+
+    #[test]
+    fn playing_may_run_ahead_and_drag() {
+        let mut seed = 3u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(seed >> 16) / 65_536.0
+        };
+        // Ten notes in each bar, then sixteenths, then triplets, around a click that is 60 ms
+        // early at times and 60 ms late at others.
+        let grid = Grid::new(120.0, 0.0, 4, 4).unwrap();
+        let (mut notes, mut expected) = (Vec::new(), Vec::new());
+        for bar in 0..12 {
+            let count = [10, 16, 12][bar / 4];
+            for at in 0..count {
+                let start = 2.0 * (bar as f64 + f64::from(at) / f64::from(count));
+                let off = 0.060 * (start / 14.0 * std::f64::consts::TAU).sin()
+                    + 0.020 * (random() + random() + random() - 1.5);
+                let step = |seconds: f64| (seconds / f64::from(STEP)).max(0.0) as usize;
+                let to = step(start + off + 2.0 / f64::from(count) - 0.005);
+                notes.push(Note::new(step(start + off + LATE), to, 50.0 + at as f32));
+                expected.push(bar as i32 * grid.bar() + at * (grid.bar() / count));
+            }
+        }
+        let found: Vec<i32> = write_down(&notes, &grid).0.iter().map(|note| note.from).collect();
+        let right = found.iter().filter(|from| expected.contains(from)).count();
+        assert!(right * 100 >= expected.len() * 97, "{right} of {}", expected.len());
     }
 
     #[test]
