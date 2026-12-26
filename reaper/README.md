@@ -13,6 +13,7 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
 | `Guitar Focus.lua` | Zooms a video in on the guitar and blurs what is around it |
 | `Lesson Video.lua` | Opens Mercy Studio, and records in Reaper along with its video |
 | `Balance Tracks.lua` | Sets Reaper's faders by role and loudness |
+| `Master.lua` | Finishes the mix with Reaper's own effects on the master, at a chosen loudness |
 
 - In `reaper-kb.ini` they have the flag 516, so that running one again starts a new instance
   without asking. `Drum Beats.lua`, `Play Along.lua` and `Balance Tracks.lua` rely on it.
@@ -25,8 +26,30 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
   request file described in `src/takes/service.rs`. To test it, set `tab_test` before `dofile`, which
   then returns its functions, and `tab_test_plugin` to another build.
 - The drums need MT Power Drum Kit 2 and a track template named `MT Drums` with it.
-- To test, run a second Reaper with `-newinst -cfgfile <folder>\reaper.ini` and
-  `[audioconfig] mode=4`, its dummy audio device.
+- `Master.lua` finds its three effects by their names, "Mercy Master: ...". The limiter's gain is its
+  ceiling minus its threshold, which can also be negative. It measures with Reaper's dry run render, which
+  is offline: MT Power Drum Kit stays silent in it until its window was open for about 16 seconds. So
+  it renders the tracks with instruments first and stops if one with items is silent.
+- The dry run tells no true peak. The ceiling of -1.5 dB leaves room for it: a real mix stayed below -1 dB,
+  but plain noise went up to 0.1 dB.
+
+## Tests
+
+    powershell -ExecutionPolicy Bypass -File reaper\test\run.ps1
+
+- It starts a Reaper of its own with fresh settings, the dummy audio device and only Mercy Suite as a
+  plugin, runs the tests in `test`, and prints what failed. Reaper, its windows and its helpers are on a
+  desktop that is never shown; `-Show` brings them onto the screen. Everything it writes goes to
+  `target\reaper-test`, also what belongs in the user's music and presets folders.
+- `-Only Balance,Jam` runs some of the tests, `-Plugin <Mercy Suite.vst3>` takes another build than the
+  installed one, and `-Seconds` sets the limit, after which it lists the windows that are open.
+- `harness.lua` has what the tests share. Each test starts with an empty project; menus and message
+  boxes are answered by the test. A new file has to be added to its list.
+- Tests are coroutines, and Reaper gives those no samples from `GetAudioAccessorSamples`, so the
+  harness calls it from outside. A plugin's saved state and formatted values follow a moment after a
+  parameter is set, hence the short waits.
+- Reaper's synthesizer stands in for the drum kit, so the kit itself isn't tested, nor are the windows
+  of Drum Beats and Play Along. Without an input, a track records its own output (`I_RECMODE` 1).
 
 ## Play Along
 
