@@ -52,6 +52,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |creation| {
             let ctx = creation.egui_ctx.clone();
+            ctx.set_theme(egui::Theme::Dark);
             let session = Session::new(&folder, move || ctx.request_repaint());
             Ok(Box::new(App {
                 choice: Choice::load(&folder),
@@ -220,8 +221,9 @@ impl App {
             }
         };
         let text = RichText::new(label).size(22.0).color(Color32::WHITE);
-        let button = Button::new(text).fill(color).min_size(vec2(ui.available_width(), 56.0));
-        if ui.add_enabled(is_on, button).clicked() {
+        let button = Button::new(text).fill(color);
+        let size = vec2(ui.available_width(), 56.0);
+        if ui.add_enabled_ui(is_on, |ui| ui.add_sized(size, button)).inner.clicked() {
             if *phase == Phase::Idle {
                 let mut choice = self.choice.clone();
                 let on = std::mem::take(choice.on());
