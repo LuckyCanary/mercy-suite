@@ -122,7 +122,11 @@ changed.
     play live. Only stretches with changes are worked out (`Patch`); the rest is the recording itself.
   - Exports (`takes/tab.rs`) put the notes on a grid of sixteenths or eighth triplets, beat by beat,
     by the tempo and time signature the host gave when the recording started. Frets come from the
-    cheapest way to move the hand over the whole take. Bends, slides and vibrato aren't written yet.
+    cheapest way to move the hand over the whole take. Takes edited here have no techniques.
+  - Tabs from recordings have bends, slides and vibrato (`takes/technique.rs`), of single notes only.
+    Guitar Pro reads vibrato from an instruction of its own (`<?GP ...?>`), as its import doesn't know
+    `wavy-line`. `technique_accuracy` counts how many are right. Labelled tabs rendered through MIDI
+    are no test for it: they play every note plain, so all that is found there is wrong.
   - `takes_report` (run like `drive_report`, with `EIGHTFOLD_RENDER` for a folder) tunes takes with it,
     and `draw_takes` draws its window like `draw_pages`.
 

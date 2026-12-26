@@ -3,6 +3,7 @@
 
 use std::fmt::Write;
 
+use super::technique::Technique;
 use super::{Note, STEP};
 
 /// How a quarter note is divided, which fits every one of `DIVISIONS`.
@@ -24,6 +25,8 @@ pub const HIGHEST_FRET: i32 = 24;
 const HIGHEST_HAND: i32 = 21;
 /// How many frets above the first finger the little one gets, with a stretch.
 const REACH: i32 = 4;
+/// A slide that would have to change the string, or a bend or vibrato of an open one.
+const IMPOSSIBLE: f64 = 1.0;
 /// In MIDI, ticks per quarter note.
 const MIDI_QUARTER: f64 = 480.0;
 
@@ -72,6 +75,8 @@ struct Written {
     /// Which note of the take each is, and the string it was put on by hand, as in [`Note::open`].
     notes: Vec<usize>,
     opens: Vec<Option<i32>>,
+    /// Of a single note.
+    technique: Technique,
 }
 
 /// Notes that start this close to the first of them are one chord, as a strum takes a moment.
@@ -211,12 +216,17 @@ fn write_down(notes: &[Note], grid: &Grid) -> (Vec<Written>, Vec<i32>) {
         let end = end(chord);
         let to = nearest(end, step((end / f64::from(QUARTER)) as usize));
         let shortest = from + step((from / QUARTER) as usize);
+        let technique = match chord {
+            [note] => note.technique,
+            _ => Technique::default(),
+        };
         written.push(Written {
             from,
             to: to.max(shortest),
             pitches: heads.iter().map(|head| head.0).collect(),
             notes: heads.iter().map(|head| head.2).collect(),
             opens: heads.iter().map(|head| head.1).collect(),
+            technique,
         });
     }
     for at in 1..written.len() {
@@ -374,12 +384,20 @@ fn find_frets(written: &[Written], strings: &[i32]) -> Vec<Vec<Place>> {
     // The cheapest way to each shape of each chord, and where it came from.
     let mut ways: Vec<Vec<(f64, usize)>> = Vec::new();
     for (index, shapes) in playable.iter().enumerate() {
+        let Technique { bend, vibrato, .. } = written[index].technique;
         let costs = shapes.iter().map(|shape| {
-            let Some(before) = index.checked_sub(1) else { return (shape.cost(), 0) };
+            let is_open = shape.places.iter().flatten().any(|(_, fret)| *fret == 0);
+            let is_impossible = is_open && (bend.is_some() || vibrato);
+            let cost = shape.cost() + if is_impossible { IMPOSSIBLE } else { 0.0 };
+            let Some(before) = index.checked_sub(1) else { return (cost, 0) };
             let from = playable[before].iter().zip(&ways[before]).enumerate();
-            let costs = from.map(|(at, (last, (cost, _)))| (cost + last.change(shape), at));
+            let slides = written[before].technique.slide.is_some();
+            let costs = from.map(|(at, (last, (cost, _)))| {
+                let breaks = slides && last.string() != shape.string();
+                (cost + last.change(shape) + if breaks { IMPOSSIBLE } else { 0.0 }, at)
+            });
             let best = costs.min_by(|a, b| a.0.total_cmp(&b.0)).expect("chords have shapes");
-            (best.0 + shape.cost(), best.1)
+            (best.0 + cost, best.1)
         });
         let costs = costs.collect();
         ways.push(costs);
@@ -408,7 +426,7 @@ pub(super) fn places_of(notes: &[Note], strings: &[i32]) -> Vec<Option<(usize, i
             pitches.sort_unstable();
             pitches.dedup();
             let (notes, opens) = (Vec::new(), vec![None; pitches.len()]);
-            Written { from: 0, to: 0, pitches, notes, opens }
+            Written { from: 0, to: 0, pitches, notes, opens, technique: Technique::default() }
         })
         .collect();
     let frets = find_frets(&written, strings);
@@ -572,11 +590,32 @@ fn spell(pitch: i32) -> (&'static str, i32, i32) {
     (step, alter, pitch.div_euclid(12) - 1)
 }
 
+/// Which notes slide into the next one: only on the same string, and without a break.
+fn find_slides(written: &[Written], frets: &[Vec<Place>]) -> Vec<bool> {
+    let mut slides: Vec<_> = written
+        .windows(2)
+        .zip(frets.windows(2))
+        .map(|(notes, places)| {
+            let pitch = notes[0].technique.slide;
+            let string = |places: &[Place]| places.first().copied().flatten().map(|place| place.0);
+            let is_whole = notes[0].to == notes[1].from
+                && pitch.is_some_and(|pitch| {
+                    notes[0].pitches != [pitch] && notes[1].pitches == [pitch]
+                });
+            let is_one_string = string(&places[0]).is_some_and(|x| string(&places[1]) == Some(x));
+            is_whole && is_one_string
+        })
+        .collect();
+    slides.push(false);
+    slides
+}
+
 /// The tab, and how many notes the instrument doesn't have.
 pub fn music_xml(notes: &[Note], grid: &Grid, strings: &[i32]) -> (String, usize) {
     let (written, _) = write_down(notes, grid);
     let frets = find_frets(&written, strings);
     let missing = frets.iter().flatten().filter(|place| place.is_none()).count();
+    let slides = find_slides(&written, &frets);
     let bar = grid.bar();
     // The bars before the first note are left out.
     let first = written.first().map_or(0, |note| note.from.div_euclid(bar));
@@ -651,6 +690,8 @@ pub fn music_xml(notes: &[Note], grid: &Grid, strings: &[i32]) -> (String, usize
             let ties = note.map_or((false, false), |index| {
                 (from > written[index].from, to < written[index].to)
             });
+            let techniques = note
+                .map_or(String::new(), |index| write_techniques(&written, &slides, index, ties));
             // A rest, or every note of the chord, with what is written once at the first.
             let heads: Vec<Option<(i32, Place)>> = note.map_or(vec![None], |index| {
                 let notes = written[index].pitches.iter().zip(&frets[index]);
@@ -703,10 +744,15 @@ pub fn music_xml(notes: &[Note], grid: &Grid, strings: &[i32]) -> (String, usize
                         // They count from the highest.
                         let string = strings.len() - string;
                         put(format_args!(
-                            "<technical><string>{string}</string><fret>{fret}</fret></technical>"
+                            "<technical><string>{string}</string><fret>{fret}</fret></technical>\
+                             {techniques}"
                         ));
                     }
                     put(format_args!("</notations>"));
+                }
+                if note.is_some_and(|index| written[index].technique.vibrato) {
+                    // Where Guitar Pro looks for it.
+                    put(format_args!("<?GP <root><vibrato type=\"Slight\"/></root>?>"));
                 }
                 put(format_args!("</note>\n"));
             }
@@ -715,6 +761,40 @@ pub fn music_xml(notes: &[Note], grid: &Grid, strings: &[i32]) -> (String, usize
     }
     put(format_args!("</part>\n</score-partwise>\n"));
     (xml, missing)
+}
+
+/// How a single note is played, for one of the parts it is written in, which are tied to the part
+/// before and after.
+fn write_techniques(
+    written: &[Written],
+    slides: &[bool],
+    index: usize,
+    ties: (bool, bool),
+) -> String {
+    let mut text = String::new();
+    let Technique { bend, vibrato, .. } = written[index].technique;
+    if let Some(bend) = bend.filter(|_| !ties.0) {
+        let steps = bend.steps;
+        text += &format!("<technical><bend><bend-alter>{steps}</bend-alter></bend>");
+        if bend.released {
+            text += &format!("<bend><bend-alter>-{steps}</bend-alter><release/></bend>");
+        }
+        text += "</technical>";
+    }
+    let mut slide = |end: &str| {
+        text += &format!("<slide line-type=\"solid\" number=\"1\" type=\"{end}\"/>");
+    };
+    // The last part goes on to the first one of the next note.
+    if index > 0 && slides[index - 1] && !ties.0 {
+        slide("stop");
+    }
+    if slides[index] && !ties.1 {
+        slide("start");
+    }
+    if vibrato {
+        text += "<ornaments><wavy-line type=\"start\"/><wavy-line type=\"stop\"/></ornaments>";
+    }
+    text
 }
 
 /// The notes as they were played, not moved to the grid. The first bar is the one the take starts
@@ -912,7 +992,8 @@ mod tests {
         let written = |(at, pitches): (usize, &&[i32])| {
             let from = at as i32 * QUARTER;
             let (notes, opens) = (Vec::new(), vec![None; pitches.len()]);
-            Written { from, to: from + QUARTER, pitches: pitches.to_vec(), notes, opens }
+            let technique = Technique::default();
+            Written { from, to: from + QUARTER, pitches: pitches.to_vec(), notes, opens, technique }
         };
         find_frets(&chords.iter().enumerate().map(written).collect::<Vec<_>>(), &STANDARD)
     }
@@ -995,6 +1076,40 @@ mod tests {
         ] {
             assert!(xml.contains(part), "{part} is missing from {xml}");
         }
+    }
+
+    #[test]
+    fn techniques_are_written_once_and_slides_have_both_ends() {
+        use crate::takes::technique::Bend;
+
+        // The first one goes over the bar and is written in two parts.
+        let mut notes =
+            played(&[(64, 3.0, 5.0), (66, 5.0, 6.0), (69, 6.0, 7.0), (62, 7.0, 8.0)], 0.0);
+        notes[0].technique.slide = Some(66);
+        notes[1].technique.bend = Some(Bend { steps: 2, released: true });
+        notes[2].technique.vibrato = true;
+        // It was corrected since, so there is nothing to slide to.
+        notes[2].technique.slide = Some(60);
+        let (xml, _) = music_xml(&notes, &GRID, &STANDARD);
+        let parts: Vec<&str> =
+            xml.split("<note>").skip(1).filter(|part| part.contains("<pitch>")).collect();
+        let has = |text: &str| -> Vec<usize> {
+            (0..parts.len()).filter(|part| parts[*part].contains(text)).collect()
+        };
+        assert_eq!(parts.len(), 5);
+        assert_eq!(has("<slide line-type=\"solid\" number=\"1\" type=\"start\"/>"), [1]);
+        assert_eq!(has("<slide line-type=\"solid\" number=\"1\" type=\"stop\"/>"), [2]);
+        assert_eq!(has("<bend-alter>2</bend-alter></bend><bend><bend-alter>-2<"), [2]);
+        assert_eq!(has("<?GP <root><vibrato type=\"Slight\"/></root>?></note>"), [3]);
+        // Both ends are on one string.
+        let string = |part: &str| part.split("<string>").nth(1).unwrap().as_bytes()[0];
+        assert_eq!(string(parts[1]), string(parts[2]));
+
+        // An open string can't be bent.
+        let mut open = played(&[(41, 0.0, 1.0), (45, 1.0, 2.0)], 0.0);
+        assert!(music_xml(&open, &GRID, &STANDARD).0.contains("<fret>0</fret>"));
+        open[1].technique.bend = Some(Bend { steps: 1, released: false });
+        assert!(music_xml(&open, &GRID, &STANDARD).0.contains("<fret>5</fret>"));
     }
 
     #[test]

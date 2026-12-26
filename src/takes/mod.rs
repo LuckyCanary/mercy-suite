@@ -10,6 +10,7 @@ mod service;
 mod shift;
 pub mod tab;
 pub mod tabber;
+mod technique;
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +20,7 @@ pub use tab::Grid;
 
 use crate::dsp::{Frame, sung_pitch};
 use shift::Move;
+use technique::Technique;
 
 /// Quiet takes are listened to as if they peaked here, but raised no further than this.
 const PEAK: f32 = 0.5;
@@ -56,11 +58,23 @@ pub struct Note {
     pub sure: f32,
     /// The string it was put on by hand, as the note that string has when open.
     pub open: Option<i32>,
+    /// How it is played, for the tab.
+    technique: Technique,
 }
 
 impl Note {
     fn new(from: usize, to: usize, pitch: f32) -> Self {
-        Self { from, to, pitch, shift: 0.0, drift: 1.0, vibrato: 1.0, sure: 1.0, open: None }
+        Self {
+            from,
+            to,
+            pitch,
+            shift: 0.0,
+            drift: 1.0,
+            vibrato: 1.0,
+            sure: 1.0,
+            open: None,
+            technique: Technique::default(),
+        }
     }
 
     pub fn is_changed(&self) -> bool {
@@ -73,7 +87,7 @@ impl Note {
     }
 
     pub fn reset(&mut self) {
-        *self = Self::new(self.from, self.to, self.pitch);
+        (self.shift, self.drift, self.vibrato) = (0.0, 1.0, 1.0);
     }
 
     /// Moves it to the nearest semitone from where it is.

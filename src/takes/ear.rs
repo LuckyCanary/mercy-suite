@@ -6,7 +6,7 @@
 use std::sync::OnceLock;
 
 use super::tab::LATE;
-use super::{Note, STEP};
+use super::{Note, STEP, technique};
 use crate::dsp::Frame;
 use crate::dsp::resample::resample_loop;
 
@@ -358,7 +358,7 @@ fn sure(note: &Struck) -> f32 {
 /// The notes of a recording, chords as notes that start together.
 pub fn find_notes(frames: &[Frame], rate: f32) -> Vec<Note> {
     let sound: Vec<f32> = frames.iter().map(|x| 0.5 * (x[0] + x[1])).collect();
-    notes_in(&sound, rate, &listen(&sound, rate))
+    technique::mark(&sound, rate, &notes_in(&sound, rate, &listen(&sound, rate)))
 }
 
 fn notes_in(sound: &[f32], rate: f32, heard: &[Heard]) -> Vec<Note> {
