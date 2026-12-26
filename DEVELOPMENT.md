@@ -176,6 +176,8 @@ projects lose the plugin.
   notes. A correction makes a new `Phrase` in place of the old one, which is all that undo needs, and
   every file is written from it. It also holds all notes on the strings they are shown on
   (`Note::open`), so that none moves because of another.
+  - Another part of the neck (`Phrase::moved_to`) frees all strings again: they were held where the last part
+    had them.
   - `Note::sure` is a chance, so whatever finds the notes has to give one: `ear.rs` learned its own
     from right and wrong notes. The page shows those below `DOUBT` in red.
   - Test clips are written as they were played: a jam's tab moves phrases together, and `Phrase::moves`

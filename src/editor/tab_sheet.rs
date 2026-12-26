@@ -577,6 +577,28 @@ impl TabSheet {
         !self.undo.is_empty()
     }
 
+    /// Writes the tab for another part of the neck. That can be undone if there are corrections,
+    /// since it takes back strings chosen by hand. Otherwise choosing again does the same.
+    pub fn move_to(&mut self, control: &TabControl, near: Option<i32>, strings: &[i32]) {
+        let Some(Shown { phrase, tuning, .. }) = &self.shown else { return };
+        let (phrase, tuning) = (Arc::new(phrase.moved_to(near)), *tuning);
+        if self.is_corrected() {
+            self.remember();
+        }
+        self.redo.clear();
+        control.change(phrase.clone());
+        self.show(phrase, tuning, strings);
+    }
+
+    /// Keeps what is shown, to go back to.
+    fn remember(&mut self) {
+        let Some(Shown { phrase, .. }) = &self.shown else { return };
+        self.undo.push(phrase.clone());
+        if self.undo.len() > UNDO_STEPS {
+            self.undo.remove(0);
+        }
+    }
+
     /// Takes over a change. One that goes on with the last is undone with it.
     fn commit(
         &mut self,
@@ -585,13 +607,10 @@ impl TabSheet {
         strings: &[i32],
         is_new: bool,
     ) {
-        let Some(Shown { phrase: before, tuning, .. }) = &self.shown else { return };
+        let Some(Shown { tuning, .. }) = &self.shown else { return };
         let tuning = *tuning;
         if is_new {
-            self.undo.push(before.clone());
-            if self.undo.len() > UNDO_STEPS {
-                self.undo.remove(0);
-            }
+            self.remember();
         }
         self.redo.clear();
         let phrase = Arc::new(phrase);

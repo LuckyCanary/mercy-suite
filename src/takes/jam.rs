@@ -89,7 +89,7 @@ pub fn find_notes(jam: &Path, meter: Option<Meter>) -> Result<Phrase, String> {
     let meter = meter.unwrap_or(Meter { tempo: 120.0, count: 4, unit: 4 });
     let (grid, moves) =
         line_up(&mut notes, meter).ok_or("This tempo or time can't be written down.")?;
-    Ok(Phrase { notes, grid, sound: sound.into(), moves })
+    Ok(Phrase { notes, grid, sound: sound.into(), moves, near: None })
 }
 
 #[cfg(test)]

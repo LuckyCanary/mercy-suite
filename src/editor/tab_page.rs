@@ -9,12 +9,21 @@ use super::controls::{Kind, Notes, menu_entry, text_button};
 use super::tab_sheet::TabSheet;
 use super::theme;
 use crate::files;
+use crate::library;
 use crate::takes::jam::Meter;
 use crate::takes::phrase::Phrase;
 use crate::takes::tabber::{Stage, TabControl};
 
 const SLOWEST: f32 = 40.0;
 const FASTEST: f32 = 240.0;
+/// Parts of the neck, by the fret to play around. `Make Tab.lua` has the same.
+const NECK: [(&str, Option<i32>); 5] = [
+    ("Automatic", None),
+    ("Low, around fret 2", Some(2)),
+    ("Around fret 5", Some(5)),
+    ("Around fret 8", Some(8)),
+    ("Around fret 12", Some(12)),
+];
 
 #[derive(Default)]
 pub struct TabPage {
@@ -28,6 +37,12 @@ pub struct TabPage {
     drops_corrections: bool,
     trouble: String,
     folder: Option<PathBuf>,
+    /// Whether the part of the neck is kept for the next window.
+    remembers: bool,
+}
+
+fn file() -> Option<PathBuf> {
+    Some(library::default_folder()?.with_file_name("neck"))
 }
 
 /// What the page can't do itself.
@@ -36,7 +51,13 @@ pub enum Wish {
 }
 
 impl TabPage {
-    pub fn load(&mut self) {
+    pub fn load(&mut self, control: &TabControl) {
+        let saved = file().and_then(|file| std::fs::read_to_string(file).ok());
+        let saved = saved.and_then(|fret| fret.trim().parse().ok());
+        if NECK.iter().any(|(_, near)| near.is_some() && *near == saved) {
+            control.play_near(saved);
+        }
+        self.remembers = true;
         self.folder = files::music_folder().map(|folder| folder.join("Tabs"));
         self.sheet.folder = files::music_folder().map(|folder| folder.join("Test Clips"));
     }
@@ -67,7 +88,7 @@ impl TabPage {
 
         caption(24.0, "1  Your tuning");
         let mut wish = None;
-        let response = text_button(ui, at(24.0, 170.0), Id::unique("tab tuning"), tuning_name);
+        let response = text_button(ui, at(24.0, 130.0), Id::unique("tab tuning"), tuning_name);
         let hint = "Which strings the tab is for. The tuner goes by the same. Also changes a tab that is there.";
         notes.point(&response, Kind::Button, "Tuning", hint);
         Popup::menu(&response).show(|ui| {
@@ -78,7 +99,26 @@ impl TabPage {
             }
         });
 
-        caption(218.0, "2  Tempo");
+        caption(162.0, "2  Where on the neck");
+        let phrase = control.phrase().filter(|_| !is_busy);
+        let near = phrase.map_or_else(|| control.near(), |phrase| phrase.near);
+        let name = NECK.iter().find(|(_, fret)| *fret == near).map_or(NECK[0].0, |(name, _)| name);
+        let response = text_button(ui, at(162.0, 134.0), Id::unique("tab neck"), name);
+        let hint = "Where your hand should stay. Automatic goes by where such notes are usually played. Also changes a tab that is there, with the strings you chose in it.";
+        notes.point(&response, Kind::Button, "Where on the neck", hint);
+        Popup::menu(&response).show(|ui| {
+            for (name, near) in NECK {
+                if menu_entry(ui, name) {
+                    control.play_near(near);
+                    if !is_busy {
+                        self.sheet.move_to(control, near, strings);
+                    }
+                    self.remember(near);
+                }
+            }
+        });
+
+        caption(304.0, "3  Tempo");
         let project = control.project_tempo().unwrap_or(120.0).clamp(SLOWEST, FASTEST);
         let mut tempo = self.tempo.unwrap_or(project).round();
         let value = DragValue::new(&mut tempo)
@@ -86,14 +126,14 @@ impl TabPage {
             .speed(0.5)
             .max_decimals(0)
             .suffix(" BPM");
-        let response = ui.add_enabled_ui(!is_busy, |ui| ui.put(at(218.0, 100.0), value)).inner;
+        let response = ui.add_enabled_ui(!is_busy, |ui| ui.put(at(304.0, 84.0), value)).inner;
         let hint = "How fast it counts in. Drag it, or click it to type. While your DAW plays, its song leads instead.";
         notes.point(&response, Kind::Button, "Tempo", hint);
         if response.changed() {
             self.tempo = Some(tempo);
         }
         if self.tempo.is_some_and(|own| (own - project).abs() > 0.5) {
-            let place = at(326.0, 92.0);
+            let place = at(394.0, 84.0);
             let response = text_button(ui, place, Id::unique("tab project tempo"), "As project");
             notes.point(
                 &response,
@@ -106,8 +146,8 @@ impl TabPage {
             }
         }
 
-        caption(442.0, "3  Play");
-        let place = at(442.0, 220.0);
+        caption(492.0, "4  Play");
+        let place = at(492.0, 180.0);
         let has_tab = control.phrase().is_some();
         let is_saved = |phrase: &Arc<Phrase>| {
             self.written.as_ref().is_some_and(|(written, ..)| Arc::ptr_eq(written, phrase))
@@ -148,7 +188,7 @@ impl TabPage {
 
         let phrase = control.phrase().filter(|_| stage == Stage::Idle);
         if let Some(phrase) = &phrase {
-            caption(686.0, "4  Take it along");
+            caption(686.0, "5  Take it along");
             let open =
                 text_button(ui, at(686.0, 170.0), Id::unique("tab open"), "Open in Guitar Pro");
             let hint = "Writes the tab as a file and opens it there.";
@@ -167,7 +207,7 @@ impl TabPage {
                     Err(why) => self.trouble = why,
                 }
             }
-            caption(980.0, "5  Keep it");
+            caption(980.0, "6  Keep it");
             let kept = self.sheet.kept().cloned();
             let name = if kept.is_some() { "Show test clips" } else { "Keep as test clip" };
             let keep = text_button(ui, at(980.0, 116.0), Id::unique("tab keep"), name);
@@ -222,6 +262,14 @@ impl TabPage {
             }
         }
         wish
+    }
+
+    /// Without a place to keep it the page still works, so errors don't matter.
+    fn remember(&self, near: Option<i32>) {
+        if let Some(file) = file().filter(|_| self.remembers) {
+            let _ = file.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(file, near.unwrap_or(0).to_string());
+        }
     }
 
     fn write(

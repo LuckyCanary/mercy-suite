@@ -219,6 +219,44 @@ fn a_note_is_corrected_with_the_keyboard_the_wheel_and_buttons() {
 }
 
 #[test]
+fn the_tab_moves_to_the_chosen_part_of_the_neck() {
+    let mut window = open();
+    let choose = |window: &mut Window, from: &str, to: &str| {
+        let button = window.centre_of(from);
+        window.click(button);
+        let entry = window.centre_of(to);
+        window.click(entry);
+        window.frame(vec![]);
+    };
+    // The fret in the middle of the notes, open strings left out.
+    let middle = |window: &Window| {
+        let frets: Vec<i32> = places(window).into_iter().map(|x| x.1).filter(|x| *x > 0).collect();
+        frets.iter().sum::<i32>() as f32 / frets.len() as f32
+    };
+    choose(&mut window, "Automatic", "Around fret 12");
+    record(&mut window, 2);
+    let high = middle(&window);
+    assert!(high > 9.0, "a new recording: {high}");
+    assert_tidy(&mut window);
+    choose(&mut window, "Around fret 12", "Low, around fret 2");
+    assert!(middle(&window) < 4.0 && !shows(&mut window, "Undo"));
+    assert_tidy(&mut window);
+
+    // A note put on another string goes along, and comes back with Undo.
+    let at = note(&mut window, 4);
+    window.click(at);
+    window.press(Key::ArrowDown);
+    let corrected = places(&window);
+    choose(&mut window, "Low, around fret 2", "Around fret 12");
+    assert_eq!(middle(&window), high);
+    let undo = window.centre_of("Undo");
+    window.click(undo);
+    assert_eq!(places(&window), corrected);
+    window.frame(vec![]);
+    assert!(shows(&mut window, "Low, around fret 2"), "the button goes by the tab");
+}
+
+#[test]
 fn a_new_recording_asks_before_it_drops_corrections() {
     let mut window = open();
     record(&mut window, 2);

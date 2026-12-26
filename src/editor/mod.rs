@@ -300,7 +300,7 @@ impl NiceEguiApp for SuiteEditor {
         self.guide.load();
         self.tuner.load();
         self.timing.load();
-        self.tab.load();
+        self.tab.load(&self.meters.tab);
         self.browser.load();
         Ok(())
     }
