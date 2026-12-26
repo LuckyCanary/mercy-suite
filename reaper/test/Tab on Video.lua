@@ -91,6 +91,7 @@ return {
 
   { "saves the video with the tab in it", function(t)
     local app, song, choice, part, material, video = start(t)
+    reaper.Main_OnCommand(40100, 0) -- as when another program was in front
     app.save()
     t.has(tab_on_video_test.said, "There is no video")
     local width, height = app.size_of(video)

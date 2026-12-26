@@ -267,7 +267,7 @@ local function size_of(path)
   end
 end
 
-local SETTINGS = { "RENDER_SETTINGS", "RENDER_BOUNDSFLAG", "RENDER_STARTPOS", "RENDER_ENDPOS", "RENDER_SRATE", "RENDER_CHANNELS", "RENDER_TAILFLAG", "RENDER_ADDTOPROJ", "RENDER_NORMALIZE" }
+local SETTINGS = { "RENDER_SETTINGS", "RENDER_BOUNDSFLAG", "RENDER_STARTPOS", "RENDER_ENDPOS", "RENDER_SRATE", "RENDER_CHANNELS", "RENDER_TAILFLAG", "RENDER_ADDTOPROJ", "RENDER_NORMALIZE", "RENDER_NORMALIZE_TARGET", "RENDER_BRICKWALL" }
 local TEXTS = { "RENDER_FILE", "RENDER_PATTERN", "RENDER_FORMAT", "RENDER_FORMAT2" }
 
 local function save()
@@ -289,6 +289,13 @@ local function save()
   -- The next video starts with this one's focus.
   focus.remember()
   local width, height = select(2, reaper.GetProjExtState(0, "MercyLesson", "size")):match("(%d+)x(%d+)")
+  -- A lesson has only the guitar as it was played, so it gets the loudness that video sites play at:
+  -- -14 LUFS, and no peak over -1 dB.
+  if width then
+    reaper.GetSetProjectInfo(0, "RENDER_NORMALIZE", 1 | 64, true)
+    reaper.GetSetProjectInfo(0, "RENDER_NORMALIZE_TARGET", 10 ^ (-14 / 20), true)
+    reaper.GetSetProjectInfo(0, "RENDER_BRICKWALL", 10 ^ (-1 / 20), true)
+  end
   if width then width, height, name = tonumber(width), tonumber(height), reaper.GetProjectName(0):gsub("%.[rR][pP][pP]$", "")
   else width, height = size_of(path) end
   if not width then width, height = 1920, 1080 end
@@ -297,6 +304,8 @@ local function save()
   if rate < 50 then rate = 60 end
   local file = { RENDER_FILE = folder:gsub("[\\/]$", ""), RENDER_PATTERN = target:match("([^\\/]*)%.mp4$"), RENDER_FORMAT = mp4(width, height, rate), RENDER_FORMAT2 = "" }
   for _, key in ipairs(TEXTS) do reaper.GetSetProjectInfo_String(0, key, file[key], true) end
+  -- Reaper may have let go of the files while another program was in front, and would save silence.
+  reaper.Main_OnCommand(40101, 0)
   -- With the settings just made, closing its window when it is done.
   reaper.Main_OnCommand(42230, 0)
   for key, value in pairs(before) do reaper.GetSetProjectInfo(0, key, value, true) end
