@@ -20,7 +20,8 @@ local CODE = [==[
 //@param9:dim 'Darken around it' 0.15 0 0.9 0.2 0.01
 //@param10:show 'Show the area' 0 0 1 0.5 1
 
-colorspace = 'RGBA';
+// As videos come, so that nothing has to be converted.
+colorspace = 'YV12';
 wide = project_w; high = project_h;
 input_info(0, in_w, in_h) ? (
   // The whole video, as large as it fits.
@@ -43,12 +44,12 @@ input_info(0, in_w, in_h) ? (
   gfx_mode = SMOOTH;
   gfx_blit(0, 0, ((wide - in_w * fit) * 0.5 - see_x) * scale, ((high - in_h * fit) * 0.5 - see_y) * scale, in_w * fit * scale, in_h * fit * scale);
 
-  // Smaller and larger again a few times blurs well and quickly.
-  steps = 1 + floor(blur * 5.99);
-  from = sharp; w = wide; h = high; i = 0;
+  // Smaller and larger again a few times blurs well and quickly. The first step skips the large sizes.
+  steps = 1 + floor(blur * 4.99);
+  from = sharp; w = wide * 0.5; h = high * 0.5; i = 0;
   blur > 0 ? (
     loop(steps,
-      w = max(4, floor(w * 0.5)); h = max(4, floor(h * 0.5));
+      w = max(8, floor(w * 0.25) * 2); h = max(8, floor(h * 0.25) * 2);
       small[i] = gfx_img_resize(small[i], w, h);
       gfx_dest = small[i]; gfx_a = 1; gfx_blit(from, 0, 0, 0, w, h);
       from = small[i]; i += 1);
@@ -80,17 +81,19 @@ input_info(0, in_w, in_h) ? (
         gfx_r = gfx_g = gfx_b = v; gfx_fillrect(x, y, 1, 1);
         x += 1);
       y += 1);
+    full = gfx_img_resize(full, wide, high);
+    gfx_dest = full; gfx_blit(mask, 0, 0, 0, wide, high);
   );
-  full = gfx_img_resize(full, wide, high);
-  gfx_dest = full; gfx_a = 1; gfx_blit(mask, 0, 0, 0, wide, high);
 
-  out = gfx_img_resize(out, wide, high);
-  gfx_dest = out; gfx_a = 1; gfx_blit(from, 0, 0, 0, wide, high);
+  gfx_dest = -1; gfx_a = 1; gfx_blit(from, 0, 0, 0, wide, high);
   keep = 1 - dim;
-  gfx_evalrect(0, 0, wide, high, "m=s2r*0.0039216; r=r*keep; g=g*keep; b=b*keep; r+=(sr-r)*m; g+=(sg-g)*m; b+=(sb-b)*m;", 0, sharp, "", full);
+  // Four points share their colour. Black is 16 and white 235, for the mask too.
+  gfx_evalrect(0, 0, wide, high, "
+    a1=min(max((s2y1-16)*0.00457,0),1); a2=min(max((s2y2-16)*0.00457,0),1); a3=min(max((s2y3-16)*0.00457,0),1); a4=min(max((s2y4-16)*0.00457,0),1);
+    y1=16+(y1-16)*keep; y2=16+(y2-16)*keep; y3=16+(y3-16)*keep; y4=16+(y4-16)*keep; u=128+(u-128)*keep; v=128+(v-128)*keep;
+    y1+=(sy1-y1)*a1; y2+=(sy2-y2)*a2; y3+=(sy3-y3)*a3; y4+=(sy4-y4)*a4; u+=(su-u)*a1; v+=(sv-v)*a1;", 0, sharp, "", full);
   show > 0.5 ? (gfx_mode = SMOOTH | 1; gfx_a = 0.25; gfx_blit(full, 0, 0, 0, wide, high); gfx_mode = SMOOTH;);
-  gfx_dest = -1; gfx_a = 1; gfx_mode = 0;
-  gfx_blit(out, 0, 0, 0, wide, high);
+  gfx_a = 1; gfx_mode = 0;
 );
 ]==]
 
