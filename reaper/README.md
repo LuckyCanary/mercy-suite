@@ -25,7 +25,10 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
 - The drums need MT Power Drum Kit 2 and a track template named `MT Drums` with it.
 - `Master.lua` finds its three effects by their names, "Mercy Master: ...". The limiter's gain is its
   ceiling minus its threshold, which can also be negative. It measures with Reaper's dry run render, which
-  is offline: MT Power Drum Kit stays silent in it until its window was open for about 16 seconds.
+  is offline: MT Power Drum Kit stays silent in it until its window was open for about 16 seconds. So
+  it renders the tracks with instruments first and stops if one with items is silent.
+- The dry run tells no true peak. The ceiling of -1.5 dB leaves room for it: a real mix stayed below -1 dB,
+  but plain noise went up to 0.1 dB.
 
 ## Tests
 

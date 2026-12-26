@@ -1,10 +1,14 @@
 -- Twelve seconds of a band: `hits` is the level of the drums.
 local function song(t, hits)
   local drums, bass, guitar = t.track("Drums"), t.track("Bass"), t.track("Guitar")
+  -- Not as bright as plain noise, whose true peak is far above its samples as no recording's is.
+  local dark, darker = 0, 0
   t.item(drums, t.sound("drums", 12, function(time)
+    dark = dark + 0.5 * (2 * math.random() - 1 - dark)
+    darker = darker + 0.5 * (dark - darker)
     local since = time % 0.5
     local kick = math.sin(2 * math.pi * (50 * since + 4 * (1 - math.exp(-since * 40)))) * math.exp(-since * 14)
-    local snare = (time % 1 >= 0.5) and (2 * math.random() - 1) * math.exp(-since * 22) or 0
+    local snare = (time % 1 >= 0.5) and 2 * darker * math.exp(-since * 22) or 0
     return hits * (kick + 0.6 * snare)
   end))
   t.item(bass, t.sound("bass", 12, function(time)
@@ -56,7 +60,7 @@ return {
       t.ok(result, problem)
       check(t, "target" .. i, result, target)
       t.near(result.squeezed, 1, 0.4, "the compressor")
-      t.equal(result.loudest, nil, "the target is out of reach")
+      t.ok(not result.loudest, "the target is out of reach")
       t.equal(master_effects(), "Mine, " .. OURS)
     end
     local frequency
@@ -118,6 +122,34 @@ return {
     result, problem = app.run(-14)
     t.equal(result, nil)
     t.has(problem, "solo")
+  end },
+
+  { "names an instrument that made no sound", function(t)
+    song(t, 0.3)
+    local kit = t.track("Drum Beats")
+    reaper.TrackFX_AddByName(kit, "ReaSynth", false, -1)
+    local item = reaper.CreateNewMIDIItemInProj(kit, 0, 4)
+    reaper.MIDI_InsertNote(reaper.GetActiveTake(item), false, false, 0, 960, 0, 60, 100)
+    t.keep_state()
+    local app = start(t)
+    local result, problem = app.run(-14)
+    t.ok(result, problem)
+    -- Without its notes it is as silent as a drum kit that isn't ready.
+    reaper.MIDI_DeleteNote(reaper.GetActiveTake(item), 0)
+    reaper.TrackFX_Delete(reaper.GetMasterTrack(0), 0)
+    t.keep_state()
+    local before = master_effects()
+    result, problem = app.run(-14)
+    t.equal(result, nil)
+    t.has(problem, 'No sound came from "Drum Beats"')
+    t.equal(master_effects(), before)
+    reaper.SetMediaTrackInfo_Value(kit, "B_MUTE", 1)
+    result, problem = app.run(-14)
+    t.ok(result, problem)
+    reaper.SetMediaTrackInfo_Value(kit, "B_MUTE", 0)
+    reaper.GetSet_LoopTimeRange(true, false, 5, 11, false)
+    result, problem = app.run(-14)
+    t.ok(result, problem)
   end },
 
   { "measures the time selection and tells what it did", function(t)

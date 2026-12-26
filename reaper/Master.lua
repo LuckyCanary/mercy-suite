@@ -45,20 +45,61 @@ local function measure_mix()
   return mix
 end
 
--- The name of the track with the highest peak.
-local function loudest_track()
-  local parts, selected = {}, {}
+-- What each of these tracks sounds like alone, in the same order, or nothing if that can't be told.
+local function measure_tracks(tracks)
+  local selected = {}
   for t = 0, reaper.CountTracks(0) - 1 do
     local track = reaper.GetTrack(0, t)
     selected[track] = reaper.IsTrackSelected(track)
-    local is_part = reaper.CountTrackMediaItems(track) > 0 and reaper.GetMediaTrackInfo_Value(track, "B_MUTE") == 0
-    reaper.SetTrackSelected(track, is_part)
-    if is_part then parts[#parts + 1] = track end
+    reaper.SetTrackSelected(track, false)
   end
-  local files, loudest = dry_run(42438), 1
-  for i, file in ipairs(files) do if file.peak > files[loudest].peak then loudest = i end end
+  for _, track in ipairs(tracks) do reaper.SetTrackSelected(track, true) end
+  local files = #tracks > 0 and dry_run(42438) or {}
   for track, was in pairs(selected) do reaper.SetTrackSelected(track, was) end
-  return #files == #parts and #parts > 0 and select(2, reaper.GetTrackName(parts[loudest])) or nil
+  return #files == #tracks and files or {}
+end
+
+local function plays_something(track)
+  if reaper.GetMediaTrackInfo_Value(track, "B_MUTE") == 1 or reaper.GetMediaTrackInfo_Value(track, "D_VOL") < 1e-4 then return false end
+  local from, to = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
+  for i = 0, reaper.CountTrackMediaItems(track) - 1 do
+    local item = reaper.GetTrackMediaItem(track, i)
+    local start = reaper.GetMediaItemInfo_Value(item, "D_POSITION")
+    local here = to <= from or start < to and start + reaper.GetMediaItemInfo_Value(item, "D_LENGTH") > from
+    if here and reaper.GetMediaItemInfo_Value(item, "B_MUTE") == 0 then return true end
+  end
+  return false
+end
+
+local function playing_tracks(only_instruments)
+  local tracks = {}
+  for t = 0, reaper.CountTracks(0) - 1 do
+    local track = reaper.GetTrack(0, t)
+    if plays_something(track) and (not only_instruments or reaper.TrackFX_GetInstrument(track) >= 0) then tracks[#tracks + 1] = track end
+  end
+  return tracks
+end
+
+local function name_of(track) return (select(2, reaper.GetTrackName(track))) end
+
+-- The name of the track with the highest peak.
+local function loudest_track()
+  local tracks, loudest = playing_tracks(false), 1
+  local files = measure_tracks(tracks)
+  for i, file in ipairs(files) do if file.peak > files[loudest].peak then loudest = i end end
+  return files[1] and name_of(tracks[loudest])
+end
+
+-- Some instruments, such as MT Power Drum Kit, stay silent in a render until their window has been
+-- open for a while. The mix would be measured without them.
+local function check_instruments()
+  local tracks, silent = playing_tracks(true), {}
+  for i, file in ipairs(measure_tracks(tracks)) do
+    if file.loudness < -70 then silent[#silent + 1] = '"' .. name_of(tracks[i]) .. '"' end
+  end
+  if #silent == 0 then return end
+  error("No sound came from " .. table.concat(silent, ", ") .. ", so nothing is changed. Open the instrument's window, wait 20 seconds and run Master again. "
+    .. "If the track is meant to be silent, mute it.", 0)
 end
 
 -- Effects ----------------------------------------------------------------------------------
@@ -146,6 +187,7 @@ local function limit(master, fx, before, target)
 end
 
 local function finish(target)
+  check_instruments()
   local master = reaper.GetMasterTrack(0)
   local fx = effects(master)
   set_up(master, fx)
