@@ -1,0 +1,161 @@
+//! Tells Reaper to record and to stop, through two small files that `Lesson Video.lua` reads and
+//! writes while it runs there.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+const PATIENCE: Duration = Duration::from_secs(5);
+/// The script writes twice a second. After this long it isn't running any more.
+const ALIVE: Duration = Duration::from_secs(3);
+
+/// What Reaper is doing, as of a moment ago.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Told {
+    /// The number of the last wish it has seen.
+    pub seen: u64,
+    pub is_recording: bool,
+    /// Where the recording starts in the project, in seconds.
+    pub start: f64,
+    pub project: String,
+    /// Why it couldn't do it.
+    pub trouble: String,
+}
+
+impl Told {
+    fn read(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        let mut next = || lines.next().map(str::to_owned);
+        Some(Self {
+            seen: next()?.parse().ok()?,
+            is_recording: next()? == "recording",
+            start: next()?.parse().ok()?,
+            project: next()?,
+            trouble: next().unwrap_or_default(),
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct Reaper {
+    folder: PathBuf,
+}
+
+impl Reaper {
+    pub fn new(folder: &Path) -> Self {
+        Self { folder: folder.to_owned() }
+    }
+
+    /// Lets the script end.
+    pub fn say_goodbye(&self) {
+        if let Some(told) = self.told() {
+            let _ = self.write(told.seen + 1, "close");
+        }
+    }
+
+    fn write(&self, number: u64, wish: &str) -> std::io::Result<()> {
+        let draft = self.folder.join("wish.part");
+        std::fs::write(&draft, format!("{number}\n{wish}\n"))?;
+        std::fs::rename(draft, self.folder.join("wish.txt"))
+    }
+
+    /// Nothing if the script isn't running.
+    pub fn told(&self) -> Option<Told> {
+        let file = self.folder.join("reaper.txt");
+        let written = std::fs::metadata(&file).ok()?.modified().ok()?;
+        let age = SystemTime::now().duration_since(written).unwrap_or_default();
+        (age < ALIVE).then(|| Told::read(&std::fs::read_to_string(file).ok()?)).flatten()
+    }
+
+    /// Puts a video into the project, of which `seconds` are from before Reaper's recording.
+    pub fn add_video(&self, video: &Path, seconds: f64) -> Result<(), String> {
+        self.ask(&format!("video\n{seconds:.4}\n{}", video.display())).map(|_| ())
+    }
+
+    /// Asks for `record` or `stop`, and waits until Reaper has done so.
+    pub fn ask(&self, wish: &str) -> Result<Told, String> {
+        let asked = Instant::now();
+        let before = loop {
+            match self.told() {
+                Some(told) => break told,
+                // The script's file is gone for a moment whenever it writes a new one.
+                None if asked.elapsed() < Duration::from_millis(300) => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                None => return Err("Reaper isn't listening. Click Lesson Video there.".to_owned()),
+            }
+        };
+        let number = before.seen + 1;
+        self.write(number, wish).map_err(|error| format!("Can't reach Reaper: {error}"))?;
+        let asked = Instant::now();
+        while asked.elapsed() < PATIENCE {
+            if let Some(told) = self.told().filter(|told| told.seen >= number) {
+                if !told.trouble.is_empty() {
+                    return Err(format!("Reaper: {}", told.trouble));
+                }
+                if told.is_recording == (wish == "record") {
+                    return Ok(told);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        Err("Reaper doesn't answer. Is a window open in it that waits for you?".to_owned())
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// A folder with a Reaper in it that does what it is asked, or tells why not. It goes on until
+    /// the folder is gone.
+    pub fn play_reaper(name: &str, trouble: &'static str) -> PathBuf {
+        let folder =
+            std::env::temp_dir().join(format!("mercy studio {name} {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let its_folder = folder.clone();
+        let tell = move |seen: u64, state: &str, trouble: &str| {
+            let text = format!("{seen}\n{state}\n12.5\nLesson.rpp\n{trouble}\n");
+            let draft = its_folder.join("reaper.part");
+            std::fs::write(&draft, text)
+                .and_then(|()| std::fs::rename(draft, its_folder.join("reaper.txt")))
+                .is_ok()
+        };
+        assert!(tell(4, "stopped", ""));
+        let wish = folder.join("wish.txt");
+        std::thread::spawn(move || {
+            let (mut seen, mut state, mut why) = (4, "stopped", "");
+            while tell(seen, state, why) {
+                let text = std::fs::read_to_string(&wish).unwrap_or_default();
+                let mut lines = text.lines();
+                let (number, word) = (lines.next().unwrap_or("0"), lines.next().unwrap_or(""));
+                let number: u64 = number.parse().unwrap();
+                if number > seen {
+                    seen = number;
+                    why = if word == "record" { trouble } else { "" };
+                    let records = word == "record" && trouble.is_empty();
+                    state = if records { "recording" } else { "stopped" };
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        folder
+    }
+
+    #[test]
+    fn it_records_and_stops() {
+        let folder = play_reaper("link", "");
+        let reaper = Reaper::new(&folder);
+        let told = reaper.ask("record").unwrap();
+        assert!(told.is_recording && told.start == 12.5 && told.project == "Lesson.rpp");
+        assert!(!reaper.ask("stop").unwrap().is_recording);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn it_tells_why_reaper_does_not_record() {
+        let folder = play_reaper("refusal", "No track is armed.");
+        assert_eq!(Reaper::new(&folder).ask("record").unwrap_err(), "Reaper: No track is armed.");
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(Reaper::new(&folder).ask("record").unwrap_err().contains("isn't listening"));
+    }
+}
