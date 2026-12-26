@@ -13,6 +13,8 @@ One button that records a guitar video: OBS for the picture, Reaper for the guit
 - Audio tracks in the video: 1 everything, 2 the guitar, 3 the voice.
 - Beside each video goes a `.json` with the layout and where Reaper's recording starts, in its project
   and in the video. The latter is only as exact as the messages are fast, some hundredths of a second.
-- `Lesson Video.lua` and the program talk through `wish.txt` (a number and `record`, `stop` or
-  `close`) and `reaper.txt` (the last number seen, `recording` or `stopped`, the start in seconds, the
+- After Stop the video goes into the Reaper project, on a silent track "Video", in time with the
+  recording. `Tab on Video.lua` can put the tab over it.
+- `Lesson Video.lua` and the program talk through `wish.txt` (a number and `record`, `stop`, `close` or
+  `video` with seconds and a path) and `reaper.txt` (the last number seen, `recording` or `stopped`, the start in seconds, the
   project, and what went wrong). To test the script, set `lesson_video_test = { folder = ... }`.

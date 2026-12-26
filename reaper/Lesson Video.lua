@@ -6,14 +6,14 @@
 local EXT = "MercyLessonVideo"
 local test = lesson_video_test or {}
 local folder = test.folder or (os.getenv("APPDATA") .. "\\Mercy Suite\\Studio")
-local RECORD, STOP_AND_SAVE = 1013, 40667
+local RECORD, STOP_AND_SAVE, VIDEO = 1013, 40667, "Video"
 
 local function read_wish()
   local file = io.open(folder .. "\\wish.txt", "r")
   if not file then return 0, "" end
-  local number, word = file:read("l", "l")
+  local number, word, seconds, path = file:read("l", "l", "l", "l")
   file:close()
-  return tonumber(number) or 0, word or ""
+  return tonumber(number) or 0, word or "", tonumber(seconds) or 0, path
 end
 
 local function is_recording() return reaper.GetPlayState() & 4 ~= 0 end
@@ -26,7 +26,7 @@ local function is_armed()
 end
 
 -- What was asked before now is over.
-local seen = read_wish()
+local seen = (read_wish())
 -- Kept for when this is clicked again during a recording.
 local start = tonumber(reaper.GetExtState(EXT, "start")) or 0
 local trouble, last, last_state = "", 0, nil
@@ -46,7 +46,41 @@ local function tell()
   if os.rename(draft, folder .. "\\reaper.txt") then last, last_state = now, told end
 end
 
-local function obey(word)
+-- Puts the video on a track of its own, in time with what was recorded here: `seconds` of it are
+-- from before that. It stays silent, as the project has the guitar itself.
+local function add_video(seconds, path)
+  local source = path and reaper.PCM_Source_CreateFromFile(path)
+  if not source then
+    trouble = "the video can't be opened."
+    return
+  end
+  local track
+  for i = 0, reaper.CountTracks(0) - 1 do
+    local _, name = reaper.GetTrackName(reaper.GetTrack(0, i))
+    if name == VIDEO then track = reaper.GetTrack(0, i) end
+  end
+  reaper.Undo_BeginBlock()
+  if not track then
+    reaper.InsertTrackAtIndex(reaper.CountTracks(0), false)
+    track = reaper.GetTrack(0, reaper.CountTracks(0) - 1)
+    reaper.GetSetMediaTrackInfo_String(track, "P_NAME", VIDEO, true)
+    reaper.SetMediaTrackInfo_Value(track, "D_VOL", 0)
+  end
+  local item = reaper.AddMediaItemToTrack(track)
+  local take = reaper.AddTakeToMediaItem(item)
+  reaper.SetMediaItemTake_Source(take, source)
+  reaper.GetSetMediaItemTakeInfo_String(take, "P_NAME", path:match("([^\\/]*)$"), true)
+  local place = start - seconds
+  -- Nothing can be before the project's start.
+  local cut = math.max(0, -place)
+  reaper.SetMediaItemTakeInfo_Value(take, "D_STARTOFFS", cut)
+  reaper.SetMediaItemPosition(item, place + cut, false)
+  reaper.SetMediaItemLength(item, math.max(0.1, reaper.GetMediaSourceLength(source) - cut), false)
+  reaper.Undo_EndBlock("Lesson Video: add the video", -1)
+  reaper.UpdateArrange()
+end
+
+local function obey(word, seconds, path)
   trouble = ""
   if word == "record" and not is_recording() then
     if not is_armed() then
@@ -58,6 +92,8 @@ local function obey(word)
     reaper.Main_OnCommand(RECORD, 0)
   elseif word == "stop" and is_recording() then
     reaper.Main_OnCommand(STOP_AND_SAVE, 0)
+  elseif word == "video" then
+    add_video(seconds, path)
   end
 end
 
@@ -76,14 +112,14 @@ local me = reaper.genGuid("")
 reaper.SetExtState(EXT, "running", me, false)
 local function run()
   if reaper.GetExtState(EXT, "running") ~= me then return end
-  local number, word = read_wish()
+  local number, word, seconds, path = read_wish()
   if number > seen then
     seen = number
     if word == "close" then
       os.remove(folder .. "\\reaper.txt")
       return
     end
-    obey(word)
+    obey(word, seconds, path)
   end
   tell()
   reaper.defer(run)

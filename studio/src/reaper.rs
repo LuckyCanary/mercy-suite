@@ -66,6 +66,11 @@ impl Reaper {
         (age < ALIVE).then(|| Told::read(&std::fs::read_to_string(file).ok()?)).flatten()
     }
 
+    /// Puts a video into the project, of which `seconds` are from before Reaper's recording.
+    pub fn add_video(&self, video: &Path, seconds: f64) -> Result<(), String> {
+        self.ask(&format!("video\n{seconds:.4}\n{}", video.display())).map(|_| ())
+    }
+
     /// Asks for `record` or `stop`, and waits until Reaper has done so.
     pub fn ask(&self, wish: &str) -> Result<Told, String> {
         let asked = Instant::now();
@@ -121,7 +126,8 @@ pub mod tests {
             let (mut seen, mut state, mut why) = (4, "stopped", "");
             while tell(seen, state, why) {
                 let text = std::fs::read_to_string(&wish).unwrap_or_default();
-                let (number, word) = text.trim().split_once('\n').unwrap_or(("0", ""));
+                let mut lines = text.lines();
+                let (number, word) = (lines.next().unwrap_or("0"), lines.next().unwrap_or(""));
                 let number: u64 = number.parse().unwrap();
                 if number > seen {
                     seen = number;

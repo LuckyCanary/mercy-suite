@@ -152,11 +152,16 @@ impl Desk {
         let notes = json!({
             "layout": wish.layout.name(),
             "parts": wish.on.iter().map(|part| part.name()).collect::<Vec<_>>(),
-            "reaper": sync.map(|sync| json!({
+            "reaper": sync.as_ref().map(|sync| json!({
                 "project": sync.project, "start": sync.start, "video_seconds": sync.video_seconds,
             })),
         });
         let written = std::fs::write(video.with_extension("json"), notes.to_string());
+        if let (Some(reaper), Some(sync)) = (reaper, &sync)
+            && let Err(trouble) = reaper.add_video(&video, sync.video_seconds)
+        {
+            self.set(|state| state.notices.push(trouble));
+        }
         is_back.map_err(|trouble| format!("The video is saved, but {trouble}"))?;
         written.map_err(|error| format!("The video is saved, but not its notes: {error}"))?;
         Ok(video)
