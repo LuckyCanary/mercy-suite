@@ -25,6 +25,16 @@ pub struct Technique {
     pub slide: Option<i32>,
 }
 
+impl Technique {
+    /// What stands behind the fret in a tab of letters.
+    pub fn marks(&self) -> String {
+        let bend = self.bend.map_or("", |bend| if bend.released { "br" } else { "b" });
+        let vibrato = if self.vibrato { "~" } else { "" };
+        let slide = if self.slide.is_some() { "/" } else { "" };
+        format!("{bend}{vibrato}{slide}")
+    }
+}
+
 /// Overtones up to 5 kHz tell the pitch well enough, and quickly.
 const RATE: f32 = 11_025.0;
 const SPECTRUM: usize = 2048;

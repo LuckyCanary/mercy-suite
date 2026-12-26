@@ -324,7 +324,7 @@ impl TabSheet {
         };
         for note in &page.sheet.notes {
             let (string, text) = match note.place {
-                Some((string, fret)) => (string, fret.to_string()),
+                Some((string, fret)) => (string, format!("{fret}{}", note.technique.marks())),
                 None => (page.strings.len() - 1, "?".to_owned()),
             };
             let color = match note.place {

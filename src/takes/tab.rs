@@ -449,6 +449,8 @@ pub struct SheetNote {
     pub to: i32,
     /// The string, counted from the lowest, and the fret. None if the instrument doesn't have it.
     pub place: Option<(usize, i32)>,
+    /// With a slide only if the next note is on the same string.
+    pub technique: Technique,
 }
 
 /// A tab to be drawn, with the same notes as the one for other programs.
@@ -472,10 +474,13 @@ impl Sheet {
         let bar = grid.bar();
         let first = written.first().map_or(0, |note| note.from.div_euclid(bar) * bar);
         let last = written.last().map_or(bar, |note| note.to - first);
-        let notes = written.iter().zip(frets).flat_map(|(chord, places)| {
+        let slides = find_slides(&written, &frets);
+        let notes = written.iter().zip(frets).zip(slides).flat_map(|((chord, places), slides)| {
             let (from, to) = (chord.from - first, chord.to - first);
             let places = chord.notes.iter().zip(places);
-            places.map(move |(note, place)| SheetNote { note: *note, from, to, place })
+            let slide = chord.technique.slide.filter(|_| slides);
+            let technique = Technique { slide, ..chord.technique };
+            places.map(move |(note, place)| SheetNote { note: *note, from, to, place, technique })
         });
         Self {
             beat: 4 * QUARTER / grid.unit,
