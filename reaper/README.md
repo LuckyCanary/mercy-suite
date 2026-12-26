@@ -11,6 +11,7 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
 | `Play Along.lua` | Play along to a tab, with a score for practice, and keep recordings with a tab that matches them |
 | `Tab on Video.lua` | Puts the tab of a Guitar Pro file over a guitar video, in time with the playing |
 | `Guitar Focus.lua` | Zooms a video in on the guitar and blurs what is around it |
+| `Lesson.lua` | The four scripts below in one menu, in the order in which they are used |
 | `New Lesson.lua` | A project for a short lesson from a section of a Guitar Pro file, ready to record |
 | `Lesson Video.lua` | Opens Mercy Studio, and records in Reaper along with its video |
 | `Balance Tracks.lua` | Sets Reaper's faders by role and loudness |

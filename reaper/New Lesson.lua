@@ -156,7 +156,12 @@ local function make(part, lesson, format, tempo, folder)
   return path, false, problem
 end
 
-local function folder() return kept("folder", reaper.GetProjectPath() .. "\\Lessons\\") end
+-- Where Reaper saves new projects, if that is set.
+local function folder()
+  local _, own = reaper.get_config_var_string("defsavepath")
+  if not own or own == "" then own = os.getenv("USERPROFILE") .. "\\Documents\\REAPER Media" end
+  return kept("folder", own .. "\\Lessons\\")
+end
 
 -- Opens a Guitar Pro file and calls `done` with its first guitar and the lessons in it.
 local function open(path, done)

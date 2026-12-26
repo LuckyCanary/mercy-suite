@@ -281,13 +281,12 @@ Buttons in Reaper's toolbar do what Reaper itself is better at:
 - Play Along lets you play along to your Guitar Pro files (.gp, .gpx, .gp5,
   .gp4, .gp3) and scores you. Click "Add tabs", or drop files or folders on
   its window. The song's other parts, except drums, play quietly beside you.
-- New Lesson makes a project for a short video lesson from a section of a Guitar
-  Pro file: click, guitar track, title and the tab in time.
-- Lesson Video records the video with OBS and the guitar in Reaper with one
-  button. In OBS, switch on Tools > WebSocket Server Settings once.
-- Tab on Video puts a Guitar Pro tab over any guitar video where you play it,
-  and saves the video as MP4.
-- Guitar Focus zooms the selected video in on the guitar and blurs the rest.
+- Lesson makes guitar videos, step by step. "New lesson" sets up a project from a
+  section of a Guitar Pro file: click, guitar track, title and the tab in time.
+  "Record the video" records OBS and Reaper with one button; in OBS, switch on
+  Tools > WebSocket Server Settings once. "Zoom in on the guitar" blurs what is
+  around it. "Tab over the video" also puts a tab over any other video where you
+  play it, and saves it all as MP4.
 - Master finishes the mix: a low cut, a little compression and a limiter on the master
   track, at the loudness you choose. -14 LUFS suits streaming. It measures the whole
   song, or the time selection if there is one. If loud peaks are in the way, it says which
