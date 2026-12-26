@@ -20,6 +20,8 @@ pub struct Wish {
     pub layout: Layout,
     pub on: Vec<Part>,
     pub live_mic: bool,
+    /// Take after take, until it is stopped. Only a lesson in Reaper has an end to go on from.
+    pub goes_on: bool,
 }
 
 /// What was there before, to be put back.
@@ -438,7 +440,7 @@ pub mod tests {
     }
 
     fn wish(layout: Layout) -> Wish {
-        Wish { layout, on: layout.parts().to_vec(), live_mic: false }
+        Wish { layout, on: layout.parts().to_vec(), live_mic: false, goes_on: false }
     }
 
     #[test]

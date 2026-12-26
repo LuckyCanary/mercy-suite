@@ -7,7 +7,8 @@ local EXT = "MercyLessonVideo"
 local HERE = debug.getinfo(1, "S").source:match("^@(.*[\\/])")
 local test = lesson_video_test or {}
 local folder = test.folder or (os.getenv("APPDATA") .. "\\Mercy Suite\\Studio")
-local RECORD, STOP_AND_SAVE, VIDEO_WINDOW, VIDEO = 1013, 40667, 50125, "Video"
+local RECORD, STOP_AND_SAVE, VIDEO_WINDOW, CLICK = 1013, 40667, 50125, 40364
+local VIDEO, OTHERS = "Video", "Other takes"
 
 local function read_wish()
   local file = io.open(folder .. "\\wish.txt", "r")
@@ -33,83 +34,249 @@ end
 local seen = (read_wish())
 -- Kept for when this is clicked again during a recording.
 local start = tonumber(reaper.GetExtState(EXT, "start")) or 0
-local trouble, last, last_state, stops_at, is_in_lesson = "", 0, nil, nil, false
+local trouble, last, last_state = "", 0, nil
+-- The take of a lesson that is being recorded, whether another one follows, and those since the last
+-- video, with when they began.
+local pass, goes_on, passes = nil, false, {}
+
+local function find_track(name)
+  for i = 0, reaper.CountTracks(0) - 1 do
+    local track = reaper.GetTrack(0, i)
+    local _, its_name = reaper.GetTrackName(track)
+    -- "Guide (not in the video)" is the guide.
+    if its_name == name or its_name:find(name .. " (", 1, true) == 1 then return track end
+  end
+end
+
+local function add_track(name, key)
+  reaper.InsertTrackAtIndex(reaper.CountTracks(0), false)
+  local track = reaper.GetTrack(0, reaper.CountTracks(0) - 1)
+  reaper.GetSetMediaTrackInfo_String(track, "P_NAME", name, true)
+  reaper.SetMediaTrackInfo_Value(track, key, key == "B_MUTE" and 1 or 0)
+  return track
+end
+
+-- The takes of a lesson. Their items have the number of the take and the track they belong to, so
+-- that this still works when the project is opened again. One take is shown; the guitar of the others
+-- waits on a muted track, and their videos are muted.
+local function noted(item, key, value)
+  return select(2, reaper.GetSetMediaItemInfo_String(item, "P_EXT:mercy_" .. key, value or "", value ~= nil))
+end
+
+local function take_items()
+  local found, most = {}, 0
+  for i = 0, reaper.CountMediaItems(0) - 1 do
+    local item = reaper.GetMediaItem(0, i)
+    local number = tonumber(noted(item, "take"))
+    if number then found[#found + 1], most = { item = item, number = number }, math.max(most, number) end
+  end
+  return found, most
+end
+
+local function shown_take()
+  return tonumber((select(2, reaper.GetProjExtState(0, "MercyLesson", "take")))) or 0
+end
+
+local function show_take(number)
+  for _, one in ipairs(take_items()) do
+    local home = noted(one.item, "home")
+    if home == "" then reaper.SetMediaItemInfo_Value(one.item, "B_MUTE", one.number == number and 0 or 1)
+    else
+      local track
+      for i = 0, reaper.CountTracks(0) - 1 do
+        if one.number == number and reaper.GetTrackGUID(reaper.GetTrack(0, i)) == home then track = reaper.GetTrack(0, i) end
+      end
+      track = track or find_track(OTHERS) or add_track(OTHERS, "B_MUTE")
+      if reaper.GetMediaItem_Track(one.item) ~= track then reaper.MoveMediaItemToTrack(one.item, track) end
+    end
+  end
+  reaper.SetProjExtState(0, "MercyLesson", "take", tostring(number))
+  reaper.UpdateArrange()
+end
+
+-- What is on the armed tracks without a number becomes the take with this one.
+local function number_items(number)
+  local has_any = false
+  for i = 0, reaper.CountTracks(0) - 1 do
+    local track = reaper.GetTrack(0, i)
+    if reaper.GetMediaTrackInfo_Value(track, "I_RECARM") == 1 then
+      for k = 0, reaper.CountTrackMediaItems(track) - 1 do
+        local item = reaper.GetTrackMediaItem(track, k)
+        if noted(item, "take") == "" then
+          noted(item, "take", tostring(number))
+          noted(item, "home", reaper.GetTrackGUID(track))
+          has_any = true
+        end
+      end
+    end
+  end
+  return has_any
+end
+
+-- To listen to a take, the guide and the click are off. To record, they are as they were.
+local function set_help(is_on)
+  local guide = find_track("Guide")
+  local before = reaper.GetExtState(EXT, "help")
+  if is_on and before ~= "" then
+    if guide then reaper.SetMediaTrackInfo_Value(guide, "B_MUTE", tonumber(before:sub(1, 1)) or 0) end
+    if tostring(reaper.GetToggleCommandState(CLICK)) ~= before:sub(2, 2) then reaper.Main_OnCommand(CLICK, 0) end
+    reaper.DeleteExtState(EXT, "help", false)
+  elseif not is_on and before == "" then
+    local click = reaper.GetToggleCommandState(CLICK)
+    reaper.SetExtState(EXT, "help", string.format("%d%d", guide and reaper.GetMediaTrackInfo_Value(guide, "B_MUTE") // 1 | 0 or 0, click), false)
+    if guide then reaper.SetMediaTrackInfo_Value(guide, "B_MUTE", 1) end
+    if click == 1 then reaper.Main_OnCommand(CLICK, 0) end
+  end
+end
+
+local function begin_pass(till)
+  local _, most = take_items()
+  -- From before there were numbers.
+  if number_items(most + 1) then
+    most = most + 1
+    local videos = find_track(VIDEO)
+    for i = 0, videos and reaper.CountTrackMediaItems(videos) - 1 or -1 do
+      local item = reaper.GetTrackMediaItem(videos, i)
+      if noted(item, "take") == "" and reaper.GetMediaItemInfo_Value(item, "B_MUTE") == 0 then noted(item, "take", tostring(most)) end
+    end
+  end
+  show_take(most + 1) -- puts all others aside
+  set_help(true)
+  reaper.SetEditCurPos(0, true, false)
+  pass = { number = most + 1, till = till, at = reaper.time_precise(), is_in_lesson = false, is_complete = false }
+  reaper.Main_OnCommand(RECORD, 0)
+end
+
+local function end_pass()
+  local done = pass
+  pass = nil
+  done.length = reaper.time_precise() - done.at
+  local has_any = number_items(done.number)
+  local _, _, lesson = reaper.EnumProjectMarkers(0)
+  -- One that was stopped before the lesson began isn't a take. Its file stays in the folder.
+  if not done.is_complete and done.last < (lesson or 0) + 1 then
+    for _, one in ipairs(take_items()) do
+      if one.number == done.number then reaper.DeleteTrackMediaItem(reaper.GetMediaItem_Track(one.item), one.item) end
+    end
+    has_any = false
+  end
+  if has_any then passes[#passes + 1] = done end
+  if goes_on and done.is_complete then return begin_pass(done.till) end
+  goes_on = false
+  local _, most = take_items()
+  show_take(most)
+end
+
+local function follow_pass()
+  if not pass then return end
+  if not is_recording() then
+    -- It may take a moment to start.
+    if pass.last or reaper.time_precise() - pass.at > 2 then
+      pass.last = pass.last or 0
+      end_pass()
+    end
+    return
+  end
+  local now = reaper.GetPlayPosition2()
+  -- At first, Reaper may still tell where it was before.
+  if now < pass.till then pass.is_in_lesson, pass.last = true, now end
+  if now >= pass.till and pass.is_in_lesson then
+    pass.is_complete = true
+    reaper.Main_OnCommand(STOP_AND_SAVE, 0)
+  end
+end
 
 local function tell()
-  local now, state = reaper.time_precise(), is_recording() and "recording" or "stopped"
-  local told = seen .. state .. trouble
+  local now, state = reaper.time_precise(), (pass or is_recording()) and "recording" or "stopped"
+  local _, most = take_items()
+  local takes = string.format("%d %d", math.max(most, pass and pass.number or 0), shown_take())
+  local told = seen .. state .. trouble .. takes
   if told == last_state and now - last < 0.5 then return end
   local _, project = reaper.EnumProjects(-1)
   local draft = folder .. "\\reaper.part"
   local file = io.open(draft, "w")
   if not file then return end
-  file:write(seen, "\n", state, "\n", string.format("%.4f", start), "\n", project, "\n", trouble, "\n")
+  file:write(seen, "\n", state, "\n", string.format("%.4f", start), "\n", project, "\n", trouble, "\n", takes, "\n")
   file:close()
   -- Windows doesn't rename onto a file that is there. The program looks again if it is missing.
   os.remove(folder .. "\\reaper.txt")
   if os.rename(draft, folder .. "\\reaper.txt") then last, last_state = now, told end
 end
 
--- Puts the video on a track of its own, in time with what was recorded here: `seconds` of it are
--- from before that. It stays silent, as the project has the guitar itself.
-local function add_video(seconds, path)
-  -- Reaper makes a source of any path, also of one where nothing is or that it can't read.
-  local source = path and reaper.file_exists(path) and reaper.PCM_Source_CreateFromFile(path)
-  if not source or reaper.GetMediaSourceLength(source) <= 0 then
-    if source then reaper.PCM_Source_Destroy(source) end
-    trouble = "the video can't be opened."
-    return
-  end
-  local track
-  for i = 0, reaper.CountTracks(0) - 1 do
-    local _, name = reaper.GetTrackName(reaper.GetTrack(0, i))
-    if name == VIDEO then track = reaper.GetTrack(0, i) end
-  end
-  reaper.Undo_BeginBlock()
-  if not track then
-    reaper.InsertTrackAtIndex(reaper.CountTracks(0), false)
-    track = reaper.GetTrack(0, reaper.CountTracks(0) - 1)
-    reaper.GetSetMediaTrackInfo_String(track, "P_NAME", VIDEO, true)
-    reaper.SetMediaTrackInfo_Value(track, "D_VOL", 0)
-  end
-  -- What was filmed before at the same place stays, but isn't seen.
-  for i = 0, reaper.CountTrackMediaItems(track) - 1 do
-    reaper.SetMediaItemInfo_Value(reaper.GetTrackMediaItem(track, i), "B_MUTE", 1)
-  end
+-- Puts a part of the video, or all that follows, on the track for it. It stays silent, as the project
+-- has the guitar itself.
+local function add_part(track, path, from, place, length)
+  local source = reaper.PCM_Source_CreateFromFile(path)
   local item = reaper.AddMediaItemToTrack(track)
   local take = reaper.AddTakeToMediaItem(item)
   reaper.SetMediaItemTake_Source(take, source)
   reaper.GetSetMediaItemTakeInfo_String(take, "P_NAME", path:match("([^\\/]*)$"), true)
-  local place = start - seconds
   -- Nothing can be before the project's start.
   local cut = math.max(0, -place)
-  reaper.SetMediaItemTakeInfo_Value(take, "D_STARTOFFS", cut)
+  reaper.SetMediaItemTakeInfo_Value(take, "D_STARTOFFS", from + cut)
   reaper.SetMediaItemPosition(item, place + cut, false)
-  reaper.SetMediaItemLength(item, math.max(0.1, reaper.GetMediaSourceLength(source) - cut), false)
+  reaper.SetMediaItemLength(item, math.max(0.1, math.min(length, reaper.GetMediaSourceLength(source) - from) - cut), false)
   -- New Lesson.lua wants the guitar large.
   if select(2, reaper.GetProjExtState(0, "MercyLesson", "focus")) == "1" then dofile(HERE .. "Guitar Focus Drawing.lua").add_to(item) end
+  return item
+end
+
+-- Adds the video in time with what was recorded here: `seconds` of it are from before that.
+local function add_video(seconds, path)
+  local source = path and reaper.file_exists(path) and reaper.PCM_Source_CreateFromFile(path)
+  if not source or reaper.GetMediaSourceLength(source) <= 0 then
+    trouble = "the video can't be opened."
+    return
+  end
+  reaper.Undo_BeginBlock()
+  local track = find_track(VIDEO) or add_track(VIDEO, "D_VOL")
+  if #passes == 0 then add_part(track, path, 0, start - seconds, math.huge) end
+  for _, one in ipairs(passes) do
+    local from = seconds + one.at - passes[1].at
+    noted(add_part(track, path, math.max(0, from), math.max(0, -from), one.length), "take", tostring(one.number))
+  end
+  if #passes > 0 then
+    show_take(passes[#passes].number)
+    reaper.SetEditCurPos(0, true, false)
+  end
+  passes = {}
   reaper.Undo_EndBlock("Lesson Video: add the video", -1)
-  if lesson_end() then reaper.SetEditCurPos(0, true, false) end
   reaper.UpdateArrange()
+end
+
+-- Shows a take and plays it, or stops it if it is the one that plays.
+local function look_at(number)
+  local plays = reaper.GetPlayState() & 1 == 1
+  if plays then reaper.Main_OnCommand(1016, 0) end
+  if plays and shown_take() == number then return end
+  show_take(number)
+  set_help(false)
+  local from = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
+  reaper.SetEditCurPos(from, true, false)
+  reaper.Main_OnCommand(1007, 0)
 end
 
 local function obey(word, seconds, path)
   trouble = ""
-  if word == "record" and not is_recording() then
+  if (word == "record" or word == "takes") and not is_recording() and not pass then
     if not is_armed() then
       trouble = "no track is armed for recording."
       return
     end
-    if lesson_end() then reaper.SetEditCurPos(0, true, false) end
-    start = reaper.GetCursorPosition()
-    stops_at, is_in_lesson = lesson_end(), false
+    local till = lesson_end()
+    if reaper.GetPlayState() ~= 0 then reaper.Main_OnCommand(1016, 0) end
+    passes = {}
+    start = till and 0 or reaper.GetCursorPosition()
     reaper.SetExtState(EXT, "start", tostring(start), false)
-    reaper.Main_OnCommand(RECORD, 0)
+    goes_on = till ~= nil and word == "takes"
+    if till then begin_pass(till) else reaper.Main_OnCommand(RECORD, 0) end
   elseif word == "stop" and is_recording() then
-    stops_at = nil
+    goes_on = false
     reaper.Main_OnCommand(STOP_AND_SAVE, 0)
   elseif word == "video" then
     add_video(seconds, path)
+  elseif word == "take" and not is_recording() then
+    look_at(seconds // 1 | 0)
   end
 end
 
@@ -139,15 +306,7 @@ local function run()
     end
     obey(word, seconds, path)
   end
-  if stops_at and is_recording() then
-    local is_over = reaper.GetPlayPosition2() >= stops_at
-    if is_over and is_in_lesson then
-      stops_at = nil
-      reaper.Main_OnCommand(STOP_AND_SAVE, 0)
-    end
-    -- At first, Reaper may still tell where it was before.
-    is_in_lesson = not is_over
-  end
+  follow_pass()
   tell()
   reaper.defer(run)
 end

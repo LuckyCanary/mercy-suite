@@ -45,7 +45,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("Mercy Studio")
-            .with_inner_size([460.0, 640.0])
+            .with_inner_size([460.0, 700.0])
             .with_min_inner_size([400.0, 480.0]),
         ..Default::default()
     };
@@ -81,6 +81,7 @@ struct Choice {
     on: [Vec<Part>; Layout::ALL.len()],
     live_mic: bool,
     with_reaper: bool,
+    goes_on: bool,
 }
 
 impl Default for Choice {
@@ -88,7 +89,7 @@ impl Default for Choice {
         let on = Layout::ALL.map(|layout| {
             layout.parts().iter().copied().filter(|part| *part != Part::Tab).collect()
         });
-        Self { layout: Layout::Playthrough, on, live_mic: false, with_reaper: true }
+        Self { layout: Layout::Playthrough, on, live_mic: false, with_reaper: true, goes_on: true }
     }
 }
 
@@ -119,6 +120,7 @@ impl Choice {
         }
         choice.live_mic = value["live_mic"].as_bool().unwrap_or(choice.live_mic);
         choice.with_reaper = value["with_reaper"].as_bool().unwrap_or(choice.with_reaper);
+        choice.goes_on = value["goes_on"].as_bool().unwrap_or(choice.goes_on);
         choice
     }
 
@@ -131,6 +133,7 @@ impl Choice {
                 .collect::<serde_json::Map<_, _>>(),
             "live_mic": self.live_mic,
             "with_reaper": self.with_reaper,
+            "goes_on": self.goes_on,
         })
     }
 
@@ -194,6 +197,9 @@ impl eframe::App for App {
             }
             ui.add_space(8.0);
             self.button(ui, &state.phase);
+            if state.phase == Phase::Idle {
+                self.takes(ui);
+            }
             self.outcome(ui, &state);
         });
     }
@@ -228,6 +234,10 @@ impl App {
             .on_hover_text("From the microphone that Windows uses, on a track of its own.");
         ui.checkbox(&mut self.choice.with_reaper, "Record in Reaper too")
             .on_hover_text("On the tracks that are armed there.");
+        ui.add_enabled_ui(self.choice.with_reaper, |ui| {
+            ui.checkbox(&mut self.choice.goes_on, "Take after take, until I press Stop")
+                .on_hover_text("A lesson starts again when it is over. Then pick the best take.");
+        });
         if self.choice.with_reaper && self.reaper.told().is_none() {
             ui.colored_label(AMBER, "Reaper isn't listening. Click Lesson Video there.");
         }
@@ -239,7 +249,9 @@ impl App {
             Phase::Busy(what) => ((*what).to_owned(), Color32::DARK_GRAY, false),
             Phase::Recording(since) => {
                 let seconds = since.elapsed().as_secs();
-                (format!("Stop   {}:{:02}", seconds / 60, seconds % 60), RED, true)
+                let take = self.reaper.told().map_or(0, |told| told.takes);
+                let take = if take > 0 { format!("   Take {take}") } else { String::new() };
+                (format!("Stop   {}:{:02}{take}", seconds / 60, seconds % 60), RED, true)
             }
         };
         let text = RichText::new(label).size(22.0).color(Color32::WHITE);
@@ -249,12 +261,32 @@ impl App {
             if *phase == Phase::Idle {
                 let mut choice = self.choice.clone();
                 let on = std::mem::take(choice.on());
-                let wish = Wish { layout: choice.layout, on, live_mic: choice.live_mic };
+                let wish = Wish {
+                    layout: choice.layout,
+                    on,
+                    live_mic: choice.live_mic,
+                    goes_on: choice.goes_on,
+                };
                 self.session.record(wish, choice.with_reaper);
             } else {
                 self.session.stop();
             }
         }
+    }
+
+    fn takes(&self, ui: &mut Ui) {
+        let Some(told) = self.reaper.told().filter(|told| told.takes > 0) else { return };
+        ui.horizontal_wrapped(|ui| {
+            for take in 1..=told.takes {
+                let button = ui.selectable_label(take == told.shown, format!("Take {take}"));
+                if button
+                    .on_hover_text("Plays it in Reaper, or stops it. Leave the best one on.")
+                    .clicked()
+                {
+                    self.reaper.look_at(take);
+                }
+            }
+        });
     }
 
     fn outcome(&self, ui: &mut Ui, state: &State) {

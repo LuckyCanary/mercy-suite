@@ -10,9 +10,9 @@ end
 local function answer()
   local file = io.open(folder .. "\\reaper.txt", "r")
   if not file then return {} end
-  local seen, state, from, project, trouble = file:read("l", "l", "l", "l", "l")
+  local seen, state, from, project, trouble, takes = file:read("l", "l", "l", "l", "l", "l")
   file:close()
-  return { seen = tonumber(seen), state = state, from = tonumber(from), project = project, trouble = trouble }
+  return { seen = tonumber(seen), state = state, from = tonumber(from), project = project, trouble = trouble, takes = takes }
 end
 
 local function wish(t, word, seconds, path)
@@ -90,29 +90,69 @@ return {
     t.ok(not reaper.file_exists(folder .. "\\reaper.txt"), "it still answers")
   end },
 
-  { "records a lesson from the start until it is over, again and again", function(t)
+  { "records take after take of a lesson, and shows the one that is picked", function(t)
     local video = dofile(t.scripts .. "test/Lesson Material.lua")(t).video()
-    local guitar = t.track("Guitar")
+    local guitar, guide = t.track("Guitar"), t.track("Guide (not in the video)")
     reaper.SetMediaTrackInfo_Value(guitar, "I_RECMODE", 1)
     reaper.SetMediaTrackInfo_Value(guitar, "I_RECARM", 1)
     reaper.SetProjExtState(0, "MercyLesson", "till", "1.5")
+    local function track_of(name)
+      for i = 0, reaper.CountTracks(0) - 1 do if t.name(reaper.GetTrack(0, i)) == name then return reaper.GetTrack(0, i) end end
+    end
+    -- Which videos are seen, such as "010" for the second of three, and where each begins.
+    local function videos()
+      local seen, starts, track = "", {}, track_of("Video")
+      for i = 0, reaper.CountTrackMediaItems(track) - 1 do
+        local item = reaper.GetTrackMediaItem(track, i)
+        local number = tonumber(select(2, reaper.GetSetMediaItemInfo_String(item, "P_EXT:mercy_take", "", false)))
+        starts[number] = reaper.GetMediaItemTakeInfo_Value(reaper.GetActiveTake(item), "D_STARTOFFS")
+        starts[-number] = reaper.GetMediaItemInfo_Value(item, "B_MUTE")
+      end
+      for i = 1, #starts do seen = seen .. (starts[-i] == 0 and "1" or "0") end
+      return seen, starts
+    end
     start(t, "studio lesson")
     t.wait_for(function() return answer().state == "stopped" end, 3, "the first answer")
+    -- Beyond the end, where the last take was left.
     reaper.SetEditCurPos(3, false, false)
-    for take = 1, 2 do
-      wish(t, "record")
-      t.near(answer().from, 0, 0.001, "where the lesson starts")
-      t.wait_for(function() return answer().state == "recording" end, 3, "the recording")
-      t.wait_for(function() return answer().state == "stopped" end, 6, "the end of the lesson")
-      t.near(reaper.GetMediaItemInfo_Value(reaper.GetTrackMediaItem(guitar, 0), "D_LENGTH"), 1.5, 0.5, "the lesson's length")
-      wish(t, "video", 0, video)
-      t.equal(reaper.GetCursorPosition(), 0, "the cursor")
-      local track = reaper.GetTrack(0, 1)
-      t.equal(reaper.CountTrackMediaItems(track), take, "videos")
-      local seen = 0
-      for i = 0, take - 1 do seen = seen + 1 - reaper.GetMediaItemInfo_Value(reaper.GetTrackMediaItem(track, i), "B_MUTE") end
-      t.equal(seen, 1, "videos that are seen")
-    end
+
+    wish(t, "takes")
+    t.near(answer().from, 0, 0.001, "where the lesson starts")
+    t.wait_for(function() return answer().takes == "3 3" end, 15, "the third take")
+    t.equal(answer().state, "recording", "between and in the takes")
+    -- The third has hardly begun, so it doesn't count.
+    wish(t, "stop")
+    t.wait_for(function() return answer().state == "stopped" end, 3, "the end")
+    t.equal(answer().takes, "2 2", "takes")
+    t.equal(reaper.CountTrackMediaItems(guitar), 1, "recordings on the guitar's track")
+    t.near(reaper.GetMediaItemInfo_Value(reaper.GetTrackMediaItem(guitar, 0), "D_LENGTH"), 1.5, 0.5, "a take's length")
+    t.equal(reaper.CountTrackMediaItems(track_of("Other takes")), 1, "recordings that wait")
+    t.equal(t.value(track_of("Other takes"), "B_MUTE"), 1, "they are muted")
+    wish(t, "video", 0.25, video)
+    t.equal(answer().trouble, "")
+    local seen, starts = videos()
+    t.equal(seen, "01", "the videos that are seen")
+    t.near(starts[1], 0.25, 0.001, "the first take in the video")
+    t.near(starts[2], 0.25 + 1.6, 0.5, "the second take in the video")
+
+    -- To pick the first one: its guitar and its video, without the guide.
+    local second = reaper.GetTrackMediaItem(guitar, 0)
+    wish(t, "take", 1)
+    t.wait_for(function() return reaper.GetPlayState() == 1 end, 2, "it to play")
+    t.equal((videos()), "10", "the videos that are seen")
+    t.ok(reaper.GetTrackMediaItem(guitar, 0) ~= second, "the guitar is still that of the second")
+    t.equal(t.value(guide, "B_MUTE"), 1, "the guide is muted")
+    wish(t, "take", 1)
+    t.wait_for(function() return reaper.GetPlayState() == 0 end, 2, "it to stop")
+
+    -- One more, and the guide is back for it.
+    wish(t, "record")
+    t.equal(t.value(guide, "B_MUTE"), 0, "the guide is muted while recording")
+    t.wait_for(function() return answer().state == "stopped" end, 6, "the end by itself")
+    t.equal(answer().takes, "3 3", "takes")
+    wish(t, "video", 0, video)
+    t.equal((videos()), "001", "the videos that are seen")
+    t.equal(reaper.CountTrackMediaItems(track_of("Other takes")), 2, "recordings that wait")
     wish(t, "close")
   end },
 

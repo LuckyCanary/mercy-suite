@@ -147,7 +147,7 @@ impl Desk {
                 .ok()
                 .and_then(|text| Before::from_json(&serde_json::from_slice(&text).ok()?)),
         };
-        let filmed = self.film_prepared(obs, reaper, orders);
+        let filmed = self.film_prepared(obs, reaper, wish.goes_on, orders);
         // Whatever happened, the player's own scenes come back.
         let is_back = before.map_or(Ok(()), |before| put_back(obs, &before));
         if is_back.is_ok() {
@@ -177,6 +177,7 @@ impl Desk {
         &self,
         obs: &mut Obs,
         reaper: Option<&Reaper>,
+        goes_on: bool,
         orders: &Receiver<Order>,
     ) -> Result<(PathBuf, Option<Sync>), String> {
         let told = |trouble: Trouble| trouble.to_string();
@@ -190,7 +191,7 @@ impl Desk {
         }
         let mut sync = None;
         if let Some(reaper) = reaper {
-            match reaper.ask("record") {
+            match reaper.ask(if goes_on { "takes" } else { "record" }) {
                 Ok(told) => {
                     let video_seconds = recorded(obs).ok().flatten().unwrap_or(0.0);
                     sync = Some(Sync { project: told.project, start: told.start, video_seconds });
@@ -328,7 +329,7 @@ mod tests {
         let (sender, received) = channel();
         orders.into_iter().for_each(|order| sender.send(order).unwrap());
         let layout = Layout::Playthrough;
-        let wish = Wish { layout, on: layout.parts().to_vec(), live_mic: false };
+        let wish = Wish { layout, on: layout.parts().to_vec(), live_mic: false, goes_on: true };
         let video = folder.join("video.mkv").to_string_lossy().into_owned();
         let mut model = own_scenes();
         model.video = video;

@@ -19,20 +19,35 @@ pub struct Told {
     pub project: String,
     /// Why it couldn't do it.
     pub trouble: String,
+    /// How many takes of a lesson there are, with the one that is being recorded.
+    pub takes: usize,
+    /// The one that is seen and heard, from 1.
+    pub shown: usize,
 }
 
 impl Told {
     fn read(text: &str) -> Option<Self> {
         let mut lines = text.lines();
         let mut next = || lines.next().map(str::to_owned);
-        Some(Self {
+        let mut told = Self {
             seen: next()?.parse().ok()?,
             is_recording: next()? == "recording",
             start: next()?.parse().ok()?,
             project: next()?,
             trouble: next().unwrap_or_default(),
-        })
+            ..Self::default()
+        };
+        let takes = next().unwrap_or_default();
+        let mut takes = takes.split(' ').map(|number| number.parse().unwrap_or_default());
+        told.takes = takes.next().unwrap_or_default();
+        told.shown = takes.next().unwrap_or_default();
+        Some(told)
     }
+}
+
+/// `takes` goes on with the next take of a lesson until it is stopped.
+fn records(wish: &str) -> bool {
+    ["record", "takes"].contains(&wish)
 }
 
 #[derive(Clone)]
@@ -71,7 +86,14 @@ impl Reaper {
         self.ask(&format!("video\n{seconds:.4}\n{}", video.display())).map(|_| ())
     }
 
-    /// Asks for `record` or `stop`, and waits until Reaper has done so.
+    /// Shows and plays a take, or stops it. The script is quick enough not to wait for.
+    pub fn look_at(&self, take: usize) {
+        if let Some(told) = self.told() {
+            let _ = self.write(told.seen + 1, &format!("take\n{take}"));
+        }
+    }
+
+    /// Asks for `record`, `takes` or `stop`, and waits until Reaper has done so.
     pub fn ask(&self, wish: &str) -> Result<Told, String> {
         let asked = Instant::now();
         let before = loop {
@@ -92,7 +114,7 @@ impl Reaper {
                 if !told.trouble.is_empty() {
                     return Err(format!("Reaper: {}", told.trouble));
                 }
-                if told.is_recording == (wish == "record") {
+                if told.is_recording == records(wish) {
                     return Ok(told);
                 }
             }
@@ -131,8 +153,8 @@ pub mod tests {
                 let number: u64 = number.parse().unwrap();
                 if number > seen {
                     seen = number;
-                    why = if word == "record" { trouble } else { "" };
-                    let records = word == "record" && trouble.is_empty();
+                    why = if records(word) { trouble } else { "" };
+                    let records = records(word) && trouble.is_empty();
                     state = if records { "recording" } else { "stopped" };
                 }
                 std::thread::sleep(Duration::from_millis(20));
@@ -142,10 +164,17 @@ pub mod tests {
     }
 
     #[test]
+    fn takes_are_told_but_not_by_an_older_script() {
+        let told = Told::read("7\nrecording\n0.0\nC.rpp\n\n3 2\n").unwrap();
+        assert_eq!((told.takes, told.shown), (3, 2));
+        assert_eq!(Told::read("7\nstopped\n0.0\nC.rpp\n").unwrap().takes, 0);
+    }
+
+    #[test]
     fn it_records_and_stops() {
         let folder = play_reaper("link", "");
         let reaper = Reaper::new(&folder);
-        let told = reaper.ask("record").unwrap();
+        let told = reaper.ask("takes").unwrap();
         assert!(told.is_recording && told.start == 12.5 && told.project == "Lesson.rpp");
         assert!(!reaper.ask("stop").unwrap().is_recording);
         std::fs::remove_dir_all(folder).unwrap();
@@ -154,8 +183,8 @@ pub mod tests {
     #[test]
     fn it_tells_why_reaper_does_not_record() {
         let folder = play_reaper("refusal", "No track is armed.");
-        assert_eq!(Reaper::new(&folder).ask("record").unwrap_err(), "Reaper: No track is armed.");
+        assert_eq!(Reaper::new(&folder).ask("takes").unwrap_err(), "Reaper: No track is armed.");
         std::fs::remove_dir_all(&folder).unwrap();
-        assert!(Reaper::new(&folder).ask("record").unwrap_err().contains("isn't listening"));
+        assert!(Reaper::new(&folder).ask("takes").unwrap_err().contains("isn't listening"));
     }
 }
