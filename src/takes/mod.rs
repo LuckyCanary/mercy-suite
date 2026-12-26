@@ -3,7 +3,10 @@
 
 mod control;
 pub mod ear;
+#[cfg_attr(not(test), expect(dead_code, reason = "waits for its weights"))]
+mod guitar;
 pub mod jam;
+mod matrix;
 mod plugin;
 mod service;
 mod shift;
