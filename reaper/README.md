@@ -10,6 +10,7 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
 | `Make Tab.lua` | Tab or MIDI from the selected recordings |
 | `Play Along.lua` | Play along to a tab, with a score for practice, and keep recordings with a tab that matches them |
 | `Tab on Video.lua` | Puts the tab of a Guitar Pro file over a guitar video, in time with the playing |
+| `Guitar Focus.lua` | Zooms a video in on the guitar and blurs what is around it |
 | `Balance Tracks.lua` | Sets Reaper's faders by role and loudness |
 
 - In `reaper-kb.ini` they have the flag 516, so that running one again starts a new instance
@@ -78,3 +79,10 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
   `Plugins` folder is found first by its FFmpeg format and can't write H.264.
 - For tests, set `tab_on_video_test = { folder = ... }` and `tab_test_plugin` before running it;
   `tab_on_video_test.api` then has its functions, and messages go to `tab_on_video_test.said`.
+
+## Guitar Focus
+
+Select the video's item and run it. "Show the area" makes the sharp area bright while the knobs
+"Middle", "Lean", "Length" and "Thickness" are set. "Zoom in on it" goes up to where the area fills the
+picture. All of them can be automated, for a guitar that moves. Tabs from `Tab on Video.lua` are drawn
+over it and stay sharp.
