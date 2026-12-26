@@ -218,24 +218,6 @@ const MORE: &[(&str, &str, &str)] = &[
         "Shift Up by half a hertz to two, with this at 70% and Mix at 50%, is the endlessly rising flanger.",
     ),
     (
-        "Layer ranges",
-        "1 lowest",
-        "Give this the same value as the highest of another layer, and the two together sound like the original.",
-    ),
-    (
-        "Layer ranges",
-        "1 highest",
-        "For a bass, keep layer 1 clean below 200 Hz and drive layer 2 above it. The lows stay firm however hard the highs are driven.",
-    ),
-    ("Layer ranges", "2 lowest", "The counterpart of the first layer's highest."),
-    ("Layer ranges", "2 highest", "Set it when a third layer takes over the highs."),
-    (
-        "Layer ranges",
-        "3 lowest",
-        "Only the highs into a long reverb make a shimmer that never gets muddy.",
-    ),
-    ("Layer ranges", "3 highest", "Usually left open, so nothing is missing at the top."),
-    (
         "Compressor",
         "HPF freq",
         "Around 100 Hz keeps palm mutes from ducking the chords. Higher, it reacts to pick attack more than to body.",
@@ -362,6 +344,11 @@ const MORE: &[(&str, &str, &str)] = &[
         "Drive",
         "Type",
         "Overdrive and Screamer keep your picking, Distortion and Hard clip flatten it, the fuzzes bury it, Octave and Folder change the note itself. Warm, Tape and Tube keep all the lows and only thicken the sound.",
+    ),
+    (
+        "Trim",
+        "Sound level",
+        "If one sound is louder than the next, turn it down here and save it. Input changes how it reacts, this only how loud it is.",
     ),
     (
         "Trim",
@@ -517,7 +504,11 @@ const MORE: &[(&str, &str, &str)] = &[
     ),
     ("", "Shortest", "Raise it when an effect chatters on and off."),
     ("", "Fade", "0 cuts back at once. Longer lets knobs glide home."),
-    ("", "Layer", "A whole layer can come in with a hard pick, or step back while you play fast."),
+    (
+        "",
+        "Sound",
+        "The whole sound can come in with a hard pick, or step back while you play fast.",
+    ),
     ("", "Ratio", "At 1:1 nothing happens. The higher, the less of your dynamics is left."),
     (
         "",
@@ -768,7 +759,7 @@ pub fn more(title: &str, label: &str) -> &'static str {
 }
 
 pub const TRIM: Help = Help {
-    about: "The level going into and coming out of the whole plugin. All layers share it.",
+    about: "The level going into and coming out of the whole plugin.",
     controls: &[
         (
             "Follow my tempo",
@@ -782,22 +773,11 @@ pub const TRIM: Help = Help {
             "Input",
             "Turns the guitar up or down before every effect. It changes how hard drives and dynamics react.",
         ),
+        ("Sound level", "How loud this sound is. The built-in ones are set to be equally loud."),
         (
             "Output",
             "The level after everything else. Above 0 dB the sound can pass the limiter's ceiling.",
         ),
-    ],
-};
-
-pub const RANGES: Help = Help {
-    about: "Splits the guitar or bass between layers by frequency. Where two layers meet nothing is lost.",
-    controls: &[
-        ("1 lowest", "Layer 1 hears only what is above this. All the way down it hears all lows."),
-        ("1 highest", "Layer 1 hears only what is below this. All the way up it hears all highs."),
-        ("2 lowest", "Layer 2 hears only what is above this. All the way down it hears all lows."),
-        ("2 highest", "Layer 2 hears only what is below this. All the way up it hears all highs."),
-        ("3 lowest", "Layer 3 hears only what is above this. All the way down it hears all lows."),
-        ("3 highest", "Layer 3 hears only what is below this. All the way up it hears all highs."),
     ],
 };
 
@@ -821,7 +801,7 @@ pub const LOOP_WAITS: &str =
 pub const LOOP_LEVEL: &str = "How loud the loop is beside what you play now.";
 
 pub const LIMITER: Help = Help {
-    about: "Keeps peaks under a ceiling, last in the chain and shared by all layers.",
+    about: "Keeps peaks under a ceiling, last in the chain.",
     controls: &[
         ("True peak", "Also catches peaks between samples, which can clip once converted."),
         ("Gain", "Pushes the sound into the limiter. More gain is louder and denser."),
@@ -903,18 +883,16 @@ pub const TRIGGER: Help = Help {
         ("Length", "How long it stays on, in the song's tempo."),
         ("Starts", "At once, or in time with the song while it plays."),
         ("Shortest", "How long it stays on or off at least, against nervous switching."),
-        ("Fade", "How long it takes to let go of knobs and layers. Effects switch off on the way."),
         (
-            "Layer",
-            "Plays: this layer is only heard while the trigger is on. Rests: only while it is off.",
+            "Fade",
+            "How long it takes to let go of knobs and the sound. Effects switch off on the way.",
+        ),
+        (
+            "Sound",
+            "Plays: you are only heard while the trigger is on. Rests: only while it is off.",
         ),
     ],
 };
-
-pub const LEVEL: &str = "How loud the layer is beside the others.";
-pub const PAN: &str = "Where the layer sits between left and right.";
-pub const MUTE: &str = "Mute: silences the layer without switching it off.";
-pub const SOLO: &str = "Solo: only layers with this on are heard.";
 
 pub fn of(stage: Stage) -> &'static Help {
     match stage {

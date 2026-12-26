@@ -9,9 +9,8 @@ use egui::{pos2, vec2};
 
 use super::browser::line;
 use super::controls::text_button;
-use super::guide::{Guide, Wish};
+use super::guide::Guide;
 use super::help::{self, Help};
-use super::lessons::LESSONS;
 use super::{GAP, Group, PAGE_HEIGHT, ROW_WIDTH, theme};
 use crate::params::{EightfoldParams, Link, stage_name};
 
@@ -23,7 +22,6 @@ const LINE_HEIGHT: f32 = 24.0;
 pub enum Topic {
     #[default]
     Start,
-    Tutorials,
     Chain,
     Sounds,
     Movement,
@@ -33,7 +31,7 @@ pub enum Topic {
 
 impl Topic {
     fn all() -> impl Iterator<Item = Self> {
-        [Self::Start, Self::Tutorials, Self::Chain, Self::Sounds, Self::Movement]
+        [Self::Start, Self::Chain, Self::Sounds, Self::Movement]
             .into_iter()
             .chain(Group::ALL.map(Self::Effects))
             .chain([Self::Problems])
@@ -42,7 +40,6 @@ impl Topic {
     fn name(self) -> String {
         match self {
             Self::Start => "Getting started".to_owned(),
-            Self::Tutorials => "Tutorials".to_owned(),
             Self::Chain => "Chain and paths".to_owned(),
             Self::Sounds => "Sounds and files".to_owned(),
             Self::Movement => "Motion and triggers".to_owned(),
@@ -80,8 +77,7 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
         "How the window is laid out",
         "Chain has your effects in the order the sound runs through them, with the list of all \
          effects on the left and the knobs of the selected one below. Levels sets how loud you go \
-         in and out. Motion and Triggers move and switch things while you play. The three layers \
-         above the page are whole chains side by side.",
+         in and out. Motion and Triggers move and switch things while you play.",
     ),
     (
         Topic::Start,
@@ -109,7 +105,7 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
         "Building a chain",
         "Click an effect on the left to add it behind the selected one, or drag it to its place. \
          Drag tiles to reorder, click a tile's light to switch it, and its x to remove it. Every \
-         effect can be added as often as you like, up to 32 extra ones in a layer and 64 in all.",
+         effect can be added as often as you like, up to 32 extra ones.",
     ),
     (
         Topic::Chain,
@@ -135,16 +131,9 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
          blends the effect and its subchain with the sound before them.",
     ),
     (
-        Topic::Chain,
-        "Layers",
-        "Three whole chains play the same input side by side, each with its own level and pan. Click \
-         a layer to see its chain, and its light to hear it. M silences it, S leaves only those \
-         with S on.",
-    ),
-    (
         Topic::Sounds,
         "Presets",
-        "Click the name at the top to open all sounds. A click loads one into the layer shown, and \
+        "Click the name at the top to open all sounds. A click loads one, and \
          + adds its effects to those already there. The arrows step through what is listed. A * \
          means you have changed something since. Each effect has presets of its own at its title.",
     ),
@@ -190,13 +179,12 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
         "Switching by playing",
         "A trigger waits for something in your playing, such as a hard pick, a high note or \
          silence. Set it up on the Triggers page, then right-click an effect's name and pick it. \
-         Layers can come and go with a trigger too.",
+         The whole sound can come and go with a trigger too.",
     ),
     (
         Topic::Problems,
         "I hear nothing",
-        "Check that a layer's light is on, that M is off, and that no other layer has S on. A \
-         Vocoder is silent without a voice on the sidechain, and a Synth Voice at 100% Mix is \
+        "A Vocoder is silent without a voice on the sidechain, and a Synth Voice at 100% Mix is \
          silent during chords. A closed gate also shuts out quiet playing.",
     ),
     (
@@ -248,7 +236,6 @@ pub fn articles() -> &'static [Article] {
         };
         let cards = [
             card(Topic::Start, "Trim", &help::TRIM),
-            card(Topic::Start, "Layer ranges", &help::RANGES),
             card(Topic::Start, "Limiter", &help::LIMITER),
             card(Topic::Start, "Auto level", &help::AUTO_LEVEL),
             card(Topic::Movement, "LFO", &help::LFO),
@@ -284,10 +271,9 @@ pub fn title_of(help: &'static Help) -> Option<&'static str> {
     articles().iter().find(is_it).map(|article| article.title.as_str())
 }
 
-/// Draws the page and says what was asked for.
-pub fn draw(ui: &mut Ui, guide: &mut Guide, top_left: Pos2) -> Option<Wish> {
+/// Draws the page and says whether clicks are to be explained.
+pub fn draw(ui: &mut Ui, guide: &mut Guide, top_left: Pos2) -> bool {
     let area = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
-    let mut wish = None;
     let side = |top: f32, height: f32| {
         Rect::from_min_size(area.min + vec2(0.0, top), vec2(SIDE_WIDTH, height))
     };
@@ -311,21 +297,15 @@ pub fn draw(ui: &mut Ui, guide: &mut Guide, top_left: Pos2) -> Option<Wish> {
             guide.search.clear();
         }
     }
-    let buttons = [("Take the tour", Wish::Lesson(0)), ("Explain a control", Wish::Explain)];
     top += GAP;
-    for (text, asked) in buttons {
-        let rect = side(top, 22.0);
-        top += 28.0;
-        if text_button(ui, rect, Id::unique(("help button", text)), text).clicked() {
-            wish = Some(asked);
-        }
-    }
+    let rect = side(top, 22.0);
+    top += 28.0;
+    let explain = text_button(ui, rect, Id::unique("explain controls"), "Explain a control");
     let switches = side(top, 50.0);
     ui.scope_builder(UiBuilder::new().max_rect(switches), |ui| {
         let small = |text: &str| RichText::new(text).font(theme::small());
         let tips = ui.checkbox(&mut guide.settings.tooltips, small("Tooltips"));
-        let marks = ui.checkbox(&mut guide.settings.highlights, small("Moving highlights"));
-        if tips.changed() || marks.changed() {
+        if tips.changed() {
             guide.save();
         }
     });
@@ -342,31 +322,7 @@ pub fn draw(ui: &mut Ui, guide: &mut Guide, top_left: Pos2) -> Option<Wish> {
                 format!("Results for \"{words}\"")
             };
             ui.label(RichText::new(heading).font(theme::title()).color(theme::TEXT));
-            let lessons = LESSONS.iter().enumerate().filter(|(_, lesson)| {
-                let text = format!("tutorial {} {}", lesson.name, lesson.about).to_lowercase();
-                match words {
-                    "" => guide.topic == Topic::Tutorials,
-                    _ => words.to_lowercase().split_whitespace().all(|word| text.contains(word)),
-                }
-            });
             let mut found = false;
-            for (index, lesson) in lessons {
-                found = true;
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    let done = guide.settings.done.iter().any(|name| name == lesson.name);
-                    if ui.button(if done { "Repeat" } else { "Start" }).clicked() {
-                        wish = Some(Wish::Lesson(index));
-                    }
-                    let name = if done {
-                        format!("{} (done)", lesson.name)
-                    } else {
-                        lesson.name.to_owned()
-                    };
-                    ui.label(RichText::new(name).font(theme::heading()).color(theme::TEXT));
-                });
-                paragraph(ui, lesson.about);
-            }
             for article in articles() {
                 let is_shown = if words.is_empty() {
                     article.topic == guide.topic
@@ -383,7 +339,7 @@ pub fn draw(ui: &mut Ui, guide: &mut Guide, top_left: Pos2) -> Option<Wish> {
             }
         });
     });
-    wish
+    explain.clicked()
 }
 
 fn draw_article(ui: &mut Ui, article: &Article, is_open: bool) {

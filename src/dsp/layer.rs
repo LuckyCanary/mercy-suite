@@ -33,7 +33,7 @@ use super::triggers::{Sight, TRIGGERS};
 use super::vocoder::VocoderSettings;
 use super::wah::WahSettings;
 use super::width::WidthSettings;
-use super::{BLOCK, Frame, Order, Range, Stage, db_to_gain};
+use super::{BLOCK, Frame, Order, Stage, db_to_gain};
 
 /// How a layer sits in the mix, and the switch and settings of the first of each effect. Its
 /// copies have their own [`Knobs`](super::copies::Knobs).
@@ -41,12 +41,6 @@ use super::{BLOCK, Frame, Order, Range, Stage, db_to_gain};
 pub struct LayerSettings {
     pub on: bool,
     pub level_db: f32,
-    /// From -1 (left) to 1 (right).
-    pub pan: f32,
-    pub mute: bool,
-    pub solo: bool,
-    /// What it hears of the input.
-    pub range: Range,
     pub order: Order,
     pub sources: SourceSettings,
     /// How much of it its triggers let through, from 0 to 1.
@@ -135,10 +129,8 @@ pub struct Layer {
     fader: Fader,
     /// How much of the layer is heard. Follows `fader`, but stays up while its echoes ring out.
     heard: Fader,
-    gains: [Smooth; 2],
+    gain: Smooth,
     wait: Tap,
-    /// The loudest sample of the last run of frames, as it went into the mix.
-    pub peak: f32,
 }
 
 impl Layer {
@@ -163,9 +155,8 @@ impl Layer {
             latency: 0,
             fader: Fader::new(sample_rate),
             heard: Fader::new(sample_rate),
-            gains: std::array::from_fn(|_| Smooth::new(sample_rate, 20.0)),
+            gain: Smooth::new(sample_rate, 20.0),
             wait: Tap::new(sample_rate),
-            peak: 0.0,
         }
     }
 
@@ -399,7 +390,6 @@ impl Layer {
     pub fn process(
         &mut self,
         settings: &LayerSettings,
-        audible: bool,
         latency: usize,
         heard: &Heard,
         waiting: &mut [DelayLine; 2],
@@ -427,26 +417,17 @@ impl Layer {
             self.run_effects(settings, heard, frames);
         }
 
-        let level = if audible { db_to_gain(settings.level_db) } else { 0.0 };
-        let level = level * settings.presence;
-        // The middle leaves both sides as they are.
-        let sides = [(1.0 - settings.pan).min(1.0), (1.0 + settings.pan).min(1.0)];
-        for (gain, side) in self.gains.iter_mut().zip(sides) {
-            gain.set(level * side);
-        }
+        self.gain.set(db_to_gain(settings.level_db) * settings.presence);
         // A layer that is fading out no longer counts towards the latency.
         let wait = latency.saturating_sub(self.latency);
-        self.peak = 0.0;
         for (frame, mix) in frames.iter().zip(mix) {
             let amount = self.heard.next();
+            let gain = self.gain.next();
             self.wait.advance(wait);
-            let channels = waiting.iter_mut().zip(&mut self.gains);
-            for ((sample, mix), (line, gain)) in frame.iter().zip(mix).zip(channels) {
+            for ((sample, mix), line) in frame.iter().zip(mix).zip(waiting.iter_mut()) {
                 // Fading only what comes out would let the sound start with a click after the wait.
                 line.push(sample * amount);
-                let sound = self.wait.read(line) * amount * gain.next();
-                self.peak = self.peak.max(sound.abs());
-                *mix += sound;
+                *mix += self.wait.read(line) * amount * gain;
             }
         }
     }
@@ -759,7 +740,6 @@ impl Layer {
         self.heard.switch_off();
         self.sources.reset();
         self.forget(waiting);
-        self.peak = 0.0;
     }
 
     pub fn reset(&mut self, waiting: &mut [DelayLine; 2]) {
@@ -781,9 +761,7 @@ impl Layer {
     }
 
     fn forget(&mut self, waiting: &mut [DelayLine; 2]) {
-        for gain in &mut self.gains {
-            gain.reset();
-        }
+        self.gain.reset();
         for line in waiting {
             line.clear();
         }

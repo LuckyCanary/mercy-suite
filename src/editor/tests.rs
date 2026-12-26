@@ -2,9 +2,6 @@
 
 mod canvas;
 mod catch;
-mod mix;
-mod shortcuts;
-mod start;
 mod tab_page;
 mod takes;
 mod timing;
@@ -90,11 +87,8 @@ impl Window {
             tuner: tuner::TunerPage::default(),
             timing: TimingPage::default(),
             tab: TabPage::default(),
-            start: Default::default(),
             loop_saver: Default::default(),
             loops: false,
-            shows_tracks: false,
-            tracks: MixTable::new(Arc::default(), Box::leak(Box::default())),
             page: Page::default(),
             chain: Chain::default(),
             notes: Notes::default(),
@@ -115,8 +109,6 @@ impl Window {
             time: 0.0,
             canvas: Canvas::default(),
         };
-        // The tests of the first page make it new again.
-        window.editor.params.is_new.store(false, Ordering::Relaxed);
         theme::apply(&window.context);
         window.frame(vec![]);
         window
@@ -158,7 +150,7 @@ impl Window {
 
     /// Where the tiles are.
     fn chain_area(&self) -> Rect {
-        let top = MARGIN + HEADER_HEIGHT + STRIPS_HEIGHT + GAP + 34.0;
+        let top = MARGIN + HEADER_HEIGHT + GAP + 34.0;
         Rect::from_min_size(pos2(MARGIN + 246.0, top), vec2(880.0, 206.0))
     }
 
@@ -174,7 +166,7 @@ impl Window {
     fn entry(&mut self, name: &str) -> Pos2 {
         let texts = self.texts();
         // The last, as some groups are called like one of their effects.
-        let top = MARGIN + HEADER_HEIGHT + STRIPS_HEIGHT;
+        let top = MARGIN + HEADER_HEIGHT;
         let is_listed = |at: &Rect| at.right() < 246.0 && at.top() > top;
         let found = texts.iter().rfind(|(text, at)| text == name && is_listed(at));
         found.unwrap_or_else(|| panic!("no entry {name}")).1.center()
@@ -280,8 +272,7 @@ fn every_text_fits_the_window_and_touches_no_other() {
     let loud = crate::dsp::chain::Levels {
         output_peak: [1.5; 2],
         limiter_db: 40.0,
-        layers: [crate::dsp::Reduction { gate_db: 40.0, compressor_db: 40.0, gate_heard: 1.0 };
-            LAYERS],
+        layers: [crate::dsp::Reduction { gate_db: 40.0, compressor_db: 40.0, gate_heard: 1.0 }],
         ..Default::default()
     };
     window.editor.meters.raise(&loud);
@@ -897,7 +888,7 @@ fn drawing_on_an_lfo_turns_its_shape_into_a_curve() {
     let steps = |window: &Window| window.editor.params.layers[0].sources.lfo1.steps();
     let sine = steps(&window);
     // On the last bar of the first card, near the top.
-    window.click(pos2(309.0, 168.0 + STRIPS_HEIGHT - LAYERS_HEIGHT));
+    window.click(pos2(309.0, 134.0));
     assert_eq!(shape(&window), "Drawn curve");
     let drawn = steps(&window);
     assert!(drawn[15] > 0.5, "{drawn:?}");
@@ -1063,7 +1054,6 @@ fn every_control_is_explained() {
     }
     explained(&help::MACROS, faces::macros(&params.macros), "Macros");
     explained(&help::TRIM, faces::trim(&params), "Trim");
-    explained(&help::RANGES, faces::ranges(&params), "Layer ranges");
     explained(&help::LIMITER, faces::limiter(&params.limiter), "Limiter");
     explained(&help::AUTO_LEVEL, faces::auto_level(&params.auto_level), "Auto level");
 }
@@ -1104,7 +1094,7 @@ fn the_manual_is_searched_by_every_word() {
 #[test]
 fn while_clicks_explain_they_change_nothing() {
     let mut window = Window::with_host();
-    window.editor.guide.grant(guide::Wish::Explain);
+    window.editor.guide.explain_controls();
     window.frame(vec![]);
     window.frame(vec![]);
     let knob = window.on_card("Feedback") - vec2(0.0, 35.0);
@@ -1143,56 +1133,6 @@ fn a_tooltip_shows_once_the_pointer_rests() {
     assert_eq!(shows(&mut window), 2);
     window.editor.guide.settings.tooltips = false;
     assert_eq!(shows(&mut window), 1);
-}
-
-#[test]
-fn tutorials_point_at_what_is_there_and_can_be_gone_through() {
-    use super::lessons::LESSONS;
-    for (index, lesson) in LESSONS.iter().enumerate() {
-        let mut window = Window::with_host();
-        window.editor.guide.grant(guide::Wish::Lesson(index));
-        for (number, step) in lesson.steps.iter().enumerate() {
-            window.frame(vec![]);
-            window.frame(vec![]);
-            let what = format!("{}, {}", lesson.name, step.title);
-            window.centre_of(&format!("{}: {} of {}", lesson.name, number + 1, lesson.steps.len()));
-            // What is pointed at first is there from the start, or in the list of effects.
-            if let Some((kind, name)) = step.spot
-                && (number == 0 || matches!(kind, Kind::Entry | Kind::Area | Kind::Tab))
-            {
-                let targets = window.editor.notes.targets.borrow();
-                let found = targets.iter().any(|target| target.kind == kind && target.name == name);
-                assert!(found, "{what}: no {name}");
-            }
-            let last = number + 1 == lesson.steps.len();
-            let next = window.centre_of(if last { "Finish" } else { "Next" });
-            window.click(next);
-        }
-        window.frame(vec![]);
-        assert_eq!(window.editor.guide.settings.done, [lesson.name]);
-    }
-}
-
-#[test]
-fn a_tutorial_goes_on_once_its_step_is_done() {
-    let mut window = Window::with_host();
-    let lesson = super::lessons::LESSONS.iter().position(|own| own.name == "Build an amp sound");
-    window.editor.guide.grant(guide::Wish::Lesson(lesson.unwrap()));
-    window.frame(vec![]);
-    window.frame(vec![]);
-    window.centre_of("Add an amp");
-    for (name, next) in [("Amp", "Add a cabinet"), ("Cabinet", "Move the microphone")] {
-        let entry = window.entry(name);
-        window.click(entry);
-        window.frame(vec![]);
-        window.frame(vec![]);
-        window.centre_of(next);
-    }
-    let end = window.centre_of("End");
-    window.click(end);
-    window.frame(vec![]);
-    assert!(!window.texts().iter().any(|(text, _)| text == "Move the microphone"));
-    assert_eq!(window.chain(), ["Delay", "Amp", "Cabinet", "Reverb", "Limiter"]);
 }
 
 #[test]
@@ -1313,33 +1253,6 @@ fn playing_sets_the_input_gain_once_it_is_accepted() {
     window.click(start);
     window.editor.editor_closed();
     assert!(!window.editor.meters.is_listening());
-}
-
-#[test]
-fn clicking_a_layer_shows_its_effects_and_only_its_light_switches_it() {
-    let mut window = Window::new();
-    let name = window.centre_of("Layer 2");
-    window.click(name);
-    assert_eq!(window.editor.layer, 1);
-    assert!(window.requests().is_empty(), "showing a layer changes no setting");
-    window.select(Stage::Gate);
-    let gate = window.on_card("Gate");
-    window.click(gate);
-    assert_eq!(window.requests()[1], ("set", "Layer 2 Gate On".to_owned(), 1.0));
-    window.click(pos2(name.x - 40.0, name.y));
-    assert_eq!(window.requests()[1], ("set", "Layer 2 On".to_owned(), 1.0));
-}
-
-#[test]
-fn a_preset_fills_the_layer_shown_and_leaves_the_others_alone() {
-    let mut window = Window::new();
-    window.editor.layer = 1;
-    let index = window.editor.library.find("Country Clean").unwrap();
-    let host = GuiContext::new(window.host.clone());
-    window.editor.handle(Some(Request::Load(index)), &host);
-    let requests = window.requests();
-    assert!(requests.iter().all(|(_, name, _)| name.starts_with("Layer 2 ")), "{requests:?}");
-    assert!(requests.contains(&("set", "Layer 2 On".to_owned(), 1.0)));
 }
 
 #[test]
@@ -1591,7 +1504,7 @@ fn dragging_a_point_of_the_eq_moves_its_frequency_and_level() {
 }
 
 #[test]
-fn switches_can_be_moved_and_what_all_layers_share_cannot() {
+fn switches_can_be_moved_and_the_levels_cannot() {
     let mut window = Window::new();
     let has = |window: &mut Window| window.texts().iter().any(|(text, _)| text == "Move with");
     for (name, up, stage) in [
@@ -1618,9 +1531,6 @@ fn switches_can_be_moved_and_what_all_layers_share_cannot() {
         window.frame(vec![]);
         assert!(!has(&mut window), "a click elsewhere closes it");
     }
-    let level = window.centre_of("Pan C");
-    window.right_click(level);
-    assert!(!has(&mut window));
 }
 
 #[test]
@@ -1628,8 +1538,7 @@ fn too_much_load_is_only_warned_of() {
     let mut window = Window::with_host();
     let params = window.editor.params.clone();
     // SAFETY: the parameters are alive and used on one thread.
-    unsafe { params.layers[1].switch(Stage::Amp).as_ptr()._internal_set_normalized_value(1.0) };
-    unsafe { params.layers[1].mix.on.as_ptr()._internal_set_normalized_value(1.0) };
+    unsafe { params.layers[0].switch(Stage::Amp).as_ptr()._internal_set_normalized_value(1.0) };
     window.frame(vec![]);
     let strain = |window: &mut Window, is_strained: bool| {
         window.editor.meters.strained.store(is_strained, Ordering::Relaxed);
@@ -1643,13 +1552,13 @@ fn too_much_load_is_only_warned_of() {
     for page in Page::ALL {
         window.show(page);
         let text = warning(&mut window).unwrap_or_else(|| panic!("{}", page.name()));
-        assert!(text.contains("Heaviest: Amp (layer 2), Reverb (layer 1)"), "{text}");
+        assert!(text.contains("Heaviest: Amp, Reverb"), "{text}");
     }
     window.requests();
     let show = window.centre_of("Show me");
     window.click(show);
     window.frame(vec![]);
-    assert!(window.editor.layer == 1 && window.editor.chain.shows(1, Stage::Amp));
+    window.on_card("Presence");
     let hide = window.centre_of("Hide");
     window.click(hide);
     assert_eq!(warning(&mut window), None);
@@ -1953,13 +1862,12 @@ fn draw_pages() {
         window.editor.meters.measure_load(0.012, 0.1);
         window.editor.meters.raise(&crate::dsp::chain::Levels {
             output_peak: [0.5, 0.4],
-            layer_peaks: [0.4, 0.02, 0.0],
             limiter_db: 3.0,
             layers: [crate::dsp::Reduction {
                 gate_db: 12.0,
                 compressor_db: 5.0,
                 gate_heard: 0.0015,
-            }; LAYERS],
+            }],
             ..Default::default()
         });
         let output = window.frame(vec![]);
@@ -2133,7 +2041,7 @@ fn draw_pages() {
     params.assign(0, Assignment::new(Source::Envelope, drive.clone(), 0.4));
     params.assign(0, Assignment::new(Source::Lfo1, drive, -0.1));
     window.select(Stage::Crusher);
-    let knob = window.on_card("Bits") - vec2(0.0, 35.0);
+    let knob = window.on_card("Threshold") - vec2(0.0, 35.0);
     window.right_click(knob);
     save(&mut window, "menu");
     window.click(pos2(5.0, 5.0));
@@ -2164,13 +2072,9 @@ fn draw_pages() {
         window.editor.browser.favourites.toggle(&name);
     }
     save(&mut window, "browser");
-    window.editor.guide.grant(guide::Wish::Lesson(2));
+    window.editor.guide.explain_controls();
     window.frame(vec![]);
-    window.frame(vec![]);
-    save(&mut window, "lesson");
-    window.editor.guide.grant(guide::Wish::Explain);
-    window.frame(vec![]);
-    let knob = window.on_card("Bits") - vec2(0.0, 35.0);
+    let knob = window.on_card("Threshold") - vec2(0.0, 35.0);
     window.click(knob);
     window.frame(vec![]);
     save(&mut window, "explain");
@@ -2179,7 +2083,7 @@ fn draw_pages() {
     window.editor.guide.search = "tape wobble".to_owned();
     save(&mut window, "help-search");
     window.editor.guide.search.clear();
-    window.editor.guide.topic = manual::Topic::Tutorials;
+    window.editor.guide.topic = manual::Topic::Start;
     save(&mut window, "help");
 }
 
@@ -2384,7 +2288,7 @@ fn a_speaker_file_is_chosen_from_the_list() {
 fn connecting_a_source_takes_clicks_and_drags_on_knobs() {
     let mut window = Window::with_host();
     window.select(Stage::Crusher);
-    let knob = window.on_card("Bits") - vec2(0.0, 35.0);
+    let knob = window.on_card("Threshold") - vec2(0.0, 35.0);
     window.show(Page::Motion);
     let buttons: Vec<Rect> = window
         .texts()

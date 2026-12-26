@@ -2868,7 +2868,8 @@ pub(crate) mod report {
                 knobs.join(","),
                 fields.join(",")
             );
-            let about = format!("{}\n{}\n{}\n{state}", preset.bank.name(), preset.name, preset.about);
+            let about =
+                format!("{}\n{}\n{}\n{state}", preset.bank.name(), preset.name, preset.about);
             std::fs::write(format!("{folder}/{index:03}.txt"), about).unwrap();
         }
     }

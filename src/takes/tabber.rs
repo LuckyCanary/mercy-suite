@@ -349,8 +349,11 @@ mod tests {
             hear(&control, &mut tabber, &[0.0; 4_800], delay_ms);
             assert_eq!((control.stage(), control.message().as_str()), (Stage::Idle, ""));
             let sheet = control.phrase().unwrap().sheet(&STRINGS);
-            let starts: Vec<f32> =
-                sheet.notes.iter().map(|note| note.from as f32 / sheet.quarter as f32).collect();
+            let starts: Vec<f32> = sheet
+                .notes
+                .iter()
+                .map(|note| note.from as f32 / crate::takes::tab::QUARTER as f32)
+                .collect();
             let expected: Vec<f32> = RIFF.iter().map(|(beat, _)| beat - 4.0).collect();
             assert_eq!(starts, expected, "{delay_ms} ms late");
             let pitches = sheet.notes.iter().map(|note| {
@@ -378,7 +381,8 @@ mod tests {
         assert!(turn.has_ended, "the song stopped");
         control.find(0.0);
         let sheet = control.phrase().unwrap().sheet(&STRINGS);
-        let starts: Vec<i32> = sheet.notes.iter().map(|x| x.from / sheet.quarter).collect();
+        let starts: Vec<i32> =
+            sheet.notes.iter().map(|x| x.from / crate::takes::tab::QUARTER).collect();
         assert_eq!(starts, [3, 4, 5]);
     }
 

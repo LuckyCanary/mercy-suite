@@ -165,7 +165,7 @@ pub fn draw_list(ui: &mut Ui, hand: Hand, layer: usize, pitch: f32, top_left: Po
     ui.painter().rect_filled(area, theme::CORNER, theme::CARD);
     let assignments = hand.params.assignments(layer);
     let head = pos2(area.left() + 14.0, area.top() + HEAD_HEIGHT / 2.0 + 2.0);
-    let title = format!("Moving in layer {}", layer + 1);
+    let title = "What moves what";
     let title = ui.painter().text(head, Align2::LEFT_CENTER, title, theme::heading(), theme::TEXT);
     ui.painter().text(
         pos2(title.right() + 14.0, head.y),

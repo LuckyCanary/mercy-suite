@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
@@ -24,14 +24,13 @@ use crate::dsp::{
     GateSettings, GlitchMode, GlitchSettings, HIGHEST_CUT, HIGHEST_CUT_HZ, Handover, Harmonic,
     LAYERS, LONGEST_DOUBLE_MS, LOWEST_CUT, LayerSettings, LimiterSettings, MAX_DELAY_SECONDS,
     MOST_ALIGN_MS, Mic, MicKind, ModulatorSettings, OctaveSettings, Order, PhaserKind,
-    PhaserSettings, PitchKind, PitchSettings, Range, Restart, ReturnSettings, ReverbKind,
-    ReverbSettings, RingModSettings, RingMode, RotarySettings, RotarySpeed, STEPS, Scale,
-    SequencerSettings, Shifting, SplitSettings, Stage, Steps, SustainerSettings, SwellSettings,
-    SynthVoiceSettings, TremoloKind, TremoloSettings, VocoderSettings, Voice, WahKind, WahMover,
-    WahSettings, Wave, WidthKind, WidthSettings, convolver, on_heap,
+    PhaserSettings, PitchKind, PitchSettings, Restart, ReturnSettings, ReverbKind, ReverbSettings,
+    RingModSettings, RingMode, RotarySettings, RotarySpeed, STEPS, Scale, SequencerSettings,
+    Shifting, SplitSettings, Stage, Steps, SustainerSettings, SwellSettings, SynthVoiceSettings,
+    TremoloKind, TremoloSettings, VocoderSettings, Voice, WahKind, WahMover, WahSettings, Wave,
+    WidthKind, WidthSettings, convolver, on_heap,
 };
 use crate::files::{self, FileSlot};
-use crate::mix::Track;
 use crate::modulation::{
     Assignment, KnobMoves, LfoLength, MacroParams, MovedEffect, SourceParams, Target, copy_number,
     read_assignments, write_assignments,
@@ -46,13 +45,9 @@ pub struct EightfoldParams {
     pub bypass: BoolParam,
     pub trim: TrimParams,
     pub auto_level: AutoLevelParams,
-    /// Its place in Mercy Mix.
-    pub track: Arc<Track>,
     pub catch: Arc<CatchControl>,
     /// What was wrong with the last take.
     pub report: ReportControl,
-    /// Whether nobody did anything with it yet. Projects from before this was kept aren't new.
-    pub is_new: AtomicBool,
     pub limiter: LimiterParams,
     pub looper: LooperParams,
     pub tempo: TempoParams,
@@ -236,7 +231,6 @@ type MovedParams = (Option<u32>, Arc<EffectParams>);
 /// core has time for if they are heavy, and light ones stay useful up to here. All of them take
 /// under 200 MB at 48 kHz, even if every one is the effect that needs the most.
 const MOST_IN_LAYER: usize = 32;
-const MOST_COPIES: usize = 64;
 /// The most captures loaded at once. Half of these keep a core busy.
 const MOST_CAPTURES: usize = 8;
 
@@ -284,12 +278,8 @@ impl Copies {
     /// The copies of a layer without those beyond the limits. Saved projects and sounds may have
     /// more, which stay in the chain, silent, so that nothing gets lost.
     fn playing(&self, layer: usize) -> Vec<CopyParams> {
-        let count =
-            |copies: &Vec<CopyParams>, room: usize| copies.len().min(MOST_IN_LAYER).min(room);
-        let room = self.layers[..layer]
-            .iter()
-            .fold(MOST_COPIES, |room, copies| room - count(copies, room));
-        let mut playing = self.layers[layer][..count(&self.layers[layer], room)].to_vec();
+        let mut playing =
+            self.layers[layer].iter().take(MOST_IN_LAYER).cloned().collect::<Vec<_>>();
         // Nothing goes into the subchain of one that doesn't play.
         let there: Vec<Link> = playing.iter().map(|copy| Link::Copy(copy.knobs.clone())).collect();
         playing.retain(|copy| {
@@ -485,7 +475,6 @@ impl EightfoldParams {
     pub fn has_room(&self, layer: usize, more: usize) -> bool {
         let all = self.all_copies();
         all.layers[layer].len() + more <= MOST_IN_LAYER
-            && all.layers.iter().map(Vec::len).sum::<usize>() + more <= MOST_COPIES
     }
 
     /// What is in the subchain of an effect.
@@ -868,8 +857,6 @@ fn files_key(layer: usize) -> String {
 
 /// Where the file of the loop is.
 const AUTO_LEVEL_KEY: &str = "auto_level";
-const TRACK_KEY: &str = "track";
-const NEW_KEY: &str = "new";
 const LOOP_KEY: &str = "loop_file";
 pub const LOOP_FILE: &str = "lp_f1";
 
@@ -879,16 +866,16 @@ pub const HIGHEST_HZ: f32 = 20_000.0;
 
 /// What the ids of settings start with that came after the triggers. They follow all others, as
 /// hosts may know the older ones by their number.
-const LATER: [&str; 92] = [
+const LATER: [&str; 90] = [
     "la_d", "lb_d", "ps_qk", "cb_mt", "cb_di", "cb_m2", "cb_p2", "am_br", "tr_s", "sq_s", "sq_n",
-    "cp_ky", "cp_hf", "tr_st", "ly_lo", "ly_hi", "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl",
-    "vc_fm", "ps_p1", "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy",
-    "ch_dv", "ch_lc", "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr",
-    "ch_ds", "ch_sp", "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2",
-    "eq_f2", "eq_q2", "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr",
-    "dr_lo", "dr_qb", "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps",
-    "wh_dn", "wh_at", "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd",
-    "gt_ky", "wd_ty", "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
+    "cp_ky", "cp_hf", "tr_st", "rm_nt", "rm_iv", "rm_fb", "vc_fb", "vc_cl", "vc_fm", "ps_p1",
+    "ps_p2", "ps_p3", "ps_ls", "cp_ty", "cp_am", "cp_ar", "ch_ty", "ch_sy", "ch_dv", "ch_lc",
+    "ch_tn", "ch_cf", "ch_fb", "ch_st", "ch_fs", "ch_bk", "ch_rp", "ch_dr", "ch_ds", "ch_sp",
+    "ps_ty", "ps_o1", "ps_o2", "ps_dr", "ps_tn", "eq_lc", "eq_ls", "eq_m2", "eq_f2", "eq_q2",
+    "eq_hc", "eq_hs", "eq_rs", "wh_st", "wh_sy", "wh_dv", "wh_wv", "wh_dr", "dr_lo", "dr_qb",
+    "tr_ty", "tr_pt", "tr_ln", "tr_sm", "tr_re", "wh_ty", "wh_mn", "wh_ps", "wh_dn", "wh_at",
+    "wh_re", "dl_ty", "dl_lc", "dl_dk", "dl_h2", "dl_hp", "gt_cl", "gt_hd", "gt_ky", "wd_ty",
+    "wd_tm", "am_pr", "cb_mc", "sp_", "rt_", "at_", "ac_", "sv_bd", "sv_dy",
 ];
 
 // SAFETY: the pointers lead to this object's own parameters, which live as long as it does.
@@ -961,8 +948,6 @@ unsafe impl Params for EightfoldParams {
             .chain([
                 (LOOP_KEY.to_owned(), files::write([&*self.looper.file])),
                 (AUTO_LEVEL_KEY.to_owned(), self.auto_level.save()),
-                (TRACK_KEY.to_owned(), self.track.save()),
-                (NEW_KEY.to_owned(), self.is_new.load(Ordering::Relaxed).to_string()),
             ])
             .collect()
     }
@@ -993,9 +978,6 @@ unsafe impl Params for EightfoldParams {
         }
         all.publish(&self.layers);
         drop(all);
-        let is_new = saved.get(NEW_KEY).is_some_and(|new| new == "true");
-        self.is_new.store(is_new, Ordering::Relaxed);
-        self.track.restore(saved.get(TRACK_KEY).map_or("", String::as_str));
         self.auto_level.restore(saved.get(AUTO_LEVEL_KEY).map_or("", String::as_str));
         self.looper.forget_cleared();
         // The host's undo comes through here too. It must not take away a loop that is there, which
@@ -1078,27 +1060,9 @@ pub struct LayerParams {
 /// How a layer sits beside the others.
 #[derive(Params)]
 pub struct MixParams {
-    #[id = "ly_on"]
-    pub on: BoolParam,
+    /// How loud the sound is, which evens it out with the others.
     #[id = "ly_lv"]
     pub level: FloatParam,
-    #[id = "ly_pn"]
-    pub pan: FloatParam,
-    #[id = "ly_mt"]
-    pub mute: BoolParam,
-    #[id = "ly_so"]
-    pub solo: BoolParam,
-    #[id = "ly_lo"]
-    pub lowest: FloatParam,
-    #[id = "ly_hi"]
-    pub highest: FloatParam,
-}
-
-impl MixParams {
-    pub fn range(&self) -> Range {
-        let edge = |knob: &FloatParam, off: f32| Some(knob.value()).filter(|hz| !is_off(*hz, off));
-        Range { lowest: edge(&self.lowest, LOWEST_HZ), highest: edge(&self.highest, HIGHEST_HZ) }
-    }
 }
 
 /// The id of each effect's place in the order, and the effect's name, in the default order.
@@ -2944,12 +2908,8 @@ macro_rules! effects {
             pub fn settings(&self, tempo: f32) -> LayerSettings {
                 let Self { mix, sources, triggers, .. } = self;
                 LayerSettings {
-                    on: mix.on.value(),
+                    on: true,
                     level_db: mix.level.value(),
-                    range: mix.range(),
-                    pan: mix.pan.value(),
-                    mute: mix.mute.value(),
-                    solo: mix.solo.value(),
                     order: self.order(),
                     sources: sources.settings(triggers),
                     presence: 1.0,
@@ -3095,15 +3055,10 @@ impl Default for EightfoldParams {
             pedal: PedalParams::default(),
             looper: LooperParams::new(),
             auto_level: AutoLevelParams::new(),
-            track: Arc::default(),
             catch: Arc::default(),
             report: ReportControl::default(),
-            is_new: AtomicBool::new(true),
             macros: MacroParams::default(),
-            layers: Arc::from(on_heap(|index| match index {
-                0 => LayerParams::new("", true),
-                _ => LayerParams::new(&format!("Layer {} ", index + 1), false),
-            })),
+            layers: Arc::from(on_heap(|_| LayerParams::new(""))),
             sounds: Mutex::default(),
             copies: Mutex::default(),
             shown: Default::default(),
@@ -3116,11 +3071,7 @@ impl Default for EightfoldParams {
 
 impl LayerParams {
     /// The prefix tells the layers' settings apart in the host's lists.
-    fn new(prefix: &str, on: bool) -> Self {
-        // The first layer's settings go by the effects alone, as before there were others.
-        let layer = |name: &str| {
-            if prefix.is_empty() { format!("Layer 1 {name}") } else { format!("{prefix}{name}") }
-        };
+    fn new(prefix: &str) -> Self {
         Self {
             gate: GateParams::new(prefix),
             eq: EqParams::new(prefix),
@@ -3148,15 +3099,7 @@ impl LayerParams {
             autotune: AutotuneParams::new(prefix),
             acoustic: AcousticParams::new(prefix),
             places: PlaceParams::new(prefix),
-            mix: MixParams {
-                on: BoolParam::new(layer("On"), on),
-                level: decibels(&layer("Level"), 0.0, -40.0, 12.0),
-                pan: panning(&layer("Pan")),
-                mute: BoolParam::new(layer("Mute"), false),
-                solo: BoolParam::new(layer("Solo"), false),
-                lowest: cut(&layer("Lowest"), LOWEST_HZ, HIGHEST_HZ, LOWEST_HZ),
-                highest: cut(&layer("Highest"), LOWEST_HZ, HIGHEST_HZ, HIGHEST_HZ),
-            },
+            mix: MixParams { level: decibels("Sound Level", 0.0, -40.0, 12.0) },
             sources: SourceParams::new(prefix),
             triggers: TriggersParams::new(prefix),
         }
@@ -4516,8 +4459,6 @@ mod tests {
         assert_eq!(saved.len(), EightfoldParams::default().param_map().len());
         assert!(matches!(saved["dl_pl"], ParamValue::I32(0)), "a saved place stays");
         assert!(matches!(saved["eq_pl"], ParamValue::I32(1)));
-        assert!(matches!(saved["ly_on"], ParamValue::Bool(true)));
-        assert!(matches!(saved["l2_ly_on"], ParamValue::Bool(false)));
     }
 
     #[test]
@@ -4534,16 +4475,10 @@ mod tests {
     }
 
     #[test]
-    fn layers_add_settings_only_behind_the_old_ones() {
+    fn every_setting_has_a_name_and_an_id_of_its_own() {
         let params = EightfoldParams::default();
         let map = params.param_map();
         let ids: Vec<&str> = map.iter().map(|(id, ..)| id.as_str()).collect();
-        let at = |id: &str| ids.iter().position(|found| *found == id).expect(id);
-        assert_eq!(at("lm_on"), at("wd_mn") + 1, "the limiter still follows the width");
-        assert_eq!(at("gt_pl"), at("lm_tp") + 1);
-        assert_eq!(at("ly_on"), at("wd_pl") + 1);
-        assert_eq!(at("am_ms"), at("am_tr") + 1);
-        assert!(at("am_pr") > at("l3_wd_pl") && at("sp_on") > at("l3_wd_pl"));
         // SAFETY: `params` is still alive.
         let names: BTreeSet<_> = map.iter().map(|(_, param, _)| unsafe { param.name() }).collect();
         assert_eq!(names.len(), ids.len(), "every setting has its own name");
@@ -4634,15 +4569,14 @@ mod tests {
             copy(Stage::Drive, None, 0.8),
             copy(Stage::Wah, Some(Stage::Width), 0.6),
         ];
-        params.set_copies(1, copies);
+        params.set_copies(0, copies);
         let saved = params.serialize_fields();
         let other = EightfoldParams::default();
         other.set_copies(0, vec![copy(Stage::Eq, None, 0.5)]);
         other.deserialize_fields(&saved);
-        assert!(other.copies(0).is_empty());
-        let restored = other.copies(1);
+        let restored = other.copies(0);
         assert_eq!(restored.len(), 3);
-        for (a, b) in params.copies(1).iter().zip(&restored) {
+        for (a, b) in params.copies(0).iter().zip(&restored) {
             assert!(a.after == b.after && a.knobs.stage() == b.knobs.stage());
             let maps = [a, b].map(|copy| copy.knobs.params().param_map());
             for ((id, a, _), (_, b, _)) in maps[0].iter().zip(&maps[1]) {
@@ -4654,7 +4588,7 @@ mod tests {
         }
 
         other.deserialize_fields(&BTreeMap::new());
-        assert!(other.copies(1).is_empty(), "projects from before there were copies have none");
+        assert!(other.copies(0).is_empty(), "projects from before there were copies have none");
     }
 
     fn folder(name: &str) -> Folder {
@@ -4767,7 +4701,7 @@ mod tests {
         std::fs::write(&path, crate::dsp::capture_files::wavenet(44_100, "")).unwrap();
         let path = path.to_str().unwrap();
         let params = EightfoldParams::default();
-        params.layers[1].amp.capture.file.choose(path);
+        params.layers[0].amp.capture.file.choose(path);
         let copy = read_copies("c0 am_ -\nc0_am_on 1\n");
         copy[0].knobs.files()[0].choose(path);
         params.set_copies(0, copy);
@@ -4775,7 +4709,7 @@ mod tests {
         other.deserialize_fields(&params.serialize_fields());
         let mut chain = Chain::new(48_000.0);
         other.attach(chain.publisher(48_000.0));
-        assert!(other.layers[1].amp.capture.file.is_ready());
+        assert!(other.layers[0].amp.capture.file.is_ready());
         let before = chain.latency();
         for _ in 0..2 {
             chain.process(&other.settings(120.0), &mut [0.0; 64], &mut [0.0; 64], None);
@@ -4783,7 +4717,7 @@ mod tests {
         assert!(chain.latency() > before, "the copy's capture was made at another rate");
         std::fs::write(path, "{}").unwrap();
         other.deserialize_fields(&params.serialize_fields());
-        let file = &other.layers[1].amp.capture.file;
+        let file = &other.layers[0].amp.capture.file;
         file.renew(48_000.0);
         file.load();
         assert_eq!(file.status(), Status::Failed("not a capture, or a damaged one".to_owned()));
@@ -4925,18 +4859,15 @@ mod tests {
         params.set_copies(0, many(MOST_IN_LAYER - 1));
         assert!(params.has_room(0, 1));
         params.set_copies(0, many(MOST_IN_LAYER));
-        assert!(!params.has_room(0, 1) && params.has_room(1, 1));
+        assert!(!params.has_room(0, 1));
         assert_eq!(left_out(&params, 0), 0);
         params.set_copies(0, many(MOST_IN_LAYER + 3));
-        params.set_copies(1, many(20));
-        params.set_copies(2, many(20));
-        assert_eq!([0, 1, 2].map(|layer| left_out(&params, layer)), [3, 0, 8]);
-        assert!(!params.has_room(1, 1), "all layers together");
+        assert_eq!(left_out(&params, 0), 3);
 
         let other = EightfoldParams::default();
         other.deserialize_fields(&params.serialize_fields());
         assert_eq!(other.serialize_fields(), params.serialize_fields());
-        assert_eq!([0, 1, 2].map(|layer| left_out(&other, layer)), [3, 0, 8]);
+        assert_eq!(left_out(&other, 0), 3);
 
         // One that is left out can't be heard until there is room, whatever moves it.
         let params = EightfoldParams::default();
@@ -5058,20 +4989,6 @@ mod tests {
     }
 
     /// Hosts read back what a parameter shows when a value is typed or pasted in.
-    #[test]
-    fn only_a_plugin_nobody_touched_is_new() {
-        let params = EightfoldParams::default();
-        let loaded = EightfoldParams::default();
-        loaded.deserialize_fields(&params.serialize_fields());
-        assert!(loaded.is_new.load(Ordering::Relaxed), "some hosts load what they just saved");
-        params.is_new.store(false, Ordering::Relaxed);
-        loaded.deserialize_fields(&params.serialize_fields());
-        assert!(!loaded.is_new.load(Ordering::Relaxed));
-        let loaded = EightfoldParams::default();
-        loaded.deserialize_fields(&BTreeMap::new());
-        assert!(!loaded.is_new.load(Ordering::Relaxed), "a project from an older version");
-    }
-
     #[test]
     fn projects_keep_the_gains_that_were_found() {
         let params = EightfoldParams::default();

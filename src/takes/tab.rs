@@ -6,7 +6,7 @@ use std::fmt::Write;
 use super::{Note, STEP};
 
 /// How a quarter note is divided, which fits sixteenths and triplets of eighths.
-const QUARTER: i32 = 12;
+pub(super) const QUARTER: i32 = 12;
 const SIXTEENTH: i32 = 3;
 const TRIPLET: i32 = 4;
 /// Triplets must fit a beat by this much better than sixteenths, in ticks, or sloppy playing would
@@ -204,8 +204,7 @@ pub struct SheetNote {
 /// A tab to be drawn, with the same notes as the one for other programs.
 #[derive(Clone, Debug)]
 pub struct Sheet {
-    /// Ticks in a quarter note, a beat and a bar.
-    pub quarter: i32,
+    /// Ticks in a beat and a bar.
     pub beat: i32,
     pub bar: i32,
     /// From the first bar with a note.
@@ -227,7 +226,6 @@ impl Sheet {
             place,
         });
         Self {
-            quarter: QUARTER,
             beat: 4 * QUARTER / grid.unit,
             bar,
             notes: notes.collect(),

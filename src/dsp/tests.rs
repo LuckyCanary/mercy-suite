@@ -1356,11 +1356,10 @@ fn echoes_ring_out_when_their_layer_is_switched_off() {
 #[test]
 fn a_layer_that_was_switched_off_stops_once_its_echoes_have_ended() {
     let mut on = all_off();
-    on.layers[1].on = true;
-    on.layers[1].delay.0 = false;
-    on.layers[1].reverb = (true, ReverbSettings { decay_seconds: 1.0, ..REVERB });
+    on.layers[0].delay.0 = false;
+    on.layers[0].reverb = (true, ReverbSettings { decay_seconds: 1.0, ..REVERB });
     let mut off = on.clone();
-    off.layers[1].on = false;
+    off.layers[0].on = false;
     let mut chain = Chain::new(RATE);
     let mut play = |settings: &Settings, seconds: f32, sound: f32| {
         let mut left: Vec<f32> = sine(440.0, seconds).iter().map(|x| sound * x).collect();
@@ -1372,8 +1371,8 @@ fn a_layer_that_was_switched_off_stops_once_its_echoes_have_ended() {
     assert!(play(&off, 0.3, 0.3), "it still rings");
     assert!(!play(&off, 8.0, 0.3), "and ends though the guitar plays on");
     // One that would never end stops at once.
-    on.layers[1].reverb.1.freeze = true;
-    off.layers[1].reverb.1.freeze = true;
+    on.layers[0].reverb.1.freeze = true;
+    off.layers[0].reverb.1.freeze = true;
     assert!(play(&on, 0.5, 0.3));
     assert!(!play(&off, 0.1, 0.3));
 }
@@ -1467,38 +1466,6 @@ fn a_reverb_rings_out_unless_it_would_never_end() {
     assert_near(late, soon - 30.0, 6.0, "a second later");
     on.layers[0].reverb.1.freeze = true;
     assert!(after(&on, 0.1) < -100.0, "a frozen tail stops with the switch");
-}
-
-#[test]
-fn layers_with_ranges_add_up_to_the_original() {
-    let mut settings = all_off();
-    for (layer, (lowest, highest)) in settings.layers.iter_mut().zip([
-        (None, Some(200.0)),
-        (Some(200.0), Some(1_500.0)),
-        (Some(1_500.0), None),
-    ]) {
-        layer.on = true;
-        layer.delay.0 = false;
-        layer.reverb.0 = false;
-        layer.range = Range { lowest, highest };
-    }
-    for hz in [50.0, 200.0, 550.0, 1_500.0, 6_000.0] {
-        let level = tone_db(&run(&settings, sine(hz, 1.0)), hz);
-        assert_near(level, 0.0, 0.05, &format!("{hz} Hz in three layers"));
-    }
-    // Each on its own hears only its part, 24 dB less an octave away and 6 at the edge.
-    settings.layers[0].solo = true;
-    for (hz, expected) in [(50.0, 0.0), (200.0, -6.0), (800.0, -48.0)] {
-        assert_near(tone_db(&run(&settings, sine(hz, 1.0)), hz), expected, 1.0, "the lows alone");
-    }
-    // A layer that hears everything still fits the others.
-    settings.layers[0].solo = false;
-    settings.layers[0].range = Range::default();
-    settings.layers[1].mute = true;
-    settings.layers[2].range = Range { lowest: None, highest: None };
-    settings.layers[1].range = Range { lowest: Some(700.0), highest: None };
-    let level = tone_db(&run(&settings, sine(700.0, 1.0)), 700.0);
-    assert_near(level, 6.0, 0.1, "two whole layers");
 }
 
 #[test]
@@ -3523,11 +3490,7 @@ fn speaker_spikes() {
                 .map(|(i, x)| [*x, if stereo && i % 2 == 0 { -x } else { *x }])
                 .collect();
             let mut settings = all_off();
-            settings.layers.fill_with(|| {
-                let mut layer = plain_layer();
-                layer.cabinet = (true, recorded([Some(&response), Some(&response)]));
-                layer
-            });
+            settings.layers[0].cabinet = (true, recorded([Some(&response), Some(&response)]));
             let mut chain = Chain::new(RATE);
             let input = noise(9, 4 * RATE as usize);
             // The best of several runs for each block, since other programs get in the way.
@@ -3569,9 +3532,6 @@ fn cpu_cost() {
     };
     println!("everything off: {:.2}%", percent(&all_off()));
     println!("everything on: {:.2}%", percent(&everything_on()));
-    let mut layered = all_off();
-    layered.layers.fill_with(plain_layer);
-    println!("all layers on, their effects off: {:.2}%", percent(&layered));
     for true_peak in [false, true] {
         let mut limited = all_off();
         limited.limiter = (true, LimiterSettings { true_peak, ..LIMITER });
@@ -4235,63 +4195,6 @@ fn reordering_only_interrupts_what_has_to_move() {
     assert_eq!(moved(&swapped, &settings), [Stage::Crusher]);
 }
 
-fn plain_layer() -> LayerSettings {
-    let [layer, ..] = all_off().layers;
-    layer
-}
-
-/// A layer that only delays the sound, by the Poly pitch shifter's frame.
-fn late_layer() -> LayerSettings {
-    let mut layer = plain_layer();
-    layer.pitch = (true, shifter(Shifting::Poly, &[(0.0, 1.0)], 0.0));
-    layer
-}
-
-#[test]
-fn layers_wait_for_the_slowest() {
-    let input = noise(11, RATE as usize);
-    let mut settings = all_off();
-    settings.layers[1] = late_layer();
-    let mut chain = Chain::new(RATE);
-    let (mut left, mut right) = (input.clone(), input.clone());
-    chain.process(&settings, &mut left, &mut right, None);
-    let latency = chain.latency();
-    assert!(latency > latency_off() + 1_000, "the Poly layer adds its delay");
-    for (output, input) in left[latency..].iter().zip(&input) {
-        assert_near(*output, 2.0 * input, 0.01, "both layers at once");
-    }
-
-    // A layer that is off has no say in it.
-    settings.layers[1].on = false;
-    chain.process(&settings, &mut left, &mut right, None);
-    assert_eq!(chain.latency(), latency_off());
-}
-
-#[test]
-fn layers_mix_by_their_level_pan_mute_and_solo() {
-    let input = noise(12, 9_600);
-    let sides = |change: &dyn Fn(&mut [LayerSettings; LAYERS])| {
-        let mut settings = all_off();
-        settings.layers[1] = LayerSettings { level_db: -6.0206, pan: 1.0, ..plain_layer() };
-        change(&mut settings.layers);
-        let output = run_stereo(&settings, input.clone(), input.clone());
-        output.map(|side| side[latency() + 100] / input[100])
-    };
-    let check = |sides: [f32; 2], expected: [f32; 2], what: &str| {
-        assert_near(sides[0], expected[0], 0.001, what);
-        assert_near(sides[1], expected[1], 0.001, what);
-    };
-    check(sides(&|_| {}), [1.0, 1.5], "the second to the right at half");
-    check(sides(&|layers| layers[1].on = false), [1.0, 1.0], "the second off");
-    check(sides(&|layers| layers[0].mute = true), [0.0, 0.5], "the first muted");
-    check(sides(&|layers| layers[1].solo = true), [0.0, 0.5], "the second solo");
-    let off_solo = sides(&|layers| {
-        layers[1].solo = true;
-        layers[1].on = false;
-    });
-    check(off_solo, [1.0, 1.0], "solo counts for nothing while off");
-}
-
 #[test]
 fn the_gate_tells_how_loud_what_it_listens_to_is() {
     let mut settings = all_off();
@@ -4305,57 +4208,6 @@ fn the_gate_tells_how_loud_what_it_listens_to_is() {
     settings.layers[0].gate.0 = true;
     settings.layers[0].gate.1.threshold_db = -20.0;
     assert_near(heard(&settings), 0.02, 0.001, "before it is turned down");
-}
-
-#[test]
-fn every_layer_is_measured_as_it_goes_into_the_mix() {
-    let mut settings = all_off();
-    settings.layers[1] = LayerSettings { level_db: -6.0206, ..plain_layer() };
-    settings.layers[2] = LayerSettings { mute: true, ..plain_layer() };
-    let mut chain = Chain::new(RATE);
-    let mut peaks = |settings: &Settings| {
-        let mut left: Vec<f32> = sine(440.0, 0.2).iter().map(|x| 0.5 * x).collect();
-        let mut right = left.clone();
-        chain.process(settings, &mut left, &mut right, None);
-        // Without what still faded.
-        let (mut left, mut right) = (left[..4_800].to_vec(), right[..4_800].to_vec());
-        left.copy_from_slice(&sine(440.0, 0.1).iter().map(|x| 0.5 * x).collect::<Vec<_>>());
-        right.copy_from_slice(&left);
-        chain.process(settings, &mut left, &mut right, None).layer_peaks
-    };
-    let [first, second, third] = peaks(&settings);
-    assert_near(first, 0.5, 0.01, "as it came in");
-    assert_near(second, 0.25, 0.01, "at half");
-    assert_eq!(third, 0.0, "muted");
-    settings.layers[1].on = false;
-    assert_eq!(peaks(&settings)[1], 0.0, "off");
-    settings.bypass = true;
-    assert_eq!(peaks(&settings), [0.0; LAYERS], "bypassed");
-}
-
-#[test]
-fn switching_layers_does_not_click() {
-    // The sharpest bend of the wave, which a click exceeds by far.
-    let bend = |samples: &[f32]| {
-        samples.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f32::max)
-    };
-    let step = RATE as usize / 2;
-    let input = sine(220.0, 4.0);
-    let mut chain = Chain::new(RATE);
-    let (mut left, mut right) = (input.clone(), input);
-    let mut settings = all_off();
-    settings.layers[1] = late_layer();
-    let steady = 2.0 * bend(&left);
-    for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
-        settings.layers[1].on = matches!(round, 1 | 2 | 5);
-        settings.layers[1].mute = round == 2;
-        settings.layers[1].pan = if round == 5 { -1.0 } else { 0.0 };
-        settings.layers[0].solo = round == 4;
-        settings.layers[0].on = round != 6;
-        chain.process(&settings, left, right, None);
-    }
-    let sharpest = bend(&left[step / 2..]);
-    assert!(sharpest < 3.0 * steady, "bends by {sharpest}, steady {steady}");
 }
 
 /// A steady 220 Hz played through the synth voice with this wave, after `before` played first.
@@ -5157,7 +5009,7 @@ fn low_pass_copy(after: Option<Stage>, high_cut: f32) -> copies::Placed {
 
 fn chain_with(copies: Vec<copies::Placed>) -> Chain {
     let chain = Chain::new(RATE);
-    chain.publisher(RATE).publish(&[copies, Vec::new(), Vec::new()], Default::default());
+    chain.publisher(RATE).publish(&[copies], Default::default());
     chain
 }
 
@@ -5184,17 +5036,16 @@ fn copies_play_in_their_place_beside_the_first() {
 
 /// Every Poly shifter adds its frame, and the lines grow for it while the sound goes on.
 #[test]
-fn latencies_of_copies_add_up_and_layers_still_line_up() {
+fn latencies_of_copies_add_up() {
     let input = noise(21, 3 * RATE as usize);
     let mut settings = all_off();
-    settings.layers[1] = plain_layer();
     let mut chain = Chain::new(RATE);
     let mut publisher = chain.publisher(RATE);
     let (mut left, mut right) = (input.clone(), input.clone());
     let second = RATE as usize;
     chain.process(&settings, &mut left[..second], &mut right[..second], None);
     let polys = || [poly_copy(None), poly_copy(Some(Stage::Eq)), poly_copy(Some(Stage::Width))];
-    publisher.publish(&[polys().into(), Vec::new(), Vec::new()], Default::default());
+    publisher.publish(&[polys().into()], Default::default());
     for (left, right) in left[second..].chunks_mut(480).zip(right[second..].chunks_mut(480)) {
         chain.process(&settings, left, right, None);
     }
@@ -5202,7 +5053,7 @@ fn latencies_of_copies_add_up_and_layers_still_line_up() {
     assert_eq!(chain.latency(), latency_off() + 3 * frame);
     let start = 2 * second;
     for (output, input) in left[start..].iter().zip(&input[start - chain.latency()..]) {
-        assert_near(*output, 2.0 * input, 0.01, "both layers at once");
+        assert_near(*output, *input, 0.01, "as late as it says");
     }
 
     settings.bypass = true;
@@ -5266,8 +5117,8 @@ fn changing_copies_while_playing_neither_clicks_nor_allocates() {
     for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
         if let Some(copies) = round.checked_sub(1).and_then(|round| steps.get(round)) {
             // Twice in a row, so the second replaces a plan nobody has taken yet.
-            publisher.publish(&[copies.clone(), Vec::new(), Vec::new()], Default::default());
-            publisher.publish(&[copies.clone(), copies.clone(), Vec::new()], Default::default());
+            publisher.publish(&[copies.clone()], Default::default());
+            publisher.publish(&[copies.clone()], Default::default());
         }
         COUNTING.with(|on| on.set(true));
         for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
@@ -5302,10 +5153,10 @@ fn copies_brought_back_play_once() {
         let mut chain = Chain::new(RATE);
         let mut publisher = chain.publisher(RATE);
         let (mut left, mut right) = (sine(2_000.0, 0.1), sine(2_000.0, 0.1));
-        publisher.publish(&[vec![cut.clone()], Vec::new(), Vec::new()], Default::default());
+        publisher.publish(&[vec![cut.clone()]], Default::default());
         chain.process(&settings, &mut left, &mut right, None);
         for plan in plans {
-            publisher.publish(&[plan.clone(), Vec::new(), Vec::new()], Default::default());
+            publisher.publish(&[plan.clone()], Default::default());
         }
         let (mut left, mut right) = (sine(2_000.0, 1.0), sine(2_000.0, 1.0));
         for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
@@ -5457,8 +5308,8 @@ fn changing_subchains_while_playing_neither_clicks_nor_allocates() {
     for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
         if let Some(copies) = round.checked_sub(1).and_then(|round| steps.get(round)) {
             // Twice in a row, so the second replaces a plan nobody has taken yet.
-            publisher.publish(&[Vec::new(), copies.clone(), Vec::new()], Default::default());
-            publisher.publish(&[copies.clone(), copies.clone(), Vec::new()], Default::default());
+            publisher.publish(&[Vec::new()], Default::default());
+            publisher.publish(&[copies.clone()], Default::default());
         }
         COUNTING.with(|on| on.set(true));
         for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {
@@ -5593,7 +5444,7 @@ fn changing_paths_while_playing_neither_clicks_nor_allocates() {
     let (mut left, mut right) = (input.clone(), input);
     for (round, (left, right)) in left.chunks_mut(step).zip(right.chunks_mut(step)).enumerate() {
         if let Some(copies) = round.checked_sub(1).and_then(|round| steps.get(round)) {
-            publisher.publish(&[copies.clone(), Vec::new(), Vec::new()], Default::default());
+            publisher.publish(&[copies.clone()], Default::default());
         }
         COUNTING.with(|on| on.set(true));
         for (left, right) in left.chunks_mut(100).zip(right.chunks_mut(100)) {

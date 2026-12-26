@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use egui::{
-    Align2, DragValue, FontId, Id, Popup, Pos2, Rect, ScrollArea, Sense, Stroke, Ui, UiBuilder,
-    pos2, vec2,
+    Align2, DragValue, FontId, Id, Popup, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui,
+    UiBuilder, pos2, vec2,
 };
 
 use super::controls::{Kind, Notes, cut_text, menu_entry, text_button};
@@ -315,4 +315,14 @@ fn draw_row(ui: &Ui, corner: Pos2, width: f32, sheet: &Sheet, strings: &[i32], r
         painter.rect_filled(behind, 0.0, theme::CARD);
         painter.galley(place - 0.5 * galley.size(), galley, color);
     }
+}
+
+/// The button at the top that opens the page.
+pub fn draw_button(ui: &Ui, rect: Rect, is_open: bool) -> egui::Response {
+    let response = ui.interact(rect, egui::Id::unique("tab page"), Sense::click());
+    let edge = if is_open { theme::ACCENT } else { theme::TRACK };
+    ui.painter().rect_stroke(rect, 5.0, Stroke::new(1.0, edge), StrokeKind::Inside);
+    let text = if is_open || response.hovered() { theme::TEXT } else { theme::TEXT_WEAK };
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Tab", theme::value(), text);
+    response
 }

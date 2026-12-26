@@ -12,7 +12,6 @@ pub mod chain;
 mod compressor;
 mod convolver;
 pub mod copies;
-mod crossover;
 mod crusher;
 mod delay;
 mod delay_line;
@@ -78,7 +77,6 @@ pub use capture::Capture;
 pub use capture::tests as capture_files;
 pub use compressor::{CompressorKind, CompressorSettings, wanted_reduction};
 pub use convolver::Convolver;
-pub use crossover::Range;
 pub use crusher::CrusherSettings;
 pub use delay::{DelayKind, DelaySettings, MAX_DELAY_SECONDS};
 pub use drive::{DriveKind, DriveSettings};
@@ -113,7 +111,7 @@ pub use width::{LONGEST_DOUBLE_MS, WidthKind, WidthSettings};
 pub type Order = [Stage; Stage::ALL.len()];
 
 /// How many chains play side by side. More can be added, but projects may use every one there is.
-pub const LAYERS: usize = 3;
+pub const LAYERS: usize = 1;
 
 /// One stereo sample.
 pub type Frame = [f32; 2];

@@ -95,7 +95,7 @@ fn frets_stand_where_their_beat_is_in_every_bar() {
     let mut window = open();
     record(&mut window, 4);
     let is_fret = |(text, at): &(String, Rect)| {
-        text.parse::<i32>().is_ok() && at.top() > 238.0 && at.top() < 330.0
+        text.parse::<i32>().is_ok() && at.top() > 173.0 && at.top() < 265.0
     };
     let mut places: Vec<f32> =
         window.texts().iter().filter(|x| is_fret(x)).map(|(_, at)| at.center().x).collect();

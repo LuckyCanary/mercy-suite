@@ -52,9 +52,6 @@ pub fn of(link: &Link, layer: &LayerParams) -> f32 {
 pub fn playing(params: &EightfoldParams) -> Vec<(usize, Link, f32)> {
     let mut all = Vec::new();
     for (index, layer) in params.layers.iter().enumerate() {
-        if !layer.mix.on.value() {
-            continue;
-        }
         let links = params.links(index).into_iter();
         let on = links.filter(|link| {
             let subchain = params.subchain_with(index, link);

@@ -92,23 +92,9 @@ pub fn trim(params: &EightfoldParams) -> Face<'_> {
         .chip("Follow my tempo", &params.tempo.follow)
         .centred_knob("Input gain", &p.gain)
         .centred_knob("Input", &p.input)
+        .knob("Sound level", &params.layers[0].mix.level)
         .knob("Output", &p.output);
     Face { aside: 3, ..face }
-}
-
-/// The names of each layer's lowest and highest frequency.
-const RANGE_NAMES: [[&str; 2]; crate::dsp::LAYERS] =
-    [["1 lowest", "1 highest"], ["2 lowest", "2 highest"], ["3 lowest", "3 highest"]];
-
-pub fn ranges(p: &EightfoldParams) -> Face<'_> {
-    let mut face = Face { aside: 5, ..Face::default() };
-    for (layer, [lowest, highest]) in p.layers.iter().zip(RANGE_NAMES) {
-        face = face.knob(lowest, &layer.mix.lowest).knob(highest, &layer.mix.highest);
-        if !layer.mix.on.value() {
-            face.idle.extend([lowest, highest]);
-        }
-    }
-    face
 }
 
 pub fn limiter(p: &LimiterParams) -> Face<'_> {
@@ -176,7 +162,7 @@ pub fn trigger(p: &TriggerParams) -> Face<'_> {
         };
         face.knob("Starts", &p.start).knob("Shortest", &p.shortest)
     };
-    Face { aside: 3, ..face.knob("Fade", &p.fade).knob("Layer", &p.layer) }
+    Face { aside: 3, ..face.knob("Fade", &p.fade).knob("Sound", &p.layer) }
 }
 
 fn gate(p: &GateParams) -> Face<'_> {

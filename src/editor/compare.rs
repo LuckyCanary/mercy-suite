@@ -10,9 +10,9 @@ use crate::params::EightfoldParams;
 
 const START: &str = "Keeps this sound as A and lets you change a copy of it, B. You can go back and \
                      forth, at the same loudness.";
-const SIDE: &str = "Plays this version of the layer's sound. Play a little on both, and the louder \
+const SIDE: &str = "Plays this version of the sound. Play a little on both, and the louder \
                     one comes down to the other.";
-const SIDE_MATCHED: &str = "Plays this version of the layer's sound. Both are equally loud now.";
+const SIDE_MATCHED: &str = "Plays this version of the sound. Both are equally loud now.";
 const COPY: &str = "Makes the other version the same as the one you hear.";
 const KEEP: &str = "Keeps the version you hear and forgets the other. Its own loudness comes back.";
 

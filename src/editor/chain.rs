@@ -136,55 +136,6 @@ impl Chain {
         self.inside[layer] = None;
     }
 
-    /// The effects of one kind in the layer, in playing order.
-    fn all_of(params: &EightfoldParams, layer: usize, stage: Stage) -> Vec<Link> {
-        let mut links = Self::shown(params, layer);
-        links.retain(|link| link.stage() == stage);
-        links
-    }
-
-    /// The one that is selected, or else the first.
-    pub fn next_of(&self, params: &EightfoldParams, layer: usize, stage: Stage) -> Option<Link> {
-        let links = Self::all_of(params, layer, stage);
-        let is_selected = |link: &&Link| self.is_selected(layer, link);
-        links.iter().find(is_selected).or(links.first()).cloned()
-    }
-
-    fn is_selected(&self, layer: usize, link: &Link) -> bool {
-        matches!(&self.selected[layer], Some(Selected::Link(selected)) if selected == link)
-    }
-
-    pub fn shows(&self, layer: usize, stage: Stage) -> bool {
-        matches!(&self.selected[layer], Some(Selected::Link(link)) if link.stage() == stage)
-    }
-
-    pub fn shows_limiter(&self, layer: usize) -> bool {
-        self.selected[layer] == Some(Selected::Limiter)
-    }
-
-    pub fn go_to_limiter(&mut self, layer: usize) {
-        self.selected[layer] = Some(Selected::Limiter);
-    }
-
-    /// Selects an effect wherever it is in the layer. If it shows already, `goes_on` to the next of
-    /// its kind. One that is missing is added where it is by default.
-    pub fn go_to(&mut self, hand: Hand, layer: usize, stage: Stage, goes_on: bool) {
-        let params = hand.params;
-        let links = Self::all_of(params, layer, stage);
-        if links.is_empty() {
-            let rank = |stage: Stage| Stage::ALL.iter().position(|other| *other == stage);
-            let shown = level(params, layer, &Self::shown(params, layer), None);
-            let behind = shown.iter().position(|link| rank(link.stage()) > rank(stage));
-            let to = behind.unwrap_or(shown.len());
-            self.inside[layer] = None;
-            self.act(hand, layer, &shown, Action::Add(stage, to));
-            return;
-        }
-        let place = links.iter().position(|link| self.is_selected(layer, link));
-        let next = place.map_or(0, |place| (place + usize::from(goes_on)) % links.len());
-        self.select(params, layer, links[next].clone());
-    }
-
     /// Shows an effect wherever it is in the layer.
     pub fn select(&mut self, params: &EightfoldParams, layer: usize, link: Link) {
         // Those on the path of a split show with the whole layer.
@@ -449,13 +400,11 @@ impl Chain {
             ("These run beside the chain, up to the next Return.", theme::TEXT_WEAK)
         } else if inside.is_some() {
             ("These only work on the sound that comes from the first.", theme::TEXT_WEAK)
-        } else if hand.params.layers[layer].mix.on.value() {
+        } else {
             (
                 "Click an effect to turn its knobs, drag it to move it, double-click it for its subchain.",
                 theme::TEXT_WEAK,
             )
-        } else {
-            ("This layer is switched off. Click its light above to hear it.", theme::WARNING)
         };
         ui.painter().text(
             pos2(title.right() + 14.0, head.y),

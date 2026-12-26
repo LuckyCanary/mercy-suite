@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use super::auto_level::{AutoLevel, AutoLevelSettings};
 use super::copies::{Lines, Mailbox, Plan, Publisher};
-use super::crossover::{Crossover, Range};
 use super::layer::{Cycles, Heard, Layer, LayerSettings, Reduction};
 use super::limiter::{Limiter, LimiterSettings};
 use super::looper::{LoopControl, Looper, LooperSettings};
@@ -46,8 +45,6 @@ pub struct Chain {
     auto_level: AutoLevel,
     /// What it adds behind the layers.
     even: Smooth,
-    /// Gives each layer the frequencies it hears.
-    crossover: Crossover,
     layers: Box<[Layer; LAYERS]>,
     looper: Looper,
     limiter: Limiter,
@@ -69,7 +66,6 @@ pub struct Levels {
     pub output_peak: Frame,
     pub limiter_db: f32,
     pub layers: [Reduction; LAYERS],
-    pub layer_peaks: [f32; LAYERS],
     /// Those of the layer that is watched.
     pub triggers: Option<[Sight; TRIGGERS]>,
     /// Where its sources are.
@@ -86,7 +82,6 @@ impl Chain {
             input: Smooth::new(sample_rate, 20.0),
             auto_level: AutoLevel::new(sample_rate),
             even: Smooth::new(sample_rate, 20.0),
-            crossover: Crossover::new(sample_rate),
             layers,
             output: Smooth::new(sample_rate, 20.0),
             bypass: Fader::new(sample_rate),
@@ -223,9 +218,6 @@ impl Chain {
             for (layer, most) in self.layers.iter().zip(&mut levels.layers) {
                 layer.measure(most);
             }
-            for (layer, peak) in self.layers.iter().zip(&mut levels.layer_peaks) {
-                *peak = peak.max(layer.peak);
-            }
             levels.limiter_db = levels.limiter_db.max(self.limiter.peak_reduction_db);
         }
         levels.triggers =
@@ -285,22 +277,14 @@ impl Chain {
         let mut mix = [[0.0; 2]; BLOCK];
         let mix = &mut mix[..frames.len()];
         let Lines { played, voice, waiting, .. } = &mut self.lines;
-        let ranges = settings.layers.each_ref().map(|layer| match layer.on {
-            true => layer.range,
-            false => Range::default(),
-        });
         let mut mono = [0.0; BLOCK];
         for (mono, frame) in mono.iter_mut().zip(&*frames) {
             *mono = 0.5 * (frame[0] + frame[1]);
         }
-        let mut ranged = [[[0.0; 2]; BLOCK]; LAYERS];
-        self.crossover.split(ranges, frames, &mut ranged);
-        let any_solo = settings.layers.iter().any(|layer| layer.on && layer.solo);
         let layers = self.layers.iter_mut().zip(waiting);
-        for (((layer, waiting), settings), ranged) in layers.zip(&settings.layers).zip(&ranged) {
-            let heard = Heard { frames: &ranged[..frames.len()], played, voice };
-            let audible = !settings.mute && (settings.solo || !any_solo);
-            layer.process(settings, audible, self.layer_latency, &heard, waiting, mix);
+        for ((layer, waiting), settings) in layers.zip(&settings.layers) {
+            let heard = Heard { frames, played, voice };
+            layer.process(settings, self.layer_latency, &heard, waiting, mix);
         }
         frames.copy_from_slice(mix);
         // Before the looper, as a loop isn't part of the sound.
@@ -336,7 +320,6 @@ impl Chain {
         self.input.reset();
         self.auto_level.reset();
         self.even.reset();
-        self.crossover.reset();
         for (layer, waiting) in self.layers.iter_mut().zip(&mut self.lines.waiting) {
             layer.reset(waiting);
         }

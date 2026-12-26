@@ -30,12 +30,6 @@ impl Coefficients {
         Self::new(warp(sample_rate, frequency), k, [0.0, k, 0.0])
     }
 
-    /// Passes everything at its level, turned in phase around its frequency.
-    pub fn all_pass(sample_rate: f32, frequency: f32, q: f32) -> Self {
-        let k = 1.0 / q;
-        Self::new(warp(sample_rate, frequency), k, [1.0, -2.0 * k, 0.0])
-    }
-
     /// A [`band_pass`](Self::band_pass) that also lets this share of what is below through.
     pub fn band_and_lows(sample_rate: f32, frequency: f32, q: f32, lows: f32) -> Self {
         let k = 1.0 / q;

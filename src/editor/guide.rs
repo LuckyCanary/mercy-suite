@@ -1,4 +1,4 @@
-//! Help over the rest of the window: tooltips, explaining what is clicked, and the tutorials. It
+//! Help over the rest of the window: tooltips, and explaining what is clicked. It
 //! only reads what the controls say about themselves, and never touches the sound.
 
 use std::path::PathBuf;
@@ -8,10 +8,9 @@ use egui::{
     StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
-use super::controls::{Kind, Target};
-use super::lessons::{LESSONS, Step};
+use super::controls::{Kind, Notes, Target};
 use super::manual::{self, Topic, paragraph};
-use super::{EightfoldEditor, help, theme};
+use super::{help, theme};
 use crate::library;
 
 /// How long the pointer has to rest before a tooltip shows.
@@ -20,60 +19,25 @@ const CARD_WIDTH: f32 = 300.0;
 const TIP_WIDTH: f32 = 260.0;
 const SPACE: f32 = 12.0;
 
-/// What the manual's page asks for.
-#[derive(Clone, Copy)]
-pub enum Wish {
-    Lesson(usize),
-    Explain,
-}
-
 /// Kept for all projects on this computer.
 pub struct Settings {
-    /// Whether the tour was offered before.
-    seen: bool,
     pub tooltips: bool,
-    pub highlights: bool,
-    /// The tutorials gone through, by name.
-    pub done: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { seen: false, tooltips: true, highlights: true, done: Vec::new() }
+        Self { tooltips: true }
     }
 }
 
 impl Settings {
     fn read(text: &str) -> Self {
-        let has = |line: &str| text.lines().any(|found| found == line);
-        let done = text.lines().filter_map(|line| line.strip_prefix("done "));
-        Self {
-            seen: has("seen"),
-            tooltips: !has("no tooltips"),
-            highlights: !has("no highlights"),
-            done: done.map(str::to_owned).collect(),
-        }
+        Self { tooltips: !text.lines().any(|line| line == "no tooltips") }
     }
 
-    fn write(&self) -> String {
-        let switches = [
-            (self.seen, "seen"),
-            (!self.tooltips, "no tooltips"),
-            (!self.highlights, "no highlights"),
-        ];
-        let switches = switches.iter().filter(|(on, _)| *on).map(|(_, line)| (*line).to_owned());
-        let done = self.done.iter().map(|name| format!("done {name}"));
-        switches.chain(done).map(|line| line + "\n").collect()
+    fn write(&self) -> &'static str {
+        if self.tooltips { "" } else { "no tooltips\n" }
     }
-}
-
-/// Where a tutorial is.
-#[derive(Clone, Copy)]
-struct Progress {
-    lesson: usize,
-    step: usize,
-    /// Whether what the step waits for was already so when last looked, or None before that.
-    was_done: Option<bool>,
 }
 
 #[derive(Default)]
@@ -86,12 +50,9 @@ pub struct Guide {
     pub article: Option<String>,
     pub settings: Settings,
     file: Option<PathBuf>,
-    /// Whether to offer the tour.
-    offers: bool,
     /// Whether clicks explain instead of doing something.
     pub explains: bool,
     pinned: Option<Target>,
-    lesson: Option<Progress>,
     /// What the pointer rests on, and since when.
     rests: Option<(Rect, f64)>,
     /// How large the card was drawn last.
@@ -99,12 +60,11 @@ pub struct Guide {
 }
 
 impl Guide {
-    /// Reads the settings, and offers the tour if nobody has seen it.
+    /// Reads the settings.
     pub fn load(&mut self) {
         self.file = library::default_folder().map(|folder| folder.with_file_name("help"));
         let text = self.file.as_ref().and_then(|file| std::fs::read_to_string(file).ok());
         self.settings = Settings::read(&text.unwrap_or_default());
-        self.offers = !self.settings.seen;
     }
 
     /// Help that can't remember its settings still helps, so errors don't matter.
@@ -115,26 +75,10 @@ impl Guide {
         }
     }
 
-    pub fn grant(&mut self, wish: Wish) {
+    pub fn explain_controls(&mut self) {
         self.is_open = false;
         self.pinned = None;
-        match wish {
-            Wish::Lesson(lesson) => {
-                self.explains = false;
-                self.start(lesson);
-            }
-            Wish::Explain => {
-                self.lesson = None;
-                self.explains = true;
-            }
-        }
-    }
-
-    fn start(&mut self, lesson: usize) {
-        self.lesson = Some(Progress { lesson, step: 0, was_done: None });
-        self.offers = false;
-        self.settings.seen = true;
-        self.save();
+        self.explains = true;
     }
 
     /// What the footer says while clicks explain.
@@ -145,44 +89,15 @@ impl Guide {
     }
 
     /// Draws everything that lies over the window.
-    pub fn draw(&mut self, editor: &mut EightfoldEditor, ui: &Ui) {
+    pub fn draw(&mut self, notes: &Notes, ui: &Ui) {
         let window = ui.max_rect();
-        let targets = editor.notes.targets.take();
+        let targets = notes.targets.take();
         if self.explains {
             self.explain(ui, window, &targets);
-        } else if self.lesson.is_some() {
-            self.teach(editor, ui, window, &targets);
-        } else if self.offers {
-            self.offer(ui, window);
         }
-        let hovered = editor.notes.hovered.take();
+        let hovered = notes.hovered.take();
         self.show_tip(ui, window, hovered, &targets);
-        editor.notes.targets.replace(targets);
-    }
-
-    fn offer(&mut self, ui: &Ui, window: Rect) {
-        let mut answer = None;
-        self.show_card(ui, window, None, |ui| {
-            heading(ui, "New here?");
-            paragraph(ui, "Take a two-minute tour of the window. You find it later under Help.");
-            ui.horizontal(|ui| {
-                if ui.button("Take the tour").clicked() {
-                    answer = Some(true);
-                }
-                if ui.button("No thanks").clicked() {
-                    answer = Some(false);
-                }
-            });
-        });
-        match answer {
-            Some(true) => self.start(0),
-            Some(false) => {
-                self.offers = false;
-                self.settings.seen = true;
-                self.save();
-            }
-            None => {}
-        }
+        notes.targets.replace(targets);
     }
 
     /// Catches all clicks, so that nothing below them reacts.
@@ -256,71 +171,6 @@ impl Guide {
         self.search.clear();
         self.article = Some(title);
         self.is_open = true;
-    }
-
-    fn teach(&mut self, editor: &mut EightfoldEditor, ui: &Ui, window: Rect, targets: &[Target]) {
-        let Some(progress) = self.lesson else { return };
-        let lesson = &LESSONS[progress.lesson];
-        let step: &Step = &lesson.steps[progress.step];
-        let is_done = step.done.is_some_and(|done| done(editor));
-        if progress.was_done.is_none()
-            && let Some(page) = step.page
-        {
-            self.is_open = false;
-            editor.go_to(page);
-        }
-        let (mut back, mut next, mut end) = (false, false, false);
-        // Goes on by itself only for what happens now, not for what was there before.
-        next |= is_done && progress.was_done == Some(false);
-
-        let spot = step.spot.and_then(|(kind, name)| {
-            targets.iter().find(|target| target.kind == kind && target.name == name)
-        });
-        if let Some(spot) = spot {
-            self.point_out(ui, spot.rect);
-        }
-        let is_last = progress.step + 1 == lesson.steps.len();
-        self.show_card(ui, window, spot.map(|spot| spot.rect), |ui| {
-            let place = format!("{}: {} of {}", lesson.name, progress.step + 1, lesson.steps.len());
-            ui.label(RichText::new(place).font(theme::small()).color(theme::MOTION));
-            heading(ui, step.title);
-            paragraph(ui, step.text);
-            ui.horizontal(|ui| {
-                if progress.step > 0 {
-                    back = ui.button("Back").clicked();
-                }
-                next |= ui.button(if is_last { "Finish" } else { "Next" }).clicked();
-                if !is_last {
-                    end = ui.button("End").clicked();
-                }
-            });
-        });
-        let at = |step: usize| Some(Progress { step, was_done: None, ..progress });
-        self.lesson = if end || next && is_last {
-            if !end && !self.settings.done.iter().any(|name| name == lesson.name) {
-                self.settings.done.push(lesson.name.to_owned());
-                self.save();
-            }
-            None
-        } else if next {
-            at(progress.step + 1)
-        } else if back {
-            at(progress.step - 1)
-        } else {
-            Some(Progress { was_done: Some(is_done), ..progress })
-        };
-    }
-
-    /// Draws the eye to a place, moving if that is wanted.
-    fn point_out(&self, ui: &Ui, rect: Rect) {
-        let wave = if self.settings.highlights {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-            0.5 + 0.5 * (ui.input(|input| input.time) * 4.0).sin() as f32
-        } else {
-            0.0
-        };
-        outline(ui, rect.expand(5.0 * wave), theme::MOTION.gamma_multiply(1.0 - 0.6 * wave), 2.0);
-        outline(ui, rect, theme::MOTION, 2.0);
     }
 
     /// A card beside a place, or in the corner without one.
@@ -434,15 +284,8 @@ mod tests {
 
     #[test]
     fn settings_come_back_as_they_were() {
-        let settings = Settings {
-            seen: true,
-            tooltips: false,
-            highlights: true,
-            done: vec!["Save your sound".to_owned()],
-        };
-        let read = Settings::read(&settings.write());
-        assert!(read.seen && !read.tooltips && read.highlights && read.done == settings.done);
-        let new = Settings::read("");
-        assert!(!new.seen && new.tooltips && new.highlights && new.done.is_empty());
+        for tooltips in [true, false] {
+            assert_eq!(Settings::read(Settings { tooltips }.write()).tooltips, tooltips);
+        }
     }
 }
