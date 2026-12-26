@@ -121,8 +121,7 @@ impl TabPage {
         painter.rect_filled(place, 6.0, color.gamma_multiply(glow));
         painter.rect_stroke(place, 6.0, Stroke::new(1.0, color), egui::StrokeKind::Inside);
         painter.text(place.center(), Align2::CENTER_CENTER, name, theme::heading(), theme::TEXT);
-        let hint =
-            "Counts one bar, then records your guitar until you click Stop. Play single notes.";
+        let hint = "Counts one bar, then records your guitar until you click Stop. Single notes come out best, chords work too.";
         notes.point(&response, Kind::Button, "Record", hint);
         if response.clicked() {
             self.trouble.clear();

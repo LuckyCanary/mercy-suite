@@ -8,7 +8,7 @@ use nice_plug::prelude::AtomicF32;
 
 use super::jam::{self, Meter};
 use super::tab::Sheet;
-use super::{Grid, Note, Take};
+use super::{Grid, Note, ear};
 use crate::dsp::handover::Shared;
 use crate::dsp::timing::Song;
 
@@ -144,8 +144,8 @@ impl TabControl {
         let _work = open(&self.work);
         let Some(recording) = self.done.wait().take() else { return };
         let Recording { sound, rate, meter, start } = *recording;
-        let frames = sound.into_iter().map(|x| [x; 2]).collect();
-        let notes = Take::new(frames, rate).find_notes();
+        let frames: Vec<_> = sound.into_iter().map(|x| [x; 2]).collect();
+        let notes = ear::find_notes(&frames, rate);
         let late = f64::from(delay_ms) / 60_000.0 * meter.tempo;
         self.finish(notes, Grid::new(meter.tempo, start - late, meter.count, meter.unit));
     }
@@ -166,7 +166,7 @@ impl TabControl {
     fn finish(&self, notes: Vec<Note>, grid: Option<Grid>) {
         match grid {
             _ if notes.is_empty() => {
-                self.tell("No single notes were heard. Chords can't be written as tab yet.");
+                self.tell("No notes were heard.");
             }
             None => self.tell("This tempo or time signature can't be written down."),
             Some(grid) => {
@@ -394,7 +394,7 @@ mod tests {
         control.start(METER);
         control.stop();
         hear(&control, &mut tabber, &[0.0; 4_800], 0.0);
-        assert!(control.message().starts_with("No single notes") && control.phrase().is_none());
+        assert!(control.message().starts_with("No notes") && control.phrase().is_none());
         control.start(METER);
         hear(&control, &mut tabber, &[0.0; 4_800], 0.0);
         control.rest();

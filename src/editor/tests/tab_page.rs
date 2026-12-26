@@ -120,7 +120,7 @@ fn a_recording_without_notes_says_so() {
     hear(&window, &mut tabber, &[0.0; 4_800]);
     window.click(button);
     hear(&window, &mut tabber, &[0.0; 4_800]);
-    assert!(shows(&mut window, "No single notes"));
+    assert!(shows(&mut window, "No notes"));
 }
 
 /// Draws the page into `target/window`.
