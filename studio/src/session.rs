@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::json;
 
@@ -62,6 +62,12 @@ impl Session {
         };
         std::thread::spawn(move || desk.work(&received));
         Self { orders, state }
+    }
+
+    /// For another thread that wants to know the state.
+    pub fn watch(&self) -> impl Fn() -> State + Send + use<> {
+        let state = self.state.clone();
+        move || lock(&state).clone()
     }
 
     pub fn state(&self) -> State {
@@ -175,7 +181,7 @@ impl Desk {
     ) -> Result<(PathBuf, Option<Sync>), String> {
         let told = |trouble: Trouble| trouble.to_string();
         obs.ask("StartRecord", json!({})).map_err(told)?;
-        let asked = Instant::now();
+        let (asked, since) = (Instant::now(), SystemTime::now());
         while recorded(obs).map_err(told)?.is_none() {
             if asked.elapsed() > STARTING {
                 return Err("OBS didn't start to record. It may say why itself.".to_owned());
@@ -199,7 +205,10 @@ impl Desk {
                 Ok(Order::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 Ok(Order::Record { .. }) => {}
                 Err(RecvTimeoutError::Timeout) => {
-                    if recorded(obs).map_err(told)?.is_none() {
+                    // Reaper stops by itself when a lesson is over.
+                    let is_over = sync.is_some()
+                        && reaper.and_then(Reaper::told).is_some_and(|told| !told.is_recording);
+                    if is_over || recorded(obs).map_err(told)?.is_none() {
                         break;
                     }
                 }
@@ -212,7 +221,12 @@ impl Desk {
             self.set(|state| state.notices.push(trouble));
         }
         if recorded(obs).map_err(told)?.is_none() {
-            return Err("The recording was stopped in OBS, which has saved it.".to_owned());
+            // Stopped in OBS, which only says where it puts its videos.
+            let folder = obs.ask("GetRecordDirectory", json!({})).map_err(told)?;
+            let folder = folder["recordDirectory"].as_str().unwrap_or_default();
+            let video = newest_video(Path::new(folder), since);
+            let video = video.ok_or("The recording was stopped in OBS, which has saved it.")?;
+            return Ok((video, sync));
         }
         let reply = obs.ask("StopRecord", json!({})).map_err(told)?;
         while recorded(obs).map_err(told)?.is_some() {
@@ -228,6 +242,18 @@ struct Sync {
     project: String,
     start: f64,
     video_seconds: f64,
+}
+
+/// The last one that was written since then.
+fn newest_video(folder: &Path, since: SystemTime) -> Option<PathBuf> {
+    let files = std::fs::read_dir(folder).ok()?.filter_map(|file| {
+        let path = file.ok()?.path();
+        let kind = path.extension()?.to_str()?.to_lowercase();
+        let time = path.metadata().ok()?.modified().ok()?;
+        let is_video = ["mkv", "mp4", "mov", "flv", "ts"].contains(&kind.as_str());
+        (is_video && time >= since).then_some((time, path))
+    });
+    files.max().map(|(_, path)| path)
 }
 
 /// How many seconds are recorded, if it is recording.
@@ -324,6 +350,20 @@ mod tests {
         assert_eq!(collection, "Untitled");
         let at = |request: &str| asked.iter().position(|x| x.0 == request).unwrap();
         assert!(at("CreateScene") < at("StartRecord") && at("StartRecord") < at("StopRecord"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_video_that_was_stopped_in_obs_is_found() {
+        let folder =
+            std::env::temp_dir().join(format!("mercy studio newest {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let since = SystemTime::now() - Duration::from_secs(5);
+        for name in ["take.mkv", "take.json"] {
+            std::fs::write(folder.join(name), "x").unwrap();
+        }
+        assert_eq!(newest_video(&folder, since), Some(folder.join("take.mkv")));
+        assert_eq!(newest_video(&folder, SystemTime::now() + Duration::from_secs(5)), None);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

@@ -230,6 +230,24 @@ function M.code(card, look)
 end
 
 -- Two lines of text at the top, over what is below.
+-- To get ready in the `lead` seconds before a card: its first page, and the last `beats` counted down
+-- in `beat` seconds each.
+function M.count_in_code(card, look, lead, beats, beat)
+  local code, found = M.code(card, look):gsub("now = time %- shift;", string.format("now = time - %.6f;", lead))
+  assert(found == 1)
+  return code .. string.format([==[
+left_over = %.6f - time;
+number = ceil(left_over / %.6f);
+number >= 1 && number <= %d ? (
+  px = min(project_w, project_h) * 0.45;
+  gfx_setfont(px, "Arial", 'B'); gfx_str_measure(sprintf(#count, "%%d", number), w, h);
+  x = (project_w - w) * 0.5; y = project_h * 0.4 - h * 0.5;
+  gfx_set(0, 0, 0, 0.7); gfx_str_draw(#count, x + px * 0.03, y + px * 0.03);
+  gfx_set(1, 1, 1, 1); gfx_str_draw(#count, x, y);
+);
+]==], lead, beat, beats)
+end
+
 function M.title_code(large, small)
   return string.format([==[
 //@param1:size 'Size' 0.09 0.02 0.3 0.1 0.005

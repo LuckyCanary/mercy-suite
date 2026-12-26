@@ -19,7 +19,7 @@ local FORMATS = {
   { name = "Wide", width = 1920, height = 1080, focus = false, look = { size = 0.3, place = 1, per_page = 2, shade = 0.75 } },
 }
 local LEAD = 2 -- bars before the lesson
-local BEFORE, AFTER = 0.4, 1.5 -- seconds of the video around it
+local BEFORE, AFTER = 0.1, 1.5 -- seconds of the video around it
 
 local function say(text) if test then test.said = text else reaper.MB(text, "New Lesson", 0) end end
 local function kept(name, default) local value = reaper.GetExtState(EXT, name) return value ~= "" and value or default end
@@ -85,10 +85,12 @@ local function add_track(name, index)
   return track
 end
 
--- The notes of the tab, to listen to. It is muted, as the player is the one to be heard.
+-- The notes of the tab, to play along to. They go straight to the speakers and not to the master, so
+-- they are never in the video.
 local function add_guide(section, origin, index)
-  local track = add_track("Guide (muted)", index)
-  reaper.SetMediaTrackInfo_Value(track, "B_MUTE", 1)
+  local track = add_track("Guide (not in the video)", index)
+  reaper.SetMediaTrackInfo_Value(track, "B_MAINSEND", 0)
+  reaper.CreateTrackSend(track, nil)
   reaper.SetMediaTrackInfo_Value(track, "D_VOL", 0.3)
   reaper.TrackFX_AddByName(track, "ReaSynth", false, -1)
   local take = reaper.GetActiveTake(reaper.CreateNewMIDIItemInProj(track, origin, origin + section.length))
@@ -140,8 +142,13 @@ local function make(part, lesson, format, tempo, folder)
   add_card(add_track("Tab on video", 1), drawing.code(card, format.look), lesson.name, origin, section.length)
   local guitar, problem = tracks.add_track("Guitar", 2)
   add_guide(section, origin, 3)
+  local bar = part.bars[lesson.first]
+  local beat = origin / LEAD / bar.count
+  add_card(add_track("Count in", 4), drawing.count_in_code(card, format.look, origin - BEFORE, bar.count, beat), "Count in", 0, origin - BEFORE)
   reaper.SetProjExtState(0, EXT, "size", format.width .. "x" .. format.height)
   reaper.SetProjExtState(0, EXT, "focus", format.focus and "1" or "0")
+  -- Where Lesson Video.lua stops to record.
+  reaper.SetProjExtState(0, EXT, "till", string.format("%.4f", to))
   reaper.AddProjectMarker(0, false, origin, 0, lesson.name, -1)
   -- What is saved as the video.
   reaper.GetSet_LoopTimeRange(true, false, from, to, false)
@@ -200,9 +207,8 @@ local function start_lesson(part, lesson, format)
   keep("tempo", text)
   local path, was_there, problem = make(part, lesson, format, tempo, folder())
   if not path then return say("The project couldn't be made in\n" .. folder()) end
-  if was_there then return end
-  say(lesson.name .. " is ready.\n\nTry your sound, then click Lesson Video and press Record there. You get " .. LEAD
-    .. " bars of click before the first note. Space plays it without recording." .. (problem and "\n\n" .. problem or ""))
+  if problem then say(problem) end
+  dofile(HERE .. "Lesson Video.lua")
 end
 
 local function start()

@@ -2,6 +2,7 @@
 //! the guitar. Reaper's script `Lesson Video.lua` opens it.
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod camera;
 mod layout;
 mod obs;
 mod reaper;
@@ -15,11 +16,12 @@ use std::process::Command;
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align2, Button, CentralPanel, Color32, FontId, RichText, Sense, Stroke, StrokeKind, Ui,
-    ViewportBuilder, ViewportCommand, pos2, vec2,
+    self, Align2, Button, CentralPanel, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind,
+    TextureHandle, TextureOptions, Ui, Vec2, ViewportBuilder, ViewportCommand, pos2, vec2,
 };
 use serde_json::{Value, json};
 
+use camera::{Camera, Seen};
 use layout::{Layout, Part};
 use reaper::Reaper;
 use scene::Wish;
@@ -43,7 +45,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("Mercy Studio")
-            .with_inner_size([460.0, 560.0])
+            .with_inner_size([460.0, 640.0])
             .with_min_inner_size([400.0, 480.0]),
         ..Default::default()
     };
@@ -54,11 +56,16 @@ fn main() -> eframe::Result {
             let ctx = creation.egui_ctx.clone();
             ctx.set_theme(egui::Theme::Dark);
             let session = Session::new(&folder, move || ctx.request_repaint());
+            let (ctx, state) = (creation.egui_ctx.clone(), session.watch());
+            let is_busy = move || matches!(state().phase, Phase::Busy(_));
+            let camera = Camera::new(is_busy, move || ctx.request_repaint());
             Ok(Box::new(App {
                 choice: Choice::load(&folder),
                 reaper: Reaper::new(&folder),
                 session,
                 folder,
+                camera,
+                seen: None,
                 is_closing: false,
                 _lock: lock,
             }))
@@ -138,6 +145,9 @@ struct App {
     session: Session,
     reaper: Reaper,
     choice: Choice,
+    camera: Camera,
+    /// What the camera saw last.
+    seen: Option<TextureHandle>,
     /// The window waits until the recording is saved.
     is_closing: bool,
     _lock: File,
@@ -165,6 +175,17 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         CentralPanel::default().show(ui, |ui| {
             let state = self.session.state();
+            match self.camera.look() {
+                Seen::Picture(picture) => {
+                    let options = TextureOptions::LINEAR;
+                    match &mut self.seen {
+                        Some(seen) => seen.set(picture, options),
+                        None => self.seen = Some(ui.ctx().load_texture("camera", picture, options)),
+                    }
+                }
+                Seen::Same => {}
+                Seen::Nothing => self.seen = None,
+            }
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             let before = self.choice.clone();
             ui.add_enabled_ui(state.phase == Phase::Idle, |ui| self.choices(ui));
@@ -190,7 +211,8 @@ impl App {
             }
         });
         ui.weak(self.choice.layout.about());
-        preview(ui, self.choice.layout, self.choice.on());
+        let seen = self.seen.clone();
+        preview(ui, self.choice.layout, self.choice.on(), seen.as_ref());
         ui.horizontal_wrapped(|ui| {
             let on = self.choice.on();
             for part in Part::ALL.into_iter().filter(|part| *part != Part::Tab) {
@@ -257,30 +279,47 @@ impl App {
     }
 }
 
-/// The picture in small, with the names of what is where.
-fn preview(ui: &mut Ui, layout: Layout, on: &[Part]) {
+/// The picture in small, with what the camera sees, or else the names of what is where.
+fn preview(ui: &mut Ui, layout: Layout, on: &[Part], seen: Option<&TextureHandle>) {
     let canvas = layout.canvas();
-    let room = vec2(ui.available_width(), 220.0);
+    let room = vec2(ui.available_width(), 300.0);
     let scale = (room.x / canvas[0]).min(room.y / canvas[1]);
     let (area, _) = ui.allocate_exact_size(room, Sense::hover());
     let size = vec2(canvas[0], canvas[1]) * scale;
-    let picture = egui::Rect::from_center_size(area.center(), size);
+    let picture = Rect::from_center_size(area.center(), size);
     let painter = ui.painter_at(picture);
     painter.rect_filled(picture, 0.0, Color32::BLACK);
     for (part, place) in layout.places(on) {
         let corner = picture.min + vec2(place.x, place.y) * scale;
         let size = vec2(place.width, place.height) * scale;
-        let area = egui::Rect::from_min_size(pos2(corner.x, corner.y), size);
+        let area = Rect::from_min_size(pos2(corner.x, corner.y), size);
         let line = Stroke::new(1.0, Color32::GRAY);
+        if let Some(seen) = seen.filter(|_| part == Part::Webcam) {
+            painter.image(seen.id(), area, filled(seen.resolution_vec2(), size), Color32::WHITE);
+            continue;
+        }
         painter.rect(area, 2.0, Color32::from_gray(45), line, StrokeKind::Inside);
         let font = FontId::proportional(13.0);
         painter.text(area.center(), Align2::CENTER_CENTER, part.name(), font, Color32::LIGHT_GRAY);
     }
 }
 
+/// The middle part of a picture that fills a place, as OBS shows it.
+fn filled(picture: Vec2, place: Vec2) -> Rect {
+    let scale = (place.x / picture.x).max(place.y / picture.y);
+    Rect::from_center_size(pos2(0.5, 0.5), place / (picture * scale))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tall_place_shows_the_middle_of_a_wide_picture() {
+        let part = filled(vec2(1600.0, 900.0), vec2(450.0, 900.0));
+        assert_eq!((part.min.y, part.max.y), (0.0, 1.0));
+        assert!((part.width() - 0.28125).abs() < 1e-6 && part.center().x == 0.5);
+    }
 
     #[test]
     fn choices_are_kept() {

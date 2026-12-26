@@ -7,7 +7,7 @@ local EXT = "MercyLessonVideo"
 local HERE = debug.getinfo(1, "S").source:match("^@(.*[\\/])")
 local test = lesson_video_test or {}
 local folder = test.folder or (os.getenv("APPDATA") .. "\\Mercy Suite\\Studio")
-local RECORD, STOP_AND_SAVE, VIDEO = 1013, 40667, "Video"
+local RECORD, STOP_AND_SAVE, VIDEO_WINDOW, VIDEO = 1013, 40667, 50125, "Video"
 
 local function read_wish()
   local file = io.open(folder .. "\\wish.txt", "r")
@@ -18,6 +18,9 @@ local function read_wish()
 end
 
 local function is_recording() return reaper.GetPlayState() & 4 ~= 0 end
+
+-- Where the lesson in this project ends, if it was made by New Lesson.lua.
+local function lesson_end() return tonumber((select(2, reaper.GetProjExtState(0, "MercyLesson", "till")))) end
 
 local function is_armed()
   for i = 0, reaper.CountTracks(0) - 1 do
@@ -30,7 +33,7 @@ end
 local seen = (read_wish())
 -- Kept for when this is clicked again during a recording.
 local start = tonumber(reaper.GetExtState(EXT, "start")) or 0
-local trouble, last, last_state = "", 0, nil
+local trouble, last, last_state, stops_at, is_in_lesson = "", 0, nil, nil, false
 
 local function tell()
   local now, state = reaper.time_precise(), is_recording() and "recording" or "stopped"
@@ -69,6 +72,10 @@ local function add_video(seconds, path)
     reaper.GetSetMediaTrackInfo_String(track, "P_NAME", VIDEO, true)
     reaper.SetMediaTrackInfo_Value(track, "D_VOL", 0)
   end
+  -- What was filmed before at the same place stays, but isn't seen.
+  for i = 0, reaper.CountTrackMediaItems(track) - 1 do
+    reaper.SetMediaItemInfo_Value(reaper.GetTrackMediaItem(track, i), "B_MUTE", 1)
+  end
   local item = reaper.AddMediaItemToTrack(track)
   local take = reaper.AddTakeToMediaItem(item)
   reaper.SetMediaItemTake_Source(take, source)
@@ -82,6 +89,7 @@ local function add_video(seconds, path)
   -- New Lesson.lua wants the guitar large.
   if select(2, reaper.GetProjExtState(0, "MercyLesson", "focus")) == "1" then dofile(HERE .. "Guitar Focus Drawing.lua").add_to(item) end
   reaper.Undo_EndBlock("Lesson Video: add the video", -1)
+  if lesson_end() then reaper.SetEditCurPos(0, true, false) end
   reaper.UpdateArrange()
 end
 
@@ -92,10 +100,13 @@ local function obey(word, seconds, path)
       trouble = "no track is armed for recording."
       return
     end
+    if lesson_end() then reaper.SetEditCurPos(0, true, false) end
     start = reaper.GetCursorPosition()
+    stops_at, is_in_lesson = lesson_end(), false
     reaper.SetExtState(EXT, "start", tostring(start), false)
     reaper.Main_OnCommand(RECORD, 0)
   elseif word == "stop" and is_recording() then
+    stops_at = nil
     reaper.Main_OnCommand(STOP_AND_SAVE, 0)
   elseif word == "video" then
     add_video(seconds, path)
@@ -110,6 +121,8 @@ if not test.folder then
     return
   end
   reaper.ExecProcess('"' .. program .. '"', -1)
+  -- To read the tab from, and to look at the result.
+  if reaper.GetToggleCommandState(VIDEO_WINDOW) == 0 then reaper.Main_OnCommand(VIDEO_WINDOW, 0) end
 end
 
 -- Clicked again, the new one takes over.
@@ -125,6 +138,15 @@ local function run()
       return
     end
     obey(word, seconds, path)
+  end
+  if stops_at and is_recording() then
+    local is_over = reaper.GetPlayPosition2() >= stops_at
+    if is_over and is_in_lesson then
+      stops_at = nil
+      reaper.Main_OnCommand(STOP_AND_SAVE, 0)
+    end
+    -- At first, Reaper may still tell where it was before.
+    is_in_lesson = not is_over
   end
   tell()
   reaper.defer(run)

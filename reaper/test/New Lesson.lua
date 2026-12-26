@@ -38,18 +38,22 @@ return {
     t.equal(select(2, reaper.EnumProjects(-1)):gsub("/", "\\"), path, "the open project")
     t.equal(reaper.IsProjectDirty(0), 0, "unsaved changes")
     t.near(reaper.Master_GetTempo(), 60, 0.001, "tempo")
-    t.equal(reaper.CountTracks(0), 4, "tracks")
+    t.equal(reaper.CountTracks(0), 5, "tracks")
     -- Two bars of 4 s to get ready, and four bars of lesson.
     local at, length = item_on(t, reaper.GetTrack(0, 0), "Title")
-    t.near(at, 7.6, 0.001, "the title's start") t.near(length, 17.9, 0.001, "the title's length")
+    t.near(at, 7.9, 0.001, "the title's start") t.near(length, 17.6, 0.001, "the title's length")
     at, length = item_on(t, reaper.GetTrack(0, 1), "Tab on video")
     t.near(at, 8, 0.001, "the tab's start") t.near(length, 16, 0.001, "the tab's length")
     local guitar = reaper.GetTrack(0, 2)
     t.equal(t.name(guitar), "Guitar")
     t.equal(t.value(guitar, "I_RECARM"), 1, "the guitar is armed")
     t.equal(reaper.GetSelectedTrack(0, 0), guitar, "the selected track")
-    local _, _, guide = item_on(t, reaper.GetTrack(0, 3), "Guide (muted)")
-    t.equal(t.value(reaper.GetTrack(0, 3), "B_MUTE"), 1, "the guide is muted")
+    local _, _, guide = item_on(t, reaper.GetTrack(0, 3), "Guide (not in the video)")
+    t.equal(t.value(reaper.GetTrack(0, 3), "B_MUTE"), 0, "the guide is muted")
+    t.equal(t.value(reaper.GetTrack(0, 3), "B_MAINSEND"), 0, "the guide would be in the video")
+    t.equal(reaper.GetTrackNumSends(reaper.GetTrack(0, 3), 1), 1, "ways to the speakers")
+    at, length = item_on(t, reaper.GetTrack(0, 4), "Count in")
+    t.near(at, 0, 0.001, "the start of the count-in") t.near(length, 7.9, 0.001, "its length")
     local notes, should = t.notes(guide), material.notes(4, 0.5, 8)
     t.equal(#notes, #should, "notes")
     for i, note in ipairs(should) do
@@ -58,7 +62,7 @@ return {
     end
     t.near(notes[#notes].to, should[#should][2], 0.05, "the end of the tied note")
     local from, to = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
-    t.near(from, 7.6, 0.001, "the video's start") t.near(to, 25.5, 0.001, "the video's end")
+    t.near(from, 7.9, 0.001, "the video's start") t.near(to, 25.5, 0.001, "the video's end")
     t.equal(select(2, reaper.GetProjExtState(0, "MercyLesson", "size")), "1080x1920")
 
     -- The first lines of the title, nothing in the middle, and the tab, which has the chords on top.
@@ -68,11 +72,17 @@ return {
     t.equal(picture.bright(0, 0.25, 1, 0.5, 0.1), 0, "something is in the middle")
     t.ok(picture.bright(0, 0.6, 1, 0.85, 0.6) > 0.005, "there is no tab")
 
+    -- The tab is there to look at from the start, the numbers in the second bar.
+    local early, count = material.look(2, 270, 480), material.look(5.5, 270, 480)
+    t.ok(early.bright(0, 0.6, 1, 0.85, 0.6) > 0.005, "there is no tab to get ready")
+    t.equal(early.bright(0, 0.25, 1, 0.5, 0.1), 0, "it counts too early")
+    t.ok(count.bright(0.2, 0.25, 0.8, 0.55, 0.6) > 0.01, "it doesn't count")
+
     reaper.DeleteTrack(reaper.GetTrack(0, 0))
     reaper.Main_SaveProject(0, false)
     path, was_there = app.make(part, lessons[1], app.FORMATS[1], 90, folder)
     t.equal(was_there, true, "the lesson is there already")
-    t.equal(reaper.CountTracks(0), 3, "tracks as they were saved")
+    t.equal(reaper.CountTracks(0), 4, "tracks as they were saved")
     t.near(reaper.Master_GetTempo(), 60, 0.001, "tempo as it was saved")
   end },
 

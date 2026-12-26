@@ -90,6 +90,32 @@ return {
     t.ok(not reaper.file_exists(folder .. "\\reaper.txt"), "it still answers")
   end },
 
+  { "records a lesson from the start until it is over, again and again", function(t)
+    local video = dofile(t.scripts .. "test/Lesson Material.lua")(t).video()
+    local guitar = t.track("Guitar")
+    reaper.SetMediaTrackInfo_Value(guitar, "I_RECMODE", 1)
+    reaper.SetMediaTrackInfo_Value(guitar, "I_RECARM", 1)
+    reaper.SetProjExtState(0, "MercyLesson", "till", "1.5")
+    start(t, "studio lesson")
+    t.wait_for(function() return answer().state == "stopped" end, 3, "the first answer")
+    reaper.SetEditCurPos(3, false, false)
+    for take = 1, 2 do
+      wish(t, "record")
+      t.near(answer().from, 0, 0.001, "where the lesson starts")
+      t.wait_for(function() return answer().state == "recording" end, 3, "the recording")
+      t.wait_for(function() return answer().state == "stopped" end, 6, "the end of the lesson")
+      t.near(reaper.GetMediaItemInfo_Value(reaper.GetTrackMediaItem(guitar, 0), "D_LENGTH"), 1.5, 0.5, "the lesson's length")
+      wish(t, "video", 0, video)
+      t.equal(reaper.GetCursorPosition(), 0, "the cursor")
+      local track = reaper.GetTrack(0, 1)
+      t.equal(reaper.CountTrackMediaItems(track), take, "videos")
+      local seen = 0
+      for i = 0, take - 1 do seen = seen + 1 - reaper.GetMediaItemInfo_Value(reaper.GetTrackMediaItem(track, i), "B_MUTE") end
+      t.equal(seen, 1, "videos that are seen")
+    end
+    wish(t, "close")
+  end },
+
   { "ignores what was asked before it ran, and makes way for a new one", function(t)
     start(t, "studio again")
     t.wait_for(function() return answer().seen == 0 end, 3, "the first answer")
