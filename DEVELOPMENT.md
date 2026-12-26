@@ -331,6 +331,10 @@ projects lose the plugin.
   `RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$HOME=."`, or the plugin file
   contains your user name in its build paths. The first flag repeats `.cargo/config.toml`, which
   `RUSTFLAGS` replaces.
+- `vendor/nice-plug` is the plugin framework, version 0.4.2, with fixes marked "Mercy Suite" in it: a
+  plugin removed with a task still waiting no longer stops the background thread that all copies of the
+  plugin share, a plugin waits for its own tasks before it goes, and CLAP hosts hear of a new latency at the right moment. Drop the folder and the patch
+  in `Cargo.toml` once a release has them.
 - After changing audio code, build with `--features check-allocs` and run
   [pluginval](https://github.com/Tracktion/pluginval) on it: the plugin aborts if the audio thread
   allocates memory, which otherwise only shows as rare dropouts.

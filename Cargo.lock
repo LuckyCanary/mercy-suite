@@ -531,19 +531,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mercy-suite"
-version = "0.1.1"
-dependencies = [
- "egui",
- "miniz_oxide",
- "nam-rs",
- "nice-plug",
- "nice-plug-egui",
- "serde_json",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1016,6 +1003,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "mercy-suite"
+version = "0.1.1"
+dependencies = [
+ "egui",
+ "miniz_oxide",
+ "nam-rs",
+ "nice-plug",
+ "nice-plug-egui",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "midi-consts"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1094,8 +1094,6 @@ dependencies = [
 [[package]]
 name = "nice-plug"
 version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f47be74bed3e8aa17bb055d4ff89af1fb016aa0d2756cd9b6c029a3743676a5"
 dependencies = [
  "anyhow",
  "anymap3",

@@ -165,25 +165,13 @@ jobs:
         # Report on both formats even when the first one fails.
         if: ${{ !cancelled() && steps.validators.outcome == 'success' }}
         timeout-minutes: 15
-        shell: pwsh
-        # nice-plug announces latency changes at the wrong moment in CLAP. Which tests run into that
-        # varies, so it is told by its message, and anything else fails the check.
+        # The tests that change settings at random run more often, as they find races.
         run: |
-          $known = "clap_host_latency::changed`nMust only be called within 'clap_plugin::activate'"
-          $report = & "$env:RUNNER_TEMP/clap-validator/clap-validator.exe" validate --only-failed `
-            --hide-output --json "target/bundle/Mercy Suite.clap"
-          $results = ($report -join "`n" | ConvertFrom-Json).results
-          if ($null -eq $results) { throw "no report" }
-          $faults = 0
-          foreach ($result in $results) {
-            $status = $result.status
-            $isKnown = $status.code -eq "failed" -and "$($status.details)".Trim() -ceq $known
-            if (-not $isKnown -and $status.code -ne "warning") { $faults++ }
-            "$($status.code)$(if ($isKnown) { ' (known)' }): $($result.test | ConvertTo-Json -Compress)"
-            if (-not $isKnown) { $status.details }
-          }
-          if ($faults) { throw "$faults tests failed" }
-          exit 0
+          validator="$RUNNER_TEMP/clap-validator/clap-validator.exe"
+          "$validator" validate --only-failed --hide-output "target/bundle/Mercy Suite.clap"
+          for run in {1..15}; do
+            "$validator" validate --only-failed --hide-output --include param-fuzz "target/bundle/Mercy Suite.clap"
+          done
 
   # Everything to install, in one folder.
   package:
