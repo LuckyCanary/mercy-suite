@@ -3,13 +3,11 @@
 //! a semitone over almost nine octaves, that finds chords as well as single notes. Its weights are in
 //! `basic_pitch.bin`, in the order [`Weights`] reads them.
 
-use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
 use super::tab::LATE;
 use super::{Note, STEP};
 use crate::dsp::Frame;
-use crate::dsp::fft::{Complex, Fft};
 use crate::dsp::resample::resample_loop;
 
 /// The rate it was trained at.
@@ -348,55 +346,6 @@ fn strike(heard: &[Heard]) -> Vec<Struck> {
     kept.into_iter().filter_map(|at| notes[at].take()).collect()
 }
 
-/// How much the sound of each step brings that wasn't there 15 ms before, over all pitches a pick
-/// is heard in. It peaks where a string is struck.
-fn attacks(sound: &[f32], step: usize) -> Vec<f32> {
-    const SIZE: usize = 1024;
-    const BINS: std::ops::Range<usize> = 4..140;
-    const BEFORE: usize = 3;
-    let fft = Fft::new(SIZE);
-    let window: Vec<f32> =
-        (0..SIZE).map(|i| 0.5 - 0.5 * (TAU * i as f32 / SIZE as f32).cos()).collect();
-    let mean = (sound.iter().map(|x| x * x).sum::<f32>() / sound.len().max(1) as f32).sqrt();
-    // Loud and quiet partials count by how much they change, down to well below the playing.
-    let least = 0.05 * mean.max(1e-6) * SIZE as f32 / 4.0;
-    let mut last: Vec<Vec<f32>> = Vec::new();
-    let mut data = vec![Complex::ZERO; SIZE];
-    let steps = sound.len() / step;
-    let heard = |at: usize| {
-        for (i, (value, shape)) in data.iter_mut().zip(&window).enumerate() {
-            let sample = (at * step + i).checked_sub(SIZE / 2).and_then(|at| sound.get(at));
-            *value = Complex::new(sample.copied().unwrap_or(0.0) * shape, 0.0);
-        }
-        fft.forward(&mut data);
-        let now: Vec<f32> = BINS.map(|bin| (data[bin].norm() / least).ln_1p()).collect();
-        let more = last.len().checked_sub(BEFORE).map_or(0.0, |before| {
-            let before = &last[before];
-            // Against its neighbours too, or vibrato would be an attack.
-            let rise = |(now, before): (&f32, &[f32])| {
-                (now - before[0].max(before[1]).max(before[2])).max(0.0)
-            };
-            now[1..].iter().zip(before.windows(3)).map(rise).sum::<f32>() / BINS.len() as f32
-        });
-        last.push(now);
-        more
-    };
-    (0..steps).map(heard).collect()
-}
-
-/// Each note moves to the strongest attack this many steps before it, or shortly after. Further
-/// back it may find the note before, and two repeated notes become one.
-const LOOK_BACK: usize = 6;
-const LOOK_AHEAD: usize = 4;
-/// Weaker ones may be anything.
-const LEAST_ATTACK: f32 = 0.08;
-
-fn attack_of(step: usize, attacks: &[f32]) -> usize {
-    let near = step.saturating_sub(LOOK_BACK)..(step + LOOK_AHEAD + 1).min(attacks.len());
-    let strongest = near.max_by(|a, b| attacks[*a].total_cmp(&attacks[*b]));
-    strongest.filter(|at| attacks[*at] >= LEAST_ATTACK).unwrap_or(step)
-}
-
 /// The notes of a recording, chords as notes that start together.
 pub fn find_notes(frames: &[Frame], rate: f32) -> Vec<Note> {
     let sound: Vec<f32> = frames.iter().map(|x| 0.5 * (x[0] + x[1])).collect();
@@ -404,9 +353,8 @@ pub fn find_notes(frames: &[Frame], rate: f32) -> Vec<Note> {
 }
 
 fn notes_in(sound: &[f32], rate: f32, heard: &[Heard]) -> Vec<Note> {
-    let step = ((rate * STEP) as usize).max(1);
     let power = |part: &[f32]| part.iter().map(|x| x * x).sum::<f32>() / part.len() as f32;
-    let levels: Vec<f32> = sound.chunks(2 * step).map(power).collect();
+    let levels: Vec<f32> = sound.chunks(((2.0 * rate * STEP) as usize).max(1)).map(power).collect();
     let mut sorted = levels.clone();
     sorted.sort_by(f32::total_cmp);
     let Some(loud) = sorted.get(sorted.len() * 98 / 100).filter(|loud| **loud > 1e-10) else {
@@ -418,11 +366,9 @@ fn notes_in(sound: &[f32], rate: f32, heard: &[Heard]) -> Vec<Note> {
         let from = (seconds(note.from) / (2.0 * STEP)) as usize;
         levels.iter().skip(from.saturating_sub(1)).take(12).any(|level| *level > floor)
     };
-    let attacks = attacks(sound, step);
     let notes = strike(heard).into_iter().filter(is_loud).map(|note| {
-        let heard = (seconds(note.from) / STEP).max(0.0) as usize;
         // The grid takes off how late the other finder is.
-        let from = attack_of(heard, &attacks) as f32 + LATE as f32 / STEP;
+        let from = ((seconds(note.from) + LATE as f32) / STEP).max(0.0);
         let to = (seconds(note.to) / STEP).max(from + 1.0);
         Note::new(from.max(0.0) as usize, to as usize, (note.key as i32 + LOWEST_KEY) as f32)
     });
