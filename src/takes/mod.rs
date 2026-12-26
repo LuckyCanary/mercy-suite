@@ -4,6 +4,7 @@
 mod control;
 pub mod ear;
 pub mod jam;
+pub mod phrase;
 mod plugin;
 mod service;
 mod shift;
@@ -51,11 +52,15 @@ pub struct Note {
     /// How much is left of how it wanders, and of its vibrato. 1 leaves them alone.
     pub drift: f32,
     pub vibrato: f32,
+    /// How sure the finder is that it was played, from 0 to 1.
+    pub sure: f32,
+    /// The string it was put on by hand, as the note that string has when open.
+    pub open: Option<i32>,
 }
 
 impl Note {
     fn new(from: usize, to: usize, pitch: f32) -> Self {
-        Self { from, to, pitch, shift: 0.0, drift: 1.0, vibrato: 1.0 }
+        Self { from, to, pitch, shift: 0.0, drift: 1.0, vibrato: 1.0, sure: 1.0, open: None }
     }
 
     pub fn is_changed(&self) -> bool {

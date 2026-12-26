@@ -7,14 +7,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use nice_plug::prelude::AtomicF32;
 
 use super::jam::{self, Meter};
-use super::tab::Sheet;
-use super::{Grid, Note, ear};
+use super::phrase::{Phrase, Sound};
+use super::{Grid, ear};
 use crate::dsp::handover::Shared;
 use crate::dsp::timing::Song;
 
 pub const LONGEST_SECONDS: f32 = 180.0;
 /// Who comes in a little early is still heard, in beats before the first one.
 const EARLY: f64 = 0.5;
+const FADE_SECONDS: f32 = 0.005;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Stage {
@@ -35,21 +36,12 @@ struct Recording {
     start: f64,
 }
 
-/// The notes of a phrase, which can be written for any tuning.
-#[derive(Clone, Debug)]
-pub struct Phrase {
-    notes: Vec<Note>,
-    grid: Grid,
-}
-
-impl Phrase {
-    pub fn sheet(&self, strings: &[i32]) -> Sheet {
-        Sheet::new(&self.notes, &self.grid, strings)
-    }
-
-    pub fn music_xml(&self, strings: &[i32]) -> String {
-        super::tab::music_xml(&self.notes, &self.grid, strings).0
-    }
+/// The recording while it is played to check the tab.
+struct Playing {
+    sound: Arc<Sound>,
+    /// The next sample of it.
+    at: f64,
+    gain: f32,
 }
 
 #[derive(Default)]
@@ -65,6 +57,11 @@ pub struct TabControl {
     tempo: AtomicF32,
     phrase: Mutex<Option<Arc<Phrase>>>,
     message: Mutex<String>,
+    /// Only freed by the window, as the audio thread must not.
+    playing: Shared<Option<Playing>>,
+    is_hushed: AtomicBool,
+    /// Where it plays, in seconds from the start and one more, or zero while it doesn't.
+    place: AtomicF32,
     /// Held while something is worked out on another thread. See `CatchControl::rest`.
     work: Mutex<()>,
 }
@@ -107,6 +104,50 @@ impl TabControl {
         open(&self.phrase).clone()
     }
 
+    /// Puts a corrected phrase in place of the one there.
+    pub fn change(&self, phrase: Arc<Phrase>) {
+        *open(&self.phrase) = Some(phrase);
+    }
+
+    /// Plays a recording from a moment on, in seconds.
+    pub fn play(&self, sound: Arc<Sound>, from: f64) {
+        let at = from.max(0.0) * f64::from(sound.rate);
+        self.is_hushed.store(false, Ordering::Relaxed);
+        self.place.store(1.0 + from.max(0.0) as f32, Ordering::Relaxed);
+        let _old = self.playing.wait().replace(Playing { sound, at, gain: 0.0 });
+    }
+
+    pub fn hush(&self) {
+        self.is_hushed.store(true, Ordering::Relaxed);
+    }
+
+    /// Where the recording is played, in seconds.
+    pub fn place(&self) -> Option<f32> {
+        Some(self.place.load(Ordering::Relaxed) - 1.0).filter(|place| *place >= 0.0)
+    }
+
+    /// Puts the recording in place of the guitar while it is played. For the audio thread.
+    pub fn play_into(&self, rate: f32, left: &mut [f32], right: &mut [f32]) {
+        if self.place().is_none() {
+            return;
+        }
+        let Some(mut playing) = self.playing.peek() else { return };
+        let Some(Playing { sound, at, gain }) = &mut *playing else { return };
+        let is_hushed = self.is_hushed.load(Ordering::Relaxed);
+        let fade = if is_hushed { -1.0 } else { 1.0 } / (FADE_SECONDS * rate);
+        for (left, right) in left.iter_mut().zip(right) {
+            *gain = (*gain + fade).clamp(0.0, 1.0);
+            let share = at.fract() as f32;
+            let sample = |index: usize| sound.samples.get(index).copied().unwrap_or(0.0);
+            let (this, next) = (sample(*at as usize), sample(*at as usize + 1));
+            (*left, *right) = ([*gain * (this + share * (next - this)); 2]).into();
+            *at += f64::from(sound.rate / rate);
+        }
+        let is_over = is_hushed && *gain == 0.0 || *at >= sound.samples.len() as f64;
+        let place = if is_over { 0.0 } else { 1.0 + (*at / f64::from(sound.rate)) as f32 };
+        self.place.store(place, Ordering::Relaxed);
+    }
+
     pub fn message(&self) -> String {
         open(&self.message).clone()
     }
@@ -121,6 +162,7 @@ impl TabControl {
         if self.stage() != Stage::Idle || rate <= 0.0 {
             return;
         }
+        self.hush();
         let _work = open(&self.work);
         let mut sound = vec![0.0; (LONGEST_SECONDS * rate) as usize];
         // The system only hands memory over once it is written to.
@@ -144,35 +186,31 @@ impl TabControl {
         let _work = open(&self.work);
         let Some(recording) = self.done.wait().take() else { return };
         let Recording { sound, rate, meter, start } = *recording;
-        let frames: Vec<_> = sound.into_iter().map(|x| [x; 2]).collect();
+        let frames: Vec<_> = sound.iter().map(|x| [*x; 2]).collect();
         let notes = ear::find_notes(&frames, rate);
         let late = f64::from(delay_ms) / 60_000.0 * meter.tempo;
-        self.finish(notes, Grid::new(meter.tempo, start - late, meter.count, meter.unit));
+        // What was set aside for a longer recording isn't needed.
+        let sound = Arc::new(Sound { samples: sound.as_slice().into(), rate });
+        let grid = Grid::new(meter.tempo, start - late, meter.count, meter.unit);
+        let grid = grid.ok_or("This tempo or time signature can't be written down.".to_owned());
+        self.finish(grid.map(|grid| Phrase { notes, grid, sound, moves: Vec::new() }));
     }
 
     /// Makes the tab of a jam that was caught, whose beats have to be guessed.
     pub fn open_jam(&self, jam: &std::path::Path, meter: Option<Meter>) {
         let _work = open(&self.work);
         self.go(Stage::Finding);
-        match jam::find_notes(jam, meter) {
-            Ok((notes, grid)) => self.finish(notes, Some(grid)),
-            Err(why) => {
-                self.tell(why);
-                self.go(Stage::Idle);
-            }
-        }
+        self.finish(jam::find_notes(jam, meter));
     }
 
-    fn finish(&self, notes: Vec<Note>, grid: Option<Grid>) {
-        match grid {
-            _ if notes.is_empty() => {
-                self.tell("No notes were heard.");
-            }
-            None => self.tell("This tempo or time signature can't be written down."),
-            Some(grid) => {
+    fn finish(&self, phrase: Result<Phrase, String>) {
+        match phrase {
+            Ok(phrase) if phrase.notes.is_empty() => self.tell("No notes were heard."),
+            Ok(phrase) => {
                 self.tell("");
-                *open(&self.phrase) = Some(Arc::new(Phrase { notes, grid }));
+                self.change(Arc::new(phrase));
             }
+            Err(why) => self.tell(why),
         }
         self.go(Stage::Idle);
     }

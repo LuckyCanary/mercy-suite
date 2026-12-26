@@ -302,11 +302,16 @@ impl Plugin for Eightfold {
         });
         // Only while someone can see it, and even with everything bypassed.
         let editor_open = self.editor_state.is_open();
+        // After everything that listens to the guitar.
+        let is_playing = editor_open && self.is_live && self.meters.tab.place().is_some();
         if editor_open && self.meters.is_tuning() {
             self.meters.show_pitch(self.tuner.listen(left, right));
         }
         if editor_open && self.meters.is_listening() {
             self.meters.hear(left, right);
+        }
+        if is_playing {
+            self.meters.tab.play_into(context.transport().sample_rate, left, right);
         }
         let compared = self.meters.compared();
         let compared = compared.filter(|_| editor_open && self.is_live && !settings.bypass);
@@ -357,7 +362,7 @@ impl Plugin for Eightfold {
             self.repaint.request_repaint();
         }
 
-        if self.chain.rings(&settings) || place.is_some() || tab.click.is_some() {
+        if self.chain.rings(&settings) || place.is_some() || tab.click.is_some() || is_playing {
             ProcessStatus::KeepAlive
         } else {
             let tail = (SHORT_TAIL_SECONDS * context.transport().sample_rate) as usize;

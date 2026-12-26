@@ -3,6 +3,7 @@
 use std::f64::consts::TAU;
 use std::path::Path;
 
+use super::phrase::{Move, Phrase, Sound};
 use super::{Grid, Note, STEP, ear, tab};
 use crate::wav;
 
@@ -21,13 +22,14 @@ const PAUSE_BARS: f64 = 2.0;
 const ON_BEAT: [f64; 4] = [3.0, 0.0, 1.5, 0.0];
 
 /// Finds the beat of each phrase, has the first one start a bar, and moves the phrases together so
-/// that no bar between them is empty.
-fn line_up(notes: &mut [Note], meter: Meter) -> Option<Grid> {
+/// that no bar between them is empty. Also returns how far each was moved.
+fn line_up(notes: &mut [Note], meter: Meter) -> Option<(Grid, Vec<Move>)> {
     let quarter = 60.0 / meter.tempo / f64::from(STEP);
     let late = tab::LATE / f64::from(STEP);
     let bar = 4.0 * f64::from(meter.count) / f64::from(meter.unit);
     let grid = Grid::new(meter.tempo, 0.0, meter.count, meter.unit)?;
     let (mut from, mut next_bar) = (0, 0.0);
+    let mut moves = Vec::new();
     while from < notes.len() {
         let mut end = notes[from].to;
         let more = notes[from..].iter().take_while(|note| {
@@ -55,6 +57,10 @@ fn line_up(notes: &mut [Note], meter: Meter) -> Option<Grid> {
         let moved = |step: usize| {
             ((step as f64 / quarter - beat + next_bar) * quarter).round().max(0.0) as usize
         };
+        // A note may be a little early for the bar.
+        let bar_start = ((next_bar - 0.125) * quarter).max(0.0) as usize;
+        let by = ((next_bar - beat) * quarter).round() as i64;
+        moves.push(Move { from: bar_start.min(moved(phrase[0].from)), by });
         for note in &mut *phrase {
             (note.from, note.to) = (moved(note.from), moved(note.to));
         }
@@ -62,23 +68,28 @@ fn line_up(notes: &mut [Note], meter: Meter) -> Option<Grid> {
         next_bar = ((end - 0.25) / bar).ceil().max(next_bar / bar + 1.0) * bar;
         from += count;
     }
-    Some(grid)
+    Some((grid, moves))
 }
 
-/// The notes of a sound file, at least one.
-pub fn hear(path: &Path) -> Result<Vec<Note>, String> {
+/// A sound file and the notes in it, at least one.
+pub fn hear(path: &Path) -> Result<(Sound, Vec<Note>), String> {
     let bytes = std::fs::read(path).map_err(|error| format!("Can't read the sound: {error}"))?;
     let sound = wav::read(&bytes)?;
     let notes = ear::find_notes(&sound.frames, sound.sample_rate);
-    if notes.is_empty() { Err("No notes in it.".to_owned()) } else { Ok(notes) }
+    if notes.is_empty() {
+        return Err("No notes in it.".to_owned());
+    }
+    let samples = sound.frames.iter().map(|x| 0.5 * (x[0] + x[1])).collect();
+    Ok((Sound { samples, rate: sound.sample_rate }, notes))
 }
 
 /// The notes of a jam and where they are in the bars.
-pub fn find_notes(jam: &Path, meter: Option<Meter>) -> Result<(Vec<Note>, Grid), String> {
-    let mut notes = hear(jam)?;
+pub fn find_notes(jam: &Path, meter: Option<Meter>) -> Result<Phrase, String> {
+    let (sound, mut notes) = hear(jam)?;
     let meter = meter.unwrap_or(Meter { tempo: 120.0, count: 4, unit: 4 });
-    let grid = line_up(&mut notes, meter).ok_or("This tempo or time can't be written down.")?;
-    Ok((notes, grid))
+    let (grid, moves) =
+        line_up(&mut notes, meter).ok_or("This tempo or time can't be written down.")?;
+    Ok(Phrase { notes, grid, sound: sound.into(), moves })
 }
 
 #[cfg(test)]
@@ -118,8 +129,13 @@ mod tests {
         // Two bars of quarters, 9.37 s of nothing, and two more.
         let phrase =
             |from: usize| (0..8).map(move |i| Note::new(from + 100 * i, from + 90 + 100 * i, 45.0));
-        let mut notes: Vec<Note> = phrase(40).chain(phrase(40 + 800 + 1_874)).collect();
-        line_up(&mut notes, METER).unwrap();
+        let played: Vec<Note> = phrase(40).chain(phrase(40 + 800 + 1_874)).collect();
+        let mut notes = played.clone();
+        let (_, moves) = line_up(&mut notes, METER).unwrap();
+        for (now, then) in notes.iter().zip(&played) {
+            let last = moves.iter().rfind(|moved| moved.from <= now.from).unwrap();
+            assert!((now.from as i64 - last.by).abs_diff(then.from as i64) <= 1, "{last:?}");
+        }
         for (index, beat) in beats(&notes).into_iter().enumerate() {
             assert!((beat - index as f64).abs() < 0.02, "note {index} is on {beat}");
         }
@@ -141,7 +157,7 @@ mod tests {
         }
         let jam = folder.join("Jam 120 BPM 1.wav");
         std::fs::write(&jam, wav::write(rate as u32, &frames)).unwrap();
-        let (notes, grid) = find_notes(&jam, Some(METER)).unwrap();
+        let Phrase { notes, grid, .. } = find_notes(&jam, Some(METER)).unwrap();
         assert_eq!(notes.len(), 8);
         let (xml, missing) = tab::music_xml(&notes, &grid, &[40, 45, 50, 55, 59, 64]);
         assert_eq!(missing, 0);
@@ -164,7 +180,7 @@ mod tests {
             let jam = folder.join(Path::new(path).file_name().unwrap());
             std::fs::copy(path, &jam).unwrap();
             let started = std::time::Instant::now();
-            let (notes, grid) = find_notes(&jam, Some(METER)).unwrap();
+            let Phrase { notes, grid, .. } = find_notes(&jam, Some(METER)).unwrap();
             let (xml, _) = tab::music_xml(&notes, &grid, &[40, 45, 50, 55, 59, 64]);
             std::fs::write(jam.with_extension("musicxml"), xml).unwrap();
             println!("{:.1} s: {} notes", started.elapsed().as_secs_f32(), notes.len());
