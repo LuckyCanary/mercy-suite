@@ -198,7 +198,9 @@ function M.card(part, section, title)
   card.words = {}
   for _, text in ipairs(part.texts) do
     local quarter = text.at - start
-    if quarter >= 0 and quarter < card.quarters then card.words[#card.words + 1] = { quarter = quarter, text = text.words } end
+    -- A bare number, such as the degree of a scale, would look like a fret.
+    local is_number = text.words:find("^%s*[b#]?%d+%s*$")
+    if quarter >= 0 and quarter < card.quarters and not is_number then card.words[#card.words + 1] = { quarter = quarter, text = text.words } end
   end
   return card
 end
