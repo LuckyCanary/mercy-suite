@@ -11,6 +11,8 @@ pub(super) const QUARTER: i32 = 840;
 const SIXTEENTH: i32 = QUARTER / 4;
 /// What a beat may be divided into, and how unlikely that is before any note is seen.
 const DIVISIONS: [(i32, f64); 6] = [(4, 0.0), (3, 1.0), (6, 1.5), (5, 2.0), (8, 2.0), (7, 4.0)];
+/// The same for two beats together, from the first of a bar on.
+const WIDE_DIVISIONS: [(i32, f64); 3] = [(3, 3.0), (5, 2.5), (7, 6.0)];
 /// A beat mostly goes on as the one before.
 const CHANGE: f64 = 1.0;
 /// How far off notes are played and found, in seconds.
@@ -122,51 +124,108 @@ fn surprise(division: i32, place: i32) -> f64 {
     -share.ln()
 }
 
-/// Into what each beat is divided, by the ticks of the notes in it: what they are close to, unless
-/// something simpler, or what the beats around it have, is about as close.
-fn divide(beats: &[Vec<f64>], grid: &Grid) -> Vec<i32> {
-    // Where bars don't end with a beat, a tuplet could cross the line.
-    let fits = |division: i32| division % 4 == 0 || grid.bar() % QUARTER == 0;
-    let divisions: Vec<(i32, f64)> =
-        DIVISIONS.into_iter().filter(|(division, _)| fits(*division)).collect();
-    let sloppy = SLOPPY * grid.tempo / 60.0 * f64::from(QUARTER);
-    let cost = |ticks: &[f64], (division, unlikely): (i32, f64)| {
-        let mut cost = if ticks.is_empty() { 0.0 } else { unlikely };
+/// A way to divide a beat. A tuplet over two beats is one for each of them.
+#[derive(Clone, Copy, PartialEq)]
+struct Division {
+    /// Between two places, in ticks.
+    step: i32,
+    unlikely: f64,
+    /// Of a tuplet over two beats, which of them this is.
+    half: Option<usize>,
+}
+
+impl Division {
+    fn all(grid: &Grid) -> Vec<Self> {
+        // Where bars don't end with a beat, a tuplet could cross the line.
+        let fits = |division: i32| division % 4 == 0 || grid.bar() % QUARTER == 0;
+        let of_beats = DIVISIONS.into_iter().filter(|(division, _)| fits(*division));
+        let of_beats = of_beats.map(|(division, unlikely)| Self {
+            step: QUARTER / division,
+            unlikely,
+            half: None,
+        });
+        let wide = WIDE_DIVISIONS.into_iter().filter(|_| has_pairs(grid));
+        let wide = wide.flat_map(|(division, unlikely)| {
+            let step = 2 * QUARTER / division;
+            [0, 1].map(|half| Self { step, unlikely: unlikely / 2.0, half: Some(half) })
+        });
+        of_beats.chain(wide).collect()
+    }
+
+    /// How surprising the notes of a beat are, by their ticks.
+    fn cost(self, ticks: &[f64], sloppy: f64) -> f64 {
+        let mut cost = if ticks.is_empty() { 0.0 } else { self.unlikely };
         let mut last = None;
         for tick in ticks {
-            let step = QUARTER / division;
-            let place = nearest(*tick, step);
+            let place = nearest(*tick, self.step);
             let off = (tick - f64::from(place)) / sloppy;
-            cost += (0.5 * off * off).min(WORST) + surprise(division, place / step);
+            cost += (0.5 * off * off).min(WORST);
+            cost += match self.half {
+                None => surprise(QUARTER / self.step, place / self.step),
+                Some(_) => (f64::from(QUARTER) / f64::from(self.step)).ln(),
+            };
             cost += if last == Some(place) { CLASH } else { 0.0 };
             last = Some(place);
         }
         cost
-    };
-    let cheapest = |totals: &[f64]| {
-        (0..totals.len()).min_by(|a, b| totals[*a].total_cmp(&totals[*b])).unwrap_or(0)
-    };
-    // The cheapest way through all beats, and for each beat from where it is reached.
-    let mut totals = vec![0.0; divisions.len()];
-    let mut origins: Vec<Vec<usize>> = Vec::new();
-    for ticks in beats {
-        let best = cheapest(&totals);
-        let from = |at: usize| if totals[at] <= totals[best] + CHANGE { at } else { best };
-        let origin: Vec<usize> = (0..totals.len()).map(from).collect();
-        let total = |(at, from): (usize, &usize)| {
-            let change = if *from == at { 0.0 } else { CHANGE };
-            totals[*from] + change + cost(ticks, divisions[at])
-        };
-        totals = origin.iter().enumerate().map(total).collect();
-        origins.push(origin);
     }
-    let mut at = cheapest(&totals);
+
+    /// What it costs to go on with another one in the beat after, if that is possible.
+    fn change(self, next: Self) -> Option<f64> {
+        let goes_on = self.step == next.step;
+        match (self.half, next.half) {
+            (Some(0), Some(1)) => goes_on.then_some(0.0),
+            (Some(0), _) | (_, Some(1)) => None,
+            _ => Some(if goes_on { 0.0 } else { CHANGE }),
+        }
+    }
+}
+
+/// Whether all bars have an even number of beats, so that every second beat from the start of the
+/// take's first bar can start a tuplet over two of them.
+fn has_pairs(grid: &Grid) -> bool {
+    grid.bar() % (2 * QUARTER) == 0
+}
+
+/// The steps into which each beat is divided, by the ticks of the notes in it: what they are close
+/// to, unless something simpler, or what the beats around it have, is about as close.
+fn divide(beats: &[Vec<f64>], grid: &Grid) -> Vec<i32> {
+    let divisions = Division::all(grid);
+    let sloppy = SLOPPY * grid.tempo / 60.0 * f64::from(QUARTER);
+    // The cheapest way through all beats, and for each beat from where it is reached.
+    let mut totals: Vec<f64> = divisions
+        .iter()
+        .map(|division| if division.half == Some(0) { f64::INFINITY } else { 0.0 })
+        .collect();
+    let mut origins: Vec<Vec<usize>> = Vec::new();
+    // A tuplet over two beats may only have notes in the first.
+    let filling = (beats.len() % 2 == 1 && has_pairs(grid)).then(Vec::new);
+    for (beat, ticks) in beats.iter().chain(&filling).enumerate() {
+        let reach = |next: &Division| {
+            if next.half.is_some_and(|half| half != beat % 2) {
+                return (0, f64::INFINITY);
+            }
+            let ways =
+                divisions.iter().zip(&totals).enumerate().filter_map(|(at, (last, total))| {
+                    last.change(*next).map(|change| (at, total + change))
+                });
+            let (from, total) =
+                ways.min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, f64::INFINITY));
+            (from, total + next.cost(ticks, sloppy))
+        };
+        let (from, reached) = divisions.iter().map(reach).unzip();
+        origins.push(from);
+        totals = reached;
+    }
+    let mut at =
+        (0..totals.len()).min_by(|a, b| totals[*a].total_cmp(&totals[*b])).unwrap_or_default();
     let mut chosen: Vec<i32> = Vec::new();
     for origin in origins.iter().rev() {
-        chosen.push(divisions[at].0);
+        chosen.push(divisions[at].step);
         at = origin[at];
     }
     chosen.reverse();
+    chosen.truncate(beats.len());
     chosen
 }
 
@@ -189,10 +248,10 @@ fn write_down(notes: &[Note], grid: &Grid) -> (Vec<Written>, Vec<i32>) {
     for tick in &starts {
         beats[beat_of(*tick)].push(*tick);
     }
-    let divisions = divide(&beats, grid);
+    let steps = divide(&beats, grid);
     // Where nothing starts, no tuplet is needed for a note to end in.
     let step = |beat: usize| match beats.get(beat) {
-        Some(ticks) if !ticks.is_empty() => QUARTER / divisions[beat],
+        Some(ticks) if !ticks.is_empty() => steps[beat],
         _ => SIXTEENTH,
     };
     let mut written: Vec<Written> = Vec::new();
@@ -528,32 +587,55 @@ impl Sheet {
     }
 }
 
+/// How many ticks belong together where the grid has this step: a beat, or two for a tuplet over both.
+fn span(step: i32) -> i32 {
+    if QUARTER % step == 0 { QUARTER } else { 2 * QUARTER }
+}
+
 /// The parts of a stretch that can be written as one note each: whole beats together, and what is
 /// left of others by itself, in steps of what the beat is divided into.
 fn pieces(from: i32, to: i32, step: impl Fn(i32) -> i32) -> Vec<(i32, i32)> {
     let mut pieces = Vec::new();
     let mut at = from;
     while at < to {
-        let whole = ((to - at) / QUARTER).min(4);
-        let end = if at.rem_euclid(QUARTER) == 0 && whole > 0 {
-            at + whole * QUARTER
-        } else {
-            let beat = at.div_euclid(QUARTER);
-            let step = step(beat);
-            let steps = (((beat + 1) * QUARTER).min(to) - at) / step;
-            at + [6, 4, 3, 2].into_iter().find(|count| *count <= steps).unwrap_or(1) * step
-        };
+        let mut end = at;
+        while end - at < 4 * QUARTER {
+            let span = span(step(end.div_euclid(QUARTER)));
+            if end.rem_euclid(span) != 0 || end + span > to.min(at + 4 * QUARTER) {
+                break;
+            }
+            end += span;
+        }
+        if end == at {
+            let step = step(at.div_euclid(QUARTER));
+            let span = span(step);
+            let steps = (((at.div_euclid(span) + 1) * span).min(to) - at) / step;
+            end += [6, 4, 3, 2].into_iter().find(|count| *count <= steps).unwrap_or(1) * step;
+        }
         pieces.push((at, end));
         at = end;
     }
     pieces
 }
 
-/// The step of a beat with notes and rests at these places.
-fn step_of(places: impl Iterator<Item = i32>) -> i32 {
-    let places: Vec<i32> = places.map(|place| place.rem_euclid(QUARTER)).collect();
-    let fits = |step: &i32| places.iter().all(|place| place % step == 0);
-    [8, 3, 6, 5, 7].map(|division| QUARTER / division).into_iter().find(fits).unwrap_or(1)
+/// The step of a beat where notes and rests start and end at these places.
+fn step_of(places: &[i32], beat: i32, has_pairs: bool) -> i32 {
+    let fits_all = |places: &[i32], step: i32| places.iter().all(|place| place % step == 0);
+    let within = |from: i32, length: i32| -> Vec<i32> {
+        let places = places.iter().map(|place| place - from * QUARTER);
+        places.filter(|place| (0..length).contains(place)).collect()
+    };
+    // Over two beats, if nothing is on the second of them.
+    let pair = within(beat - beat.rem_euclid(2), 2 * QUARTER);
+    if has_pairs && pair.iter().any(|place| *place != 0) && !pair.contains(&QUARTER) {
+        let steps = WIDE_DIVISIONS.map(|(division, _)| 2 * QUARTER / division);
+        if let Some(step) = steps.into_iter().find(|step| fits_all(&pair, *step)) {
+            return step;
+        }
+    }
+    let own = within(beat, QUARTER);
+    let steps = [8, 3, 6, 5, 7].map(|division| QUARTER / division);
+    steps.into_iter().find(|step| fits_all(&own, *step)).unwrap_or(1)
 }
 
 /// So many notes in the time of so many of this type.
@@ -565,6 +647,10 @@ fn value(length: i32, step: i32) -> (&'static str, bool, Option<Tuplet>) {
     let (tuplet, thirty_seconds) = match QUARTER / step {
         // Whole beats are never in a tuplet.
         _ if length % QUARTER == 0 => (None, length / (QUARTER / 8)),
+        _ if span(step) > QUARTER => match 2 * QUARTER / step {
+            3 => (Some((3, 2, "quarter")), 8 * length / step),
+            division => (Some((division, 4, "eighth")), 4 * length / step),
+        },
         3 => (Some((3, 2, "eighth")), 4 * length / step),
         division @ 5..=7 => (Some((division, 4, "16th")), 2 * length / step),
         _ => (None, length / step),
@@ -678,9 +764,7 @@ pub fn music_xml(notes: &[Note], grid: &Grid, strings: &[i32]) -> (String, usize
         }
         parts.extend((at < end).then_some((at, end, None)));
         let places: Vec<i32> = parts.iter().flat_map(|(from, to, _)| [*from, *to]).collect();
-        let step = |beat: i32| {
-            step_of(places.iter().copied().filter(|place| place.div_euclid(QUARTER) == beat))
-        };
+        let step = |beat: i32| step_of(&places, beat, has_pairs(grid));
         let pieces: Vec<(i32, i32, Option<usize>)> = parts
             .into_iter()
             .flat_map(|(from, to, note)| {
@@ -688,10 +772,11 @@ pub fn music_xml(notes: &[Note], grid: &Grid, strings: &[i32]) -> (String, usize
             })
             .collect();
         for (from, to, note) in pieces {
-            let (kind, has_dot, tuplet) = value(to - from, step(from.div_euclid(QUARTER)));
-            // Tuplets fill their beat, as no note is written across the beats beside them.
-            let opens = tuplet.is_some() && from.rem_euclid(QUARTER) == 0;
-            let closes = tuplet.is_some() && to.rem_euclid(QUARTER) == 0;
+            let step = step(from.div_euclid(QUARTER));
+            let (kind, has_dot, tuplet) = value(to - from, step);
+            // Tuplets fill their beats, as no note is written across those beside them.
+            let opens = tuplet.is_some() && from.rem_euclid(span(step)) == 0;
+            let closes = tuplet.is_some() && to.rem_euclid(span(step)) == 0;
             let ties = note.map_or((false, false), |index| {
                 (from > written[index].from, to < written[index].to)
             });
@@ -928,6 +1013,41 @@ mod tests {
             // At 150, the fastest are 50 ms apart.
             let least = if tempo < 150.0 { 98 } else { 90 };
             assert!(right * 100 >= expected.len() * least);
+        }
+    }
+
+    #[test]
+    fn tuplets_go_over_two_beats() {
+        let mut seed = 5u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f64::from(seed >> 16) / 65_536.0
+        };
+        for tempo in [80.0, 120.0, 150.0] {
+            let grid = Grid::new(tempo, 0.0, 4, 4).unwrap();
+            // Notes in each half of a bar.
+            let kinds = [5, 5, 5, 5, 4, 4, 8, 8, 3, 3, 3, 3, 5, 5, 6, 6, 10, 10, 2, 2, 7, 7, 7, 7];
+            let (mut notes, mut expected) = (Vec::new(), Vec::new());
+            for (half, count) in kinds.into_iter().enumerate() {
+                for at in 0..count {
+                    let off = 0.020 * (random() + random() + random() - 1.5);
+                    let start = 2.0 * (half as f64 + f64::from(at) / f64::from(count));
+                    let step = |quarters: f64, off: f64| {
+                        ((quarters * 60.0 / tempo + off) / f64::from(STEP)).max(0.0) as usize
+                    };
+                    let to = step(start + 2.0 / f64::from(count), -0.005);
+                    notes.push(Note::new(step(start, LATE + off), to, 50.0 + at as f32));
+                    expected.push(half as i32 * 2 * QUARTER + at * (2 * QUARTER / count));
+                }
+            }
+            let found: Vec<i32> =
+                write_down(&notes, &grid).0.iter().map(|note| note.from).collect();
+            let right = found.iter().filter(|from| expected.contains(from)).count();
+            assert!(right * 100 >= expected.len() * 97, "{tempo}: {right} of {}", expected.len());
+            let (xml, _) = music_xml(&notes, &grid, &STANDARD);
+            let first_bar = xml.split("</measure>").next().unwrap();
+            assert_eq!(first_bar.matches("<actual-notes>5<").count(), 10);
+            assert_eq!(first_bar.matches("<type>eighth<").count(), 10);
         }
     }
 
