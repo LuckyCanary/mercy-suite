@@ -674,33 +674,10 @@ impl Panel<'_> {
         }
     }
 
-    /// One step per notch. Touchpads send fractions of a notch, which add up until they make one.
+    /// One step per notch.
     pub fn turn_with_wheel(&self, setting: Setting, id: Id) {
-        let (scrolled, fine) = self.ui.input(|input| {
-            let scrolled: f32 = input
-                .events
-                .iter()
-                .map(|event| match event {
-                    Event::MouseWheel { unit: MouseWheelUnit::Point, delta, .. } => {
-                        delta.y / POINTS_PER_NOTCH
-                    }
-                    Event::MouseWheel { delta, .. } => delta.y,
-                    _ => 0.0,
-                })
-                .sum();
-            (scrolled, input.modifiers.shift)
-        });
-        if scrolled == 0.0 {
-            return;
-        }
-
-        let notches = self.ui.data_mut(|data| {
-            let pending: &mut f32 = data.get_temp_mut_or(id, 0.0);
-            *pending += scrolled;
-            let notches = pending.trunc();
-            *pending -= notches;
-            notches
-        });
+        let notches = wheel_notches(self.ui, id);
+        let fine = self.ui.input(|input| input.modifiers.shift);
         let mut value = setting.value();
         for _ in 0..notches.abs() as usize {
             value = setting.step(value, notches > 0.0, fine);
@@ -779,6 +756,31 @@ fn frame_text(ui: &Ui, rect: Rect, text: &str, color: Color32) {
 pub fn chip_width(ui: &Ui, text: &str) -> f32 {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::small(), theme::TEXT);
     galley.size().x.ceil() + 14.0
+}
+
+/// How many notches the wheel was turned up. Touchpads send fractions of a notch, which add up until
+/// they make one.
+pub fn wheel_notches(ui: &Ui, id: Id) -> f32 {
+    let scrolled: f32 = ui.input(|input| {
+        let turned = |event: &Event| match event {
+            Event::MouseWheel { unit: MouseWheelUnit::Point, delta, .. } => {
+                delta.y / POINTS_PER_NOTCH
+            }
+            Event::MouseWheel { delta, .. } => delta.y,
+            _ => 0.0,
+        };
+        input.events.iter().map(turned).sum()
+    });
+    if scrolled == 0.0 {
+        return 0.0;
+    }
+    ui.data_mut(|data| {
+        let pending: &mut f32 = data.get_temp_mut_or(id, 0.0);
+        *pending += scrolled;
+        let notches = pending.trunc();
+        *pending -= notches;
+        notches
+    })
 }
 
 /// A button that looks like a chip.

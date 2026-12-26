@@ -19,6 +19,7 @@ mod spectrum;
 mod squeeze;
 mod steps;
 mod tab_page;
+mod tab_sheet;
 pub mod takes;
 #[cfg(test)]
 mod tests;
@@ -321,6 +322,7 @@ impl NiceEguiApp for EightfoldEditor {
         self.meters.watch(None);
         self.meters.compare(None);
         self.meters.silence(false);
+        self.meters.tab.hush();
         self.host = None;
     }
 }
@@ -356,6 +358,9 @@ impl EightfoldEditor {
         self.loops &= !self.browser.is_open && !self.guide.is_open && !self.tuner.is_open;
         self.tab.is_open &= !self.browser.is_open && !self.guide.is_open;
         self.tab.is_open &= !self.tuner.is_open && !self.loops;
+        if !self.tab.is_open {
+            self.meters.tab.hush();
+        }
         self.meters.timing.delay_ms.store(self.timing.delay_ms.unwrap_or(0.0), Ordering::Relaxed);
         self.meters.silence(self.tuner.is_muting());
         let is_timing = self.tuner.is_open && self.tuner.shows_timing;
