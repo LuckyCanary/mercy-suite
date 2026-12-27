@@ -183,6 +183,9 @@ USE
   tone3000.com has many. Gain at 18 dB plays it as it was made; Bass, Mid,
   Treble, Level and Mix work as before, and the other knobs do nothing. If
   the capture already includes a speaker, leave the Cabinet off.
+  In the list of files, "My files" opens Music\Mercy Suite\Amps, a place to keep
+  them in folders as you like. Search looks through the open folder and all in it, and
+  a click on a star keeps a file under Favourites. All captures play about as loud.
 - Cabinet: a speaker cabinet after the drive (1x12 combo,
   4x12 British, 2x12 American, 8x10 bass), so drive played straight into
   the interface sounds like a miked amp. Mic moves the microphone from the
@@ -193,7 +196,9 @@ USE
   cabinet. The list stays open so you can try files while you play. With
   two loaded, Blend mixes them, Level 2 sets the second against the first
   and Align 2 shifts it in time. Projects and presets remember where the
-  files are, so keep them there; a missing one shows in orange.
+  files are, so keep them there; a missing one shows in orange, and the built-in
+  cabinet plays. "My files", Search and Favourites work as for the Amp, with
+  Music\Mercy Suite\Speakers.
 - Vocoder: makes the guitar talk with a voice sent to the plugin's
   sidechain. In Reaper: set the guitar track to 4 channels (Route button),
   then add a send from the voice track to the guitar track's channels 3/4.

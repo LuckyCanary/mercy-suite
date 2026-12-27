@@ -9,6 +9,7 @@ mod faces;
 mod files;
 mod guide;
 mod help;
+mod hunt;
 mod keys;
 mod level;
 mod looper;
@@ -298,6 +299,7 @@ impl NiceEguiApp for SuiteEditor {
         self.host = Some(host);
         self.library.refresh();
         self.guide.load();
+        self.picker.load();
         self.tuner.load();
         self.timing.load();
         self.tab.load(&self.meters.tab);
