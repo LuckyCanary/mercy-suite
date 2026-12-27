@@ -79,6 +79,30 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        name: "Glass Clean",
+        about: "Open and sparkling, for chords and picking.",
+        bank: Bank::Clean,
+        values: &[
+            ("ly_lv", 3.5),
+            ("am_on", 1.0),
+            ("am_ty", 4.0),
+            ("am_gn", 8.0),
+            ("am_bs", 1.0),
+            ("am_md", -3.0),
+            ("am_tr", 2.0),
+            ("am_ms", 6.0),
+            ("cb_on", 1.0),
+            ("cb_ty", 2.0),
+            ("cb_mt", 2.0),
+            ("cb_hc", 8_000.0),
+            ("dl_on", 0.0),
+            ("rv_ty", 1.0),
+            ("rv_sz", 0.45),
+            ("rv_dc", 1.8),
+            ("rv_mx", 0.18),
+        ],
+    },
+    Preset {
         name: "Jazz Clean",
         about: "Dark and round, for chords and soft leads.",
         bank: Bank::Clean,
@@ -164,6 +188,42 @@ pub const PRESETS: &[Preset] = &[
             ("rv_sz", 0.5),
             ("rv_dc", 1.8),
             ("rv_mx", 0.2),
+        ],
+    },
+    Preset {
+        name: "Wide Arpeggios",
+        about: "Bright and even, with soft echoes at the sides.",
+        bank: Bank::Clean,
+        values: &[
+            ("ly_lv", 8.0),
+            ("cp_on", 1.0),
+            ("cp_th", -26.0),
+            ("cp_ra", 3.0),
+            ("cp_mk", 3.0),
+            ("cp_at", 8.0),
+            ("am_on", 1.0),
+            ("am_ty", 4.0),
+            ("am_gn", 8.0),
+            ("am_md", -2.0),
+            ("am_tr", 1.0),
+            ("am_ms", 6.0),
+            ("cb_on", 1.0),
+            ("cb_ty", 2.0),
+            ("cb_mt", 2.0),
+            ("cb_hc", 9_000.0),
+            ("ch_on", 1.0),
+            ("ch_rt", 0.4),
+            ("ch_dp", 0.35),
+            ("ch_mx", 0.35),
+            ("dl_sy", 0.0),
+            ("dl_ms", 380.0),
+            ("dl_fb", 0.25),
+            ("dl_pp", 1.0),
+            ("dl_mx", 0.14),
+            ("rv_ty", 1.0),
+            ("rv_sz", 0.6),
+            ("rv_dc", 2.6),
+            ("rv_mx", 0.24),
         ],
     },
     Preset {
@@ -534,6 +594,39 @@ pub const PRESETS: &[Preset] = &[
         ],
     },
     Preset {
+        name: "Clear Echoes",
+        about: "Dotted echoes from side to side in a hall.",
+        bank: Bank::Ambient,
+        values: &[
+            ("ly_lv", 6.5),
+            ("cp_on", 1.0),
+            ("cp_th", -22.0),
+            ("cp_ra", 2.5),
+            ("cp_mk", 2.0),
+            ("cp_at", 10.0),
+            ("am_on", 1.0),
+            ("am_ty", 4.0),
+            ("am_gn", 8.0),
+            ("am_md", -2.0),
+            ("am_tr", 1.0),
+            ("am_ms", 6.0),
+            ("cb_on", 1.0),
+            ("cb_ty", 2.0),
+            ("cb_mt", 2.0),
+            ("cb_hc", 9_000.0),
+            ("dl_dv", 7.0),
+            ("dl_fb", 0.42),
+            ("dl_md", 0.1),
+            ("dl_pp", 1.0),
+            ("dl_mx", 0.4),
+            ("rv_ty", 3.0),
+            ("rv_sz", 0.7),
+            ("rv_dc", 3.5),
+            ("rv_dm", 0.5),
+            ("rv_mx", 0.25),
+        ],
+    },
+    Preset {
         name: "Shimmer Hall",
         about: "A huge hall that rises an octave as it fades.",
         bank: Bank::Ambient,
@@ -546,6 +639,38 @@ pub const PRESETS: &[Preset] = &[
             ("rv_dc", 6.0),
             ("rv_dm", 0.3),
             ("rv_sh", 0.8),
+            ("rv_mx", 0.4),
+        ],
+    },
+    Preset {
+        name: "Warm Shimmer",
+        about: "A soft octave that rises behind a clean amp.",
+        bank: Bank::Ambient,
+        values: &[
+            ("ly_lv", 7.0),
+            ("cp_on", 1.0),
+            ("cp_th", -24.0),
+            ("cp_ra", 2.5),
+            ("cp_mk", 2.0),
+            ("cp_at", 10.0),
+            ("am_on", 1.0),
+            ("am_ty", 4.0),
+            ("am_gn", 8.0),
+            ("am_md", -2.0),
+            ("am_ms", 6.0),
+            ("cb_on", 1.0),
+            ("cb_ty", 2.0),
+            ("cb_mt", 2.0),
+            ("cb_hc", 8_000.0),
+            ("dl_dv", 7.0),
+            ("dl_fb", 0.35),
+            ("dl_mx", 0.2),
+            ("rv_pd", 30.0),
+            ("rv_sz", 0.9),
+            ("rv_dc", 6.0),
+            ("rv_dm", 0.9),
+            ("rv_hc", 5_000.0),
+            ("rv_sh", 0.5),
             ("rv_mx", 0.4),
         ],
     },
@@ -567,6 +692,41 @@ pub const PRESETS: &[Preset] = &[
             ("rv_sz", 1.0),
             ("rv_dc", 9.0),
             ("rv_dm", 0.35),
+            ("rv_mx", 0.5),
+        ],
+    },
+    Preset {
+        name: "Slow Clouds",
+        about: "Chords without a pick, drifting into a huge hall.",
+        bank: Bank::Ambient,
+        values: &[
+            ("ly_lv", 11.0),
+            ("sw_on", 1.0),
+            ("sw_at", 350.0),
+            ("am_on", 1.0),
+            ("am_ty", 4.0),
+            ("am_gn", 8.0),
+            ("am_md", -2.0),
+            ("am_ms", 6.0),
+            ("cb_on", 1.0),
+            ("cb_ty", 2.0),
+            ("cb_mt", 2.0),
+            ("cb_hc", 7_000.0),
+            ("ch_on", 1.0),
+            ("ch_rt", 0.25),
+            ("ch_dp", 0.5),
+            ("ch_mx", 0.35),
+            ("dl_pp", 1.0),
+            ("dl_fb", 0.5),
+            ("dl_tn", 4_000.0),
+            ("dl_mx", 0.3),
+            ("rv_ty", 3.0),
+            ("rv_pd", 20.0),
+            ("rv_sz", 1.0),
+            ("rv_dc", 8.0),
+            ("rv_dm", 0.7),
+            ("rv_hc", 6_000.0),
+            ("rv_sh", 0.3),
             ("rv_mx", 0.5),
         ],
     },
@@ -1886,6 +2046,23 @@ pub(crate) mod report {
         Sound::parse(format!("{} {name}", stage_name(*stage)), &text)
     }
 
+    /// The sounds whose names have one of the `;`-separated parts, all of them for none, and those in
+    /// files that end in `.txt`, written like saved sounds.
+    fn wanted_sounds(wanted: &str) -> Vec<Sound> {
+        let (files, names): (Vec<&str>, Vec<&str>) =
+            wanted.split(';').partition(|part| part.ends_with(".txt"));
+        // Every setting of every effect would take far longer than the whole sounds.
+        let single = EFFECT_PRESETS.iter().filter(|_| !wanted.is_empty()).map(alone);
+        let own = PRESETS.iter().map(Sound::from).chain(single);
+        let own = own.filter(|sound| names.iter().any(|part| sound.name.contains(part)));
+        let read = |path: &&str| {
+            let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+            let name = std::path::Path::new(path).file_stem().unwrap().to_str().unwrap();
+            Sound::parse(name.to_owned(), &text)
+        };
+        own.chain(files.iter().map(read)).collect()
+    }
+
     fn set(params: &SuiteParams, sound: &Sound) {
         for (param, target) in sound.targets(params, 0).knobs {
             // SAFETY: `params` is alive and nothing else uses it.
@@ -2177,7 +2354,7 @@ pub(crate) mod report {
             frames.truncate(((LONGEST + 1.0) * audio.sample_rate) as usize);
             if from == to { frames } else { crate::dsp::resample::resample_loop(&frames, from, to) }
         };
-        let (take, wanted) = (get("MERCY_AUDIO"), get("MERCY_PRESETS"));
+        let take = get("MERCY_AUDIO");
         let mut dry = load(take.split(';').next().unwrap());
         dry.truncate((LONGEST * RATE) as usize);
         let reference = load(&get("MERCY_REFERENCE"));
@@ -2189,9 +2366,8 @@ pub(crate) mod report {
         let reference =
             &reference[(start as isize + late) as usize..(end as isize + late) as usize];
         let renders = std::env::var_os("MERCY_RENDER").map(std::path::PathBuf::from);
-        let listed = |sound: &Sound| wanted.split(';').any(|part| sound.name.contains(part));
         let (target, other) = (loudness(reference, RATE), Look::new(reference, RATE));
-        for preset in PRESETS.iter().map(Sound::from).filter(listed) {
+        for preset in wanted_sounds(&get("MERCY_PRESETS")) {
             let params = SuiteParams::default();
             set(&params, &preset);
             let settings = params.settings(120.0);
@@ -2273,12 +2449,8 @@ pub(crate) mod report {
             "{:<18} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} {:>5}",
             "preset", "loud", "quiet", "hiss", "peak", "over", "clicks", "cpu"
         );
-        let wanted = std::env::var("MERCY_PRESETS").unwrap_or_default();
         let renders = std::env::var_os("MERCY_RENDER").map(std::path::PathBuf::from);
-        let listed = |sound: &Sound| wanted.split(';').any(|part| sound.name.contains(part));
-        // Every setting of every effect would take far longer than the whole sounds.
-        let single = EFFECT_PRESETS.iter().filter(|_| !wanted.is_empty()).map(alone);
-        for preset in PRESETS.iter().map(Sound::from).chain(single).filter(listed) {
+        for preset in wanted_sounds(&std::env::var("MERCY_PRESETS").unwrap_or_default()) {
             let params = SuiteParams::default();
             set(&params, &preset);
             let settings = params.settings(120.0);
