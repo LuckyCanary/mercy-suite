@@ -19,6 +19,10 @@ const INTERFACE_DBU: f32 = 12.0;
 /// No file moves the level further than this, whatever it says.
 const MOST_CALIBRATION_DB: f32 = 20.0;
 
+/// Captures work on so many samples at once. What is left over of a run costs several times more, so
+/// it waits for the next where the rates differ. Elsewhere [`BLOCK`] is a multiple of it.
+const TOGETHER: usize = 16;
+
 /// The gains into the capture at which its loudness is measured, in dB.
 const LOWEST_GAIN: f32 = -40.0;
 const GAIN_STEP: f32 = 8.0;
@@ -105,7 +109,7 @@ impl Capture {
         let side = |model| Side {
             model,
             offset,
-            detour: (outer != rate).then(|| Detour::new(outer, rate, BLOCK)),
+            detour: (outer != rate).then(|| Detour::new(outer, rate, BLOCK, TOGETHER)),
         };
         let second = Model::from_nam(&file).map_err(explain)?;
         let calibration = model.input_level_dbu().map_or(0.0, |level| INTERFACE_DBU - level);
@@ -128,7 +132,7 @@ impl Capture {
 
     /// The most a capture can delay the sound, in samples.
     pub fn longest_latency(sample_rate: f32) -> usize {
-        Detour::latency(f64::from(sample_rate), *RATES.start())
+        Detour::latency(f64::from(sample_rate), *RATES.start(), TOGETHER)
     }
 
     pub fn latency(&self) -> usize {

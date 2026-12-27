@@ -174,36 +174,37 @@ pub fn resample_loop(frames: &[Frame], from: f64, to: f64) -> Vec<Frame> {
 pub struct Detour {
     there: Stream,
     back: Stream,
-    /// The samples on the other side.
+    /// The samples on the other side that wait for enough of them.
     sounds: Vec<f32>,
+    together: usize,
     latency: usize,
 }
 
 impl Detour {
-    /// For runs of up to `longest` samples.
-    pub fn new(outer: f64, inner: f64, longest: usize) -> Self {
+    /// For runs of up to `longest` samples, of which the other side gets multiples of `together`.
+    pub fn new(outer: f64, inner: f64, longest: usize, together: usize) -> Self {
         let ratio = inner / outer;
-        let latency = Self::latency(outer, inner);
-        let most = (longest as f64 * ratio).ceil() as usize + 2;
+        let latency = Self::latency(outer, inner, together);
+        let most = (longest as f64 * ratio).ceil() as usize + 1 + together;
         Self {
             there: Stream::new(outer, inner, 0.0, 0),
             back: Stream::new(inner, outer, latency as f64 * ratio, most),
             sounds: Vec::with_capacity(most),
+            together,
             latency,
         }
     }
 
     /// The delay between these rates, in samples of the outer.
-    pub fn latency(outer: f64, inner: f64) -> usize {
+    pub fn latency(outer: f64, inner: f64, together: usize) -> usize {
         // Either way the sinc is as wide as the slower rate needs, and up to one inner sample
-        // is still to come.
+        // is still to come, besides those that wait.
         let wide = (REACH as f64 * outer / outer.min(inner)).ceil();
         let back = (REACH as f64 * inner / outer.min(inner)).ceil();
-        (wide + (back + 1.0) * outer / inner).ceil() as usize + 1
+        (wide + (back + together as f64) * outer / inner).ceil() as usize + 1
     }
 
     pub fn process(&mut self, samples: &mut [f32], inside: impl FnOnce(&mut [f32])) {
-        self.sounds.clear();
         for sample in &*samples {
             self.there.push(*sample);
             while self.sounds.len() < self.sounds.capacity()
@@ -212,9 +213,10 @@ impl Detour {
                 self.sounds.push(sound);
             }
         }
-        inside(&mut self.sounds);
-        for sound in &self.sounds {
-            self.back.push(*sound);
+        let ready = self.sounds.len() / self.together * self.together;
+        if ready > 0 {
+            inside(&mut self.sounds[..ready]);
+            self.sounds.drain(..ready).for_each(|sound| self.back.push(sound));
         }
         for sample in samples {
             *sample = self.back.pull().unwrap_or_default();
@@ -226,6 +228,7 @@ impl Detour {
     }
 
     pub fn reset(&mut self) {
+        self.sounds.clear();
         self.there.reset();
         self.back.reset();
     }
@@ -240,8 +243,9 @@ mod tests {
     #[test]
     fn a_detour_only_delays_the_sound() {
         for outer in [44_100.0, 48_000.0, 88_200.0, 96_000.0, 192_000.0f64] {
-            for inner in [44_100.0, 48_000.0, 96_000.0] {
-                let mut detour = Detour::new(outer, inner, BLOCK);
+            for (inner, together) in [(44_100.0, 1), (48_000.0, 16), (96_000.0, 16), (48_000.0, 1)]
+            {
+                let mut detour = Detour::new(outer, inner, BLOCK, together);
                 let late = detour.delay();
                 let mut inside = 0;
                 for hz in [100.0, 3_000.0, 15_000.0] {
@@ -252,7 +256,10 @@ mod tests {
                     let mut rest = &mut output[..];
                     for size in [32, 1, 17, 32, 5].into_iter().cycle() {
                         let (run, after) = rest.split_at_mut(size.min(rest.len()));
-                        detour.process(run, |sounds| inside += sounds.len());
+                        detour.process(run, |sounds| {
+                            assert_eq!(sounds.len() % together, 0);
+                            inside += sounds.len();
+                        });
                         rest = after;
                         if rest.is_empty() {
                             break;
@@ -292,7 +299,7 @@ mod tests {
     /// What the slower rate has no room for must not come back as something else.
     #[test]
     fn a_detour_adds_no_other_tones() {
-        let mut detour = Detour::new(96_000.0, 48_000.0, BLOCK);
+        let mut detour = Detour::new(96_000.0, 48_000.0, BLOCK, 16);
         let mut samples: Vec<f32> = (0..20_000)
             .map(|i| (f64::from(i) * 34_000.0 / 96_000.0 * 2.0 * PI).sin() as f32)
             .collect();
