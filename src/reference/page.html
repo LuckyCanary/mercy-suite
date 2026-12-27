@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>%FIRST% or %SECOND%?</title>
+<style>
+  body { background: #111318; color: #d8dce4; font: 16px/1.5 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+  h1 { font-size: 22px; }
+  button { background: #262b36; color: inherit; border: 1px solid #4a5262; border-radius: 6px; font: inherit; padding: 10px 18px; margin: 0 6px 6px 0; cursor: pointer; }
+  button[aria-pressed=true] { border-color: #40c0c0; color: #60e0e0; }
+  button:disabled { opacity: .4; cursor: default; }
+  input { width: 100%; accent-color: #40c0c0; }
+</style>
+<h1>%FIRST% or %SECOND%?</h1>
+<p>Both play the same, equally loud. One of them is X. Switch while it plays, as often as you like, and say which one X is. Then X is drawn again.</p>
+<p><button id="play">Play</button> <input id="place" type="range" min="0" max="1" step="0.001" value="0" aria-label="Place in the recording"></p>
+<p id="which"><button data-side="0">A</button><button data-side="1">B</button><button data-side="x">X</button></p>
+<p><button data-guess="0">X is A</button><button data-guess="1">X is B</button></p>
+<p id="score" role="status">No answers yet.</p>
+<p><button id="reveal">Show the names</button> <span id="names"></span></p>
+<p>Keys: Space plays, 1, 2 and 3 switch to A, B and X.</p>
+<script>
+const rate = %RATE%, names = ["%FIRST%", "%SECOND%"], data = ["%A%", "%B%"];
+const context = new AudioContext();
+const coin = () => crypto.getRandomValues(new Uint8Array(1))[0] & 1;
+// Which one is called A is drawn once, so the names give nothing away.
+const order = coin() ? [1, 0] : [0, 1];
+const buffers = order.map(which => {
+  const bytes = Uint8Array.from(atob(data[which]), x => x.charCodeAt(0));
+  const whole = new Int16Array(bytes.buffer);
+  const buffer = context.createBuffer(2, whole.length / 2, rate);
+  for (let side = 0; side < 2; side++) {
+    const channel = buffer.getChannelData(side);
+    for (let i = 0; i < channel.length; i++) channel[i] = whole[2 * i + side] / 32768;
+  }
+  return buffer;
+});
+const gains = buffers.map(() => { const gain = context.createGain(); gain.connect(context.destination); return gain; });
+const length = buffers[0].duration, place = document.getElementById("place");
+let sources = null, began = 0, side = "0", x = coin(), right = 0, all = 0;
+const heard = () => side === "x" ? x : +side;
+const now = () => sources ? (context.currentTime - began) % length : place.value * length;
+function level() {
+  gains.forEach((gain, i) => gain.gain.setTargetAtTime(i === heard() ? 1 : 0, context.currentTime, 0.004));
+  document.querySelectorAll("[data-side]").forEach(b => b.setAttribute("aria-pressed", b.dataset.side === side));
+}
+function stop() { sources?.forEach(source => source.stop()); sources = null; }
+// Both always play, so that a switch goes on at the same place.
+function play(from) {
+  stop();
+  context.resume();
+  const start = context.currentTime + 0.02;
+  sources = buffers.map((buffer, i) => {
+    const source = context.createBufferSource();
+    source.buffer = buffer; source.loop = true; source.connect(gains[i]); source.start(start, from);
+    return source;
+  });
+  began = start - from;
+}
+function toggle() {
+  if (sources) { place.value = now() / length; stop(); } else play(now());
+  document.getElementById("play").textContent = sources ? "Stop" : "Play";
+}
+function choose(next) { side = next; level(); }
+// How likely as many right answers are by guessing.
+function chance() {
+  let sum = 0, ways = 1;
+  for (let k = 0; k <= all; k++) { if (k >= right) sum += ways; ways = ways * (all - k) / (k + 1); }
+  return sum / 2 ** all;
+}
+function guess(which) {
+  all++; if (which === x) right++;
+  const odds = chance();
+  const verdict = all < 8 ? "Go on to at least 8." : odds < 0.05 ? "You hear a difference." : "That could be guessing.";
+  document.getElementById("score").textContent = `${right} of ${all} right. By guessing, that happens ${(100 * odds).toFixed(odds < 0.1 ? 1 : 0)}% of the time. ${verdict}`;
+  x = coin(); level();
+}
+document.getElementById("play").onclick = toggle;
+document.querySelectorAll("[data-side]").forEach(b => b.onclick = () => choose(b.dataset.side));
+document.querySelectorAll("[data-guess]").forEach(b => b.onclick = () => guess(+b.dataset.guess));
+document.getElementById("reveal").onclick = () => { document.getElementById("names").textContent = `A is ${names[order[0]]}, B is ${names[order[1]]}.`; };
+place.onchange = () => { if (sources) play(place.value * length); };
+addEventListener("keydown", event => {
+  if (event.target.tagName === "INPUT") return;
+  const next = { 1: "0", 2: "1", 3: "x" }[event.key];
+  if (next) choose(next);
+  if (event.key === " ") { event.preventDefault(); toggle(); }
+});
+setInterval(() => { if (sources) place.value = now() / length; }, 100);
+level();
+</script>
+</html>
