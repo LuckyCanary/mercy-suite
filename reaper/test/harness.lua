@@ -326,8 +326,12 @@ local function empty_project()
   t.messages, t.tooltip, t.answer, t.menu, t.pick = {}, nil, 6, nil, 0
 end
 
-local function wanted(name)
-  for _, part in ipairs(RUN.only) do if name:lower():find(part:lower(), 1, true) then return true end end
+-- A part with a colon, such as "Jam: makes", picks single tests.
+local function wanted(name, test)
+  for _, part in ipairs(RUN.only) do
+    local file, own = part:lower():match("^(.-):%s*(.*)$")
+    if name:lower():find(file or part:lower(), 1, true) and (not own or not test or test:lower():find(own, 1, true)) then return true end
+  end
   return #RUN.only == 0
 end
 
@@ -341,7 +345,7 @@ local function run_all()
     if wanted(name) then
       local loaded, tests = xpcall(dofile, debug.traceback, RUN.scripts .. "test/" .. name .. ".lua")
       if not loaded then out("FAILED " .. name .. ": " .. tests) tests = {} end
-      for _, test in ipairs(tests) do
+      for _, test in ipairs(tests) do if wanted(name, test[1]) then
         out("started " .. name .. ": " .. test[1])
         clean()
         tab_test_plugin = RUN.plugin
@@ -357,7 +361,7 @@ local function run_all()
         if ok and #t.messages > 0 then ok, problem = false, "it showed: " .. table.concat(t.messages, " / ") end
         if ok then out(string.format("ok %s: %s (%.1f s)", name, test[1], reaper.time_precise() - began))
         else out("FAILED " .. name .. ": " .. test[1] .. "\n  " .. tostring(problem)) end
-      end
+      end end
     end
   end
   empty_project()

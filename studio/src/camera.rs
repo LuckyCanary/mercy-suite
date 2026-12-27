@@ -104,7 +104,7 @@ fn find(obs: &mut Obs) -> Result<Option<String>, Trouble> {
 }
 
 /// An uncompressed Windows bitmap.
-fn read(bytes: &[u8]) -> Option<ColorImage> {
+pub fn read(bytes: &[u8]) -> Option<ColorImage> {
     let number = |at: usize| Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
     let from = usize::try_from(number(10)?).ok()?;
     let (width, height) = (usize::try_from(number(18)?).ok()?, number(22)?);

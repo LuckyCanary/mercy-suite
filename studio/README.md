@@ -20,7 +20,9 @@ One button that records a guitar video: OBS for the picture, Reaper for the guit
   which file it wrote, so the newest video in its folder is taken.
 - `Lesson Video.lua` and the program talk through two files. `wish.txt` has a number and a word:
   `record`, `takes` (take after take), `stop`, `video` with seconds and a path, `take` with a number,
-  `save`, `next` or `close`. `reaper.txt` has, a line each: the last number seen; `recording`,
+  `save` with the seconds that the video goes on after the last note, `next` or `close`. `reaper.txt` has, a line each: the last number seen; `recording`,
   `stopped` or `saving`; the start in seconds; the project; what went wrong; how many takes there are
-  and which is shown; the lesson's video that was saved last. To test the script, set
+  and which is shown; the lesson's video that was saved last; the lesson's name, what is played in it,
+  its number and its tempo, with tabs between them; a bitmap with stills of that video; a line about
+  it; and a line for each thing that is wrong with it. To test the script, set
   `lesson_video_test = { folder = ... }`.

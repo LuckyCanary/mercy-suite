@@ -43,6 +43,7 @@ local function lessons_in(part)
   end
   if #found == 0 then found[1] = { name = "All of it", first = 1 } end
   for i, lesson in ipairs(found) do
+    lesson.number = i
     lesson.last = found[i + 1] and found[i + 1].first - 1 or #part.bars
     -- Without empty bars at the end, but with those in which the last note still sounds.
     local sounds_till = 0
@@ -149,6 +150,9 @@ local function make(part, lesson, format, tempo, folder)
   add_card(add_track("Count in", 4), drawing.count_in_code(card, format.look, origin - BEFORE, bar.count, beat), "Count in", 0, origin - BEFORE)
   reaper.SetProjExtState(0, EXT, "size", format.width .. "x" .. format.height)
   reaper.SetProjExtState(0, EXT, "focus", format.focus and "1" or "0")
+  -- For the title and the description in Mercy Studio.
+  reaper.SetProjExtState(0, EXT, "about", lesson.about or "")
+  reaper.SetProjExtState(0, EXT, "number", tostring(lesson.number))
   -- Where Lesson Video.lua stops to record.
   reaper.SetProjExtState(0, EXT, "till", string.format("%.4f", to))
   reaper.AddProjectMarker(0, false, origin, 0, lesson.name, -1)

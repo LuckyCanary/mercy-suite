@@ -35,7 +35,7 @@ input_info(0, in_w, in_h) ? (
   // The middle of the area in the middle, but no further than the video goes.
   left = wide * 0.5 - mid_x * in_w * scale;
   left = new_w >= wide ? min(max(left, wide - new_w), 0) : (wide - new_w) * 0.5;
-  tall ? (upper = high * stand - mid_y * in_h * scale;)
+  tall ? (upper = high * stand - mid_y * in_h * scale; new_h >= high ? upper = min(upper, 0);)
     : (upper = high * 0.5 - mid_y * in_h * scale; upper = new_h >= high ? min(max(upper, high - new_h), 0) : (high - new_h) * 0.5;);
   // What the whole picture shows, in points of the video.
   see_x = -left / scale; see_y = -upper / scale; see_w = wide / scale; see_h = high / scale;
@@ -50,6 +50,12 @@ input_info(0, in_w, in_h) ? (
     gfx_blit(0, 0, (wide - in_w * cover) * 0.5, (high - in_h * cover) * 0.5, in_w * cover, in_h * cover);
   );
   gfx_blit(0, 0, left, upper, new_w, new_h);
+  // Moved up, a tall video ends above the bottom. What is below the guitar is stretched down to it then,
+  // which mostly happens behind the tab.
+  tall && new_h >= high && upper + new_h < high ? (
+    seam = min(high * 0.62, upper + new_h * 0.9); seam_y = (seam - upper) / scale;
+    gfx_blit(0, 0, left, seam, new_w, high - seam, 0, seam_y, in_w, in_h - seam_y);
+  );
 
   // Smaller and larger again a few times blurs well and quickly. The first step skips the large sizes.
   steps = 1 + floor(blur * 4.99);

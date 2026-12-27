@@ -27,7 +27,7 @@ local function base64(text)
 end
 
 -- Windows' own encoder: H.264 and AAC. Kilobits for the picture and the sound, then the size.
-local function mp4(width, height, rate)
+function M.mp4(width, height, rate)
   return base64(string.pack("<c4i4i4i4i4i4i4i4fi4i4", " FMW", 0, 0, 16000, 0, 192, width, height, rate, 1, 95) .. "\0\0")
 end
 
@@ -88,7 +88,7 @@ local function sound_end(item, from, ends)
 end
 
 -- The guitar of the take that is shown, if there are takes.
-local function shown_guitar()
+function M.shown_guitar()
   local shown = select(2, reaper.GetProjExtState(0, "MercyLesson", "take"))
   for i = 0, reaper.CountMediaItems(0) - 1 do
     local item = reaper.GetMediaItem(0, i)
@@ -97,15 +97,16 @@ local function shown_guitar()
   end
 end
 
--- Makes a lesson end with its last note, faded out. Returns from where to where to save it, and what
--- puts the project back as it was.
-local function trim_lesson()
+-- Makes a lesson end with its last note, or `later` seconds after it, faded out. Returns from where to
+-- where to save it, and what puts the project back as it was.
+local function trim_lesson(later)
   local till = tonumber((select(2, reaper.GetProjExtState(0, "MercyLesson", "till"))))
   local _, _, origin = reaper.EnumProjectMarkers(0)
-  local item = shown_guitar()
+  local item = M.shown_guitar()
   if not till or not origin or not item then return end
   local ends = till - AFTER
-  local cut = math.max(sound_end(item, origin, ends), ends - 4)
+  local cut = math.max(sound_end(item, origin, ends), ends - 4) + later
+  cut = math.min(math.max(cut, origin + 1), till)
   local get, set = reaper.GetMediaItemInfo_Value, reaper.SetMediaItemInfo_Value
   local at, length, fade = get(item, "D_POSITION"), get(item, "D_LENGTH"), get(item, "D_FADEOUTLEN")
   set(item, "D_LENGTH", math.min(length, cut - at))
@@ -117,8 +118,9 @@ local function trim_lesson()
   end
 end
 
--- Saves the project's video beside the camera's, or in `into`. Returns its path, or nothing and why.
-function M.save(into)
+-- Saves the project's video beside the camera's, or in `into`. A lesson ends `later` seconds
+-- after its last note. Returns its path, width and height, or nothing and why.
+function M.save(into, later)
   local video
   for i = 0, reaper.CountMediaItems(0) - 1 do
     local item = reaper.GetMediaItem(0, i)
@@ -132,7 +134,7 @@ function M.save(into)
   for _, key in ipairs(SETTINGS) do before[key] = reaper.GetSetProjectInfo(0, key, 0, false) end
   for _, key in ipairs(TEXTS) do texts[key] = select(2, reaper.GetSetProjectInfo_String(0, key, "", false)) end
   local from, to = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
-  local first, last, put_back = trim_lesson()
+  local first, last, put_back = trim_lesson(later or 0)
   if first then reaper.GetSet_LoopTimeRange(true, false, first, last, false) end
   local own = { RENDER_SETTINGS = 0, RENDER_BOUNDSFLAG = (first or to - from > 0.2) and 2 or 1, RENDER_SRATE = 48000, RENDER_CHANNELS = 2, RENDER_TAILFLAG = 0, RENDER_ADDTOPROJ = 0, RENDER_NORMALIZE = 0 }
   for key, value in pairs(own) do reaper.GetSetProjectInfo(0, key, value, true) end
@@ -152,7 +154,7 @@ function M.save(into)
   local target = listen.free_path(folder, name .. (first and " lesson" or " with tab"), ".mp4")
   local rate = reaper.TimeMap_curFrameRate(0)
   if rate < 50 then rate = 60 end
-  local file = { RENDER_FILE = folder:gsub("[\\/]$", ""), RENDER_PATTERN = target:match("([^\\/]*)%.mp4$"), RENDER_FORMAT = mp4(width, height, rate), RENDER_FORMAT2 = "" }
+  local file = { RENDER_FILE = folder:gsub("[\\/]$", ""), RENDER_PATTERN = target:match("([^\\/]*)%.mp4$"), RENDER_FORMAT = M.mp4(width, height, rate), RENDER_FORMAT2 = "" }
   for _, key in ipairs(TEXTS) do reaper.GetSetProjectInfo_String(0, key, file[key], true) end
   -- Reaper may have let go of the files while another program was in front, and would save silence.
   reaper.Main_OnCommand(40101, 0)
@@ -165,7 +167,7 @@ function M.save(into)
     reaper.GetSet_LoopTimeRange(true, false, from, to, false)
   end
   if not reaper.file_exists(target) then return nil, "The video wasn't saved." end
-  return target
+  return target, width, height
 end
 
 return M

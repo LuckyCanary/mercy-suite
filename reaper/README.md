@@ -45,6 +45,8 @@ Copy the `.lua` files to `%APPDATA%\REAPER\Scripts` and load them once in the Ac
   `target\reaper-test`, also what belongs in the user's music and presets folders.
 - `-Only Balance,Jam` runs some of the tests, `-Plugin <Mercy Suite.vst3>` takes another build than the
   installed one, and `-Seconds` sets the limit, after which it lists the windows that are open.
+- `-Only "Lesson Video: saves"` runs a single test. To run several at once, give each its own `-Folder`
+  and `-Processors`, a mask such as 3, 12 or 48.
 - `harness.lua` has what the tests share. Each test starts with an empty project; menus and message
   boxes are answered by the test. A new file has to be added to its list.
 - Tests are coroutines, and Reaper gives those no samples from `GetAudioAccessorSamples`, so the
@@ -136,8 +138,12 @@ over it and stay sharp.
 3. Mercy Studio opens. It records the lesson from the start until it is over, once or take after take.
    Click a take to watch it without the guide and the click; the one that is left on is the one that
    is saved. The others wait on the muted track "Other takes", their videos are muted.
-4. "Save take N as a video" writes `<name> lesson.mp4` beside the camera's video: up to the last note,
-   faded out, at -14 LUFS. "Next lesson" goes on with the next section of the tab.
+4. "Finish take N" writes `<name> lesson.mp4` beside the camera's video: up to the last note, or some
+   seconds before or after it, faded out, at -14 LUFS. Then it checks the file for a cut-off guitar,
+   loudness, silence, black pictures and black bars, and shows stills of it.
+5. "Copy title" and "Copy description" give the texts under "Title and description" with the lesson
+   filled in. "Next lesson" goes on with the next section of the tab, by itself if that is ticked and
+   nothing was wrong.
 
 - The zoom of the last video is kept for the next. Set it with "Guitar Focus".
 - Words over the tab that are only a number, such as the degrees of a scale, are left out, as they
@@ -146,6 +152,8 @@ over it and stay sharp.
 - The items of a take carry its number and the track they belong to (`P_EXT:mercy_take`, `mercy_home`).
 - Reaper can let go of the files while another program is in front, and renders silence then.
   `Save Video.lua` brings them back first; anything else that renders has to do the same.
+- `Check Video.lua` looks at the saved file in a project tab of its own, which it closes again. That
+  takes some seconds for a tall video of half a minute.
 - The size of the video and the zoom are in the project's `MercyLesson` settings, as scripts can't read
   the project's video size.
 - For tests, set `new_lesson_test = {}` before running it; `new_lesson_test.api` then has its functions.

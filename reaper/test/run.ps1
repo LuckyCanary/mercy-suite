@@ -10,6 +10,7 @@ param(
   [string]$Folder = "$PSScriptRoot\..\..\target\reaper-test",
   [string]$Reaper = "$env:ProgramFiles\REAPER (x64)\reaper.exe",
   [int]$Seconds = 600,
+  [uint32]$Processors = 3,
   [switch]$Show
 )
 $ErrorActionPreference = 'Stop'
@@ -74,8 +75,8 @@ $env:USERPROFILE, $env:APPDATA = "$Folder\user", "$Folder\user\AppData"
 $log, $clock = "$Folder\log.txt", [Diagnostics.Stopwatch]::StartNew()
 $finished, $process = $false, $null
 try {
-  # On two processors, whatever number of threads Reaper likes.
-  try { $process = New-Object Hidden $Reaper, "-newinst -nosplash -new -cfgfile `"$ini`"", 3, $Show.IsPresent }
+  # On two processors, or those in the mask, whatever number of threads Reaper likes.
+  try { $process = New-Object Hidden $Reaper, "-newinst -nosplash -new -cfgfile `"$ini`"", $Processors, $Show.IsPresent }
   finally { $env:USERPROFILE, $env:APPDATA = $mine }
   while (-not $finished -and -not $process.HasExited -and $clock.Elapsed.TotalSeconds -lt $Seconds) {
     Start-Sleep -Milliseconds 300

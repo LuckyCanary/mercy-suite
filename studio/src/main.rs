@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod camera;
+mod finish;
 mod layout;
 mod obs;
 mod reaper;
@@ -16,14 +17,16 @@ use std::process::Command;
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align2, Button, CentralPanel, Color32, FontId, Rect, RichText, Sense, Stroke, StrokeKind,
-    TextureHandle, TextureOptions, Ui, Vec2, ViewportBuilder, ViewportCommand, pos2, vec2,
+    self, Align2, Button, CentralPanel, Color32, DragValue, FontId, Rect, RichText, ScrollArea,
+    Sense, Stroke, StrokeKind, TextEdit, TextureHandle, TextureOptions, Ui, Vec2, ViewportBuilder,
+    ViewportCommand, pos2, vec2,
 };
 use serde_json::{Value, json};
 
 use camera::{Camera, Seen};
+use finish::{Done, Finish, Words};
 use layout::{Layout, Part};
-use reaper::Reaper;
+use reaper::{Reaper, Told};
 use scene::Wish;
 use session::{Phase, Session, State};
 
@@ -67,6 +70,10 @@ fn main() -> eframe::Result {
                 camera,
                 seen: None,
                 is_closing: false,
+                finish: Finish::default(),
+                stills: None,
+                is_new: false,
+                later: 0.0,
                 _lock: lock,
             }))
         }),
@@ -82,6 +89,9 @@ struct Choice {
     live_mic: bool,
     with_reaper: bool,
     goes_on: bool,
+    words: Words,
+    /// Whether the next lesson is set up once a video is saved without anything wrong.
+    goes_next: bool,
 }
 
 impl Default for Choice {
@@ -89,7 +99,15 @@ impl Default for Choice {
         let on = Layout::ALL.map(|layout| {
             layout.parts().iter().copied().filter(|part| *part != Part::Tab).collect()
         });
-        Self { layout: Layout::Playthrough, on, live_mic: false, with_reaper: true, goes_on: true }
+        Self {
+            layout: Layout::Playthrough,
+            on,
+            live_mic: false,
+            with_reaper: true,
+            goes_on: true,
+            words: Words::default(),
+            goes_next: false,
+        }
     }
 }
 
@@ -121,6 +139,8 @@ impl Choice {
         choice.live_mic = value["live_mic"].as_bool().unwrap_or(choice.live_mic);
         choice.with_reaper = value["with_reaper"].as_bool().unwrap_or(choice.with_reaper);
         choice.goes_on = value["goes_on"].as_bool().unwrap_or(choice.goes_on);
+        choice.goes_next = value["goes_next"].as_bool().unwrap_or(choice.goes_next);
+        choice.words = Words::from_json(&value["words"]);
         choice
     }
 
@@ -134,6 +154,8 @@ impl Choice {
             "live_mic": self.live_mic,
             "with_reaper": self.with_reaper,
             "goes_on": self.goes_on,
+            "goes_next": self.goes_next,
+            "words": self.words.to_json(),
         })
     }
 
@@ -153,6 +175,13 @@ struct App {
     seen: Option<TextureHandle>,
     /// The window waits until the recording is saved.
     is_closing: bool,
+    finish: Finish,
+    /// Pictures from the lesson that was saved last.
+    stills: Option<TextureHandle>,
+    /// That lesson hasn't been scrolled to yet.
+    is_new: bool,
+    /// How many seconds after its last note a lesson ends.
+    later: f64,
     _lock: File,
 }
 
@@ -191,16 +220,27 @@ impl eframe::App for App {
             }
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             let before = self.choice.clone();
-            ui.add_enabled_ui(state.phase == Phase::Idle, |ui| self.choices(ui));
+            ScrollArea::vertical().show(ui, |ui| {
+                ui.add_enabled_ui(state.phase == Phase::Idle, |ui| self.choices(ui));
+                ui.add_space(8.0);
+                self.button(ui, &state.phase);
+                if let Some(told) = self.reaper.told() {
+                    self.follow(ui, &told);
+                    if state.phase == Phase::Idle && told.takes > 0 {
+                        self.takes(ui, &told);
+                    }
+                }
+                self.outcome(ui, &state);
+                if let Some(done) = &self.finish.done {
+                    let shown = ui.scope(|ui| self.show_done(ui, done)).response;
+                    if std::mem::take(&mut self.is_new) {
+                        shown.scroll_to_me(Some(egui::Align::BOTTOM));
+                    }
+                }
+            });
             if self.choice != before {
                 self.choice.save(&self.folder);
             }
-            ui.add_space(8.0);
-            self.button(ui, &state.phase);
-            if state.phase == Phase::Idle {
-                self.takes(ui);
-            }
-            self.outcome(ui, &state);
         });
     }
 
@@ -274,10 +314,27 @@ impl App {
         }
     }
 
-    fn takes(&self, ui: &mut Ui) {
-        let Some(told) = self.reaper.told().filter(|told| told.takes > 0) else { return };
+    /// Looks whether the video that was asked for is there, and goes on to the next lesson then.
+    fn follow(&mut self, ui: &Ui, told: &Told) {
+        if !self.finish.follow(told) {
+            return;
+        }
+        self.is_new = true;
+        let Some(done) = &self.finish.done else { return };
+        let picture =
+            done.stills.as_ref().and_then(|path| camera::read(&std::fs::read(path).ok()?));
+        self.stills =
+            picture.map(|picture| ui.ctx().load_texture("stills", picture, TextureOptions::LINEAR));
+        if self.choice.goes_next && done.wrong.is_empty() {
+            self.reaper.next_lesson();
+        }
+    }
+
+    fn takes(&mut self, ui: &mut Ui, told: &Told) {
         if told.is_saving {
-            ui.label("Reaper is saving the video. That takes about as long as it is.");
+            ui.label(
+                "Reaper is saving the video and checks it. That takes about as long as it is.",
+            );
             return;
         }
         ui.horizontal_wrapped(|ui| {
@@ -291,10 +348,28 @@ impl App {
                 }
             }
         });
+        ui.horizontal(|ui| {
+            ui.label("Ends");
+            // Reaper records no longer than 1.5 s after the lesson.
+            let later = DragValue::new(&mut self.later).range(-3.0..=1.5).speed(0.05);
+            ui.add(later.fixed_decimals(1).suffix(" s"));
+            ui.label("after the last note");
+        });
+        ui.collapsing("Title and description", |ui| {
+            let words = &mut self.choice.words;
+            ui.weak(Words::PLACES);
+            ui.add(TextEdit::singleline(&mut words.title).desired_width(f32::INFINITY));
+            let description = TextEdit::multiline(&mut words.description);
+            ui.add(description.desired_rows(3).desired_width(f32::INFINITY));
+            ui.label(words.title_of(&told.lesson));
+        });
+        ui.checkbox(&mut self.choice.goes_next, "Then go on to the next lesson")
+            .on_hover_text("Unless something is wrong with the video.");
         ui.horizontal_wrapped(|ui| {
-            let save = ui.button(format!("Save take {} as a video", told.shown));
-            if save.on_hover_text("With the tab in it, up to the last note.").clicked() {
-                self.reaper.save();
+            let save = ui.button(RichText::new(format!("Finish take {}", told.shown)).strong());
+            let about = "Saves it with the tab, up to the last note, and checks sound and picture.";
+            if save.on_hover_text(about).clicked() {
+                self.finish.begin(self.reaper.save(self.later));
             }
             let next = ui.button("Next lesson");
             if next.on_hover_text("Makes a project for the next part of the tab.").clicked() {
@@ -304,9 +379,33 @@ impl App {
         if !told.trouble.is_empty() {
             ui.colored_label(Color32::LIGHT_RED, &told.trouble);
         }
-        if let Some(video) = &told.saved {
-            show_file(ui, "The lesson is saved.", video);
+    }
+
+    fn show_done(&self, ui: &mut Ui, done: &Done) {
+        ui.separator();
+        show_file(ui, &format!("{} is saved.", done.lesson.name), &done.video);
+        ui.weak(&done.about);
+        for wrong in &done.wrong {
+            ui.colored_label(AMBER, wrong);
         }
+        if let Some(stills) = &self.stills {
+            let size = stills.resolution_vec2();
+            let scale = (ui.available_width() / size.x).min(1.0);
+            ui.image((stills.id(), size * scale));
+        }
+        let title = self.choice.words.title_of(&done.lesson);
+        if finish::is_too_long(&title) {
+            ui.colored_label(AMBER, "The title is too long for YouTube, which takes 100 letters.");
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Copy title").on_hover_text(&title).clicked() {
+                ui.ctx().copy_text(title);
+            }
+            let description = self.choice.words.description_of(&done.lesson);
+            if ui.button("Copy description").on_hover_text(&description).clicked() {
+                ui.ctx().copy_text(description);
+            }
+        });
     }
 
     fn outcome(&self, ui: &mut Ui, state: &State) {
@@ -381,7 +480,14 @@ mod tests {
 
     #[test]
     fn choices_are_kept() {
-        let mut choice = Choice { layout: Layout::Tone, live_mic: true, ..Choice::default() };
+        let words = Words { title: "{lesson}!".to_owned(), description: String::new() };
+        let mut choice = Choice {
+            layout: Layout::Tone,
+            live_mic: true,
+            goes_next: true,
+            words,
+            ..Choice::default()
+        };
         *choice.on() = vec![Part::Suite];
         assert_eq!(Choice::from_json(&choice.to_json()), choice);
         assert_eq!(Choice::from_json(&Value::Null), Choice::default());
