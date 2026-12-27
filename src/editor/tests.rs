@@ -2292,6 +2292,108 @@ fn a_speaker_file_is_chosen_from_the_list() {
 }
 
 #[test]
+fn files_are_searched_and_kept_as_favourites() {
+    let temporary = crate::library::tests::Folder::new("file search");
+    let folder = &temporary.0;
+    std::fs::create_dir_all(folder.join("British/Loud")).unwrap();
+    for name in ["Here.nam", "British/Loud/Plexi.nam", "British/Vox.nam"] {
+        std::fs::write(folder.join(name), b"no capture").unwrap();
+    }
+    let mut window = Window::new();
+    window.select(Stage::Amp);
+    window.editor.picker = Picker::starting_in(folder.clone());
+    let button = window.centre_of("Capture: no file");
+    window.click(button);
+    let is_shown =
+        |window: &mut Window, name: &str| window.texts().iter().any(|(text, _)| text == name);
+    assert!(is_shown(&mut window, "Here.nam") && is_shown(&mut window, "British/"));
+    let search = window.centre_of("Search");
+    window.click(search);
+    window.frame(vec![Event::Text("brit PLEX".to_owned())]);
+    // As many frames as a slow disk needs.
+    for _ in 0..200 {
+        window.frame(vec![]);
+    }
+    assert!(!is_shown(&mut window, "Here.nam") && !is_shown(&mut window, "Vox.nam, British"));
+    let (_, plexi) = window
+        .texts()
+        .into_iter()
+        .find(|(text, _)| text == "Plexi.nam, British/Loud")
+        .expect("the file isn't found");
+    window.click(pos2(plexi.left() - 19.0, plexi.center().y));
+    let slot = window.editor.params.layers[0].amp.capture.file.clone();
+    assert_eq!(slot.path(), "", "the star chose the file");
+    window.click(plexi.center());
+    assert!(slot.path().ends_with("Plexi.nam"));
+
+    // Opened again, nothing is searched, and the favourite is there.
+    let done = window.centre_of("Done");
+    window.click(done);
+    slot.choose("");
+    let button = window.centre_of("Capture: no file");
+    window.click(button);
+    assert!(is_shown(&mut window, "Here.nam") && is_shown(&mut window, "British/"));
+    let favourites = window.centre_of("Favourites");
+    window.click(favourites);
+    assert!(is_shown(&mut window, "Plexi.nam, Loud") && !is_shown(&mut window, "Here.nam"));
+    // The folder for amps is there after the first click.
+    assert!(!folder.join("Amps").exists());
+    let own = window.centre_of("My files");
+    window.click(own);
+    assert!(folder.join("Amps").is_dir());
+    assert!(is_shown(&mut window, "No folders or .nam files here."));
+    // Files for something else aren't offered.
+    let done = window.centre_of("Done");
+    window.click(done);
+    window.select(Stage::Cabinet);
+    let button = window.centre_of("Speaker 1: no file");
+    window.click(button);
+    let favourites = window.centre_of("Favourites");
+    window.click(favourites);
+    assert!(!is_shown(&mut window, "Plexi.nam, Loud"));
+}
+
+/// Draws the list of files into `target/window`, with a search and with favourites.
+#[test]
+#[ignore = "writes files"]
+fn draw_files() {
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/window");
+    std::fs::create_dir_all(&target).unwrap();
+    let temporary = crate::library::tests::Folder::new("draw files");
+    let folder = &temporary.0;
+    for amp in ["British 800", "American Twin", "A folder with a name that is far too long"] {
+        std::fs::create_dir_all(folder.join(amp).join("Close microphone")).unwrap();
+        for gain in 1..8 {
+            let name = format!("{amp}/Close microphone/{amp} gain {gain}.nam");
+            std::fs::write(folder.join(name), b"").unwrap();
+        }
+    }
+    std::fs::write(folder.join("My amp.nam"), b"").unwrap();
+    let mut window = Window::new();
+    window.select(Stage::Amp);
+    window.editor.picker = Picker::starting_in(folder.clone());
+    let button = window.centre_of("Capture: no file");
+    window.click(button);
+    let save = |window: &mut Window, name: &str| {
+        let output = window.frame(vec![Event::PointerMoved(Pos2::ZERO)]);
+        let shapes = window.context.tessellate(output.shapes, output.pixels_per_point);
+        let size = [WINDOW_SIZE.width as usize, WINDOW_SIZE.height as usize];
+        std::fs::write(target.join(name), window.canvas.paint(size, &shapes)).unwrap();
+    };
+    save(&mut window, "files.ppm");
+    let search = window.centre_of("Search");
+    window.click(search);
+    window.frame(vec![Event::Text("gain".to_owned())]);
+    for _ in 0..50 {
+        window.frame(vec![]);
+    }
+    let texts = window.texts();
+    let (_, first) = texts.iter().find(|(text, _)| text.contains("gain 3")).unwrap();
+    window.click(pos2(first.left() - 19.0, first.center().y));
+    save(&mut window, "files search.ppm");
+}
+
+#[test]
 fn connecting_a_source_takes_clicks_and_drags_on_knobs() {
     let mut window = Window::with_host();
     window.select(Stage::Compressor);

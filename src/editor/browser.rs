@@ -27,7 +27,7 @@ const LINE_HEIGHT: f32 = 22.0;
 const COLUMNS: usize = 4;
 const ADD_WIDTH: f32 = 24.0;
 const DELETE_WIDTH: f32 = 50.0;
-const STAR_WIDTH: f32 = 22.0;
+pub const STAR_WIDTH: f32 = 22.0;
 
 /// What a click asks for, done once the frame no longer borrows the sounds.
 pub enum Request {
@@ -81,7 +81,8 @@ impl Shelf {
     }
 }
 
-/// The names of the sounds with a star, in the order they got it. Every window shares them.
+/// The names of the sounds with a star, or the paths of files, in the order they got it. Every
+/// window shares them.
 #[derive(Default)]
 pub struct Favourites {
     names: Vec<String>,
@@ -92,6 +93,16 @@ pub struct Favourites {
 }
 
 impl Favourites {
+    /// Those that were kept in a file beside the saved sounds.
+    pub fn load(&mut self, name: &str) {
+        self.file = library::default_folder().map(|folder| folder.with_file_name(name));
+        self.change(|_| ());
+    }
+
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+
     /// Lines of a word and what it stands for.
     fn read(&mut self, text: &str) {
         self.names.clear();
@@ -123,7 +134,7 @@ impl Favourites {
         }
     }
 
-    fn has(&self, name: &str) -> bool {
+    pub fn has(&self, name: &str) -> bool {
         self.names.iter().any(|other| other == name)
     }
 
@@ -165,9 +176,7 @@ impl Browser {
 
     /// Brings back the favourites, and lists them if they were what was listed last.
     pub fn load(&mut self) {
-        let file = library::default_folder().map(|folder| folder.with_file_name("favourites"));
-        self.favourites.file = file;
-        self.favourites.change(|_| ());
+        self.favourites.load("favourites");
         if self.favourites.are_listed {
             self.shelf = Shelf::Favourites;
         }
@@ -375,7 +384,7 @@ struct Marks {
     place: Option<usize>,
 }
 
-fn draw_star(ui: &Ui, center: Pos2, is_full: bool, color: egui::Color32) {
+pub fn draw_star(ui: &Ui, center: Pos2, is_full: bool, color: egui::Color32) {
     let corner = |index: usize| {
         let reach = if index.is_multiple_of(2) { 6.0 } else { 2.6 };
         center + reach * Vec2::angled(TAU * (index as f32 / 10.0 - 0.25))

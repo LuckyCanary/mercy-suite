@@ -216,6 +216,8 @@ projects lose the plugin.
   files lists its slots in `EffectKnobs::files`, shows them through `Face::files`, and shares them
   with the second set of knobs it plays from while a source moves it (`EffectKnobs::follower`), so
   assignments never load anything again. Choosing a file marks an edit like a change to a copy.
+  The list (`editor/files.rs`) searches a folder with all in it, a few milliseconds in each frame
+  (`editor/hunt.rs`). Its favourites are paths in a file beside the presets' folder.
   Never commit recordings made by others; the tests make their own.
 - Overload: `guard.rs` times every buffer. Once the effects have needed over 90% of the time there is
   for half a second, or buffers in a row were late, the window warns and names the heaviest. Nothing is
