@@ -1,11 +1,14 @@
 //! The page for playing: the sound, the few knobs that matter most for it, the tuner and the level
 //! of the guitar.
 
-use egui::{Align2, FontId, Id, Rect, Sense, Ui, Vec2, pos2, vec2};
+use std::cell::Cell;
+
+use egui::{Align2, FontId, Id, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 use nice_plug::prelude::FloatParam;
 
+use super::cards::CARD_HEIGHT;
 use super::chain::color_of;
-use super::controls::{Control, Hand, KNOB_SIZE, Kind, Origin, Panel};
+use super::controls::{Control, Hand, KNOB_SIZE, Kind, Origin, Panel, text_button};
 use super::meters::{Bars, Meters};
 use super::tuner::{Needle, TunerPage};
 use super::{GAP, help, level, theme};
@@ -106,10 +109,20 @@ pub struct Sight<'a> {
     /// The name of the sound, and what it is for.
     pub name: &'a str,
     pub about: &'a str,
+    /// Whether all the levels are shown in place of the knobs.
+    pub levels: &'a Cell<bool>,
+    pub is_limited: bool,
 }
 
-/// Returns whether the name was clicked, to choose another sound.
+/// Returns whether the name was clicked, to choose another sound. With the levels open there is only
+/// the name, in the first of three rows.
 pub fn draw(ui: &Ui, hand: Hand, sight: &Sight, page: Rect) -> bool {
+    if sight.levels.get() {
+        let name = page.with_max_y(page.top() + CARD_HEIGHT);
+        let is_clicked = draw_name(ui, hand, sight, name);
+        draw_levels_button(ui, hand, sight, name.right_top() + vec2(-14.0, 12.0));
+        return is_clicked;
+    }
     let (name, rest) = page.split_top_bottom_at_y(page.top() + NAME_HEIGHT);
     let (knobs, bottom) = rest.split_top_bottom_at_y(rest.bottom() - LEVEL_HEIGHT);
     let knobs = knobs.shrink2(vec2(0.0, GAP));
@@ -198,6 +211,7 @@ fn draw_input(ui: &Ui, hand: Hand, sight: &Sight, rect: Rect) {
         theme::heading(),
         theme::TEXT_WEAK,
     );
+    draw_levels_button(ui, hand, sight, inside.right_top() - vec2(0.0, 2.0));
     let bar = Rect::from_min_size(inside.min + vec2(0.0, 28.0), vec2(inside.width(), 14.0));
     sight.bars.draw_input(ui, bar);
     let over = ui.rect_contains_pointer(bar);
@@ -207,6 +221,26 @@ fn draw_input(ui: &Ui, hand: Hand, sight: &Sight, rect: Rect) {
     let below = Rect::from_min_max(pos2(inside.left(), bar.bottom() + 16.0), inside.max);
     let place = Rect::from_center_size(below.center(), Vec2::new(200.0, 62.0));
     level::draw(ui, hand, place, sight.meters, &hand.params.trim.gain);
+}
+
+/// Opens or closes the levels, with its right top corner at `corner`.
+fn draw_levels_button(ui: &Ui, hand: Hand, sight: &Sight, corner: Pos2) {
+    let is_open = sight.levels.get();
+    let size = vec2(100.0, 20.0);
+    let rect = Rect::from_min_size(corner - vec2(size.x, 0.0), size);
+    let (label, hint) = if is_open {
+        ("Close levels", "Back to the knobs and the tuner.")
+    } else {
+        ("All levels", "Input, output, the automatic level and the limiter at the end.")
+    };
+    let response = text_button(ui, rect, Id::unique("levels"), label);
+    hand.notes.point(&response, Kind::Button, label, hint);
+    if !is_open && sight.is_limited {
+        ui.painter().circle_filled(rect.right_top() + vec2(-6.0, 5.0), 2.0, theme::ACCENT);
+    }
+    if response.clicked() {
+        sight.levels.set(!is_open);
+    }
 }
 
 #[cfg(test)]

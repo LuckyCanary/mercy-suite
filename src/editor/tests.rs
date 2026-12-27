@@ -89,6 +89,8 @@ impl Window {
             tab: TabPage::default(),
             loop_saver: Default::default(),
             loops: false,
+            levels: Cell::new(false),
+            trigger: Cell::new(None),
             // Most tests are about it.
             page: Page::Chain,
             chain: Chain::default(),
@@ -247,6 +249,15 @@ impl Window {
         assert_eq!(self.editor.page, page);
     }
 
+    fn show_levels(&mut self) {
+        self.show(Page::Play);
+        if !self.editor.levels.get() {
+            let button = self.centre_of("All levels");
+            self.click(button);
+        }
+        assert!(self.editor.levels.get());
+    }
+
     fn requests(&self) -> Vec<(&'static str, String, f32)> {
         std::mem::take(&mut self.host.requests.lock().unwrap())
     }
@@ -294,7 +305,8 @@ fn every_text_fits_the_window_and_touches_no_other() {
             }
         }
     }
-    window.editor.page = Page::Levels;
+    window.editor.page = Page::Play;
+    window.editor.levels.set(true);
     window.editor.meters.listen(true);
     window.editor.meters.hear(&[1e-3], &[0.0]);
     let texts = window.texts();
@@ -346,7 +358,7 @@ fn clicking_a_tab_shows_its_page() {
     let mut window = Window::new();
     let has =
         |window: &mut Window, text: &str| window.texts().iter().any(|(found, _)| found == text);
-    window.show(Page::Levels);
+    window.show_levels();
     assert!(has(&mut window, "Trim"));
     assert!(!has(&mut window, "Tremolo"));
     window.show(Page::Chain);
@@ -1250,7 +1262,7 @@ fn the_tuner_only_shows_once_clicked() {
     assert!(shows_note(&mut window));
     assert!(window.editor.meters.is_silenced(), "muted while the page is open");
     window.centre_of("In tune");
-    window.show(Page::Levels);
+    window.show_levels();
     assert!(shows_note(&mut window), "goes on in the header");
     assert!(!window.editor.meters.is_silenced(), "heard on another page");
     window.click(tuner);
@@ -1261,7 +1273,7 @@ fn the_tuner_only_shows_once_clicked() {
 #[test]
 fn playing_sets_the_input_gain_once_it_is_accepted() {
     let mut window = Window::new();
-    window.show(Page::Levels);
+    window.show_levels();
     let play = |window: &Window, loudness: f32| {
         // As the plugin does for every buffer.
         if window.editor.meters.is_listening() {
@@ -1573,7 +1585,7 @@ fn switches_can_be_moved_and_the_levels_cannot() {
                 window.on_card(name)
             }
             None => {
-                window.show(Page::Levels);
+                window.show_levels();
                 window.centre_of(name)
             }
         } - vec2(0.0, up);
@@ -1820,11 +1832,48 @@ fn many_assignments_stay_inside_the_window() {
 }
 
 #[test]
+fn the_levels_open_in_place_of_the_knobs() {
+    let mut window = Window::new();
+    let has =
+        |window: &mut Window, text: &str| window.texts().iter().any(|(found, _)| found == text);
+    window.show_levels();
+    for name in ["Trim", "Auto level", "Limiter"] {
+        assert!(has(&mut window, name), "{name}");
+    }
+    assert!(!has(&mut window, "All levels"), "the knobs and the tuner make room");
+    let close = window.centre_of("Close levels");
+    window.click(close);
+    assert!(has(&mut window, "All levels") && !has(&mut window, "Trim"));
+    assert!(!window.editor.browser.is_open, "the button is not the name behind it");
+    assert!(window.requests().is_empty(), "looking changes no setting");
+}
+
+#[test]
+fn the_motion_page_shows_the_list_or_one_trigger() {
+    let mut window = Window::new();
+    window.show(Page::Motion);
+    let list = window.centre_of("List");
+    window.centre_of("What moves what");
+    for name in ["Trigger 1", "Trigger 2", "Trigger 3"] {
+        let button = window.centre_of(name);
+        window.click(button);
+        let texts = window.texts();
+        let count = texts.iter().filter(|(text, _)| text == name).count();
+        assert_eq!(count, 2, "{name} is on its button and its card");
+        assert!(!texts.iter().any(|(text, _)| text == "What moves what"));
+        window.click(list);
+    }
+    window.centre_of("What moves what");
+}
+
+#[test]
 fn triggers_take_over_what_was_played_and_turn_switches_over() {
     use crate::dsp::triggers::Sight;
 
     let mut window = Window::with_host();
-    window.show(Page::Triggers);
+    window.show(Page::Motion);
+    let first = window.centre_of("Trigger 1");
+    window.click(first);
     window.frame(vec![]);
     assert_eq!(window.editor.meters.watched(), Some(0));
     let sight = Sight { now: Some(-40.0), last: Some(-12.0), on: false };
@@ -2026,6 +2075,13 @@ fn draw_pages() {
         window.show(page);
         save(&mut window, page.name());
     }
+    let second = window.centre_of("Trigger 2");
+    window.click(second);
+    save(&mut window, "Triggers");
+    let list = window.centre_of("List");
+    window.click(list);
+    window.show_levels();
+    save(&mut window, "Levels");
     window.show(Page::Chain);
     window.select(Stage::Cabinet);
     window.editor.meters.strained.store(true, Ordering::Relaxed);
@@ -2497,7 +2553,7 @@ fn turning_to_another_page_ends_connecting() {
     window.click(third);
     window.frame(vec![]);
     assert_eq!(window.editor.notes.connecting.get(), Some(Source::Macro3));
-    window.show(Page::Levels);
+    window.show_levels();
     window.frame(vec![]);
     assert_eq!(window.editor.notes.connecting.get(), None);
 }

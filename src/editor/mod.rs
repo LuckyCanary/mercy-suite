@@ -32,7 +32,7 @@ mod triggers;
 mod tuner;
 mod zoom;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -48,7 +48,7 @@ use crate::cost;
 use crate::dsp::Stage;
 use crate::dsp::catch::News;
 use crate::dsp::modulation::Source;
-use crate::dsp::triggers::OnLayer;
+use crate::dsp::triggers::{OnLayer, TRIGGERS};
 use crate::library::{self, Library, Sound};
 use crate::modulation::source_name;
 use crate::params::{LayerParams, Link, SuiteParams};
@@ -92,9 +92,7 @@ enum Page {
     #[default]
     Play,
     Chain,
-    Levels,
     Motion,
-    Triggers,
 }
 
 /// What a card outside the chain can be about.
@@ -126,23 +124,20 @@ impl Item {
 }
 
 impl Page {
-    const ALL: [Page; 5] = [Page::Play, Page::Chain, Page::Levels, Page::Motion, Page::Triggers];
+    const ALL: [Page; 3] = [Page::Play, Page::Chain, Page::Motion];
 
     fn name(self) -> &'static str {
         match self {
             Page::Play => "Play",
             Page::Chain => "Chain",
-            Page::Levels => "Levels",
             Page::Motion => "Motion",
-            Page::Triggers => "Triggers",
         }
     }
 
     fn color(self) -> Color32 {
         match self {
             Page::Play | Page::Chain => theme::ACCENT,
-            Page::Levels => Group::Dynamics.color(),
-            Page::Motion | Page::Triggers => theme::MOTION,
+            Page::Motion => theme::MOTION,
         }
     }
 
@@ -150,27 +145,16 @@ impl Page {
         match self {
             Page::Play => "The sound, its most important knobs, the tuner and your level.",
             Page::Chain => "The effects, in the order they play.",
-            Page::Levels => {
-                "Sets the gain for your guitar, how loud the sound is, and the limiter at the end."
-            }
-            Page::Motion => "What moves knobs for you: waves, your playing and macros.",
-            Page::Triggers => "Switch effects by how and what you play.",
-        }
-    }
-
-    /// The page's cards, row by row.
-    fn rows(self) -> &'static [&'static [Item]] {
-        use Item::{AutoLevel, Envelope, Lfo, Limiter, Macros, Note, Trigger, Trim};
-        match self {
-            // They have a look of their own.
-            Page::Play | Page::Chain => &[],
-            Page::Levels => &[&[Trim], &[AutoLevel, Limiter]],
-            // What they move goes below them.
-            Page::Motion => &[&[Lfo(0), Lfo(1), Envelope, Note], &[Macros]],
-            Page::Triggers => &[&[Trigger(0)], &[Trigger(1)], &[Trigger(2)]],
+            Page::Motion => "What moves knobs and switches effects for you.",
         }
     }
 }
+
+/// On the page for playing, in place of the knobs.
+const LEVELS: &[&[Item]] = &[&[Item::Trim], &[Item::AutoLevel, Item::Limiter]];
+/// What they move, or a trigger, goes below them.
+const MOTION: &[&[Item]] =
+    &[&[Item::Lfo(0), Item::Lfo(1), Item::Envelope, Item::Note], &[Item::Macros]];
 
 /// How the effects are grouped in the list, each group in its own colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,6 +224,10 @@ pub struct SuiteEditor {
     /// Whether the looper is in place of a page.
     loops: bool,
     page: Page,
+    /// Whether the page for playing shows the levels in place of the knobs.
+    levels: Cell<bool>,
+    /// The trigger on the page for motion, in place of the list.
+    trigger: Cell<Option<usize>>,
     chain: Chain,
     notes: Notes,
     guide: Guide,
@@ -274,6 +262,8 @@ pub fn create(
         loop_saver: looper::Saver::default(),
         loops: false,
         page: Page::default(),
+        levels: Cell::new(false),
+        trigger: Cell::new(None),
         chain: Chain::default(),
         notes: Notes::default(),
         guide: Guide::default(),
@@ -390,7 +380,7 @@ impl SuiteEditor {
         }
         let covered = self.is_covered();
         self.meters.show_play(self.page == Page::Play && !covered);
-        let shows_sources = matches!(self.page, Page::Motion | Page::Triggers) && !covered;
+        let shows_sources = self.page == Page::Motion && !covered;
         self.meters.watch(shows_sources.then_some(self.layer));
         if covered {
             self.notes.connecting.set(None);
@@ -526,15 +516,48 @@ impl SuiteEditor {
                 tuner: &self.tuner,
                 name: name.as_deref().unwrap_or("Choose a sound"),
                 about,
+                levels: &self.levels,
+                is_limited: params.limiter.on.value(),
             };
             let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
             if play::draw(ui, hand, &sight, page) {
                 self.browser.is_open = true;
                 self.library.refresh();
             }
+            if self.levels.get() {
+                self.draw_rows(ui, hand, LEVELS, top_left + vec2(0.0, CARD_HEIGHT + GAP));
+            }
             return None;
         }
-        for (index, row) in self.page.rows().iter().enumerate() {
+        self.draw_rows(ui, hand, MOTION, top_left);
+        let below = top_left + vec2(0.0, 2.0 * (CARD_HEIGHT + GAP));
+        if let Some(index) = self.trigger.get() {
+            self.draw_rows(ui, hand, &[&[Item::Trigger(index)]], below);
+        } else {
+            let pitch = self.meters.source(Source::Pitch);
+            modulation::draw_list(ui, hand, self.layer, pitch, below);
+        }
+        let used = std::array::from_fn(|index| self.uses_trigger(index));
+        triggers::draw_choice(ui, hand, below, &self.trigger, used);
+        let request = menus.request.into_inner();
+        if self.notes.connecting.get().is_some() {
+            self.go_to(Page::Chain);
+        }
+        request
+    }
+
+    /// Whether a trigger switches the sound or anything in it.
+    fn uses_trigger(&self, index: usize) -> bool {
+        let source = Item::Trigger(index).source();
+        let own = self.params.assignments(self.layer);
+        own.iter().any(|own| Some(own.source) == source)
+            || self.shown().triggers.settings()[index].layer != OnLayer::Nothing
+    }
+
+    /// Cards that aren't about an effect, row by row.
+    fn draw_rows(&self, ui: &Ui, hand: Hand, rows: &[&[Item]], top_left: egui::Pos2) {
+        let params = &*self.params;
+        for (index, row) in rows.iter().enumerate() {
             let cards: Vec<Card> = row.iter().map(|item| self.card(*item)).collect();
             // Every row fills the page, shared out by how much each card has to show.
             let total: usize = cards.iter().map(Card::places).sum();
@@ -577,21 +600,14 @@ impl SuiteEditor {
                 corner.x += width + GAP;
             }
         }
-        let request = menus.request.into_inner();
-        if self.page == Page::Motion {
-            let below = top_left + vec2(0.0, 2.0 * (CARD_HEIGHT + GAP));
-            let pitch = self.meters.source(Source::Pitch);
-            modulation::draw_list(ui, hand, self.layer, pitch, below);
-        }
-        if self.notes.connecting.get().is_some() {
-            self.go_to(Page::Chain);
-        }
-        request
     }
 
     fn card(&self, item: Item) -> Card<'_> {
         let params = &*self.params;
-        let color = self.page.color();
+        let color = match item {
+            Item::Trim | Item::Limiter | Item::AutoLevel => Group::Dynamics.color(),
+            _ => theme::MOTION,
+        };
         match item {
             Item::Limiter => Card::limiter(&params.limiter, self.bars.limiter_db),
             _ => {
@@ -1024,15 +1040,12 @@ impl SuiteEditor {
             );
             // So that it can't be forgotten behind another tab.
             let in_use = match page {
-                Page::Levels => self.params.limiter.on.value(),
-                Page::Motion => !self.params.assignments(self.layer).is_empty(),
-                Page::Triggers => {
-                    let mut own = self.params.assignments(self.layer).into_iter();
-                    let layer = self.shown().triggers.settings();
-                    own.any(|own| own.source.is_trigger())
-                        || layer.iter().any(|trigger| trigger.layer != OnLayer::Nothing)
+                Page::Play => self.params.limiter.on.value(),
+                Page::Motion => {
+                    !self.params.assignments(self.layer).is_empty()
+                        || (0..TRIGGERS).any(|index| self.uses_trigger(index))
                 }
-                Page::Play | Page::Chain => false,
+                Page::Chain => false,
             };
             if in_use {
                 ui.painter().circle_filled(name.right_top() + vec2(3.0, 3.0), 2.5, page.color());

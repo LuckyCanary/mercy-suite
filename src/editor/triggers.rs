@@ -1,17 +1,68 @@
 //! Beside a trigger's knobs: whether it is on, what it hears, and a button that takes over what was
 //! just played.
 
-use egui::{Align2, Id, Rect, Ui, vec2};
+use std::cell::Cell;
+
+use egui::{Align2, Id, Pos2, Rect, Ui, vec2};
 use nice_plug::prelude::{Param, ParamPtr, formatters};
 
-use super::controls::{Hand, Setting, draw_light, text_button};
-use super::theme;
-use crate::dsp::triggers::Sight;
+use super::controls::{Hand, Kind, Setting, draw_light, text_button};
+use super::{ROW_WIDTH, theme};
+use crate::dsp::modulation::Source;
+use crate::dsp::triggers::{Sight, TRIGGERS};
+use crate::modulation::source_name;
 use crate::triggers::{Condition, TriggerParams};
 
 /// Playing the same again should be enough, so the limit goes a little to the safe side of it.
 const LEVEL_ROOM_DB: f32 = 2.0;
 const SPEED_ROOM: f32 = 0.9;
+
+/// How far from the right end of the card the choice ends, clear of what stands there.
+const CHOICE_END: f32 = 190.0;
+const CHOICE_WIDTH: f32 = 70.0;
+
+/// In the head of the card that starts at `card`: the list of what moves what, or one of the
+/// triggers. Those in use have a dot.
+pub fn draw_choice(
+    ui: &Ui,
+    hand: Hand,
+    card: Pos2,
+    shown: &Cell<Option<usize>>,
+    used: [bool; TRIGGERS],
+) {
+    let start = card + vec2(ROW_WIDTH - CHOICE_END - (TRIGGERS + 1) as f32 * CHOICE_WIDTH, 7.0);
+    for place in 0..=TRIGGERS {
+        let trigger = place.checked_sub(1);
+        let left = start + vec2(place as f32 * CHOICE_WIDTH, 0.0);
+        let rect = Rect::from_min_size(left, vec2(CHOICE_WIDTH - 6.0, 20.0));
+        let (name, hint) = match trigger {
+            None => ("List", "Everything that moves a knob or switches an effect."),
+            Some(index) => {
+                let source = Source::ALL[Source::Trigger1 as usize + index];
+                (source_name(source), "Switches effects by how and what you play.")
+            }
+        };
+        if shown.get() == trigger {
+            ui.painter().rect_filled(rect, theme::CORNER, theme::RAISED);
+        }
+        let response = text_button(ui, rect, Id::unique(("motion shows", place)), name);
+        hand.notes.point(&response, Kind::Button, name, hint);
+        if shown.get() == trigger {
+            let line = Rect::from_min_max(
+                rect.left_bottom() + vec2(6.0, 1.0),
+                rect.right_bottom() + vec2(-6.0, 3.0),
+            );
+            ui.painter().rect_filled(line, 1.0, theme::MOTION);
+        }
+        if trigger.is_some_and(|index| used[index]) {
+            let dot = rect.right_top() + vec2(-5.0, 5.0);
+            ui.painter().circle_filled(dot, 2.0, theme::MOTION);
+        }
+        if response.clicked() {
+            shown.set(trigger);
+        }
+    }
+}
 
 /// Buttons, and what they set to what.
 type Offers<'a> = Vec<(&'static str, Setting<'a>, f32)>;
