@@ -18,8 +18,13 @@ const SIZE: usize = 8_192;
 const PART_SECONDS: f32 = 0.1;
 /// Parts quieter than this below the loudest are pauses.
 const PAUSE_DB: f32 = 40.0;
-/// How many steps the search for a delay takes together, longer than a wave of the lowest string.
-const STRETCH: usize = 15;
+/// For finding a delay: how far apart it listens, over how many samples and in how many octaves.
+const HOP_SECONDS: f32 = 0.002;
+const SHORT: usize = 1_024;
+const OCTAVES: usize = 6;
+/// A louder jump counts no more than this. With much gain, the touch of a string before the pick is
+/// already as loud as the note, and a few such jumps would outweigh all notes.
+const MOST_RISE: f32 = 0.7;
 /// The peaks of the page's sounds.
 const CEILING: f32 = 0.98;
 
@@ -61,37 +66,57 @@ pub fn scale(frames: &mut [Frame], by_db: f32) {
     frames.iter_mut().flatten().for_each(|sample| *sample *= gain);
 }
 
-/// How many samples later the second sound plays what the first does, up to a second either way. It
-/// goes by the attacks, as an amp leaves little of the wave.
+/// How many samples later the second sound plays what the first does, up to a second either way,
+/// give or take two milliseconds. It goes by what begins in each part of the spectrum, as a
+/// distorted sound may stay equally loud from note to note.
 pub fn delay_between(first: &[Frame], second: &[Frame], rate: f32) -> isize {
-    // In steps of a millisecond, then of a sixteenth.
-    let coarse = best_shift(first, second, (rate / 1_000.0) as usize, 0, 1_000);
-    let fine = (rate / 16_000.0) as usize;
-    best_shift(first, second, fine, coarse, (rate / 500.0) as isize / fine as isize)
-}
-
-fn best_shift(a: &[Frame], b: &[Frame], step: usize, around: isize, reach: isize) -> isize {
-    // Attacks are how much louder it gets from one stretch to the next. What is far below the
-    // loudest counts as silence, or hiss and hum would be full of them.
-    let rises = |frames: &[Frame]| {
-        let powers: Vec<f32> = frames.chunks_exact(step).map(power).collect();
-        let smooth: Vec<f32> = powers.windows(STRETCH).map(|x| mean(x.iter().copied())).collect();
-        let floor = smooth.iter().copied().fold(1e-12, f32::max) * 1e-3;
-        let levels: Vec<f32> = smooth.iter().map(|x| (x + floor).ln()).collect();
-        let rises = levels.iter().zip(levels.iter().skip(STRETCH)).map(|(a, b)| (b - a).max(0.0));
-        let rises: Vec<f32> = rises.collect();
-        let usual = mean(rises.iter().copied());
-        rises.into_iter().map(|x| x - usual).collect::<Vec<_>>()
-    };
-    let (a, b) = (rises(a), rises(b));
-    let around = around / step as isize;
+    let step = (HOP_SECONDS * rate) as usize;
+    let (a, b) = (beginnings(first, rate, step), beginnings(second, rate, step));
     let alike = |shift: isize| {
         let (from, to) = (0.max(-shift), (a.len() as isize).min(b.len() as isize - shift));
-        (from..to).map(|i| a[i as usize] * b[(i + shift) as usize]).sum::<f32>()
+        let pairs = (from..to).map(|i| (&a[i as usize], &b[(i + shift) as usize]));
+        pairs.map(|(a, b)| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>()).sum::<f32>()
     };
-    let shifts = around - reach..=around + reach;
-    let best = shifts.max_by(|x, y| alike(*x).total_cmp(&alike(*y)));
-    best.unwrap_or(around) * step as isize
+    let reach = (1.0 / HOP_SECONDS) as isize;
+    let best = (-reach..=reach).max_by(|x, y| alike(*x).total_cmp(&alike(*y)));
+    best.unwrap_or(0) * step as isize
+}
+
+/// How much louder each octave gets at each step, against what is usual in it.
+fn beginnings(frames: &[Frame], rate: f32, step: usize) -> Vec<[f32; OCTAVES]> {
+    let fft = Fft::new(SHORT);
+    let window = |i: usize| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / SHORT as f32).cos();
+    let window: Vec<f32> = (0..SHORT).map(window).collect();
+    let powers = frames.windows(SHORT).step_by(step).map(|part| {
+        let sound = |([l, r], w): (&Frame, &f32)| Complex { re: w * (l + r), im: 0.0 };
+        let mut data: Vec<Complex> = part.iter().zip(&window).map(sound).collect();
+        fft.forward(&mut data);
+        std::array::from_fn::<f32, OCTAVES, _>(|octave| {
+            let low = 90.0 * 2f32.powi(octave as i32) * SHORT as f32 / rate;
+            let bins = low as usize..((2.0 * low) as usize).min(SHORT / 2);
+            data[bins].iter().map(|x| x.re * x.re + x.im * x.im).sum()
+        })
+    });
+    let powers: Vec<[f32; OCTAVES]> = powers.collect();
+    // What is far below the loudest counts as silence, or hiss and hum would be full of attacks.
+    let floors: [f32; OCTAVES] = std::array::from_fn(|octave| {
+        1e-12 + 1e-3 * powers.iter().map(|x| x[octave]).fold(0.0, f32::max)
+    });
+    let later = powers.iter().skip((0.01 / HOP_SECONDS) as usize);
+    let mut rises: Vec<[f32; OCTAVES]> = powers
+        .iter()
+        .zip(later)
+        .map(|(a, b)| {
+            std::array::from_fn(|i| {
+                ((b[i] + floors[i]) / (a[i] + floors[i])).ln().clamp(0.0, MOST_RISE)
+            })
+        })
+        .collect();
+    for octave in 0..OCTAVES {
+        let usual = mean(rises.iter().map(|x| x[octave]));
+        rises.iter_mut().for_each(|x| x[octave] -= usual);
+    }
+    rises
 }
 
 /// What a sound is like, in parts of a tenth of a second.
@@ -151,10 +176,10 @@ impl Look {
 
 /// How the first sound differs from the second, of the same length and loudness.
 pub struct Difference {
-    /// How much louder each third octave is on average, in dB.
+    /// How much louder each third octave is in all, in dB.
     pub tone: [f32; BANDS.len()],
-    /// How far it strays from that average over time, in dB. It says whether the tone moves with
-    /// the playing in the same way.
+    /// How far that strays over time, in dB, with soft and loud moments counting alike. It says
+    /// whether the tone moves with the playing in the same way.
     pub movement: [f32; BANDS.len()],
     /// The range between loud and soft playing, in dB.
     pub ranges: [f32; 2],
@@ -169,9 +194,14 @@ pub fn compare(sounds: [&Look; 2], playing: &[Frame], rate: f32) -> Difference {
     let count = sounds.iter().map(|x| x.bands.len()).min().unwrap_or(0).min(input.len());
     let played: Vec<usize> = (0..count).filter(|i| input[*i] > loudest - PAUSE_DB).collect();
     let apart = |i: usize, band: usize| sounds[0].bands[i][band] - sounds[1].bands[i][band];
-    let tone = std::array::from_fn(|band| mean(played.iter().map(|i| apart(*i, band))));
+    // By energy, or the decay of the notes would count more than the notes.
+    let all = |look: &Look, band: usize| {
+        db(mean(played.iter().map(|i| 10f32.powf(look.bands[*i][band] / 10.0))))
+    };
+    let tone = std::array::from_fn(|band| all(sounds[0], band) - all(sounds[1], band));
     let movement = std::array::from_fn(|band| {
-        mean(played.iter().map(|i| (apart(*i, band) - tone[band]).powi(2))).sqrt()
+        let usual = mean(played.iter().map(|i| apart(*i, band)));
+        mean(played.iter().map(|i| (apart(*i, band) - usual).powi(2))).sqrt()
     });
     let mut order: Vec<usize> = (0..count).collect();
     order.sort_by(|a, b| input[*a].total_cmp(&input[*b]));
@@ -249,11 +279,11 @@ mod tests {
             let sample = |i: usize| {
                 let from = i as isize - late;
                 let x = usize::try_from(from).ok().and_then(|i| first.get(i)).copied();
-                x.unwrap_or_default().map(|x| (20.0 * x).tanh())
+                x.unwrap_or_default().map(|x| (200.0 * x).tanh())
             };
             let second: Vec<Frame> = (0..first.len()).map(sample).collect();
             let found = delay_between(&first, &second, RATE);
-            assert!((found - late).abs() <= 24, "{found} instead of {late}");
+            assert!((found - late).abs() <= 96, "{found} instead of {late}");
         }
     }
 
