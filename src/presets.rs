@@ -2159,6 +2159,76 @@ pub(crate) mod report {
         }
     }
 
+    /// Compares sounds with `MERCY_REFERENCE`, a recording of the first take in `MERCY_AUDIO` through
+    /// something else. `MERCY_PRESETS` names the sounds, and `MERCY_RENDER` a folder for a page each
+    /// to listen to both.
+    #[test]
+    #[ignore = "prints numbers"]
+    fn reference_report() {
+        use crate::reference::{BANDS, Look, compare, delay_between, loudness, page, scale};
+
+        let get = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is missing"));
+        let load = |path: &str| {
+            let bytes = std::fs::read(path).unwrap_or_else(|error| panic!("{path}: {error}"));
+            let audio = crate::wav::read(&bytes).unwrap();
+            let (from, to) = (f64::from(audio.sample_rate), f64::from(RATE));
+            let mut frames = audio.frames;
+            // A second more, to find it when it comes later.
+            frames.truncate(((LONGEST + 1.0) * audio.sample_rate) as usize);
+            if from == to { frames } else { crate::dsp::resample::resample_loop(&frames, from, to) }
+        };
+        let (take, wanted) = (get("MERCY_AUDIO"), get("MERCY_PRESETS"));
+        let mut dry = load(take.split(';').next().unwrap());
+        dry.truncate((LONGEST * RATE) as usize);
+        let reference = load(&get("MERCY_REFERENCE"));
+        let late = delay_between(&dry, &reference, RATE);
+        println!("the reference is {:.1} ms late", late as f32 / RATE * 1_000.0);
+        // What is missing at either end is missing in all of them.
+        let start = 0.max(-late) as usize;
+        let end = dry.len().min((reference.len() as isize - late) as usize);
+        let reference =
+            &reference[(start as isize + late) as usize..(end as isize + late) as usize];
+        let renders = std::env::var_os("MERCY_RENDER").map(std::path::PathBuf::from);
+        let listed = |sound: &Sound| wanted.split(';').any(|part| sound.name.contains(part));
+        let (target, other) = (loudness(reference, RATE), Look::new(reference, RATE));
+        for preset in PRESETS.iter().map(Sound::from).filter(listed) {
+            let params = SuiteParams::default();
+            set(&params, &preset);
+            let settings = params.settings(120.0);
+            let mut chain = Chain::new(RATE);
+            params.attach(chain.publisher(RATE));
+            // Its delay is played out at the end.
+            let padded = dry.iter().copied().chain(std::iter::repeat_n([0.0; 2], RATE as usize));
+            let (mut left, mut right): (Vec<f32>, Vec<f32>) = padded.map(|[l, r]| (l, r)).unzip();
+            for (left, right) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+                chain.process(&settings, left, right, None);
+            }
+            let sound = left.into_iter().zip(right).map(|(l, r)| [l, r]);
+            let mut sound: Vec<_> = sound.skip(chain.latency() + start).take(end - start).collect();
+            let louder = loudness(&sound, RATE) - target;
+            scale(&mut sound, -louder);
+            let look = Look::new(&sound, RATE);
+            let found = compare([&look, &other], &dry[start..end], RATE);
+            println!("\n{}, against the reference, moved by {:.1} dB:", preset.name, -louder);
+            println!("  {:>6} {:>6} {:>6}", "Hz", "tone", "moves");
+            for (index, hz) in BANDS.iter().enumerate() {
+                println!("  {hz:>6} {:>6.1} {:>6.1}", found.tone[index], found.movement[index]);
+            }
+            for (what, [own, its]) in [
+                ("loud to soft", found.ranges),
+                ("peaks over average", [look.crest, other.crest]),
+                ("noise in pauses", found.noise),
+                ("sides against middle", [look.width, other.width]),
+            ] {
+                println!("  {what}: {own:.1} dB, reference {its:.1} dB");
+            }
+            if let Some(folder) = &renders {
+                let page = page([&preset.name, "Reference"], [&sound, reference], RATE);
+                std::fs::write(folder.join(format!("{}.html", preset.name)), page).unwrap();
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn preset_report() {

@@ -308,7 +308,12 @@ projects lose the plugin.
   `;`-separated) runs every preset over real playing and prints level, noise between phrases,
   hiss, peaks, clicks and load, for evening out the presets; `MERCY_PRESETS` limits it to
   names containing one of its `;`-separated parts and adds single effects (`Compressor Light`), and `MERCY_RENDER` names a folder it writes
-  what it played to, for listening. `drive_report` (same way) prints how
+  what it played to, for listening. It takes every file for 48 kHz, whatever the file says.
+  `reference_report` (same way) compares the presets in `MERCY_PRESETS` with `MERCY_REFERENCE`, the
+  same take played through something else, at any rate and up to a second early or late. At equal
+  loudness it prints the tone in third octaves, how much that moves over time, dynamics, noise and
+  width, and writes a page for each into `MERCY_RENDER` for finding out by ear, blind, whether they
+  differ (`src/reference`). `drive_report` (same way) prints how
   loud and how bright each drive and acoustic guitar makes the takes; after changing one, set its `trim_db` so its
   loudness stays, or every preset with it shifts. `tracker_report` (same way) counts
   how often the pitch tracker briefly loses a ringing note or flips an octave over those takes.
