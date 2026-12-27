@@ -41,6 +41,12 @@ const POINTS_PER_NOTCH: f32 = 50.0;
 pub const GENERAL_HINT: &str = "Drag a knob up or down, with Shift for fine steps. Double-click \
                                 resets it, a click on its value lets you type one.";
 
+/// How much larger than usual a control is drawn to fill its room. In coarse steps, as every size of
+/// text is kept in memory.
+fn scale_of(rect: Rect) -> f32 {
+    (10.0 * rect.height() / KNOB_SIZE.y).round() / 10.0
+}
+
 /// Any parameter, whether the host knows it or not, for as long as it is borrowed.
 #[derive(Clone, Copy)]
 pub struct Setting<'a> {
@@ -348,6 +354,7 @@ impl Panel<'_> {
     ) {
         let Self { ui, hand, on, .. } = *self;
         let Control { label, setting, .. } = control;
+        let scale = scale_of(rect);
         let response = ui.interact(rect, setting.id(), Sense::click_and_drag());
         let hovered = response.hovered() || response.dragged();
         hand.notes.note(response.interact_rect, hovered, Kind::Knob, label, hint, Some(setting));
@@ -357,9 +364,10 @@ impl Panel<'_> {
             Some((source, moves)) => modulation::connect(ui, hand, source, moves, &response, moved),
             None => self.turn(setting, &response, moved),
         }
-        let centre = pos2(rect.center().x, rect.top() + RADIUS + 6.0);
-        let body = Rect::from_center_size(centre, CHOICE_SIZE);
-        let below = Rect::from_min_max(pos2(rect.left(), rect.bottom() - VALUE_HEIGHT), rect.max);
+        let centre = pos2(rect.center().x, rect.top() + scale * (RADIUS + 6.0));
+        let body = Rect::from_center_size(centre, scale * CHOICE_SIZE);
+        let below =
+            Rect::from_min_max(pos2(rect.left(), rect.bottom() - scale * VALUE_HEIGHT), rect.max);
         let idle = connects.is_none() && !response.dragged();
         let over_steps = idle && ui.rect_contains_pointer(below);
         self.edit_value(setting, &response, body, idle && !over_steps, moves);
@@ -374,8 +382,12 @@ impl Panel<'_> {
         let edge = Stroke::new(1.0, if lit { color } else { theme::TRACK });
         painter.rect_stroke(body, 6.0, edge, StrokeKind::Inside);
         let text = theme::dim_unless(on, theme::TEXT);
-        let mut job =
-            egui::text::LayoutJob::simple(name, theme::small(), text, CHOICE_SIZE.x - 8.0);
+        let mut job = egui::text::LayoutJob::simple(
+            name,
+            theme::scaled(theme::small(), scale),
+            text,
+            scale * CHOICE_SIZE.x - 8.0,
+        );
         job.halign = Align::Center;
         let galley = painter.layout_job(job);
         let top = pos2(centre.x, centre.y - galley.size().y / 2.0);
@@ -399,12 +411,18 @@ impl Panel<'_> {
             pos2(centre.x, below.top() - 1.0),
             Align2::CENTER_BOTTOM,
             label,
-            theme::small(),
+            theme::scaled(theme::small(), scale),
             theme::dim_unless(on, theme::TEXT_WEAK),
         );
         if let Some(pull) = connects.and_then(|(source, moves)| moves.pull(source)) {
             let (at, text) = (below.center(), modulation::amount_text(pull));
-            painter.text(at, Align2::CENTER_CENTER, text, theme::value(), theme::MOTION);
+            painter.text(
+                at,
+                Align2::CENTER_CENTER,
+                text,
+                theme::scaled(theme::value(), scale),
+                theme::MOTION,
+            );
             return;
         }
         let pointer = ui.input(|input| input.pointer.hover_pos()).filter(|_| over_steps);
@@ -418,7 +436,7 @@ impl Panel<'_> {
                 Some(_) => theme::dim_unless(on, theme::TEXT_WEAK),
                 None => theme::TRACK,
             };
-            draw_arrow(ui, below.center() + 24.0 * direction, direction, color);
+            draw_arrow(ui, below.center() + scale * 24.0 * direction, direction, color);
             if let Some((value, _)) = next.filter(|_| is_over && response.clicked()) {
                 hand.change(setting, *value);
             }
@@ -427,7 +445,7 @@ impl Panel<'_> {
             below.center(),
             Align2::CENTER_CENTER,
             format!("{}/{}", current + 1, choices.len()),
-            theme::small(),
+            theme::scaled(theme::small(), scale),
             theme::dim_unless(on, theme::TEXT_WEAK),
         );
     }
@@ -446,6 +464,7 @@ impl Panel<'_> {
         }
         let Self { ui, hand, on, .. } = *self;
         let Control { label, setting, origin } = control;
+        let scale = scale_of(rect);
         let response = ui.interact(rect, setting.id(), Sense::click_and_drag());
         let hovered = response.hovered() || response.dragged();
         let place = response.interact_rect;
@@ -457,7 +476,7 @@ impl Panel<'_> {
             None => self.turn(setting, &response, moved),
         }
         let value_rect =
-            Rect::from_min_max(pos2(rect.left(), rect.bottom() - VALUE_HEIGHT), rect.max);
+            Rect::from_min_max(pos2(rect.left(), rect.bottom() - scale * VALUE_HEIGHT), rect.max);
         let over_value =
             connects.is_none() && !response.dragged() && ui.rect_contains_pointer(value_rect);
         let typing = connects.is_none()
@@ -467,19 +486,25 @@ impl Panel<'_> {
         let painter = ui.painter();
         let color = theme::dim_unless(on, self.color);
         let active = response.dragged() || response.hovered() && !over_value;
-        let centre = pos2(rect.center().x, rect.top() + RADIUS + 6.0);
-        painter.add(arc(centre, RADIUS, 0.0, 1.0, Stroke::new(4.0, theme::TRACK)));
+        let centre = pos2(rect.center().x, rect.top() + scale * (RADIUS + 6.0));
+        painter.add(arc(centre, scale * RADIUS, 0.0, 1.0, Stroke::new(scale * 4.0, theme::TRACK)));
         let from = origin.position();
-        painter.add(arc(centre, RADIUS, from.min(value), from.max(value), Stroke::new(4.0, color)));
+        painter.add(arc(
+            centre,
+            scale * RADIUS,
+            from.min(value),
+            from.max(value),
+            Stroke::new(scale * 4.0, color),
+        ));
         if let Some((low, high)) = setting.moved_range(moves) {
             let stroke = Stroke::new(2.0, theme::dim_unless(on, theme::MOTION));
-            painter.add(arc(centre, MODULATION_RADIUS, low, high, stroke));
+            painter.add(arc(centre, scale * MODULATION_RADIUS, low, high, stroke));
         }
         if let Some(moves) = moves.filter(|moves| !moves.pulls.is_empty()) {
-            let now = on_circle(centre, moves.now.unwrap_or(value), MODULATION_RADIUS);
+            let now = on_circle(centre, moves.now.unwrap_or(value), scale * MODULATION_RADIUS);
             painter.circle_filled(now, 3.0, theme::dim_unless(on, theme::TEXT));
         }
-        let body = RADIUS - 5.5;
+        let body = scale * (RADIUS - 5.5);
         painter.circle_filled(centre + vec2(0.0, 1.5), body, theme::BACKGROUND);
         painter.circle(
             centre,
@@ -488,15 +513,15 @@ impl Panel<'_> {
             Stroke::new(1.0, theme::TRACK),
         );
         painter.line_segment(
-            [on_circle(centre, value, 7.0), on_circle(centre, value, body - 2.0)],
-            Stroke::new(2.5, theme::dim_unless(on, theme::TEXT)),
+            [on_circle(centre, value, scale * 7.0), on_circle(centre, value, body - 2.0)],
+            Stroke::new(scale * 2.5, theme::dim_unless(on, theme::TEXT)),
         );
 
         painter.text(
             pos2(centre.x, value_rect.top() - 1.0),
             Align2::CENTER_BOTTOM,
             label,
-            theme::small(),
+            theme::scaled(theme::small(), scale),
             theme::dim_unless(on, theme::TEXT_WEAK),
         );
         if typing {
@@ -510,7 +535,7 @@ impl Panel<'_> {
             value_rect.center(),
             Align2::CENTER_CENTER,
             pull.map_or_else(|| setting.text(value), modulation::amount_text),
-            theme::value(),
+            theme::scaled(theme::value(), scale),
             if pull.is_some() { theme::MOTION } else { theme::dim_unless(on, theme::TEXT) },
         );
     }

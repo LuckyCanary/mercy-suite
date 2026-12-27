@@ -151,6 +151,15 @@ pub fn tunings() -> impl Iterator<Item = (&'static str, &'static [i32])> {
     known.map(|tuning| (tuning.name, tuning.strings))
 }
 
+/// A pitch in words, and in the colour that says how close it is.
+struct Reading {
+    /// The note it should be, and how many cents it is off that.
+    heard: Option<(i32, f32)>,
+    name: String,
+    advice: String,
+    color: Color32,
+}
+
 const LOWEST_REFERENCE: i32 = 430;
 const HIGHEST_REFERENCE: i32 = 450;
 
@@ -275,9 +284,8 @@ impl TunerPage {
         nearest.unwrap_or(semitones.round() as i32)
     }
 
-    pub fn draw(&mut self, ui: &Ui, notes: &Notes, needle: &Needle, rect: Rect) {
-        let painter = ui.painter();
-        painter.rect_filled(rect, theme::CORNER, theme::CARD);
+    /// What there is to say about the pitch.
+    fn read_needle(&self, needle: &Needle) -> Reading {
         let heard = needle.semitones.map(|semitones| {
             let target = self.target(semitones);
             (target, 100.0 * (semitones - target as f32))
@@ -287,8 +295,6 @@ impl TunerPage {
             Some(_) => theme::TEXT,
             None => theme::TRACK,
         };
-        let at = |share: f32| rect.top() + share * rect.height();
-        let large = FontId::proportional(84.0);
         let (name, advice) = match heard {
             Some((target, cents)) => {
                 let advice = if cents.abs() <= IN_TUNE_CENTS {
@@ -301,6 +307,31 @@ impl TunerPage {
             }
             None => ("-".to_owned(), "Play a single string.".to_owned()),
         };
+        Reading { heard, name, advice, color }
+    }
+
+    /// The same without the strings and settings, for the page for playing.
+    pub fn draw_small(&self, ui: &Ui, needle: &Needle, rect: Rect) {
+        let painter = ui.painter();
+        painter.rect_filled(rect, theme::CORNER, theme::CARD);
+        let Reading { heard, name, advice, color } = self.read_needle(needle);
+        let place = pos2(rect.left() + 80.0, rect.center().y);
+        painter.text(place, Align2::CENTER_CENTER, name, FontId::proportional(54.0), color);
+        let scale = Rect::from_min_max(
+            pos2(rect.left() + 170.0, rect.top() + 34.0),
+            pos2(rect.right() - 30.0, rect.top() + 74.0),
+        );
+        self.draw_scale(ui, scale, heard.map(|(_, cents)| cents), color);
+        let place = pos2(scale.center().x, rect.bottom() - 38.0);
+        painter.text(place, Align2::CENTER_CENTER, advice, theme::title(), color);
+    }
+
+    pub fn draw(&mut self, ui: &Ui, notes: &Notes, needle: &Needle, rect: Rect) {
+        let painter = ui.painter();
+        painter.rect_filled(rect, theme::CORNER, theme::CARD);
+        let Reading { heard, name, advice, color } = self.read_needle(needle);
+        let at = |share: f32| rect.top() + share * rect.height();
+        let large = FontId::proportional(84.0);
         painter.text(pos2(rect.center().x, at(0.2)), Align2::CENTER_CENTER, name, large, color);
         let place = pos2(rect.center().x, at(0.38));
         painter.text(place, Align2::CENTER_CENTER, advice, theme::title(), color);

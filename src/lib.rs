@@ -308,8 +308,11 @@ impl Plugin for MercySuite {
         let editor_open = self.editor_state.is_open();
         // After everything that listens to the guitar.
         let is_playing = editor_open && self.is_live && self.meters.tab.place().is_some();
-        if editor_open && self.meters.is_tuning() {
+        if editor_open && self.meters.shows_pitch() {
             self.meters.show_pitch(self.tuner.listen(left, right));
+        }
+        if editor_open && self.meters.shows_input() {
+            self.meters.raise_input(left, right, self.input_gain());
         }
         if editor_open && self.meters.is_listening() {
             self.meters.hear(left, right);
