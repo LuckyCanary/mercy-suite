@@ -92,7 +92,9 @@ impl Findings {
         if let Some(db) = self.level_db {
             let way = if db < 0.0 { "quiet" } else { "loud" };
             let db = db.abs();
-            parts.push(format!("{db:.0} dB too {way} for the effects, see Set gain on Levels"));
+            parts.push(format!(
+                "{db:.0} dB too {way} for the effects, see Set gain on the Play page"
+            ));
         }
         if let Some(db) = self.noise_db {
             parts.push(format!("noise only {db:.0} dB below your playing"));

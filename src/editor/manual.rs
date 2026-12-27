@@ -91,7 +91,7 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
         Topic::Start,
         "Getting the level right",
         "Drives, amps, gates and everything that follows your playing react to how loud you come \
-         in. On the Play or the Levels page, click Set gain by playing, play as hard as you ever do, and apply. \
+         in. On the Play page, click Set gain by playing, play as hard as you ever do, and apply. \
          Do that once for each instrument.",
     ),
     (
@@ -179,7 +179,7 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
         Topic::Movement,
         "Switching by playing",
         "A trigger waits for something in your playing, such as a hard pick, a high note or \
-         silence. Set it up on the Triggers page, then right-click an effect's name and pick it. \
+         silence. Set it up on the Motion page, then right-click an effect's name and pick it. \
          The whole sound can come and go with a trigger too.",
     ),
     (
