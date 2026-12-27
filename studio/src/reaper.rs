@@ -10,6 +10,17 @@ const ALIVE: Duration = Duration::from_secs(3);
 /// While it saves a video, Reaper does nothing else.
 const SAVING: Duration = Duration::from_secs(600);
 
+/// What the lesson in Reaper's project is, as words for its title.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lesson {
+    pub name: String,
+    /// What is played in it.
+    pub about: String,
+    /// Which one of the tab it is.
+    pub number: String,
+    pub tempo: String,
+}
+
 /// What Reaper is doing, as of a moment ago.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Told {
@@ -28,6 +39,11 @@ pub struct Told {
     pub is_saving: bool,
     /// The last video that was saved, until something is recorded again.
     pub saved: Option<PathBuf>,
+    pub lesson: Lesson,
+    /// Some pictures of that video in one, a line about it, and what is wrong with it.
+    pub stills: Option<PathBuf>,
+    pub about: String,
+    pub wrong: Vec<String>,
 }
 
 impl Told {
@@ -48,7 +64,15 @@ impl Told {
         let mut takes = takes.split(' ').map(|number| number.parse().unwrap_or_default());
         told.takes = takes.next().unwrap_or_default();
         told.shown = takes.next().unwrap_or_default();
-        told.saved = next().filter(|path| !path.is_empty()).map(PathBuf::from);
+        let path = |line: Option<String>| line.filter(|x| !x.is_empty()).map(PathBuf::from);
+        told.saved = path(next());
+        let words = next().unwrap_or_default();
+        let mut words = words.split('\t').map(str::to_owned);
+        let mut word = || words.next().unwrap_or_default();
+        told.lesson = Lesson { name: word(), about: word(), number: word(), tempo: word() };
+        told.stills = path(next());
+        told.about = next().unwrap_or_default();
+        told.wrong = lines.filter(|line| !line.is_empty()).map(str::to_owned).collect();
         Some(told)
     }
 }
@@ -94,10 +118,10 @@ impl Reaper {
     }
 
     /// Asks for what needs no answer: what comes of it is told anyway.
-    fn wish(&self, wish: &str) {
-        if let Some(told) = self.told() {
-            let _ = self.write(told.seen + 1, wish);
-        }
+    /// The number of the wish, if Reaper is there.
+    fn wish(&self, wish: &str) -> Option<u64> {
+        let number = self.told()?.seen + 1;
+        self.write(number, wish).ok().map(|()| number)
     }
 
     /// Shows and plays a take, or stops it.
@@ -105,9 +129,10 @@ impl Reaper {
         self.wish(&format!("take\n{take}"));
     }
 
-    /// Saves the take that is shown as a video.
-    pub fn save(&self) {
-        self.wish("save");
+    /// Saves the take that is shown as a video, which ends some seconds after its last note. The
+    /// number is that of the wish.
+    pub fn save(&self, later: f64) -> Option<u64> {
+        self.wish(&format!("save\n{later:.2}"))
     }
 
     /// Goes on to the next lesson of the tab.
@@ -193,6 +218,16 @@ pub mod tests {
         let told = Told::read("8\nsaving\n0.0\nC.rpp\n\n3 2\nC:/x/C lesson.mp4\n").unwrap();
         assert!(told.is_saving && !told.is_recording);
         assert_eq!(told.saved, Some(PathBuf::from("C:/x/C lesson.mp4")));
+        assert!(told.stills.is_none() && told.wrong.is_empty() && told.lesson.name.is_empty());
+        let text = "9\nstopped\n0.0\nC.rpp\n\n3 2\nC.mp4\nC major\t\t3\t90\nstills.bmp\n0:20\nBad.\nWorse.\n\n";
+        let told = Told::read(text).unwrap();
+        let lesson = &told.lesson;
+        assert_eq!(
+            [&lesson.name, &lesson.about, &lesson.number, &lesson.tempo],
+            ["C major", "", "3", "90"]
+        );
+        assert_eq!(told.stills, Some(PathBuf::from("stills.bmp")));
+        assert_eq!((told.about.as_str(), told.wrong.len()), ("0:20", 2));
         assert_eq!(Told::read("7\nstopped\n0.0\nC.rpp\n").unwrap().takes, 0);
     }
 

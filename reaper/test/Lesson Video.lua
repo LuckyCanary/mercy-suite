@@ -10,9 +10,10 @@ end
 local function answer()
   local file = io.open(folder .. "\\reaper.txt", "r")
   if not file then return {} end
-  local seen, state, from, project, trouble, takes, saved = file:read("l", "l", "l", "l", "l", "l", "l")
+  local seen, state, from, project, trouble, takes, saved, words, stills, about = file:read("l", "l", "l", "l", "l", "l", "l", "l", "l", "l")
+  local wrong = file:read("a")
   file:close()
-  return { seen = tonumber(seen), state = state, from = tonumber(from), project = project, trouble = trouble, takes = takes, saved = saved }
+  return { seen = tonumber(seen), state = state, from = tonumber(from), project = project, trouble = trouble, takes = takes, saved = saved, words = words, stills = stills, about = about, wrong = wrong }
 end
 
 local function wish(t, word, seconds, path)
@@ -161,14 +162,15 @@ return {
 
   { "saves the take that is shown up to its last note", function(t)
     local material = dofile(t.scripts .. "test/Lesson Material.lua")(t)
+    local video = material.video() -- first, as that empties the project
     local guitar = t.track("Guitar")
     -- The hand goes to the mouse at 4.5 s, when the lesson is over.
     local item = t.item(guitar, t.guitar("ending", 6, { { 1, 1.9, 50 }, { 2, 3, 52 }, { 4.5, 4.7, 45 } }))
-    t.item(t.track("Video"), material.video())
+    t.item(t.track("Video"), video)
     for key, value in pairs{ take = "1", home = reaper.GetTrackGUID(guitar) } do
       reaper.GetSetMediaItemInfo_String(item, "P_EXT:mercy_" .. key, value, true)
     end
-    for key, value in pairs{ take = "1", till = "5.5", size = "320x180" } do reaper.SetProjExtState(0, "MercyLesson", key, value) end
+    for key, value in pairs{ take = "1", till = "5.5", size = "320x180", about = "Arpeggios", number = "3" } do reaper.SetProjExtState(0, "MercyLesson", key, value) end
     reaper.AddProjectMarker(0, false, 1, 0, "C major", -1)
     reaper.GetSet_LoopTimeRange(true, false, 0.2, 0.7, false)
     start(t, "studio saves")
@@ -184,7 +186,42 @@ return {
     t.near(reaper.GetMediaItemInfo_Value(item, "D_LENGTH"), 6, 0.05, "the guitar's length afterwards")
     local from, to = reaper.GetSet_LoopTimeRange(false, false, 0, 0, false)
     t.near(from, 0.2, 0.001, "the selection's start") t.near(to, 0.7, 0.001, "the selection's end")
+    t.equal(answer().words, "C major\tArpeggios\t3\t120", "the lesson's words")
+    t.note("checked", answer().about, answer().wrong)
+    t.has(answer().about, "0:02, 320x180, -1")
+    t.equal((answer().wrong:gsub("%s", "")), "", "what is wrong")
+    -- Four stills beside each other.
+    local file = t.ok(io.open(answer().stills, "rb"), "there are no stills")
+    local picture = file:read("a")
+    file:close()
+    local wide, high = string.unpack("<i4i4", picture, 19)
+    t.equal(wide .. "x" .. high, "960x136", "the stills' size")
+    t.ok(not reaper.file_exists(folder .. "\\Checking the video.rpp"), "the project for checking is still there")
+    t.equal(reaper.EnumProjects(1), nil, "another project is open")
+
+    -- A second more, and a guitar that is cut off.
+    reaper.SetMediaItemTake_Source(reaper.GetActiveTake(item), reaper.PCM_Source_CreateFromFile(
+      t.sound("too loud", 6, function(time) return math.max(-1, math.min(1, 3 * math.sin(time * 900) * math.exp(-time * 2))) end)))
+    wish(t, "save", 1)
+    t.wait_for(function() local now = answer() return now.saved and now.saved ~= "" or now.trouble ~= "" and now.trouble end, 40, "the second video")
+    t.has(answer().wrong, "recorded too loud")
+    source = reaper.PCM_Source_CreateFromFile(answer().saved)
+    t.ok(reaper.GetMediaSourceLength(source) > length + 0.5, "it isn't longer")
     wish(t, "close")
+  end },
+
+  { "finds black bars and silence in a video", function(t)
+    local material = dofile(t.scripts .. "test/Lesson Material.lua")(t)
+    material.add_picture(t.track("Bars"), [[
+      gfx_set(0, 0, 0, 1); gfx_fillrect(0, 0, project_w, project_h);
+      project_time < 3 ? (gfx_set(0.5, 0.5, 0.5, 1); gfx_fillrect(0, 0, project_w, project_h * 0.8));
+    ]], 0, 4)
+    local path = material.render_video("bars", 0, 4, 320, 180)
+    local stills, about, wrong = t.run("Check Video").check(path, nil, 320, 180, t.folder)
+    t.ok(stills ~= "", "there are no stills")
+    t.has(about, "silent")
+    t.has(table.concat(wrong, " "), "The video is silent. The picture is black at 4 s. There is a black bar at the bottom, 20%")
+    t.equal(#wrong, 3, "things that are wrong")
   end },
 
   { "ignores what was asked before it ran, and makes way for a new one", function(t)

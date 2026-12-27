@@ -302,9 +302,10 @@ The Reaper scripts do what Reaper itself is better at:
 - Lesson makes guitar videos, step by step. "New lesson" sets up a project from a
   section of a Guitar Pro file: click, guitar track, title and the tab in time.
   "Record the video" records OBS and Reaper with one button; in OBS, switch on
-  Tools > WebSocket Server Settings once. "Zoom in on the guitar" blurs what is
-  around it. "Tab over the video" also puts a tab over any other video where you
-  play it, and saves it all as MP4.
+  Tools > WebSocket Server Settings once. "Finish" there saves the best take, checks its
+  sound and picture, and gives you a title and a description to copy. "Zoom in on the
+  guitar" blurs what is around it. "Tab over the video" also puts a tab over any other
+  video where you play it, and saves it all as MP4.
 - Master finishes the mix: a low cut, a little compression and a limiter on the master
   track, at the loudness you choose. -14 LUFS suits streaming. It measures the whole
   song, or the time selection if there is one. If loud peaks are in the way, it says which
