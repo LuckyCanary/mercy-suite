@@ -307,7 +307,8 @@ projects lose the plugin.
   with input too small to be sound. `preset_report` (same flags, with `MERCY_AUDIO` listing WAV takes,
   `;`-separated) runs every preset over real playing and prints level, noise between phrases,
   hiss, peaks, clicks and load, for evening out the presets; `MERCY_PRESETS` limits it to
-  names containing one of its `;`-separated parts and adds single effects (`Compressor Light`), and `MERCY_RENDER` names a folder it writes
+  names containing one of its `;`-separated parts and adds single effects (`Compressor Light`), or names
+  `.txt` files written like saved sounds, for trying out new ones, and `MERCY_RENDER` names a folder it writes
   what it played to, for listening. It takes every file for 48 kHz, whatever the file says.
   `reference_report` (same way) compares the presets in `MERCY_PRESETS` with `MERCY_REFERENCE`, the
   same take played through something else, at any rate and up to a second early or late. At equal
