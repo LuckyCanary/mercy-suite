@@ -29,6 +29,10 @@ pub fn small() -> FontId {
     FontId::proportional(12.0)
 }
 
+pub fn scaled(font: FontId, scale: f32) -> FontId {
+    FontId { size: scale * font.size, ..font }
+}
+
 /// Everything in an effect that is switched off stays usable but steps back.
 pub fn dim_unless(on: bool, color: Color32) -> Color32 {
     if on { color } else { color.gamma_multiply(0.45) }

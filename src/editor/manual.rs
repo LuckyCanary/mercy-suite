@@ -75,7 +75,8 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
     (
         Topic::Start,
         "How the window is laid out",
-        "Chain has your effects in the order the sound runs through them, with the list of all \
+        "Play has the sound, the knobs that matter most for it, a tuner and the level of your guitar. \
+         Chain has your effects in the order the sound runs through them, with the list of all \
          effects on the left and the knobs of the selected one below. Levels sets how loud you go \
          in and out. Motion and Triggers move and switch things while you play.",
     ),
@@ -90,7 +91,7 @@ const ARTICLES: &[(Topic, &str, &str)] = &[
         Topic::Start,
         "Getting the level right",
         "Drives, amps, gates and everything that follows your playing react to how loud you come \
-         in. On the Levels page, click Set gain by playing, play as hard as you ever do, and apply. \
+         in. On the Play or the Levels page, click Set gain by playing, play as hard as you ever do, and apply. \
          Do that once for each instrument.",
     ),
     (

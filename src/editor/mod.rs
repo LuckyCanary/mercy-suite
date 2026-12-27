@@ -16,6 +16,7 @@ mod looper;
 mod manual;
 mod meters;
 mod modulation;
+mod play;
 mod spectrum;
 mod squeeze;
 mod steps;
@@ -89,6 +90,7 @@ pub const WINDOW_SIZE: LogicalSize<f32> = LogicalSize::new(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Page {
     #[default]
+    Play,
     Chain,
     Levels,
     Motion,
@@ -124,10 +126,11 @@ impl Item {
 }
 
 impl Page {
-    const ALL: [Page; 4] = [Page::Chain, Page::Levels, Page::Motion, Page::Triggers];
+    const ALL: [Page; 5] = [Page::Play, Page::Chain, Page::Levels, Page::Motion, Page::Triggers];
 
     fn name(self) -> &'static str {
         match self {
+            Page::Play => "Play",
             Page::Chain => "Chain",
             Page::Levels => "Levels",
             Page::Motion => "Motion",
@@ -137,7 +140,7 @@ impl Page {
 
     fn color(self) -> Color32 {
         match self {
-            Page::Chain => theme::ACCENT,
+            Page::Play | Page::Chain => theme::ACCENT,
             Page::Levels => Group::Dynamics.color(),
             Page::Motion | Page::Triggers => theme::MOTION,
         }
@@ -145,6 +148,7 @@ impl Page {
 
     fn hint(self) -> &'static str {
         match self {
+            Page::Play => "The sound, its most important knobs, the tuner and your level.",
             Page::Chain => "The effects, in the order they play.",
             Page::Levels => {
                 "Sets the gain for your guitar, how loud the sound is, and the limiter at the end."
@@ -158,8 +162,8 @@ impl Page {
     fn rows(self) -> &'static [&'static [Item]] {
         use Item::{AutoLevel, Envelope, Lfo, Limiter, Macros, Note, Trigger, Trim};
         match self {
-            // It has tiles of its own.
-            Page::Chain => &[],
+            // They have a look of their own.
+            Page::Play | Page::Chain => &[],
             Page::Levels => &[&[Trim], &[AutoLevel, Limiter]],
             // What they move goes below them.
             Page::Motion => &[&[Lfo(0), Lfo(1), Envelope, Note], &[Macros]],
@@ -321,6 +325,7 @@ impl NiceEguiApp for SuiteEditor {
 
     fn editor_closed(&mut self) {
         self.meters.listen(false);
+        self.meters.show_play(false);
         self.meters.watch(None);
         self.meters.compare(None);
         self.meters.silence(false);
@@ -384,6 +389,7 @@ impl SuiteEditor {
             ui.request_repaint();
         }
         let covered = self.is_covered();
+        self.meters.show_play(self.page == Page::Play && !covered);
         let shows_sources = matches!(self.page, Page::Motion | Page::Triggers) && !covered;
         self.meters.watch(shows_sources.then_some(self.layer));
         if covered {
@@ -510,6 +516,24 @@ impl SuiteEditor {
 
         // Another page ends it, and only a button on this one starts it again.
         self.notes.connecting.set(None);
+        if self.page == Page::Play {
+            let (name, about) = self.sound_label();
+            let sight = play::Sight {
+                layer: self.layer,
+                meters: &self.meters,
+                bars: &self.bars,
+                needle: &self.needle,
+                tuner: &self.tuner,
+                name: name.as_deref().unwrap_or("Choose a sound"),
+                about,
+            };
+            let page = Rect::from_min_size(top_left, vec2(ROW_WIDTH, PAGE_HEIGHT));
+            if play::draw(ui, hand, &sight, page) {
+                self.browser.is_open = true;
+                self.library.refresh();
+            }
+            return None;
+        }
         for (index, row) in self.page.rows().iter().enumerate() {
             let cards: Vec<Card> = row.iter().map(|item| self.card(*item)).collect();
             // Every row fills the page, shared out by how much each card has to show.
@@ -943,6 +967,17 @@ impl SuiteEditor {
         self.handle(Some(Request::Load(listed[next])), host);
     }
 
+    /// The name of the sound, with a star once it was changed, and what it is for. No name if none
+    /// was chosen.
+    fn sound_label(&self) -> (Option<String>, &'static str) {
+        let name = self.params.sound_name(self.layer);
+        let sound = self.library.find(&name).map(|index| &self.library.sounds[index]);
+        let changed = sound.is_some_and(|sound| !sound.is_set(&self.params, self.layer));
+        let label = if changed { format!("* {name}") } else { name };
+        let about = sound.and_then(Sound::about).unwrap_or_default();
+        ((!label.is_empty()).then_some(label), about)
+    }
+
     fn shown(&self) -> &LayerParams {
         &self.params.layers[self.layer]
     }
@@ -997,7 +1032,7 @@ impl SuiteEditor {
                     own.any(|own| own.source.is_trigger())
                         || layer.iter().any(|trigger| trigger.layer != OnLayer::Nothing)
                 }
-                Page::Chain => false,
+                Page::Play | Page::Chain => false,
             };
             if in_use {
                 ui.painter().circle_filled(name.right_top() + vec2(3.0, 3.0), 2.5, page.color());
@@ -1090,14 +1125,7 @@ impl SuiteEditor {
         if next.clicked() {
             self.step(true, host);
         }
-        let name = self.params.sound_name(self.layer);
-        let sound = self.library.find(&name).map(|index| &self.library.sounds[index]);
-        let changed = sound.is_some_and(|sound| !sound.is_set(&self.params, self.layer));
-        let label = match (name.is_empty(), changed) {
-            (true, _) => "Presets".to_owned(),
-            (false, true) => format!("* {name}"),
-            (false, false) => name,
-        };
+        let label = self.sound_label().0.unwrap_or_else(|| "Presets".to_owned());
         let button = egui::Button::selectable(self.browser.is_open, label).truncate();
         let response = ui.put(place(614.0, 166.0), button.frame_when_inactive(true));
         let hint = "The sound. Click to choose another or save your own.";

@@ -25,7 +25,7 @@ const CLIPS: usize = 3;
 /// and amps, with room for harder playing.
 pub const TARGET_DB: f32 = -12.0;
 /// Further from it than this, the effects don't sound as they should.
-const FAR_DB: f32 = 9.0;
+pub const FAR_DB: f32 = 9.0;
 /// Hard playing should peak above this as it comes from the interface.
 const QUIET_DB: f32 = -40.0;
 /// Below this nothing was played at all, which needs no report.

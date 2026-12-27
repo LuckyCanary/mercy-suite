@@ -43,6 +43,9 @@ USE
   last. The chain is saved with your project.
 - The first of each effect can be automated in your DAW. Further copies of it
   can't yet.
+- The Play tab is for playing: the name of the sound, the few knobs that matter most for
+  it, the tuner and the level of your guitar. It picks the knobs by what is switched
+  on. Macros that move something come first, so connect some to choose your own.
 - The Levels tab has the input gain, the output level and the limiter. "Set
   gain by playing" there finds the right gain for your guitar, once for every project
   you start from then on. After a take, the line at the bottom says if the level was far off.

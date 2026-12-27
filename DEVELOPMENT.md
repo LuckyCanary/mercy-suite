@@ -207,6 +207,11 @@ projects lose the plugin.
   `cargo test draw_pages -- --ignored` draws every page into `target/window`,
   and `draw_cards` the card of every effect.
 
+- The Play page (`editor/play.rs`) has no list of knobs for each sound: `MAIN` ranks the knobs of all
+  effects, and the first of those that play are shown, so sounds that users save get theirs too.
+  Macros with assignments come before them. Its tuner and input level are only worked out while the
+  page is in sight (`Meters::show_play`).
+
 - Files: an effect can play what is in a file: the cabinet recorded speaker responses (WAV), and the
   amp captures of real amps made with Neural Amp Modeler (`.nam`). A `FileSlot` (`files.rs`) beside
   the effect's knobs keeps the path, which goes into the saved state (`l1_files`) and into presets

@@ -89,7 +89,8 @@ impl Window {
             tab: TabPage::default(),
             loop_saver: Default::default(),
             loops: false,
-            page: Page::default(),
+            // Most tests are about it.
+            page: Page::Chain,
             chain: Chain::default(),
             notes: Notes::default(),
             guide: Guide::default(),
@@ -352,6 +353,57 @@ fn clicking_a_tab_shows_its_page() {
     assert!(has(&mut window, "Tremolo"));
     assert!(!has(&mut window, "Trim"));
     assert!(window.requests().is_empty(), "switching pages changes no setting");
+}
+
+#[test]
+fn the_page_for_playing_has_the_sound_its_knobs_a_tuner_and_the_level() {
+    assert_eq!(Page::default(), Page::Play, "the window opens with it");
+    let mut window = Window::with_host();
+    let has =
+        |window: &mut Window, text: &str| window.texts().iter().any(|(found, _)| found == text);
+    window.frame(vec![]);
+    assert!(!window.editor.meters.shows_pitch() && !window.editor.meters.shows_input());
+    window.show(Page::Play);
+    window.frame(vec![]);
+    assert!(window.editor.meters.shows_pitch() && window.editor.meters.shows_input());
+    assert!(!window.editor.meters.is_silenced(), "the tuner here is for between songs");
+    assert!(has(&mut window, "Choose a sound"));
+
+    let host = GuiContext::new(window.host.clone());
+    let index = window.editor.library.find("Edge of Breakup").unwrap();
+    window.editor.handle(Some(Request::Load(index)), &host);
+    assert!(has(&mut window, "Edge of Breakup"));
+    window.requests();
+    let gain = window.centre_of("Gain") - vec2(0.0, 45.0);
+    window.drag(gain, gain - vec2(0.0, 40.0));
+    let requests = window.requests();
+    assert!(requests.iter().any(|(action, name, _)| *action == "set" && name.contains("Gain")));
+    assert!(has(&mut window, "* Edge of Breakup"), "it says that the sound was changed");
+
+    window.editor.meters.show_pitch(Some(110.0));
+    window.frame(vec![]);
+    assert!(has(&mut window, "A2") && has(&mut window, "In tune"));
+
+    let name = window.centre_of("* Edge of Breakup");
+    let name = pos2(name.x, MARGIN + HEADER_HEIGHT + GAP + 60.0);
+    window.click(name);
+    assert!(window.editor.browser.is_open);
+    window.frame(vec![]);
+    assert!(!window.editor.meters.shows_pitch(), "nothing listens for a page out of sight");
+}
+
+#[test]
+fn macros_in_use_come_first_on_the_page_for_playing() {
+    let mut window = Window::new();
+    let params = window.editor.params.clone();
+    window.show(Page::Play);
+    let has = |window: &mut Window| window.texts().iter().any(|(text, _)| text == "Macro 2");
+    assert!(!has(&mut window));
+    let own = Assignment::read("m2>rv_mx", 0.5).expect("an assignment");
+    params.set_chain(0, Vec::new(), vec![own]);
+    assert!(has(&mut window));
+    let (first, reverb) = (window.centre_of("Macro 2"), window.centre_of("Reverb"));
+    assert!(first.x < reverb.x);
 }
 
 #[test]
@@ -1970,7 +2022,7 @@ fn draw_pages() {
     window.frame(vec![Event::PointerMoved(tile - vec2(300.0, 60.0))]);
     save(&mut window, "chain-drag");
     window.frame(vec![button(tile - vec2(300.0, 60.0), false)]);
-    for page in Page::ALL.into_iter().skip(1) {
+    for page in Page::ALL.into_iter().filter(|page| *page != Page::Chain) {
         window.show(page);
         save(&mut window, page.name());
     }

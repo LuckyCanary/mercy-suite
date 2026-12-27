@@ -9,6 +9,7 @@ use super::theme;
 use crate::cost;
 use crate::dsp::chain::Levels;
 use crate::dsp::modulation::{Source, Values};
+use crate::dsp::report::{FAR_DB, TARGET_DB};
 use crate::dsp::timing::TimingControl;
 use crate::dsp::triggers::{Sight, TRIGGERS};
 use crate::dsp::{LAYERS, Reduction, Stage, gain_to_db};
@@ -39,6 +40,8 @@ const HIGH_LOAD: f32 = 0.6;
 /// Peaks on their way from the audio thread to the window.
 #[derive(Default)]
 pub struct Meters {
+    /// The instrument as the effects get it.
+    input: AtomicF32,
     output: [AtomicF32; 2],
     limiter: AtomicF32,
     /// The loudest sample of the sidechain.
@@ -49,6 +52,8 @@ pub struct Meters {
     /// The latest note in hertz, or zero for none.
     pub(super) pitch: AtomicF32,
     tuning: AtomicBool,
+    /// Whether the page for playing is in sight, which has a tuner and the input level.
+    playing: AtomicBool,
     /// How many sounds forward or back a pedal asked for.
     steps: AtomicI32,
     /// The place of the favourite a pedal asked for last, from 1, or 0.
@@ -189,6 +194,27 @@ impl Meters {
         self.tuning.fetch_xor(true, Ordering::Relaxed);
     }
 
+    pub(super) fn show_play(&self, is_shown: bool) {
+        self.playing.store(is_shown, Ordering::Relaxed);
+    }
+
+    /// Whether the window shows how loud the input is.
+    pub fn shows_input(&self) -> bool {
+        self.playing.load(Ordering::Relaxed)
+    }
+
+    /// Whether a pitch is wanted, by the tuner or the page for playing.
+    pub fn shows_pitch(&self) -> bool {
+        self.is_tuning() || self.playing.load(Ordering::Relaxed)
+    }
+
+    /// Takes in the instrument, with the gain it reaches the effects at.
+    pub fn raise_input(&self, left: &[f32], right: &[f32], gain: f32) {
+        let samples = left.iter().chain(right).map(|sample| sample.abs());
+        let peak = samples.filter(|sample| sample.is_finite()).fold(0.0, f32::max);
+        self.input.fetch_max(gain * peak, Ordering::Relaxed);
+    }
+
     pub fn show_tempo(&self, tempo: Option<f32>) {
         self.tempo.store(tempo.unwrap_or(0.0), Ordering::Relaxed);
     }
@@ -287,6 +313,7 @@ impl Meters {
 
 /// The bars as currently drawn.
 pub struct Bars {
+    input_db: f32,
     output_db: [f32; 2],
     /// What the first gate of each layer listens to.
     gates_db: [f32; LAYERS],
@@ -308,6 +335,7 @@ pub struct Bars {
 impl Default for Bars {
     fn default() -> Self {
         Self {
+            input_db: FLOOR_DB,
             output_db: [FLOOR_DB; 2],
             gates_db: [GATE_FLOOR_DB; LAYERS],
             copied_gates_db: Vec::new(),
@@ -327,6 +355,7 @@ impl Bars {
     pub fn update(&mut self, meters: &Meters, params: &SuiteParams, seconds: f32) {
         let fall = FALL_DB_PER_SECOND * seconds;
         let take = |meter: &AtomicF32| meter.swap(0.0, Ordering::Relaxed);
+        self.input_db = gain_to_db(take(&meters.input)).max(self.input_db - fall).max(FLOOR_DB);
         for (bar, meter) in self.output_db.iter_mut().zip(&meters.output) {
             *bar = gain_to_db(take(meter)).max(*bar - fall).max(FLOOR_DB);
         }
@@ -429,10 +458,24 @@ impl Bars {
 
     pub fn are_moving(&self) -> bool {
         self.output_db.iter().any(|db| *db > FLOOR_DB)
+            || self.input_db > FLOOR_DB
             || self.limiter_db > 0.0
             || self.worst_load > 0.0
             || self.copies.iter().any(|(_, db)| *db > 0.0)
             || self.layers.iter().any(|layer| layer.gate_db > 0.0 || layer.compressor_db > 0.0)
+    }
+
+    /// With a mark where hard picking should reach, and red once it is far above.
+    pub fn draw_input(&self, ui: &Ui, bar: Rect) {
+        let share = |db: f32| (1.0 - db / FLOOR_DB).clamp(0.0, 1.0);
+        let is_loud = self.input_db > TARGET_DB + FAR_DB;
+        let color = if is_loud { theme::WARNING } else { theme::ACCENT };
+        ui.painter().rect_filled(bar, 2.0, theme::TRACK);
+        let filled = vec2(bar.width() * share(self.input_db), bar.height());
+        ui.painter().rect_filled(Rect::from_min_size(bar.min, filled), 2.0, color);
+        let mark = pos2(bar.left() + bar.width() * share(TARGET_DB), bar.center().y);
+        let mark = Rect::from_center_size(mark, vec2(2.0, bar.height() + 8.0));
+        ui.painter().rect_filled(mark, 0.0, theme::TEXT);
     }
 
     /// Left above right, turning red once the output would clip.
