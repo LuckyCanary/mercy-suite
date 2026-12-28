@@ -19,8 +19,8 @@ env:
   RUSTUP_TOOLCHAIN: "1.100.1"
   CARGO_TERM_COLOR: always
   # The release that has the weights of the guitar network, and their checksum.
-  GUITAR_NETWORK: guitar-network-1
-  GUITAR_NETWORK_SHA256: 6c33ec6e144f86cc2bfad9e621606bdd4d04de948d5918f6527562e2ce50288a
+  GUITAR_NETWORK: guitar-network-2
+  GUITAR_NETWORK_SHA256: a33b96af805c6d8a391240f0a5434d4e7e5d43bb835ddb8cddaea50d6e864a03
 
 defaults:
   run:
