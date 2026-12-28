@@ -446,7 +446,7 @@ pub const PRESETS: &[Preset] = &[
             ("am_tr", -3.0),
             ("am_ms", 8.0),
             ("am_bs", -5.0),
-            ("am_pr", 3.0),
+            ("am_pr", 1.0),
             ("cb_on", 1.0),
             ("cb_ty", 0.0),
             ("cb_mc", 0.4),
