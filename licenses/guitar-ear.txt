@@ -8,7 +8,7 @@ The network is the one of Q. Kong, B. Li, X. Song, Y. Wan, Y. Wang, "High-resolu
 Transcription with Pedals by Regressing Onset and Offset Times", 2021, published under the MIT
 License at https://pypi.org/project/piano-transcription-inference.
 
-It was trained further on GuitarSet and on sound rendered from guitar tabs. No tabs and no recordings
+It was trained further on GuitarSet, on sound rendered from guitar tabs and on generated tones. No tabs and no recordings
 are part of the file. GuitarSet, by Q. Xi, R. Bittner, J. Pauwels, X. Ye and J. P. Bello, 2018, is
 published under the Creative Commons Attribution 4.0 International License
 (https://creativecommons.org/licenses/by/4.0/) at https://zenodo.org/records/3371780. Its recordings

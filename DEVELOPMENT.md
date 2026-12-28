@@ -333,7 +333,7 @@ projects lose the plugin.
   "Artifacts" on the run's page.
 - To release, raise `version` in both `Cargo.toml` files, then push a tag such as `v0.2.0`. The same
   workflow then publishes the zip as a release, once every check has passed.
-- The weights of the guitar network are the file of the release `guitar-network-1`. For new ones, make
+- The weights of the guitar network are the file of the release `guitar-network-2`. For new ones, make
   a release with the next number and change its name and the checksum in `ci.yml`. A released file
   is never replaced, so that older versions can still be built.
 - Build for Windows from Linux: `cargo xwin build --release --target x86_64-pc-windows-msvc`
